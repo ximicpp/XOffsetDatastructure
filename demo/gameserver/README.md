@@ -111,10 +111,11 @@ cmake --build build --target gs_logic gs_gateway gs_bot
 demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
 ```
 
-The script starts Redis (port 6390, no persistence), the logic nodes and a gateway, runs the bots, and
-prints their report, the CPU time each server used during the run, and each server's last metrics line.
-`RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. With `redis-server`
-found at configure time, CTest runs a short version (`ctest -L demo -R gameserver`).
+The script starts its own Redis on loopback port 6390 with a fresh data directory and persistence
+disabled. It verifies the Redis process before launching the logic nodes, gateway and bots, then
+prints the report, each server's CPU time during the run, and its last metrics line.
+`RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. When `redis-server` and
+`redis-cli` are available at configure time, CTest runs a short version (`ctest -R '^gameserver_demo$'`).
 
 ## 5. Results
 

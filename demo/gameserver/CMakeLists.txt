@@ -22,16 +22,25 @@ foreach(program logic gateway bot)
     set_target_properties(gs_${program} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
 endforeach()
 
-# An end-to-end run under CTest when redis-server is installed: Redis, two
+if(XOFFSET_BUILD_TESTS)
+    add_test(NAME gameserver_redis_startup
+             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_run_demo.sh
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_demo.sh)
+    set_tests_properties(gameserver_redis_startup PROPERTIES LABELS "demo" TIMEOUT 20)
+endif()
+
+# An end-to-end run under CTest with Redis and its client: Redis, two
 # logic nodes, a gateway and 100 bots for 5 seconds, with session resumes,
 # migrations and the hostile-client checks.
 find_program(GS_REDIS_SERVER redis-server)
-if(XOFFSET_BUILD_TESTS AND GS_REDIS_SERVER)
+find_program(GS_REDIS_CLI redis-cli)
+if(XOFFSET_BUILD_TESTS AND GS_REDIS_SERVER AND GS_REDIS_CLI)
     add_test(NAME gameserver_demo
-             COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_PORT=6395 GATEWAY_PORT=7195
+             COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_CLI=${GS_REDIS_CLI}
+                     REDIS_PORT=6395 GATEWAY_PORT=7195
                      NODE_PORT=7295 RECONNECTS=5 MIGRATIONS=5
                      bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_demo.sh $<TARGET_FILE_DIR:gs_bot> 100 5 10 2 2)
     set_tests_properties(gameserver_demo PROPERTIES LABELS "demo" TIMEOUT 120)
 elseif(XOFFSET_BUILD_TESTS)
-    message(STATUS "gameserver demo: redis-server not found, the end-to-end test is not registered")
+    message(STATUS "gameserver demo: the end-to-end test needs redis-server and redis-cli")
 endif()

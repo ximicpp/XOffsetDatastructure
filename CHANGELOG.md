@@ -5,6 +5,8 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- The game-server demo starts an isolated Redis instance and stops if the port belongs to another process.
+
 - Source archives include the game-server demo, its architecture guide and its executable runner.
 
 - Stable erase of ordinary records compiles with `-Werror=nontrivial-memcall` on Apple Clang.

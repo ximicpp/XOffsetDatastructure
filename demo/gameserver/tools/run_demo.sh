@@ -4,8 +4,8 @@
 #
 #   demo/gameserver/tools/run_demo.sh BIN_DIR [bots] [seconds] [rate] [nodes] [shards]
 #
-# BIN_DIR holds gs_logic, gs_gateway and gs_bot. Needs redis-server on PATH
-# (or REDIS_SERVER=/path). Ports: REDIS_PORT (6390), GATEWAY_PORT (7100),
+# BIN_DIR holds gs_logic, gs_gateway and gs_bot. Needs redis-server and redis-cli
+# on PATH (or REDIS_SERVER and REDIS_CLI). Ports: REDIS_PORT (6390), GATEWAY_PORT (7100),
 # logic nodes from NODE_PORT (7200). Logs and the JSON report go to OUT_DIR
 # (default: a new temporary directory). Exit status: the bots' (0 = every
 # check passed).
@@ -18,6 +18,7 @@ RATE=${4:-10}
 NODES=${5:-2}
 SHARDS=${6:-4}
 REDIS_SERVER=${REDIS_SERVER:-redis-server}
+REDIS_CLI=${REDIS_CLI:-redis-cli}
 REDIS_PORT=${REDIS_PORT:-6390}
 GATEWAY_PORT=${GATEWAY_PORT:-7100}
 NODE_PORT=${NODE_PORT:-7200}
@@ -33,14 +34,26 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$REDIS_SERVER" --port "$REDIS_PORT" --save "" --appendonly no --daemonize no \
+redis_dir=$(mktemp -d "$OUT_DIR/redis.XXXXXX")
+"$REDIS_SERVER" --bind 127.0.0.1 --port "$REDIS_PORT" --dir "$redis_dir" \
+    --save "" --appendonly no --daemonize no \
     >"$OUT_DIR/redis.log" 2>&1 &
-pids+=($!)
+redis_pid=$!
+pids+=("$redis_pid")
+redis_ready=0
 for _ in $(seq 50); do
-    redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1 && break
+    kill -0 "$redis_pid" 2>/dev/null || break
+    if redis_info=$("$REDIS_CLI" -h 127.0.0.1 -p "$REDIS_PORT" --raw info server 2>/dev/null) &&
+        grep -Fxq "process_id:$redis_pid" <<<"${redis_info//$'\r'/}"; then
+        redis_ready=1
+        break
+    fi
     sleep 0.1
 done
-redis-cli -p "$REDIS_PORT" flushdb >/dev/null
+if (( ! redis_ready )); then
+    echo "Demo Redis failed to start on 127.0.0.1:$REDIS_PORT. See $OUT_DIR/redis.log." >&2
+    exit 1
+fi
 
 node_list=""
 for ((i = 0; i < NODES; i++)); do
@@ -93,6 +106,8 @@ echo "== servers (last metrics line) =="
 for f in "$OUT_DIR"/logic*.log "$OUT_DIR/gateway.log"; do
     grep -E '^(node|gateway) [0-9]+: (players|sessions)' "$f" | tail -n 1 || true
 done
-echo "redis: $(redis-cli -p "$REDIS_PORT" dbsize) keys, $(redis-cli -p "$REDIS_PORT" info memory | grep '^used_memory_human' | cut -d: -f2 | tr -d '\r')"
+redis_keys=$("$REDIS_CLI" -h 127.0.0.1 -p "$REDIS_PORT" dbsize || true)
+redis_memory=$("$REDIS_CLI" -h 127.0.0.1 -p "$REDIS_PORT" info memory | grep '^used_memory_human' | cut -d: -f2 | tr -d '\r' || true)
+echo "redis: $redis_keys keys, $redis_memory"
 echo "logs and report.json: $OUT_DIR"
 exit "$status"
