@@ -1119,7 +1119,8 @@ namespace XOffsetDatastructure {
         /// (0: nothing changed, send nothing). A delta larger than `out` is
         /// not written: its size is returned and `baseline` keeps it, and
         /// its next save_delta_into (into memory at least that large, or a
-        /// string) writes it before anything else.
+        /// string) writes it first. A recorded buffer failure leaves the
+        /// queued delta available for retry after clear_error().
         template <typename T>
         std::size_t save_delta_into(std::span<char> out, XDeltaBaseline& baseline, XDeltaOptions options = {});
         template <typename T>

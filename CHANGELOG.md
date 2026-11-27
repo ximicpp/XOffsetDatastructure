@@ -5,6 +5,9 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Delta saves into a caller-provided span report recorded buffer failures even when a previous
+  attempt queued a delta that did not fit. The queued delta remains available after
+  `clear_error()`.
 - `XOFFSET_PIN_SCHEMA` uses standard string-literal diagnostics in C++20 and C++23, including on
   compilers that advertise computed static_assert messages as an extension.
 - `try_save_verified` / `try_save_verified_into` / `save_verified_into` on an empty buffer (moved from)

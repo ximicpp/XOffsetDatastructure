@@ -1936,6 +1936,10 @@ namespace XOffsetDatastructure {
                         out_size = 0;
                         return vok();
                     }
+                } else if (xbuf.emit_failed()) [[unlikely]] {
+                    // Keep the queued delta available after clear_error().
+                    std::string unused_output;
+                    return xbuf.refuse_failed_emit_v_slow(unused_output);
                 }
                 const std::size_t n = delta.size();
                 if (n <= out.size()) {
@@ -1957,6 +1961,10 @@ namespace XOffsetDatastructure {
                 if (delta.empty()) {
                     b.pending_stats_ = xbuf.template save_delta_into<T>(delta, b, options);
                     if (delta.empty()) return 0;
+                } else if (xbuf.emit_failed()) [[unlikely]] {
+                    std::string unused_output;
+                    xbuf.refuse_failed_emit_slow(unused_output);
+                    return 0;
                 }
                 const std::size_t n = delta.size();
                 if (n <= out.size()) {

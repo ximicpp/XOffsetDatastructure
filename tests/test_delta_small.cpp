@@ -567,9 +567,48 @@ void crafted_cases() {
     }
     need(cases > 6 * 64 + 2 * 35, "crafted: too few cases");
 }
+
+void pending_span_failure() {
+    const auto cap = xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
+    auto source = Buffer::create(4096, cap);
+    source.plain_root().epoch = 99;
+    xo::XDeltaBaseline baseline(xo::XDeltaRecord::touches, 91);
+    const auto required = source.save_delta_into(std::span<char>{}, baseline);
+    need(required > 0, "pending span: expected a queued key delta");
+    const auto version = baseline.version();
+    const std::string sentinel(required, '!');
+    auto delta = sentinel;
+    std::span<char> destination(delta.data(), delta.size());
+
+    source.record_error(xo::XErrc::out_of_storage);
+    const auto tried = source.try_save_delta_into(destination, baseline);
+    need(!tried && tried.code() == xo::XErrc::out_of_storage,
+         "pending span: the try overload must report the recorded failure");
+    need(delta == sentinel, "pending span: the try overload wrote to the destination");
+#if !XOFFSET_NO_EXCEPTIONS
+    bool refused = false;
+    try {
+        (void)source.save_delta_into(destination, baseline);
+    } catch (const xo::XException& error) {
+        refused = error.code() == xo::XErrc::out_of_storage;
+    }
+    need(refused, "pending span: the throwing overload must report the recorded failure");
+    need(delta == sentinel, "pending span: the throwing overload wrote to the destination");
+#endif
+    need(baseline.version() == version, "pending span: refusal changed the baseline version");
+
+    source.clear_error();
+    need(source.save_delta_into(destination, baseline) == required, "pending span: the queued delta was lost");
+    need(baseline.version() == version, "pending span: retry advanced the baseline version again");
+    Buffer replica(4096, cap);
+    xo::XDeltaCursor cursor;
+    need(bool(apply(false, replica, delta, cursor)) && payload_of(replica) == payload_of(source),
+         "pending span: retry did not apply the original delta");
+}
 } // namespace
 
 int main() {
+    pending_span_failure();
     crafted_cases();
     fixed_cases();
     for (std::uint64_t seed = 1; seed <= 40; ++seed) stream(seed, 300);
