@@ -44,6 +44,7 @@ struct Options {
     std::uint32_t node = 0;
     std::vector<std::string> nodes;  // host:port of every logic node, this one included
     std::uint32_t shards = 4;
+    std::string bind_address = "0.0.0.0";
     std::string redis = "127.0.0.1:6379";
     int flush_ms = 1000;  // how often dirty entities are saved
 };
@@ -850,9 +851,9 @@ int Node::run() {
     std::string host;
     std::uint16_t port = 0;
     if (!parse_host_port(opt_.nodes[opt_.node], host, port)) return 2;
-    const int lfd = listen_tcp(port);
+    const int lfd = listen_tcp(port, opt_.bind_address);
     if (lfd < 0) {
-        std::fprintf(stderr, "gs_logic: cannot listen on %u\n", port);
+        std::fprintf(stderr, "gs_logic: cannot listen on %s:%u\n", opt_.bind_address.c_str(), port);
         return 1;
     }
     if (!persister_.start()) {
@@ -914,15 +915,16 @@ int main(int argc, char** argv) {
         if (k == "--node") o.node = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--nodes") o.nodes = gs::split(v);
         else if (k == "--shards") o.shards = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "--bind") o.bind_address = v;
         else if (k == "--redis") o.redis = v;
         else if (k == "--flush-ms") o.flush_ms = std::atoi(v.c_str());
         else {
-            std::fprintf(stderr, "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--redis h:p] [--flush-ms MS]\n");
+            std::fprintf(stderr, "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--bind IPv4] [--redis h:p] [--flush-ms MS]\n");
             return 2;
         }
     }
     if (o.nodes.empty() || o.shards == 0) {
-        std::fprintf(stderr, "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--redis h:p] [--flush-ms MS]\n");
+        std::fprintf(stderr, "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--bind IPv4] [--redis h:p] [--flush-ms MS]\n");
         return 2;
     }
     std::signal(SIGINT, gs::on_signal);

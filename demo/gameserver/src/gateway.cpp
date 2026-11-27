@@ -34,6 +34,7 @@ unsigned long long ull(std::uint64_t v) { return static_cast<unsigned long long>
 struct Options {
     std::uint32_t id = 1;
     std::uint16_t port = 7000;
+    std::string bind_address = "0.0.0.0";
     std::vector<std::string> nodes;
     std::string redis = "127.0.0.1:6379";
     int heartbeat_ms = 10000;  // a connection silent this long is closed
@@ -347,9 +348,9 @@ int Gateway::run() {
         std::fprintf(stderr, "gs_gateway: cannot connect to redis %s\n", opt_.redis.c_str());
         return 1;
     }
-    const int lfd = listen_tcp(opt_.port);
+    const int lfd = listen_tcp(opt_.port, opt_.bind_address);
     if (lfd < 0) {
-        std::fprintf(stderr, "gs_gateway: cannot listen on %u\n", opt_.port);
+        std::fprintf(stderr, "gs_gateway: cannot listen on %s:%u\n", opt_.bind_address.c_str(), opt_.port);
         return 1;
     }
     node_conn_.assign(nodes(), 0);
@@ -387,13 +388,14 @@ int main(int argc, char** argv) {
         const std::string k = argv[i], v = argv[i + 1];
         if (k == "--id") o.id = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--port") o.port = std::uint16_t(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "--bind") o.bind_address = v;
         else if (k == "--nodes") o.nodes = gs::split(v);
         else if (k == "--redis") o.redis = v;
         else if (k == "--heartbeat-ms") o.heartbeat_ms = std::atoi(v.c_str());
         else if (k == "--grace-ms") o.grace_ms = std::atoi(v.c_str());
         else if (k == "--rate") o.rate = std::atof(v.c_str());
         else {
-            std::fprintf(stderr, "usage: gs_gateway --port P --nodes h:p,h:p [--id N] [--redis h:p] [--heartbeat-ms MS] "
+            std::fprintf(stderr, "usage: gs_gateway --port P --nodes h:p,h:p [--id N] [--bind IPv4] [--redis h:p] [--heartbeat-ms MS] "
                                  "[--grace-ms MS] [--rate CMDS]\n");
             return 2;
         }

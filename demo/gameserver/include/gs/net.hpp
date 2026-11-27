@@ -72,7 +72,7 @@ struct Reader {
 
 // ---- Sockets -------------------------------------------------------------------
 
-int listen_tcp(std::uint16_t port);                                     // -1 on failure
+int listen_tcp(std::uint16_t port, const std::string& address);           // -1 on failure
 int connect_tcp(const std::string& host, std::uint16_t port);          // blocking connect, then non-blocking; -1 on failure
 bool parse_host_port(const std::string& text, std::string& host, std::uint16_t& port);
 

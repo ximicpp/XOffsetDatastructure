@@ -32,7 +32,17 @@ cleanup() {
     for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
     wait 2>/dev/null || true
 }
-trap cleanup EXIT
+# Wait for a message from this invocation before starting its clients.
+wait_for_log() {
+    local pid=$1 message=$2 log=$3
+    for _ in $(seq 50); do
+        kill -0 "$pid" 2>/dev/null || break
+        grep -Fq "$message" "$log" && return 0
+        sleep 0.1
+    done
+    echo "Demo startup failed waiting for '$message'. See $log." >&2
+    return 1
+}
 
 redis_dir=$(mktemp -d "$OUT_DIR/redis.XXXXXX")
 "$REDIS_SERVER" --bind 127.0.0.1 --port "$REDIS_PORT" --dir "$redis_dir" \
@@ -40,6 +50,7 @@ redis_dir=$(mktemp -d "$OUT_DIR/redis.XXXXXX")
     >"$OUT_DIR/redis.log" 2>&1 &
 redis_pid=$!
 pids+=("$redis_pid")
+trap cleanup EXIT
 redis_ready=0
 for _ in $(seq 50); do
     kill -0 "$redis_pid" 2>/dev/null || break
@@ -60,17 +71,19 @@ for ((i = 0; i < NODES; i++)); do
     node_list+="${node_list:+,}127.0.0.1:$((NODE_PORT + i))"
 done
 for ((i = 0; i < NODES; i++)); do
-    "$BIN/gs_logic" --node "$i" --nodes "$node_list" --shards "$SHARDS" \
+    "$BIN/gs_logic" --node "$i" --nodes "$node_list" --shards "$SHARDS" --bind 127.0.0.1 \
         --redis "127.0.0.1:$REDIS_PORT" >"$OUT_DIR/logic$i.log" 2>&1 &
-    pids+=($!)
+    pids+=("$!")
 done
-sleep 0.5
-"$BIN/gs_gateway" --id 1 --port "$GATEWAY_PORT" --nodes "$node_list" \
+for ((i = 0; i < NODES; i++)); do
+    wait_for_log "${pids[i+1]}" "node $i: listening on " "$OUT_DIR/logic$i.log"
+done
+"$BIN/gs_gateway" --id 1 --port "$GATEWAY_PORT" --nodes "$node_list" --bind 127.0.0.1 \
     --redis "127.0.0.1:$REDIS_PORT" --rate 1000 >"$OUT_DIR/gateway.log" 2>&1 &
-pids+=($!)
-for _ in $(seq 50); do
-    [ "$(grep -c verified "$OUT_DIR/gateway.log" || true)" -ge "$NODES" ] && break
-    sleep 0.1
+gateway_pid=$!
+pids+=("$gateway_pid")
+for ((i = 0; i < NODES; i++)); do
+    wait_for_log "$gateway_pid" "gateway: link to node $i verified" "$OUT_DIR/gateway.log"
 done
 
 # CPU seconds a process has used so far (Linux /proc; empty elsewhere).

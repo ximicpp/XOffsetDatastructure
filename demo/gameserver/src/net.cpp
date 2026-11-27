@@ -1,6 +1,7 @@
 // Game server demo: TCP framing and a poll() event loop (see net.hpp).
 #include "gs/net.hpp"
 
+#include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -46,15 +47,15 @@ constexpr std::uint64_t kListenerTag = std::uint64_t{1} << 62;
 
 }  // namespace
 
-int listen_tcp(std::uint16_t port) {
+int listen_tcp(std::uint16_t port, const std::string& address) {
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    if (::inet_pton(AF_INET, address.c_str(), &addr.sin_addr) != 1) return -1;
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     int one = 1;
     (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(port);
     if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(fd, 1024) != 0 ||
         !set_nonblocking(fd)) {
         ::close(fd);
