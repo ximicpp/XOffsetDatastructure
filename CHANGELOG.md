@@ -5,6 +5,8 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `XOFFSET_PIN_SCHEMA` uses standard string-literal diagnostics in C++20 and C++23, including on
+  compilers that advertise computed static_assert messages as an extension.
 - `try_save_verified` / `try_save_verified_into` / `save_verified_into` on an empty buffer (moved from)
   crashed while resolving its owner; they now refuse it with `XErrc::no_root`, as `save_verified` does
   (`xoffset_verified_paths.hpp`).

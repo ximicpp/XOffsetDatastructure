@@ -184,6 +184,11 @@ foreach(test_name ${REFLECTION_TESTS})
     add_xoffset_test(${test_name} reflection)
 endforeach()
 
+# The pre-C++26 schema pin must compile without the message extension.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND XOFFSET_CXX_STANDARD LESS 26)
+    target_compile_options(test_schema_pin PRIVATE -Werror=c++26-extensions)
+endif()
+
 find_package(Threads REQUIRED)
 target_link_libraries(test_owner_identity PRIVATE Threads::Threads)
 

@@ -55,9 +55,10 @@ struct _XOffset_NS_Sentinel {};
 
 // K7: compile-time pin of a type's wire layout (see schema_pin<T>()). Valid at
 // namespace or block scope. Use an alias for a type name containing commas.
-// The diagnostic shows the computed layout where static_assert takes a
-// computed message (C++26); otherwise schema_pin<T>() prints it.
-#if defined(__cpp_static_assert) && __cpp_static_assert >= 202306L
+// Computed static_assert messages show the layout in C++26. In earlier modes
+// schema_pin<T>() prints it. Clang also advertises the feature as an extension
+// in those modes, so check the active language standard as well.
+#if defined(__cpp_static_assert) && __cpp_static_assert >= 202306L && __cplusplus > 202302L
 #define XOFFSET_PIN_SCHEMA(Type, signature)                                    \
     static_assert(                                                             \
         ::XOffsetDatastructure::detail::schema_pin_matches<Type>(signature),   \
