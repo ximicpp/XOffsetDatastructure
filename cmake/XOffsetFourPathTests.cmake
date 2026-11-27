@@ -10,4 +10,8 @@ foreach(program IN LISTS XOFFSET_FOUR_PATH_TEST_PROGRAMS)
     add_xoffset_test(${program} "reflection;four-paths")
 endforeach()
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+    target_compile_options(test_stable_erase_if PRIVATE -Werror=nontrivial-memcall)
+endif()
+
 add_xoffset_test(test_core_lifetime reflection)

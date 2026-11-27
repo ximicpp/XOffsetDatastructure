@@ -5,6 +5,8 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Stable erase of ordinary records compiles with `-Werror=nontrivial-memcall` on Apple Clang.
+
 - Delta saves into a caller-provided span report recorded buffer failures even when a previous
   attempt queued a delta that did not fit. The queued delta remains available after
   `clear_error()`.

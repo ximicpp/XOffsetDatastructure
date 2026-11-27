@@ -1606,7 +1606,7 @@ namespace XOffsetDatastructure {
                 // This copies only sizeof(T) INLINE bytes, never its dynamic
                 // payload. memcpy explicitly supplies implicit object creation;
                 // member-only construction would not begin a nonimplicit T.
-                std::memcpy(destination, &source, sizeof(T));
+                std::memcpy(static_cast<void*>(destination), static_cast<const void*>(&source), sizeof(T));
                 stable_erase_rebase_subobjects(destination, source);
             }
         }
