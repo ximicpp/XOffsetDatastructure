@@ -5,6 +5,8 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Source archives include the game-server demo, its architecture guide and its executable runner.
+
 - Stable erase of ordinary records compiles with `-Werror=nontrivial-memcall` on Apple Clang.
 
 - Delta saves into a caller-provided span report recorded buffer failures even when a previous

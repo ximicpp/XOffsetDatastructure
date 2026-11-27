@@ -96,10 +96,12 @@ SIGNATURE_FILES = tuple("tools/sigs/" + name + ".sig.hpp" for name in (
     "arm64_android_clang", "arm64_ios_clang", "x86_64_linux_clang", "x86_64_windows_clang"))
 TOOL_TESTS = ("tools/tests/test_validate_vm_package.py", "tools/tests/test_prepare_vm_cmake.py",
               "tools/tests/test_prepare_release.py")
-COPIED_TREES = ("cmake", "tests", "examples", "include", "bench/slg/include")
+GAME_SERVER_TREE = "demo/gameserver"
+COPIED_TREES = ("cmake", "tests", "examples", "include", "bench/slg/include", GAME_SERVER_TREE)
 # bench/slg/include: the SLG model headers that a test and describe_dump_slg include
-OPTIONAL_TREES = ("include", "bench/slg/include")
-OPTIONAL_FILES = ("toolchains/build_tools.cmake",)
+# The game-server demo and guide first landed after the preview.6 archive.
+OPTIONAL_TREES = ("include", "bench/slg/include", GAME_SERVER_TREE)
+OPTIONAL_FILES = ("toolchains/build_tools.cmake", "docs/GAME_SERVER_ARCHITECTURE.md")
 ROOT_FILES = ROOT_FILES + tuple(h for h in FULL_OWN_HEADERS if h not in ROOT_FILES)
 REQUIRED_FILES = ROOT_FILES + DOC_FILES + TOOLCHAIN_FILES + TOOL_FILES + SIGNATURE_FILES + TOOL_TESTS
 MARKDOWN_LINK = re.compile(r'\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)')
@@ -206,7 +208,8 @@ def payload_name_allowed(name):
 
 
 def normalized_mode(name):
-    return 0o755 if name == "build.sh" or (name.startswith("tools/") and name.count("/") == 1 and name.endswith(".py")) else 0o644
+    top_level_tool = name.startswith("tools/") and name.count("/") == 1 and name.endswith(".py")
+    return 0o755 if top_level_tool or name in ("build.sh", GAME_SERVER_TREE + "/tools/run_demo.sh") else 0o644
 
 
 def validate_new_output(out, source=None):
@@ -269,9 +272,12 @@ def check_cpp_and_cmake_closure(payload):
             continue
         text = data.decode("utf-8", errors="replace")
         if name.endswith((".hpp", ".h", ".cpp")):
+            roots = include_roots
+            if name.startswith(GAME_SERVER_TREE + "/"):
+                roots += ("examples", GAME_SERVER_TREE + "/include")
             for include in re.findall(r'^\s*#\s*include\s*"([^"\n]+)"', text, re.MULTILINE):
                 options = [posixpath.normpath(posixpath.join(posixpath.dirname(name), include))]
-                options += [posixpath.normpath(posixpath.join(root, include)) for root in include_roots]
+                options += [posixpath.normpath(posixpath.join(root, include)) for root in roots]
                 if include not in GENERATED_HEADERS and not any(option in payload for option in options):
                     raise ValueError("local C++ include missing from source closure: " + name + " -> " + include)
         if name.endswith((".cmake", "CMakeLists.txt")):

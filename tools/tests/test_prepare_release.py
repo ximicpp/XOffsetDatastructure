@@ -20,7 +20,7 @@ class ReleaseArchiveTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.source = self.root / "source"
         self.source.mkdir()
         for name in A.REQUIRED_FILES:
@@ -207,6 +207,21 @@ class ReleaseArchiveTests(unittest.TestCase):
             with self.subTest(target=target), self.assertRaisesRegex(ValueError, "link target missing"):
                 A.create(self.source, self.root / "never-created")
             self.assertFalse((self.root / "never-created").exists())
+
+    def test_game_server_demo_closure_and_executable_runner(self):
+        self.write("CMakeLists.txt", b"add_subdirectory(demo/gameserver)\n")
+        self.write("docs/GAME_SERVER_ARCHITECTURE.md", b"[Demo](../demo/gameserver/README.md)\n")
+        self.write("demo/gameserver/README.md", b"[Architecture](../../docs/GAME_SERVER_ARCHITECTURE.md)\n")
+        self.write("demo/gameserver/CMakeLists.txt", b"add_executable(gs_gateway src/gateway.cpp)\n")
+        self.write("demo/gameserver/src/gateway.cpp",
+                   b'#include "gs/net.hpp"\n#include "game_server/game_schema.hpp"\n')
+        self.write("demo/gameserver/include/gs/net.hpp", b"// fixture\n")
+        self.write("examples/game_server/game_schema.hpp", b"// fixture\n")
+        runner = "demo/gameserver/tools/run_demo.sh"
+        self.write(runner, b"#!/usr/bin/env bash\n")
+        _, archive = self.create()
+        with tarfile.open(archive, "r:gz") as bundle:
+            self.assertEqual(bundle.getmember(A.PACKAGE_NAME + "/" + runner).mode, 0o755)
 
     def test_source_mutation_is_not_published(self):
         first = A.collect_source(self.source)
