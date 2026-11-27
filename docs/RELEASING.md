@@ -143,8 +143,10 @@ tools/fuzz_prerelease.sh --out "$OUT" --phase verdict --budget hour
 ```
 
 `--budget hour` is about 70 minutes plus builds (`release` about 4.5 hours; `quick` does not count); all phases
-use the same budget. VERDICT is PASS only when every phase ran on a clean C with no findings. On a
-finding: `tools/fuzz_report.py` opens an issue, the fix puts the minimized input in
+use the same budget. Each phase writes to a fresh attempt directory. A retry selects a new attempt for
+that phase and preserves the previous reports. VERDICT is PASS only when the latest attempt of every
+phase completed on the clean C with no findings. The verdict lists the attempt paths. On a finding,
+`tools/fuzz_report.py` opens an issue, the fix puts the minimized input in
 `tests/fuzz/regressions/<target>/`, and the round repeats on the new C. Paste `VERDICT.md` into the
 release PR.
 
