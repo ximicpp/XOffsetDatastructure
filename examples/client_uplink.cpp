@@ -9,7 +9,7 @@
 //     before acting on them (structure checks never vouch for content).
 //   - reload(): the full check, the only tier that may keep a client's data
 //     as a buffer to modify or forward. Forward it rebuilt with
-//     save_compact(), so bytes the client left in holes and slack do not go
+//     save_compact_into(), so bytes the client left in holes and slack do not go
 //     on to the next hop (docs/DEPLOYMENT.md 4.2).
 //
 // The connection starts with the schema handshake (the client's hello, the
@@ -23,10 +23,13 @@
 #include "../xoffset_handshake.hpp"
 #include "../xoffset_receiver.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <span>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -97,11 +100,10 @@ struct Server {
 
     // Keep the client's message to change or forward it: full check, then
     // rebuild for the next hop.
-    bool forward(const std::string& wire, std::string& next_hop) {
-        if (XStatus s = up.reload<MoveOrder>(kept, wire); !s) return false;  // XCheck::full on this link
+    XResult<std::size_t> forward(const std::string& wire, std::span<char> next_hop) {
+        if (XStatus s = up.reload<MoveOrder>(kept, wire); !s) return std::move(s).error();  // XCheck::full on this link
         kept.edit<MoveOrder>([](MoveOrder& o) { o.waypoints.clear(); });     // the server's own change
-        next_hop = kept.save_compact<MoveOrder>();
-        return true;
+        return kept.try_save_compact_into<MoveOrder>(next_hop);
     }
 };
 
@@ -135,15 +137,16 @@ int main() {
     failures += server.on_order(1001, cut);
 
     // Forward a kept order to a battle server, which trusts its peer.
-    std::string next_hop;
-    failures += !server.forward(alice.order(0, 20, 30, 4), next_hop);
+    std::array<char, kOrderLimit> next_hop;
+    auto written = server.forward(alice.order(0, 20, 30, 4), next_hop);
+    if (!written || *written > next_hop.size()) return 1;
     XReceiver<XLink::server_peer> peer(XBuffer::maximum_capacity(kOrderLimit));
-    auto got = peer.load<MoveOrder>(next_hop);
+    auto got = peer.load<MoveOrder>(std::as_bytes(std::span(next_hop).first(*written)));
     failures += !got;
     if (got) {
         const MoveOrder& o = got->root<MoveOrder>();
         std::printf("battle server: unit %u -> (%d, %d), %zu waypoints, %zu bytes\n", o.unit_id, o.to_x, o.to_y,
-                    std::size_t(o.waypoints.size()), next_hop.size());
+                    std::size_t(o.waypoints.size()), *written);
         failures += o.to_x != 20 || !o.waypoints.empty();
     }
 

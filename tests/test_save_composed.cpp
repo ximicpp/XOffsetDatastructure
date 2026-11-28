@@ -68,6 +68,13 @@ void outputs_agree(const std::string& want, Compose&& compose, const std::string
     near_miss.assign(near_miss.capacity(), char(0x5A));
     compose(near_miss);
     need(near_miss == want, where + ": composed wire differs (near-miss output)");
+    std::string packet(want.size() + 9, 'P');
+    auto dst = std::span<char>(packet).subspan(5, want.size());
+    auto small = dst.first(want.size() - 1);
+    need(compose(small) == want.size() && packet.find_first_not_of('P') == std::string::npos,
+         where + ": short composed packet retained");
+    need(compose(dst) == want.size() && packet.compare(5, want.size(), want) == 0 &&
+         packet.starts_with("PPPPP") && packet.ends_with("PPPP"), where + ": composed packet differs");
 }
 
 template <class F>
@@ -91,8 +98,8 @@ void check(Buffer& draft, Buffer& a, Buffer& b, const std::string& where) {
         // Members from two other buffers.
         {
             const auto want = reference(draft, options, [&](fz::Root& r) { r.items = a.plain_root().items; r.title = b.plain_root().title; });
-            outputs_agree(want, [&](std::string& out) {
-                draft.save_compact_into(out, options, xo::xassign(d.items, a.plain_root().items), xo::xassign(d.title, b.plain_root().title));
+            outputs_agree(want, [&](auto& out) {
+                return draft.save_compact_into(out, options, xo::xassign(d.items, a.plain_root().items), xo::xassign(d.title, b.plain_root().title));
             }, w + " items+title");
             auto loaded = typed_load(want);
             need(bool(loaded), w + ": composed wire rejected by load_verified");
@@ -101,7 +108,7 @@ void check(Buffer& draft, Buffer& a, Buffer& b, const std::string& where) {
         // The whole root.
         {
             const auto want = a.save_compact(options);
-            outputs_agree(want, [&](std::string& out) { draft.save_compact_into(out, options, xo::xassign(d, a.plain_root())); },
+            outputs_agree(want, [&](auto& out) { return draft.save_compact_into(out, options, xo::xassign(d, a.plain_root())); },
                           w + " root");
         }
         // Scalars and a source inside the draft itself (simultaneous: the
@@ -114,8 +121,8 @@ void check(Buffer& draft, Buffer& a, Buffer& b, const std::string& where) {
                 r.items = a.plain_root().items;
             });
             const std::uint64_t epoch = 77;
-            outputs_agree(want, [&](std::string& out) {
-                draft.save_compact_into(out, options, xo::xassign(d.epoch, epoch), xo::xassign(d.tags, d.tags),
+            outputs_agree(want, [&](auto& out) {
+                return draft.save_compact_into(out, options, xo::xassign(d.epoch, epoch), xo::xassign(d.tags, d.tags),
                                         xo::xassign(d.items, a.plain_root().items));
             }, w + " scalar+self");
         }
@@ -173,6 +180,14 @@ void padded_targets() {
     auto draft = make_cmp(1);
     auto src = make_cmp(40);
     (void)draft.save_verified(); (void)src.save_verified();
+    auto& external = src.plain_root().list[3];
+    need(!external.ids.empty(), "external vector fixture");
+    const auto src_before = src.copy_bytes();
+    auto aliases = draft.try_save_compact_into(
+        std::span<char>(reinterpret_cast<char*>(external.ids.data()), 1), {},
+        xo::xassign(draft.plain_root().named, external));
+    need(!aliases && aliases.code() == xo::XErrc::invalid_state && src.copy_bytes() == src_before,
+         "a packet overlapping a nested assignment block is rejected untouched");
     // Garbage in the padding of a source that lives in a buffer.
     auto* named_bytes = reinterpret_cast<unsigned char*>(&src.plain_root().other);
     for (const auto& r : xo::detail::padding_ranges<cmp::Named>)

@@ -559,24 +559,40 @@ namespace detail {
             return true;
         }
     };
+    // A composed span can be part of a different buffer supplying an assignment.
+    // Check every block the writer will read before changing caller storage.
+    struct CompactSpanMeasure : CompactMeasure {
+        std::span<char> out;
+        bool aliases = false;
+        void reads(const void* data, std::size_t bytes) noexcept {
+            aliases |= verified_paths_intersect(out.data(), out.size(), data, bytes);
+        }
+    };
     static_assert(offsetof(XString, data_delta) == 0 && offsetof(XString, size_) == 4 &&
                   offsetof(XString, capacity_) == 8 && sizeof(XString) == 12);
     static_assert(offsetof(XVectorCore<int>, data_delta) == 0 && offsetof(XVectorCore<int>, size_) == 4 &&
                   offsetof(XVectorCore<int>, capacity_) == 8 && sizeof(XVectorCore<int>) == 12);
 
     // Measures the subtree of the source value `src`.
-    template <class U>
-    void compact_value(const U& src, CompactMeasure& w) noexcept;
+    template <class U, class W>
+    void compact_value(const U& src, W& w) noexcept;
 
-    inline void compact_string(const XString& src, CompactMeasure& w) noexcept {
+    template <class W>
+    inline void compact_string(const XString& src, W& w) noexcept {
         const auto n = src.size();
+        if constexpr (std::is_same_v<W, CompactSpanMeasure>) {
+            const auto bytes = n <= XString::inline_max ? std::size_t(n) : (std::size_t(n) + 8u) & ~std::size_t(7u);
+            if (bytes != 0) w.reads(src.view().data(), bytes);
+        }
         if (n > XString::inline_max) w.block(std::size_t(n) + 1u);
     }
 
-    template <class E>
-    void compact_vector(const XVectorCore<E>& src, CompactMeasure& w) noexcept {
+    template <class E, class W>
+    void compact_vector(const XVectorCore<E>& src, W& w) noexcept {
         const auto n = src.size_;
         if (n == 0) return;
+        if constexpr (std::is_same_v<W, CompactSpanMeasure>)
+            w.reads(src.data(), (std::size_t(n) * sizeof(E) + 7u) & ~std::size_t(7u));
         if (!w.block(std::size_t(compact_capacity<E>(n, w.slack_div)) * sizeof(E))) return;
         if constexpr (compact_has_heads<E>()) {
             const E* elements = src.data();
@@ -584,16 +600,16 @@ namespace detail {
         }
     }
 
-    template <class U, std::size_t N>
-    void compact_member_at(const U& src, CompactMeasure& w) noexcept {
+    template <class U, std::size_t N, class W>
+    void compact_member_at(const U& src, W& w) noexcept {
         using member = schema::member_t<U, N>;
         using M = typename member::type;
         if constexpr (compact_has_heads<M>())
             compact_value(member::get(src), w);
     }
 
-    template <class U>
-    void compact_value(const U& src, CompactMeasure& w) noexcept {
+    template <class U, class W>
+    void compact_value(const U& src, W& w) noexcept {
         using C = std::remove_cv_t<U>;
         if constexpr (!compact_has_heads<C>()) {
             return;
@@ -1109,6 +1125,27 @@ namespace detail {
                           std::size_t(XBufferCore::MAX_PAYLOAD));
     }
 
+    // Every trailing 12-byte container head is written in full by direct_value.
+    // Copy only the prefix before those heads. Tail padding or any other field
+    // ends the suffix, preserving all original non-head bytes and padding.
+    template<class T, std::size_t I = 0>
+    consteval std::size_t compact_root_copy_bytes(std::size_t end = sizeof(T)) {
+        if constexpr (is_fixed_string_v<T> || is_fixed_vector_v<T>) {
+            return sizeof(T) == sizeof(XString) ? 0 : end;
+        } else if constexpr (std::is_class_v<T>) {
+            constexpr auto count = schema::member_count_v<T>;
+            if constexpr (I < count) {
+                using member = schema::member_t<T, count - 1 - I>;
+                using M = std::remove_cv_t<typename member::type>;
+                if constexpr ((is_fixed_string_v<M> || is_fixed_vector_v<M>) && sizeof(M) == sizeof(XString)) {
+                    if (member::offset + sizeof(M) == end)
+                        return compact_root_copy_bytes<T, I + 1>(member::offset);
+                }
+            }
+        }
+        return end;
+    }
+
     // Writes the canonical wire of `root` (with the assignments of `set`)
     // into `out`, which holds at least `limit` bytes (sizeof(XWireHeader) is 40)
     // bytes; returns the bytes written, or 0 if the payload would end past
@@ -1120,7 +1157,8 @@ namespace detail {
         if (limit < compact_root_end<T>()) return 0;
         char* payload = out + sizeof(XWireHeader);
         DirectWriter<Plain> w{payload, root_bytes, limit - XWIRE_PAYLOAD_BEGIN, slack_div};
-        std::memcpy(payload, static_cast<const void*>(&root), sizeof(T));
+        constexpr auto prefix = compact_root_copy_bytes<T>();
+        if constexpr (prefix != 0) std::memcpy(payload, static_cast<const void*>(&root), prefix);
         if (root_bytes != sizeof(T)) std::memset(payload + sizeof(T), 0, root_bytes - sizeof(T));
         compose_value(root, 0, w, set);
         if (w.overflow) return 0;
@@ -1134,11 +1172,23 @@ namespace detail {
     template<class T, class... M>
     XOFFSET_DETAIL_INLINE std::size_t write_compact_at_limit(std::string& out, std::size_t limit,
             const T& root, std::uint32_t slack_div, const ComposeSet<M...>& set) {
-        auto emit = [&](char* dst, std::size_t room) noexcept {
+        auto emit = [&root, &set, slack_div](char* dst, std::size_t room) noexcept {
             return slack_div == 0 ? write_compact_wire<true>(dst, room, root, 0, set)
                                   : write_compact_wire<false>(dst, room, root, slack_div, set);
         };
 #if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
+        // Repeated small packets often have the same length. When the wire fits
+        // in the live string, it can be written without resizing to capacity.
+        // Bound the first attempt so larger changing snapshots still take one walk.
+        constexpr std::size_t small_packet = 512;
+        const auto previous = out.size();
+        if (previous >= compact_root_end<T>() && previous <= small_packet && previous < limit) {
+            const auto actual = emit(out.data(), previous);
+            if (actual != 0) {
+                if (actual != previous) out.resize(actual);
+                return actual;
+            }
+        }
         out.resize_and_overwrite(limit, emit);
 #else
         out.resize(limit);
@@ -1514,6 +1564,27 @@ namespace detail {
     }
 
     template<class T, class... M>
+    vstatus check_compact_targets_v(const T& root, const ComposeSet<M...>& set, const XAssign<M>&... assigns) {
+        const auto begin = reinterpret_cast<std::uintptr_t>(&root);
+        const std::pair<const char*, std::size_t> ranges[] = {
+            {reinterpret_cast<const char*>(assigns.target), sizeof(M)}...};
+        for (std::size_t i = 0; i < sizeof...(M); ++i) {
+            const auto [p, n] = ranges[i];
+            const auto offset = reinterpret_cast<std::uintptr_t>(p) - begin;
+            if (offset > sizeof(T) || n > sizeof(T) - offset)
+                XOFFSET_VFAIL(XException, XErrc::invalid_argument, "save_compact_into: assignment target is not inside the root");
+            for (std::size_t j = 0; j < i; ++j)
+                if (verified_paths_intersect(p, n, ranges[j].first, ranges[j].second))
+                    XOFFSET_VFAIL(XException, XErrc::invalid_argument, "save_compact_into: assignment targets overlap");
+        }
+        if (compose_count(root, set) != sizeof...(M))
+            XOFFSET_VFAIL(XException, XErrc::invalid_argument,
+                          "save_compact_into: assignment target is not a member subobject of the root "
+                          "(an element of a container cannot be a target)");
+        return vok();
+    }
+
+    template<class T, class... M>
     vstatus VerifiedPathsAccess::save_composed_into_v(XBufferCore& source, std::string& out, XCompactOptions options,
                                                       const XAssign<M>&... assigns) {
         static_assert(member_types_explained_v<T> && is_wire_admitted_v<T>,
@@ -1550,26 +1621,8 @@ namespace detail {
                 arena->used_end > source.get_size() || arena->used_end > XBufferCore::MAX_PAYLOAD)
                 XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "verified paths: payload used_end out of range");
             const T* root = find_root<T>(source);
-            {
-                const auto* begin = reinterpret_cast<const char*>(root);
-                const std::pair<const char*, std::size_t> ranges[] = {
-                    {reinterpret_cast<const char*>(assigns.target), sizeof(M)}...};
-                for (std::size_t i = 0; i < sizeof...(M); ++i) {
-                    const auto [p, n] = ranges[i];
-                    if (p < begin || p > begin + sizeof(T) || n > std::size_t(begin + sizeof(T) - p))
-                        XOFFSET_VFAIL(XException, XErrc::invalid_argument,
-                                      "save_compact_into: assignment target is not inside the root");
-                    for (std::size_t j = 0; j < i; ++j)
-                        if (verified_paths_intersect(p, n, ranges[j].first, ranges[j].second))
-                            XOFFSET_VFAIL(XException, XErrc::invalid_argument,
-                                          "save_compact_into: assignment targets overlap");
-                }
-            }
             const ComposeSet<M...> set{std::tuple<const XAssign<M>&...>(assigns...)};
-            if (compose_count(*root, set) != sizeof...(M))
-                XOFFSET_VFAIL(XException, XErrc::invalid_argument,
-                              "save_compact_into: assignment target is not a member subobject of the root "
-                              "(an element of a container cannot be a target)");
+            XOFFSET_VTRY(check_compact_targets_v(*root, set, assigns...));
 
             constexpr std::size_t kMaxLimit = XBufferCore::MAX_PAYLOAD;
             auto write = [&](const T& from) {
@@ -1613,5 +1666,69 @@ namespace detail {
         XOFFSET_VREQUIRE(save_composed_into_v<T>(source, out, options, assigns...));
     }
 }
+
+    template<class T, class... M>
+    detail::vstatus XBuffer::save_compact_span_v(std::span<char> out, XCompactOptions options,
+                                                std::size_t& size, const XAssign<M>&... assigns) {
+        static_assert(detail::compact_direct_supported<T>(),
+                      "save_compact<T>(): every stored type must be at most 8-byte aligned");
+        if (emit_failed()) [[unlikely]] return recorded_emit_error_v();
+        if (detail::verified_paths_intersect(out.data(), out.size(), get_address(), get_size()) ||
+            detail::verified_paths_intersect(out.data(), out.size(), this, sizeof(*this)))
+            XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_into: output aliases source storage");
+
+        static_assert(detail::member_types_explained_v<T> && is_wire_admitted_v<T>,
+                      "save_compact_into<T>(): T must be an admitted wire type");
+#ifdef XOFFSET_REJECT_IMPLICIT_PADDING
+        static_assert(!has_implicit_padding_v<T>, "save_compact_into<T>(): implicit padding is disabled");
+#endif
+        static_assert(sizeof(XWireHeader) == XWIRE_PAYLOAD_BEGIN);
+        if (!root_is<T>()) [[unlikely]] {
+            XOFFSET_VTRY(require_compact_root_v<T>());
+        }
+        const auto* image = arena();
+        if (!image || image->magic != XBufferCore::image_magic || image->used_end < detail::compact_root_end<T>() ||
+            image->used_end > get_size() || image->used_end > MAX_PAYLOAD) [[unlikely]]
+            XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "save_compact_into: invalid source image extent");
+        const T& root = *detail::image_root<T>(*this);
+        const auto limit = detail::compact_wire_limit(out.size());
+        const auto slack = options.slack_div;
+        const detail::ComposeSet<M...> set{std::tuple<const XAssign<M>&...>(assigns...)};
+        if constexpr (sizeof...(M) != 0) {
+            XOFFSET_VTRY(detail::check_compact_targets_v(root, set, assigns...));
+            const auto overlaps = [&](const void* p, std::size_t bytes) {
+                return detail::verified_paths_intersect(out.data(), out.size(), p, bytes);
+            };
+            if (((overlaps(assigns.source, sizeof(M)) || overlaps(&assigns, sizeof(assigns))) || ...))
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_into: output aliases an assignment source");
+        }
+        if constexpr ((detail::compact_has_heads<M>() || ...)) {
+            // Dynamic assignments can bring in blocks from outside this draft.
+            detail::CompactSpanMeasure measure{{detail::compact_root_end<T>(), MAX_PAYLOAD, slack}, out};
+            detail::compose_value(root, XWIRE_PAYLOAD_BEGIN, measure, set);
+            if (measure.aliases)
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_into: output aliases an assignment source");
+            if (measure.overflow)
+                XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_into: composed payload exceeds the wire limit");
+            size = measure.cursor;
+            if (size > out.size()) return detail::vok();
+        } else {
+            // Scalar assignments preserve the layout. Tight blocks fit in the
+            // source's used bytes. Slack starts at eight elements. Each padded
+            // vector block fits in twice its source block (three times for divisor 1).
+            const unsigned factor = slack == 0 ? 1u : (slack == 1 ? 3u : 2u);
+            if (std::uint64_t(image->used_end) * factor > limit) {
+                size = detail::measure_compact(root, MAX_PAYLOAD, slack);
+                if (size == 0)
+                    XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_into: compact payload exceeds the wire limit");
+                if (size > out.size()) return detail::vok();
+            }
+        }
+        size = slack == 0 ? detail::write_compact_wire<true>(out.data(), limit, root, 0, set)
+                          : detail::write_compact_wire<false>(out.data(), limit, root, slack, set);
+        if (size == 0)
+            XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_into: source graph exceeds its payload");
+        return detail::vok();
+    }
 
 } // namespace XOffsetDatastructure

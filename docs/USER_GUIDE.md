@@ -539,7 +539,11 @@ in.read([](const Profile& r) { print(r.name.view()); });   // read plain members
   part of the draft itself (all sources are read with their values from before the call); a source
   containing containers must be a valid object in some XOffset buffer, which the sender does not
   validate. Implicit padding bytes of a target are written as 0. Breaking a rule or exceeding the
-  wire limit throws `XException` and leaves `out` empty.
+  wire limit throws `XException` and clears the string output.
+- A compact save into `std::span<char>` returns the wire length. A short span reports the required
+  length and retains its contents. The throwing and `try_` overloads accept the same compact options
+  and assignments as the string overloads. An empty span is a size query. See the packet example in
+  [Buffer reuse](BUFFER_REUSE.md#writing-a-compact-wire-into-a-packet).
 - Validation on load covers: header and version, schema identity, the free directory and its free
   blocks, a full graph walk from the root, and "live blocks + free blocks exactly tile the used area". If any check fails it throws
   `XException` and the root is never published. To avoid exceptions call `try_load_verified`; see

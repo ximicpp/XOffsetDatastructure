@@ -732,6 +732,26 @@ namespace XOffsetDatastructure {
             });
         }
 
+        /// Writes a compact wire into caller storage. Returns its exact size. If
+        /// the wire does not fit, leaves the entire span untouched. An empty span
+        /// queries the size. The destination must be separate from the inputs.
+        template <typename T, typename... M>
+        [[nodiscard]] std::size_t save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                      const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            XOFFSET_VREQUIRE(save_compact_span_v<T>(out, options, size, assigns...));
+            return size;
+        }
+
+        template <typename T, typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                  const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            return detail::try_v_into(size, [&]() -> detail::vstatus {
+                return save_compact_span_v<T>(out, options, size, assigns...);
+            });
+        }
+
         // Composes a wire from parts: writes the wire save_compact_into would
         // write after `*a.target = *a.source` for every assignment (all
         // sources read as they were), without changing this buffer or any
@@ -973,6 +993,18 @@ namespace XOffsetDatastructure {
             return out;
         }
 
+        template <typename T, typename... M>
+        detail::vstatus save_compact_span_v(std::span<char>, XCompactOptions, std::size_t&, const XAssign<M>&...);
+
+        template <typename T>
+        detail::vstatus require_compact_root_v() {
+            XOFFSET_VTRY(require_typed_root_access_v("save_compact<T>(): unverified payload cannot be relabeled as verified"));
+            XOFFSET_VTRY(require_schema_match_v<T>("save_compact<T>(): schema mismatch for requested root type"));
+            if (!detail::find_root<T>(*this))
+                XOFFSET_VFAIL(XException, XErrc::no_root, "save_compact<T>(): no root object of requested type");
+            return detail::vok();
+        }
+
         // save_compact_into past its reused-output path: the full checks,
         // then the general writer (measure, reserve, write).
         template <typename T>
@@ -982,10 +1014,7 @@ namespace XOffsetDatastructure {
 
         template <typename T>
         XOFFSET_DETAIL_NOINLINE detail::vstatus save_compact_into_checked_v(std::string& out, XCompactOptions options) {
-            XOFFSET_VTRY(require_typed_root_access_v("save_compact<T>(): unverified payload cannot be relabeled as verified"));
-            XOFFSET_VTRY(require_schema_match_v<T>("save_compact<T>(): schema mismatch for requested root type"));
-            if (!detail::find_root<T>(*this))
-                XOFFSET_VFAIL(XException, XErrc::no_root, "save_compact<T>(): no root object of requested type");
+            XOFFSET_VTRY(require_compact_root_v<T>());
             return detail::VerifiedPathsAccess::save_compact_into_v<T>(*this, out, options);
         }
 
@@ -993,10 +1022,7 @@ namespace XOffsetDatastructure {
         XOFFSET_DETAIL_NOINLINE detail::vstatus save_composed_into_checked_v(
             std::string& out, XCompactOptions options, const XAssign<A0>& first, const XAssign<A>&... rest) {
             XOFFSET_ROLLBACK_BEGIN
-                XOFFSET_VTRY(require_typed_root_access_v("save_compact<T>(): unverified payload cannot be relabeled as verified"));
-                XOFFSET_VTRY(require_schema_match_v<T>("save_compact<T>(): schema mismatch for requested root type"));
-                if (!detail::find_root<T>(*this))
-                    XOFFSET_VFAIL(XException, XErrc::no_root, "save_compact<T>(): no root object of requested type");
+                XOFFSET_VTRY(require_compact_root_v<T>());
             XOFFSET_ROLLBACK_END(out.clear())
             return detail::VerifiedPathsAccess::save_composed_into_v<T>(*this, out, options, first, rest...);
         }
@@ -1906,6 +1932,15 @@ namespace XOffsetDatastructure {
         }
         XResult<std::string> try_save_compact(XCompactOptions options = {}) {
             return XBuffer::try_save_compact<T>(options);
+        }
+        template <typename... M>
+        [[nodiscard]] std::size_t save_compact_into(std::span<char> out, XCompactOptions options = {}, const XAssign<M>&... assigns) {
+            return XBuffer::save_compact_into<T>(out, options, assigns...);
+        }
+        template <typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                  const XAssign<M>&... assigns) {
+            return XBuffer::try_save_compact_into<T>(out, options, assigns...);
         }
         XStatus try_save_compact_into(std::string& out, XCompactOptions options = {}) {
             return XBuffer::try_save_compact_into<T>(out, options);

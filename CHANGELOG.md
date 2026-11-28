@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Compact snapshots and composed messages can write directly into a caller's packet slot
+  (`std::span<char>`). A short slot returns the exact size before writing. Compact saves also
+  avoid copying trailing container heads twice and reuse initialized short messages on C++23.
+
 - Reused output can hold a hardened checkpoint directly when its free directory fits. A dense
   save records retired blocks in the output. Automatic emission can write the compact live graph
   directly. C++20 compact and composed saves reuse the previous message length, with up to 4 KiB

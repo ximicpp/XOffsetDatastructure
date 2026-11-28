@@ -1005,6 +1005,9 @@ namespace XOffsetDatastructure {
         }
         XOFFSET_DETAIL_NOINLINE detail::vstatus refuse_failed_emit_v_slow(std::string& out) {
             out.clear();
+            return recorded_emit_error_v();
+        }
+        XOFFSET_DETAIL_NOINLINE detail::vstatus recorded_emit_error_v() {
             XOFFSET_VFAIL(XException, ctl_->sticky,
                 std::string("the buffer has a recorded failure (") + to_string(ctl_->sticky) +
                 "); it emits no wire until clear_error()");

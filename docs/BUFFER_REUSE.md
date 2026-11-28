@@ -33,6 +33,24 @@ it can initialize up to 4 KiB of additional reserved space, so a slightly larger
 usually takes one traversal. When a frame does not fit, the writer measures its live objects. A tight compact save (`slack_div = 0`) sizes a new output from the live objects, including
 when a small inventory still owns a large allocation.
 
+## Writing a compact wire into a packet
+
+A sender with a writable packet slot can encode after its transport header. The return value is
+the exact wire length, including the XOffset header. Check that it fits before publishing the slot.
+
+```cpp
+auto payload = std::span<char>(packet).subspan(transport_header_bytes);
+auto n = player.try_save_compact_into(payload);
+if (n && *n <= payload.size())
+    send_packet(packet.data(), transport_header_bytes + *n);
+```
+
+A short span retains every byte. Passing an empty span queries the required size. A retry encodes
+the source's current state. Both tight and default slack, and assignments made with `xassign`,
+are supported. Keep the packet separate from the draft and from every assignment source. An
+overlap with input bytes is reported as `XErrc::invalid_state`. Bytes after a successful wire
+remain available for the next message.
+
 ## Receiving directly into a reused slot
 
 `reload_verified(wire)` needs one contiguous wire first, and the library then copies the payload into the

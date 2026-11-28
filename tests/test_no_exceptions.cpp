@@ -446,6 +446,11 @@ void save_delta_and_compact_entries(const std::string& good) {
         need(!s1 && s1.code() == XErrc::no_root, "unverified try_save_verified: " + describe(s1.error()));
         auto s2 = unverified.try_save_compact<NoExcRoot>();
         need(!s2 && s2.code() == XErrc::no_root, "unverified try_save_compact: " + describe(s2.error()));
+        char packet[] = "keep";
+        auto span = std::span<char>(packet);
+        auto raw_span = unverified.try_save_compact_into<NoExcRoot>(span);
+        need(!raw_span && raw_span.code() == XErrc::no_root && std::string_view(packet, 4) == "keep",
+             "unverified compact packet");
         XDeltaBaseline b;
         auto s3 = unverified.try_save_delta<NoExcRoot>(b);
         need(!s3 && s3.code() == XErrc::no_root, "unverified try_save_delta: " + describe(s3.error()));
@@ -463,6 +468,9 @@ void save_delta_and_compact_entries(const std::string& good) {
             const XStatus sc = tight->try_save_compact_into(out);
             need(!sc && sc.code() == tight->error() && out.empty(),
                  "sticky-error try_save_compact_into: " + describe(sc.error()));
+            auto failed_span = tight->try_save_compact_into(span);
+            need(!failed_span && failed_span.code() == tight->error() && std::string_view(packet, 4) == "keep",
+                 "sticky error retains the transport packet");
             out = "keep";
             auto sd = tight->try_save_delta_into(out, b);
             need(!sd && sd.code() == tight->error() && out.empty(),
