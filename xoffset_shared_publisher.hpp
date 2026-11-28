@@ -164,7 +164,6 @@ namespace XOffsetDatastructure::xsync {
     template <class... F>
     struct alignas(sd_detail::conn_bytes<F...>() <= 64 ? 64 : 128) XSyncConn {
         static constexpr std::size_t keyed = sizeof...(F);
-        static_assert(keyed >= 1, "xsync: a connection names its tables with enters and leaves");
         using cold_type = XSyncConnCold<F...>;
         static constexpr std::array<unsigned, keyed> table{F::table...};
         static constexpr std::array<std::size_t, keyed> hot{F::hot...};
@@ -197,6 +196,18 @@ namespace XOffsetDatastructure::xsync {
         }
     };
 
+    /// A fixed-table or root-only subscription needs only its message version.
+    template <> struct XSyncConn<> {
+        static constexpr std::size_t keyed = 0;
+        template <unsigned> static constexpr std::size_t index = keyed;
+        using cold_type = XSyncConnCold<>;
+        std::uint32_t version = 0;
+
+        XOFFSET_DETAIL_INLINE static void prefetch(const XSyncConn* c) noexcept {
+            XOFFSET_DETAIL_PREFETCH_WITH_MSVC(c, 1);
+        }
+    };
+
     /// A connection's cold part: the stream (key messages only) and the spill
     /// lists; with XOFFSET_SYNC_CHECKS, which entry holds each slot.
     template <class... F> struct XSyncConnCold {
@@ -212,6 +223,11 @@ namespace XOffsetDatastructure::xsync {
             for (const auto& v : spill) n += v.capacity() * sizeof(std::int32_t);
             return n;
         }
+    };
+
+    template <> struct XSyncConnCold<> {
+        std::uint64_t stream = 0;
+        std::size_t bytes() const noexcept { return 0; }
     };
 
     // ---- message ---------------------------------------------------------------------
@@ -239,11 +255,13 @@ namespace XOffsetDatastructure::xsync {
         XSyncMessage(XSyncPublisher& pub, Conn& conn, cold_type& cold, XSyncOut& out, const Root& root, std::uint64_t stream)
             : pub_(&pub), conn_(&conn), cold_(&cold), out_(&out) {
             conn = Conn{};
-            for (auto& v : cold.spill) v.clear();
+            if constexpr (Conn::keyed != 0) {
+                for (auto& v : cold.spill) v.clear();
 #if XOFFSET_SYNC_CHECKS
-            for (auto& v : cold.owner) v.clear();
-            for (auto& v : cold.mark) v.clear();
+                for (auto& v : cold.owner) v.clear();
+                for (auto& v : cold.mark) v.clear();
 #endif
+            }
             cold.stream = stream;
             start(root, kFlagKey, &stream);
         }
@@ -287,7 +305,7 @@ namespace XOffsetDatastructure::xsync {
             end_ = b + o.capacity();
 #if XOFFSET_SYNC_CHECKS
             tick_ = pub_->tick_;
-            serial_ = ++cold_->serial;
+            if constexpr (Conn::keyed != 0) serial_ = ++cold_->serial;
 #endif
         }
         // Room for n more bytes at q_.

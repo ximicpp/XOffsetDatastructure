@@ -596,8 +596,70 @@ void sparse_images() {
     if (table.capacity() != 2 || table.erase(world.id(1))) fail("sparse resize kept old images", 3);
 }
 
+// Two map subscriptions share the same tile images and keep independent streams.
+void fixed_subscriptions() {
+    using Conn = xs::XSyncConn<>;
+    using Msg = xs::XSyncMessage<Conn>;
+    static_assert(sizeof(Conn) == sizeof(std::uint32_t));
+    static_assert(sizeof(Conn::cold_type) == sizeof(std::uint64_t));
+    Conn hot[2]{};
+    Conn::cold_type cold[2]{};
+    Client<true> full[2];
+    Client<false> admit[2];
+    struct Tiles {
+        Cell cells[2]{{7, 123}, {8, 456}};
+        void load(std::uint32_t id, Cell& c) const { c = cells[id]; }
+    } tiles;
+    const std::int32_t ids[] = {0, 1};
+    CellTable table;
+    table.resize(2);
+    xs::XSyncPublisher pub;
+    xs::XSyncOut out;
+    const auto apply = [&](unsigned i, Root root, std::uint32_t version, std::uint64_t stream) {
+        if (!receiver().apply_sync<xo::XCheck::full>(out.view(), full[i].cur, full[i].t) ||
+            !receiver().apply_sync<xo::XCheck::admit>(out.view(), admit[i].cur, admit[i].t))
+            fail("fixed-table subscriber rejected a frame", root.tick);
+        if (hot[i].version != version || cold[i].stream != stream || cold[i].bytes() != 0 ||
+            full[i].cur.version() != version || admit[i].cur.version() != version ||
+            full[i].cur.stream() != stream || admit[i].cur.stream() != stream ||
+            !same(full[i].t.v().root, root) || !same(admit[i].t.v().root, root))
+            fail("fixed-table subscriber lost its root or stream position", root.tick);
+        for (auto id : ids) {
+            if (!same(tiles.cells[id], full[i].t.v().cells[id]) || !same(tiles.cells[id], admit[i].t.v().cells[id]))
+                fail("fixed-table subscriber has stale tiles", root.tick);
+        }
+    };
+    pub.begin_tick(0);
+    Root root{0, 1};
+    for (unsigned i = 0; i < 2; ++i) {
+        Msg key(pub, hot[i], cold[i], out, root, 100 + i);
+        table.enters(key, tiles, ids);
+        key.finish();
+        Conn::prefetch(hot + i + 1);
+        apply(i, root, 1, 100 + i);
+    }
+    pub.begin_tick(1);
+    ++root.tick;
+    tiles.cells[1].owner = 789;
+    for (unsigned i = 0; i < 2; ++i) {
+        Msg delta(pub, hot[i], cold[i], out, root);
+        table.changes(delta, tiles, ids);
+        delta.finish();
+        apply(i, root, 2, 100 + i);
+    }
+    pub.begin_tick(2);
+    ++root.tick;
+    Msg reconnect(pub, hot[0], cold[0], out, root, 200);
+    table.enters(reconnect, tiles, ids);
+    reconnect.finish();
+    apply(0, root, 1, 200);
+    Msg heartbeat(pub, hot[1], cold[1], out, root);
+    heartbeat.finish();
+    apply(1, root, 3, 101);
+}
+
 template <class Index> void fixed_images(std::int32_t id) {
-    using Conn = xs::XSyncConn<xs::XSyncFreeSlots<kUnit, 4>>;
+    using Conn = xs::XSyncConn<>;
     xs::XSyncImageTable<kMob, Mob, Index, false> table;
     table.resize(4);
     SparseWorld world{{Mob{id, 10, 20, 30}}};
@@ -640,6 +702,7 @@ int main() {
     pinned();
     ring();
     sparse_images();
+    fixed_subscriptions();
     fixed_images<xs::XSyncSparse>(-1);
     fixed_images<xs::XSyncRing<&Mob::id>>(3);
     {   // hot stacks large enough

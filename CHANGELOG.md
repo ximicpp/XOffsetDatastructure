@@ -5,6 +5,9 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta publishers support root-only and fixed-table subscriptions with
+  `XSyncConn<>`. Each connection keeps a 4-byte version and an 8-byte stream ID.
+
 - Shared-delta slot indexes clear without allocating when a client receives a key frame.
   Reserving a view preallocates the index in one step, and taking an already held entity at
   the load limit keeps the existing storage.

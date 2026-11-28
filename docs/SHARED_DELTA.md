@@ -73,6 +73,10 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
   below 256), aligned to its size. `Conn::cold_type`: the stream, the
   spilled free slots and, in checks builds, the slot shadows. A slot is
   never refused: past the hot stack it comes from the cold part.
+  For a root-only stream or a view containing only fixed tables (such as map
+  tiles), use `XSyncConn<>`. Its hot part is the 32-bit version and its cold
+  part is the 64-bit stream ID. Store the two in separate arrays for 12 bytes
+  per subscription.
 - **Messages.** `XSyncMessage<Conn>` writes the head and the root record at
   construction, each table call writes one section (a change section with
   no body is dropped), `finish()` gives the slots that left back to the
