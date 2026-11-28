@@ -88,7 +88,7 @@ private:
     std::uint64_t last_up_ = 0, last_down_ = 0;
 
     Counter logins_, resumes_, kicks_, commands_up_, rate_limited_, downlinks_, dropped_, heartbeat_closes_,
-        expired_, refused_hellos_, moved_;
+        expired_, refused_hellos_, moved_, former_owner_downlinks_;
 };
 
 bool Gateway::to_node(std::uint32_t node, std::uint8_t type, std::uint64_t player, std::string_view rest) {
@@ -239,6 +239,12 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
                 dropped_.add();
                 return;
             }
+            // The new owner announces the move before sending its two key
+            // deltas. The former owner's TCP link can still have frames in flight.
+            if (p.node_id != it->second.node) {
+                former_owner_downlinks_.add();
+                return;
+            }
             downlinks_.add();
             loop_.send(*client, g_downlink, r.rest());  // stream, key flag, delta: as the logic node wrote them
             return;
@@ -331,11 +337,11 @@ void Gateway::report() {
     for (auto& [pid, s] : sessions_) online += s.conn != 0;
     std::fprintf(stderr,
                  "gateway %u: sessions %zu (%zu connected) | up %.0f cmd/s, rate-limited %llu | down %.0f frames/s, "
-                 "dropped %llu | logins %llu resumes %llu kicks %llu expired %llu heartbeat-closed %llu moved %llu\n",
+                 "dropped %llu | logins %llu resumes %llu kicks %llu expired %llu heartbeat-closed %llu moved %llu former-owner-frames %llu\n",
                  opt_.id, sessions_.size(), online, double(commands_up_.get() - last_up_) / secs,
                  ull(rate_limited_.get()), double(downlinks_.get() - last_down_) / secs, ull(dropped_.get()),
                  ull(logins_.get()), ull(resumes_.get()), ull(kicks_.get()), ull(expired_.get()),
-                 ull(heartbeat_closes_.get()), ull(moved_.get()));
+                 ull(heartbeat_closes_.get()), ull(moved_.get()), ull(former_owner_downlinks_.get()));
     last_report_us_ = now;
     last_up_ = commands_up_.get();
     last_down_ = downlinks_.get();

@@ -53,6 +53,8 @@ services, and the in-house stacks they inspired):
   resuming, a grace period after a drop, then `l_logout` to the node.
 - Routing: `gs:route:<id>` in Redis, else the home node (`id % nodes`). `l_moved` from a node updates the
   session's route.
+- After a migration changes the session's owner, the gateway discards downlinks still arriving from
+  the previous owner. The new owner sends key frames before its subsequent changes.
 - Never parses a command; the bytes go to the node as the client sent them.
 
 **`gs_logic`** (an IO thread, N shard threads, a write-behind thread)
@@ -80,7 +82,9 @@ services, and the in-house stacks they inspired):
   rename, join a random alliance once) and keeps one command outstanding at the target rate. Latency is
   from sending a command to receiving the player delta it caused.
 - During the run: session resumes (drop the connection, reconnect with the token), migrations of players
-  to another node (an operator frame), and before the run a set of hostile-client checks.
+  to another node (an operator frame), and before the run a set of hostile-client checks. A resume
+  completes when both new key frames arrive. The report counts scheduled and automatic resumes separately.
+  If a delta fails to apply, the bot resynchronizes to finish the run and reports a failed check.
 - At the end every bot logs out, and the bot reads a sample of saves from Redis and compares them with
   the replicas. The JSON report records the sample size (`verify_expected`), the number checked and the number
   matched. Every sampled save must match for the run to pass. Use `gs_bot --verify 0` to skip the reads.

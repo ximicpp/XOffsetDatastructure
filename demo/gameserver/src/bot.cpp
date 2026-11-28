@@ -67,6 +67,7 @@ struct Bot {
     std::uint64_t reconnect_start_us = 0;  // nonzero while resuming
     std::uint64_t migrate_start_us = 0;    // nonzero while waiting for the new owner's key delta
     int name_flip = 0;
+    bool scheduled_resume = false;
     bool logged_out = false;
 
     bool ready() const { return stage == live && !player_cursor.empty() && !city_cursor.empty(); }
@@ -234,7 +235,7 @@ private:
     enum Phase { logging_in, measuring, draining, logging_out, done } phase_ = logging_in;
     std::uint64_t start_us_ = 0, measure_start_us_ = 0, measure_end_us_ = 0, phase_until_us_ = 0;
     std::uint64_t next_event_us_ = 0, event_every_us_ = 0;
-    std::uint32_t reconnects_done_ = 0, migrations_done_ = 0;
+    std::uint32_t reconnects_done_ = 0, scheduled_resumes_completed_ = 0, migrations_done_ = 0;
     std::size_t rr_ = 0;
 
     Histogram latency_, login_, reconnect_, migrate_;
@@ -252,6 +253,8 @@ bool Runner::connect(Bot& b) {
     c.user = &b;
     b.conn = c.id;
     b.stage = Bot::hello;
+    b.player_cursor.clear();
+    b.city_cursor.clear();
     loop_.send(c, c_hello, make_schema_hello<game::Player, game::City, game::Command>("bot-2.0"));
     return true;
 }
@@ -285,6 +288,9 @@ void Runner::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
             const std::string delta(r.rest());
             ++downlinks_;
             const bool is_player = stream == Stream::player;
+            // A resumed connection waits for each stream's key. An already
+            // queued small delta from before resync has no usable baseline.
+            if (!key && b.reconnect_start_us && (is_player ? b.player_cursor : b.city_cursor).empty()) return;
             const XStatus s = is_player ? rx_.apply_delta(b.player_view, delta, b.player_cursor)
                                         : rx_.apply_delta(b.city_view, delta, b.city_cursor);
             if (!s) {
@@ -311,6 +317,8 @@ void Runner::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
             if (b.ready()) {
                 if (b.reconnect_start_us) {
                     reconnect_.record(now - b.reconnect_start_us);
+                    if (b.scheduled_resume) ++scheduled_resumes_completed_;
+                    b.scheduled_resume = false;
                     b.reconnect_start_us = 0;
                 }
                 if (b.migrate_start_us && key && !is_player) {  // the new owner's key deltas arrived
@@ -434,6 +442,7 @@ void Runner::tick() {
                         b.migrate_start_us = now;
                         ++migrations_done_;
                     } else if (reconnects_done_ < opt_.reconnects) {
+                        b.scheduled_resume = true;
                         b.reconnect_start_us = now;
                         loop_.close(*c);  // the next tick resumes it
                         b.stage = Bot::off;
@@ -524,8 +533,10 @@ void Runner::write_report(std::size_t expected) {
                 ull(key_deltas_), key_avg);
     std::printf("bytes on the client links: up %.1f B/command, down %.1f B/command (frames included)\n", up_per,
                 down_per);
-    std::printf("session resumes: %u, resume -> key deltas (us) p50 %llu max %llu\n", reconnects_done_,
-                ull(reconnect_.percentile(0.5)), ull(reconnect_.max()));
+    const auto automatic_resumes = reconnect_.count() - scheduled_resumes_completed_;
+    std::printf("session resumes: %u requested, %u completed, %llu automatic, resume -> key deltas (us) p50 %llu max %llu\n",
+                reconnects_done_, scheduled_resumes_completed_, ull(automatic_resumes), ull(reconnect_.percentile(0.5)),
+                ull(reconnect_.max()));
     std::printf("migrations: %u requested, %llu completed, request -> new owner's key deltas (us) p50 %llu max %llu\n",
                 migrations_done_, ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(migrate_.max()));
     std::printf("errors %llu, delta apply failures %llu\n", ull(errors_), ull(apply_failures_));
@@ -541,14 +552,14 @@ void Runner::write_report(std::size_t expected) {
                  "\"latency_us\":{\"p50\":%llu,\"p90\":%llu,\"p99\":%llu,\"p999\":%llu,\"max\":%llu,\"mean\":%.1f},"
                  "\"small_deltas\":%llu,\"small_delta_avg_bytes\":%.1f,\"key_deltas\":%llu,\"key_delta_avg_bytes\":%.1f,"
                  "\"up_bytes_per_command\":%.1f,\"down_bytes_per_command\":%.1f,"
-                 "\"resumes\":%u,\"resumes_completed\":%llu,\"resume_p50_us\":%llu,"
+                 "\"resumes\":%u,\"resumes_completed\":%u,\"automatic_resumes\":%llu,\"resume_p50_us\":%llu,"
                  "\"migrations\":%u,\"migrations_completed\":%llu,"
                  "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,"
                  "\"verified\":%llu,\"verify_checked\":%llu,\"verify_expected\":%zu}\n",
                  opt_.bots, opt_.rate, secs, ull(sent_), ull(completed_), thr, ull(timeouts_), ull(aborted_),
                  ull(latency_.percentile(0.5)), ull(latency_.percentile(0.9)), ull(latency_.percentile(0.99)),
                  ull(latency_.percentile(0.999)), ull(latency_.max()), latency_.mean(), ull(small_deltas_), small_avg,
-                 ull(key_deltas_), key_avg, up_per, down_per, reconnects_done_, ull(reconnect_.count()),
+                 ull(key_deltas_), key_avg, up_per, down_per, reconnects_done_, scheduled_resumes_completed_, ull(automatic_resumes),
                  ull(reconnect_.percentile(0.5)),
                  migrations_done_, ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(errors_),
                  ull(apply_failures_), ull(verified_), ull(verify_checked_), expected);
@@ -613,8 +624,9 @@ int Runner::run() {
     write_report(expected);
     if (opt_.hostile)
         std::printf("hostile-client checks: %s\n", hostile_failed ? "FAILED (see the bot log)" : "all passed");
-    const bool ok = hostile_failed == 0 && errors_ == 0 && timeouts_ == 0 && completed_ > 0 && verified_ == expected &&
-                    reconnect_.count() == reconnects_done_ && migrate_.count() == migrations_done_;
+    const bool ok = hostile_failed == 0 && errors_ == 0 && timeouts_ == 0 && apply_failures_ == 0 &&
+                    completed_ > 0 && verified_ == expected && scheduled_resumes_completed_ == reconnects_done_ &&
+                    migrate_.count() == migrations_done_;
     std::printf("%s\n", ok ? "OK" : "FAILED");
     return ok ? 0 : 1;
 }
