@@ -5,6 +5,9 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta senders reject changes and messages before the first `begin_tick`.
+  Checks builds also diagnose a message finished in a later tick, including a root-only frame.
+
 - Shared-delta publishers support root-only and fixed-table subscriptions with
   `XSyncConn<>`. Each connection keeps a 4-byte version and an 8-byte stream ID.
 

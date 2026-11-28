@@ -90,7 +90,8 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
 Four contracts (`XOFFSET_SYNC_CHECKS`, on by default without `NDEBUG`,
 checks each of them and every slot; release builds check the first):
 
-1. `publish` for the tick before its first message.
+1. Call `begin_tick` before publishing changes or starting a message. Call
+   `publish` for the tick before its first message.
 2. Every connection that holds an entity gets every change body of it:
    pass every held entity that stays to `changes`.
 3. A connection that closes or gets a key message releases the entities it
@@ -98,8 +99,8 @@ checks each of them and every slot; release builds check the first):
 4. Store the slot `enters` reports with the entity's holder record; pass it
    back to `changes` and `leaves`.
 
-Errors (a tick that does not grow, publish after a message, a contract
-broken in a checks build) throw `XException(invalid_state)`; a section of
+Errors (sending or publishing before the first tick, a tick that does not
+grow, publishing after a message, or a broken contract in a checks build) throw `XException(invalid_state)`; a section of
 more than 2^24 - 1 ops throws `std::length_error`. Without
 exceptions they terminate. After an error the connection's state is not
 defined: close it (or send it a key message).

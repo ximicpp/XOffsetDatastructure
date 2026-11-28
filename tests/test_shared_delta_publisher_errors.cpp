@@ -1,6 +1,5 @@
 // The shared-delta publisher's checks (xoffset_shared_publisher.hpp): the
-// two every build has (a tick that does not grow, publish after the tick's
-// first message) and those of XOFFSET_SYNC_CHECKS builds (a slot the
+// tick ordering checked in every build and the XOFFSET_SYNC_CHECKS cases (a slot the
 // connection does not hold or that another entity holds, a slot twice in a
 // message, a slot left twice, a message used across ticks, a leave or release
 // of a unit nobody holds, a holder that missed a change body: contract 2).
@@ -12,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace pe {
@@ -59,10 +59,9 @@ struct Setup {
     std::vector<std::int32_t> v(std::initializer_list<std::int32_t> x) { return x; }
 };
 
-void expect_throw(const char* what, const std::function<void(Setup&)>& f) {
-    Setup s;
+void expect_invalid(const char* what, const std::function<void()>& f) {
     try {
-        f(s);
+        f();
     } catch (const XOffsetDatastructure::XException& e) {
         if (e.code() != XErrc::invalid_state) { std::fprintf(stderr, "FAIL %s: wrong code (%s)\n", what, e.what()); ++failures; }
         return;
@@ -75,9 +74,33 @@ void expect_throw(const char* what, const std::function<void(Setup&)>& f) {
     ++failures;
 }
 
+void expect_throw(const char* what, const std::function<void(Setup&)>& f) {
+    Setup s;
+    expect_invalid(what, [&] { f(s); });
+}
+
+void before_first_tick() {
+    Setup s;
+    xs::XSyncPublisher fresh;
+    const std::string previous(s.out.view());
+    const auto version = s.a.version;
+    const auto stream = s.ac.stream;
+    expect_invalid("key before begin_tick", [&] { Msg key(fresh, s.a, s.ac, s.out, Root{}, 7); });
+    expect_invalid("delta before begin_tick", [&] { Msg delta(fresh, s.a, s.ac, s.out, Root{}); });
+    Table units;
+    units.resize(8);
+    expect_invalid("publish before begin_tick", [&] { units.publish(fresh, s.v({0}), s.w); });
+    if (fresh.dispatching() || fresh.bodies().size() != 0 || s.a.version != version ||
+        s.ac.stream != stream || s.out.view() != previous) {
+        std::fputs("FAIL rejected pre-tick operation changed publisher, connection or output\n", stderr);
+        ++failures;
+    }
+}
+
 } // namespace
 
 int main() {
+    before_first_tick();
     expect_throw("a tick that does not grow", [](Setup& s) { s.pub.begin_tick(s.tick); });
     expect_throw("tick 0xFFFFFFFF", [](Setup& s) { s.pub.begin_tick(0xFFFFFFFFu); });
     expect_throw("publish after the first message", [](Setup& s) {
@@ -111,6 +134,13 @@ int main() {
         Msg m(s.pub, s.a, s.ac, s.out, Root{});
         s.next();
         s.units.changes(m, s.w, s.v({0}), s.v({0}));
+    });
+    expect_throw("finishing a root-only message across ticks", [](Setup& s) {
+        xs::XSyncConn<> fixed;
+        xs::XSyncConn<>::cold_type cold;
+        xs::XSyncMessage key(s.pub, fixed, cold, s.out, Root{}, 2);
+        s.next();
+        key.finish();
     });
     expect_throw("a release of a unit nobody holds", [](Setup& s) { s.units.release(7); });
     expect_throw("a holder missed a change body (verify)", [](Setup& s) {

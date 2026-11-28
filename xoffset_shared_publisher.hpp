@@ -137,6 +137,9 @@ namespace XOffsetDatastructure::xsync {
         template <class> friend class XSyncMessage;
         template <unsigned, class, std::size_t, std::size_t> friend class XSyncDirtyTable;
         template <unsigned, class, class, bool, std::size_t> friend class XSyncImageTable;
+        XOFFSET_DETAIL_INLINE void require_tick() const {
+            if (tick_ == kSyncNever) [[unlikely]] sd_detail::sync_fail("xsync: call begin_tick before publishing");
+        }
         XSyncOut bodies_;
         std::uint32_t tick_ = kSyncNever, last_ = kSyncNever;
         bool dispatching_ = false;
@@ -246,6 +249,7 @@ namespace XOffsetDatastructure::xsync {
         template <class Root>
         XOFFSET_DETAIL_INLINE XSyncMessage(XSyncPublisher& pub, Conn& conn, cold_type& cold, XSyncOut& out, const Root& root)
             : pub_(&pub), conn_(&conn), cold_(&cold), out_(&out) {
+            pub.require_tick();
             Conn::prefetch(&conn);
             start(root, 0, nullptr);
         }
@@ -254,6 +258,7 @@ namespace XOffsetDatastructure::xsync {
         template <class Root>
         XSyncMessage(XSyncPublisher& pub, Conn& conn, cold_type& cold, XSyncOut& out, const Root& root, std::uint64_t stream)
             : pub_(&pub), conn_(&conn), cold_(&cold), out_(&out) {
+            pub.require_tick();
             conn = Conn{};
             if constexpr (Conn::keyed != 0) {
                 for (auto& v : cold.spill) v.clear();
@@ -271,6 +276,9 @@ namespace XOffsetDatastructure::xsync {
         /// Ends the message: the slots that left are free from the next
         /// message on, the version goes up and is written. Returns the length.
         XOFFSET_DETAIL_INLINE std::size_t finish() {
+#if XOFFSET_SYNC_CHECKS
+            check_tick();
+#endif
             XSyncOut& o = *out_;
             char* const b = o.data();
             Conn& c = *conn_;
@@ -474,6 +482,7 @@ namespace XOffsetDatastructure::xsync {
         /// some connection holds is loaded and encoded (once, for all of them).
         /// Three passes, so the misses of different entities overlap.
         template <class Range, class Src> void publish(XSyncPublisher& pub, const Range& changed, Src&& src) {
+            pub.require_tick();
             if (pub.dispatching_) [[unlikely]] sd_detail::sync_fail("xsync: publish after the tick's first message");
             const std::uint32_t tick = pub.tick_;
 #if XOFFSET_SYNC_CHECKS
