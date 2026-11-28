@@ -165,10 +165,44 @@ void take_basics() {
     if (s.enter(0xFFFFFFFFu, g) != 0 || grows != 2) fail("reuse after leave", 0);
     if (s.find(0x80000000u) != -1 || s.find(0u) != 1 || s.find(0xFFFFFFFFu) != 0) fail("find", 0);
 }
+// At the reserved load limit, reading a held id must not grow the index.
+void capacity_boundaries() {
+    xs::XSyncSlots slots;
+    slots.reserve(16);
+    const auto grow = [](std::int64_t) {};
+    for (unsigned i = 0; i < 16; ++i) slots.enter(i, grow);
+    const auto bytes = slots.capacity_bytes();
+    bool added = true;
+    if (slots.take(8, grow, added) != 8 || added || slots.capacity_bytes() != bytes)
+        fail("held id grew a full index", 0);
+#if !XOFFSET_NO_EXCEPTIONS
+    try {
+        slots.reserve(std::numeric_limits<std::size_t>::max());
+        fail("unrepresentable reserve succeeded", 0);
+    } catch (const std::length_error&) {
+        if (slots.count() != 16 || slots.find(8) != 8 || slots.capacity_bytes() != bytes)
+            fail("refused reserve changed the index", 0);
+    }
+#endif
+
+    // No free list has been allocated for these live entries.
+    xs::XSyncSlots fresh;
+    for (unsigned i = 0; i < 64; ++i) fresh.enter(i, grow);
+    const auto retained = fresh.capacity_bytes();
+    static_assert(noexcept(fresh.clear()));
+    fresh.clear();
+    if (fresh.count() || fresh.size() != 64 || fresh.capacity_bytes() != retained)
+        fail("clear changed allocated storage", 0);
+    for (unsigned i = 0; i < 64; ++i) {
+        if (fresh.enter(i + 64, [](std::int64_t) { fail("reset slot requested storage", 0); }) != i)
+            fail("reset slot order", 0);
+    }
+}
 } // namespace
 
 int main() {
     take_basics();
+    capacity_boundaries();
     for (std::uint32_t seed : {1u, 2u, 3u, 20261112u}) {
         run<xs::XSlotReuse::last>(seed);
         run<xs::XSlotReuse::lowest>(seed);

@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <new>
 #include <span>
@@ -1433,7 +1434,14 @@ namespace XOffsetDatastructure::xsync {
         /// (then added is true): one lookup either way.
         template <class Grow>
         XOFFSET_DETAIL_INLINE std::int64_t take(std::uint32_t id, Grow&& grow, bool& added) {
-            if (2 * (count_ + 1) > cells_.size()) [[unlikely]] rehash();
+            if (count_ >= cells_.size() / 2) [[unlikely]] {
+                const std::int64_t held = find(id);
+                if (held >= 0) {
+                    added = false;
+                    return held;
+                }
+                rehash(count_ + 1);
+            }
             Cell& c = cells_[probe(id)];
             if (c.slot >= 0) {
                 added = false;
@@ -1445,9 +1453,13 @@ namespace XOffsetDatastructure::xsync {
                     std::pop_heap(free_.begin(), free_.begin() + std::ptrdiff_t(nfree_), std::greater<>{});
                 s = free_[--nfree_];
             } else {
-                s = used_;
-                grow(std::int64_t(s));   // may throw: then nothing is given out
-                ++used_;
+                // With no explicit holes, slots [0, count_) are held. A key
+                // reset leaves the caller's storage up to used_ available.
+                s = std::int32_t(count_);
+                if (count_ == used_) {
+                    grow(std::int64_t(s));   // may throw: then nothing is given out
+                    ++used_;
+                }
             }
             c = Cell{id, s};
             ++count_;
@@ -1468,21 +1480,17 @@ namespace XOffsetDatastructure::xsync {
         /// Holds nothing (before a key message): every slot given out so far
         /// is free, size() is unchanged and grow is only called past it again.
         /// The caller clears the records of the slots that were held.
-        void clear() {
-            for (Cell& c : cells_) c.slot = -1;
-            if (free_.size() < std::size_t(used_)) free_.resize(std::size_t(used_));
-            // The next enter takes slot 0 either way: lowest is a min-heap
-            // (ascending is one), last pops from the back.
-            nfree_ = std::size_t(used_);
-            for (std::int32_t s = 0; s < used_; ++s)
-                free_[std::size_t(s)] = Reuse == XSlotReuse::lowest ? s : used_ - 1 - s;
+        void clear() noexcept {
+            if (count_ != 0)
+                for (Cell& c : cells_) c.slot = -1;
+            nfree_ = 0;
             count_ = 0;
         }
 
         /// Room for n ids held and n free slots without growing (a client
         /// that knows its view's size calls this before the first message).
         void reserve(std::size_t n) {
-            while (cells_.size() < 2 * n) rehash();
+            if (n > cells_.size() / 2) rehash(n);
             if (free_.size() < n) free_.resize(n);
         }
 
@@ -1507,7 +1515,7 @@ namespace XOffsetDatastructure::xsync {
         std::vector<std::int32_t> free_;
         std::size_t nfree_ = 0;
         std::size_t count_ = 0;
-        std::int32_t used_ = 0;
+        std::uint32_t used_ = 0;  // high-water mark of the caller's record storage
         unsigned shift_ = 32;
 
         XOFFSET_DETAIL_INLINE std::size_t home(std::uint32_t id) const noexcept { return std::size_t((id * 0x9E3779B1u) >> shift_); }
@@ -1525,11 +1533,16 @@ namespace XOffsetDatastructure::xsync {
             std::copy(free_.begin(), free_.end(), next.begin());
             free_.swap(next);
         }
-        XOFFSET_DETAIL_NOINLINE void rehash() {
-            std::vector<Cell> old(cells_.empty() ? 32 : cells_.size() * 2, Cell{0, -1});
+        XOFFSET_DETAIL_NOINLINE void rehash(std::size_t ids) {
+            // Cells use nonnegative int32 slots and a power-of-two table at
+            // most half full. Check both limits before doubling or rounding.
+            constexpr std::size_t max_slots = std::size_t(std::numeric_limits<std::int32_t>::max()) + 1;
+            if (ids > max_slots || ids > std::bit_floor(cells_.max_size()) / 2)
+                XOFFSET_THROW(std::length_error("xsync: too many slot ids"));
+            const std::size_t n = std::max<std::size_t>(32, std::bit_ceil(2 * ids));
+            std::vector<Cell> old(n, Cell{0, -1});
             old.swap(cells_);
-            shift_ = 32;
-            for (std::size_t n = cells_.size(); n > 1; n >>= 1) --shift_;
+            shift_ = 32 - unsigned(std::countr_zero(n));
             for (const Cell& c : old)
                 if (c.slot >= 0) cells_[probe(c.id)] = c;
         }

@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta slot indexes clear without allocating when a client receives a key frame.
+  Reserving a view preallocates the index in one step, and taking an already held entity at
+  the load limit keeps the existing storage.
+
 - ARM64 delta senders use NEON to compare 64-byte image blocks when producing key frames or
   scanning for changes against a saved copy.
 
