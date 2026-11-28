@@ -135,6 +135,12 @@ that was replaced, a baseline that missed deltas the log no longer records)
 the delta is a key delta. `key_delta_into` needs a copy and is not
 available on such a baseline.
 
+When a hardened edit is holding retired blocks, a delta captures an independent image with those
+blocks recorded as free. A copy baseline compares against that image. A `touches` baseline sends a
+key delta for that checkpoint and can send another when it pairs with the live buffer again. Stream
+and version tracking continue across the scope boundary. Saving just after the outermost edit
+returns avoids the temporary image and lets the sender use its usual touch tracking.
+
 When the list holds every run since the baseline's last delta and nothing
 else is due (no `digest`, no `whole_blocks`, the same used size), the run
 frame is written on a short path that one compare selects: one run is copied

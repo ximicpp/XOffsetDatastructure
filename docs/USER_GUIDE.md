@@ -427,11 +427,10 @@ world.edit([&](View& w) {                  // pinned scope: plain references, as
   record `borrowed`). Containers keep their own invalidation rules (table above, same as
   `std::vector`): after growth or erasure, earlier references must not be used, and reclaimed blocks
   may be reused by another container right away. When compiled with `XOFFSET_PIN_QUARANTINE=1`
-  (the default with `XOFFSET_HARDENED=1`), reclaimed blocks are reused only after the scope ends, so
-  invalidated references still read the old content; in those builds save and send after the scope
-  returns, not inside it (section 3.6). f must not return a pointer, reference, `string_view` or
-  `span` (checked at compile time). Use it on hot paths and to hand data to existing code that takes
-  `T&`.
+  (the default with `XOFFSET_HARDENED=1`), the buffer holds retired blocks until the outermost scope
+  closes. A checkpoint can capture completed edits inside the scope (section 3.6). The callback
+  must not return a pointer, reference, `string_view` or `span` (checked at compile time). Use it on
+  hot paths and to hand data to existing code that takes `T&`.
 - `plain_root()` is the old `root()`: an unprotected plain reference that dangles when the buffer
   moves. Use it only on storage that never moves (pinned slot, VM, Pinned), or not at all.
 
@@ -454,10 +453,13 @@ touch log.
   behind them (slot storage, the owner lookup, the control-block pool) lock internally. One
   `XBufferPool` and one `XReceiver` can be shared by several threads, each loading into its own
   buffer.
-- With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, do not save or send inside an `edit()`
-  scope (`save_verified`, `save_compact`, `save_delta_into`): blocks freed inside the scope rejoin the
-  free directory only when it ends, and the receiver rejects that wire or delta. Save after the scope
-  returns. Default builds are not affected.
+- A verified save, clone or delta inside an `edit()` or nested `read()` captures the state at the
+  call, including completed container operations. With `XOFFSET_PIN_QUARANTINE=1`, retiring a block
+  defers its reuse until the outermost scope closes. An in-scope image save or delta then creates
+  a temporary buffer to record the free blocks. For a checkpoint at the end of a game tick, saving
+  just after the callback returns avoids this copy. `save_compact` walks the live objects directly.
+  If the capacity limit leaves no space for the image's free directory, an exact-image
+  `try_save_verified` reports `capacity_exceeded`. `try_save_compact` can still produce a wire.
 
 Several threads reading one buffer at the same time is not supported in 2.0.0-preview.6.
 
@@ -774,7 +776,6 @@ if (world.relayout_advised()) (void)world.relayout();   // TypedXBuffer<World>
 | --- | --- |
 | Memory allocated by hand (for example `XBuffer::allocator<T>()`, `arena()->allocate_aligned`) that is not reachable from the root must be freed before `save_verified` | The saved wire fails validation on load (the tiling check fails) |
 | One buffer, with its proxies, handles, baselines and scopes, is used by one thread at a time, reads included (section 3.6) | Data race, undefined behavior: a buffer can stay pinned for good (later growth fails with `borrowed`), and a proxy can outlive its buffer |
-| With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, nothing is saved or sent inside an `edit()` scope (section 3.6) | The receiver rejects the wire or delta |
 | Never move-assign a container into a container in its own subtree (or the other way round, section 3.3) | Undefined behavior in Release builds |
 | The buffer object outlives its `XHandle`s and borrowed spans | Dangling access |
 | All translation units in one executable use the same header version, compile options and toolchain | Inconsistent layout or schema identity |

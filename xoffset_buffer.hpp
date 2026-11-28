@@ -112,9 +112,10 @@ namespace XOffsetDatastructure {
                 return XBufferCore::require_record_owner_v(value, out);
             }
             template<class T> static XWireHeader header(XBufferCore&);
-            template<class T> static vstatus header_v(XBufferCore&, XWireHeader&);
+            template<class T, bool ImageDirectory = true> static vstatus header_v(XBufferCore&, XWireHeader&);
             template<class T> static void save_into(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static vstatus save_quarantined_into_v(XBufferCore&, std::string&, XSaveOptions);
             template<class T, bool Band> static bool save_small_into(XBufferCore&, std::string&, XWireEmission);
             template<class T> static void save_into_general(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_general_v(XBufferCore&, std::string&, XSaveOptions);
@@ -786,8 +787,7 @@ namespace XOffsetDatastructure {
             std::vector<WireHole> holes;
             XOFFSET_VTRY(detail::verify_structural_wire_graph(root, *this, default_memory_resource(),
                                                               nullptr, 0, false, &holes));
-            this->replace_free_blocks(holes);
-            return detail::vok();
+            return this->replace_free_blocks_v(holes);
         }
 
         // The wire header of this image as T's: the image's own header with
@@ -810,7 +810,8 @@ namespace XOffsetDatastructure {
             static_assert(!has_implicit_padding_v<T>,
                 "XOFFSET_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
-            if (!this->emit_failed() && this->template root_is<T>() && this->send_flags_clear()) [[likely]] {
+            if (!this->emit_failed() && this->template root_is<T>() && this->send_flags_clear() &&
+                !this->has_deferred_frees()) [[likely]] {
                 const auto* image = static_cast<const char*>(this->get_address());
                 const auto* arena = std::launder(reinterpret_cast<const arena_header*>(image));
                 const std::size_t used = arena->used_end;
@@ -927,6 +928,11 @@ namespace XOffsetDatastructure {
             {
                 std::string refused;
                 if (refuse_failed_emit(refused)) return refused;
+            }
+            if (this->has_deferred_frees()) [[unlikely]] {
+                std::string out;
+                XOFFSET_VREQUIRE(detail::VerifiedPathsAccess::save_quarantined_into_v<T>(*this, out, options));
+                return out;
             }
             require_typed_root_access("save_verified<T>(): unverified payload cannot be relabeled as verified");
             require_schema_match<T>("save_verified<T>(): schema mismatch for requested root type");
@@ -1296,11 +1302,8 @@ namespace XOffsetDatastructure {
         /// XException when this buffer has no arena and XBadAlloc when the new
         /// owner cannot be created; this buffer is never modified.
         XBuffer clone() const {
-            const auto* sm = this->arena();
-            if (!sm) XOFFSET_THROW(XException(XErrc::invalid_state, "clone(): buffer has no arena"));
-            XBuffer out(reinterpret_cast<const char*>(sm), static_cast<std::size_t>(sm->used_end),
-                        this->clone_capacity());
-            out.copy_clone_state(*this);
+            XBuffer out;
+            XOFFSET_VREQUIRE(clone_fresh_into_v(out));
             return out;
         }
 
@@ -1319,14 +1322,8 @@ namespace XOffsetDatastructure {
 
         /// Non-throwing counterparts of clone() and clone_into() (safe without exceptions).
         XResult<XBuffer> try_clone() const {
-            XBuffer out;
-            return detail::try_v_into(out, [&]() -> detail::vstatus {
-                const auto* sm = this->arena();
-                if (!sm) XOFFSET_VFAIL(XException, XErrc::invalid_state, "clone(): buffer has no arena");
-                XOFFSET_VTRY(out.init_bytes_v(reinterpret_cast<const char*>(sm),
-                                              static_cast<std::size_t>(sm->used_end), this->clone_capacity()));
-                out.copy_clone_state(*this);
-                return detail::vok();
+            return detail::try_v_emplace<XBuffer>([&](XBuffer& out) {
+                return clone_fresh_into_v(out);
             });
         }
 
@@ -1873,12 +1870,16 @@ namespace XOffsetDatastructure {
             return XBuffer::ref<T>();
         }
 
-        TypedXBuffer clone() const { return TypedXBuffer(XBuffer::clone()); }
+        TypedXBuffer clone() const {
+            TypedXBuffer out;
+            XOFFSET_VREQUIRE(this->clone_fresh_into_v(out));
+            return out;
+        }
         void clone_into(TypedXBuffer& dst) const { XBuffer::clone_into(dst); }
         XResult<TypedXBuffer> try_clone() const {
-            auto cloned = XBuffer::try_clone();
-            if (!cloned) return cloned.error();
-            return XResult<TypedXBuffer>(TypedXBuffer(std::move(*cloned)));
+            return detail::try_v_emplace<TypedXBuffer>([&](TypedXBuffer& out) {
+                return this->clone_fresh_into_v(out);
+            });
         }
         XStatus try_clone_into(TypedXBuffer& dst) const { return XBuffer::try_clone_into(dst); }
 

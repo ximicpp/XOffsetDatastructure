@@ -976,6 +976,9 @@ namespace XOffsetDatastructure {
         }
         // An open pin scope: the payload does not move, retired blocks wait.
         bool pinned() const noexcept { return packed_.pinned; }
+        bool has_deferred_frees() const noexcept {
+            return detail::pin_quarantine && packed_.quarantined != 0;
+        }
 
         // A buffer with a recorded failure emits nothing: `out` is cleared
         // and, with exceptions, XException(error()) is thrown; without them
@@ -1147,38 +1150,52 @@ namespace XOffsetDatastructure {
         // The content is replaced (reload, reset, clone_into): proxies of the
         // old content become stale. An open pin scope keeps its block (the
         // scope closes on it), which starts a new lineage in place.
-        XOFFSET_DETAIL_NOINLINE void end_lineage() noexcept {
+        XOFFSET_DETAIL_INLINE void end_lineage() noexcept {
+            if (ctl_ || has_deferred_frees()) [[unlikely]] end_lineage_slow();
+        }
+        XOFFSET_DETAIL_NOINLINE void end_lineage_slow() noexcept {
             quarantine_.clear();
             packed_.quarantined = 0;
-            ctl_->version += 2;
-            ctl_->birth = ctl_->version;
-            ctl_->sticky = XErrc::ok;
+            if (ctl_) {
+                ctl_->version += 2;
+                ctl_->birth = ctl_->version;
+                ctl_->sticky = XErrc::ok;
+            }
         }
-        // retire_block inside a pin scope: remember the block (host memory;
-        // when that fails the block is simply never reused).
+        // Keep retired storage untouched until the last pin closes. If the
+        // host list cannot grow, the next complete image recovers the holes
+        // from the live graph.
         XOFFSET_DETAIL_NOINLINE void quarantine_block(void* ptr, std::uint32_t bytes) noexcept {
             const auto base = reinterpret_cast<std::uintptr_t>(buffer_.data());
             const auto address = reinterpret_cast<std::uintptr_t>(ptr);
             if (!ptr || bytes == 0 || address < base || address - base >= buffer_.size()) return;
+            packed_.quarantined = 1;
+            // A touches delta must see the directory of the completed image.
+            if (touch_log_) touch_log_->token = 0;
             XOFFSET_TRY {
                 quarantine_.push_back((std::uint64_t(address - base) << 32) | bytes);
-                packed_.quarantined = 1;
             } XOFFSET_CATCH(...) {
+                inband_lose();
             }
         }
         void release_quarantine() noexcept {
-            if (!quarantine_.empty()) [[unlikely]] release_quarantine_slow();
+            if (packed_.quarantined) [[unlikely]] release_quarantine_slow();
+        }
+        // Offsets apply equally to an independent copy of this image.
+        // The copy can immediately reuse every block its source still holds.
+        XOFFSET_DETAIL_NOINLINE void retire_deferred_blocks(const std::vector<std::uint64_t>& blocks) noexcept {
+            for (const auto entry : blocks) {
+                const auto offset = static_cast<std::uint32_t>(entry >> 32);
+                const auto bytes = static_cast<std::uint32_t>(entry);
+                if (offset < buffer_.size() && bytes <= buffer_.size() - offset)
+                    retire_reusable_block(buffer_.data() + offset, bytes);
+            }
         }
         XOFFSET_DETAIL_NOINLINE void release_quarantine_slow() noexcept {
             auto blocks = std::move(quarantine_);
             quarantine_.clear();
             packed_.quarantined = 0;
-            for (const auto entry : blocks) {
-                const auto offset = static_cast<std::uint32_t>(entry >> 32);
-                const auto bytes = static_cast<std::uint32_t>(entry);
-                if (offset < buffer_.size() && bytes <= buffer_.size() - offset)
-                    retire_block(buffer_.data() + offset, bytes);
-            }
+            retire_deferred_blocks(blocks);
             // Hand the list's storage back for the next scope: a loop of
             // scopes that each retire a few blocks then allocates no host
             // memory per scope. A list a large scope grew is released.
@@ -1526,6 +1543,10 @@ namespace XOffsetDatastructure {
             // scope closes: plain references into it stay harmless.
             if constexpr (detail::pin_quarantine)
                 if (packed_.pinned) [[unlikely]] return quarantine_block(ptr, bytes);
+            retire_reusable_block(ptr, bytes);
+        }
+
+        XOFFSET_DETAIL_INLINE void retire_reusable_block(void* ptr, std::uint32_t bytes) noexcept {
             // One compare is the block's range test: a ptr below the base
             // gives an offset that wraps past size() unless the block would
             // cross the payload's start, which no block of any payload does
@@ -2165,6 +2186,9 @@ namespace XOffsetDatastructure {
         // a buffer's bytes given its wire holes) is kept, each block cleared
         // past its link word; else every block is recorded anew.
         void replace_free_blocks(const std::vector<WireHole>& holes) {
+            XOFFSET_VREQUIRE(replace_free_blocks_v(holes));
+        }
+        detail::vstatus replace_free_blocks_v(const std::vector<WireHole>& holes) {
             const auto adopted = arena() ? inband_adopt_table(holes.data(), holes.size(), true)
                                          : inband_adopted::rejected;
             if (adopted == inband_adopted::kept) {
@@ -2176,7 +2200,8 @@ namespace XOffsetDatastructure {
                 (void)inband_rebuild(holes.data(), holes.size());
             }
             if (!arena() || send_flags_.free_table_lost) [[unlikely]]
-                XOFFSET_THROW(XException(XErrc::capacity_exceeded, "XBufferCore: no room for the free directory"));
+                XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "XBufferCore: no room for the free directory");
+            return detail::vok();
         }
 
     private:
@@ -2600,7 +2625,10 @@ namespace XOffsetDatastructure {
         // save_compact_into. Creation, loads, transfers and destruction make
         // none. The one allocation, including any new_handler reentry,
         // precedes publication of the record. Throws XBadAlloc.
-        OwnerRecordPtr owner_identity() {
+        OwnerRecordPtr owner_identity() { return clone_identity(); }
+
+    private:
+        OwnerRecordPtr clone_identity() const {
             if (!owner_record_) [[unlikely]] {
                 if (std::exchange(detail::pending_registry_failure, false)) XOFFSET_THROW(XBadAlloc());
                 OwnerRecordPtr record;
@@ -2608,7 +2636,7 @@ namespace XOffsetDatastructure {
                     // From malloc: no new_handler runs, so nothing can move or
                     // release this owner while its record is made.
                     record = std::allocate_shared<OwnerRecord>(detail::MallocAllocator<OwnerRecord>{},
-                                                               buffer_.data(), this);
+                                                               buffer_.data(), const_cast<XBufferCore*>(this));
                 } XOFFSET_CATCH(const std::bad_alloc&) {
                     XOFFSET_THROW(XBadAlloc());
                 }
@@ -2618,8 +2646,6 @@ namespace XOffsetDatastructure {
             }
             return owner_record_;
         }
-
-    private:
 
         // Moves this owner to new storage of at least `logical` bytes: a
         // larger slot, or a VM reservation (pinned from then on) above
@@ -2905,7 +2931,7 @@ namespace XOffsetDatastructure {
         // (epoch), and the owner is left without typed root access until the
         // caller finishes verification.
         XOFFSET_DETAIL_INLINE void begin_reinit() noexcept {
-            if (ctl_) [[unlikely]] end_lineage();
+            end_lineage();
             advance_epoch();
             send_flags_.free_table_lost = false;
             typed_root_access_allowed_ = false;
@@ -2924,7 +2950,7 @@ namespace XOffsetDatastructure {
         template <bool MayHaveBlock = true>
         XOFFSET_DETAIL_INLINE char* reset_keeping_root(std::uint32_t root_block) noexcept {
             if constexpr (MayHaveBlock) {
-                if (ctl_) [[unlikely]] end_lineage();
+                end_lineage();
             }
             advance_epoch();
             send_flags_.free_table_lost = false;
@@ -3106,7 +3132,7 @@ namespace XOffsetDatastructure {
         // type already was) or, on any failure, resets the arena, which
         // clears them. False: an injected storage failure, nothing copied.
         XOFFSET_DETAIL_INLINE bool reload_image_in_place(const char* image, size_type size) noexcept {
-            if (ctl_) [[unlikely]] end_lineage();
+            end_lineage();
             ++m_epoch;
             send_flags_.free_table_lost = false;
             return buffer_.assign_in_place(image, size, 0);
@@ -3159,14 +3185,13 @@ namespace XOffsetDatastructure {
         // to src's (at most this owner's maximum; the tail reads as zero),
         // the free state is copied (an incomplete one stays incomplete),
         // and so are typed root access and the root/schema binding, because
-        // the bytes are exactly src's: nothing needs verifying. Throws
-        // XBadAlloc; on a throw this owner keeps the state the payload copy
-        // left it in.
-        void copy_clone_state(const XBufferCore& src) {
+        // The copied bytes carry the source's free state. If logical growth
+        // fails, propagate the storage error to the caller.
+        detail::vstatus copy_clone_state_v(const XBufferCore& src) {
             const auto logical = std::min(src.buffer_.size(), buffer_.maximum_capacity());
             if (logical > buffer_.size() && !buffer_.grow_to(logical) &&
                 !((buffer_.movable() || packed_.growth_policy == XGrowPolicy::Relocating) && replace_storage(logical, true)))
-                XOFFSET_THROW(XBadAlloc());
+                XOFFSET_VFAIL(XBadAlloc, XErrc::out_of_storage, detail::arena_failure_message);
             // The payload copy holds src's free blocks; its header words
             // (cleared by the load) are src's again.
             if (!src.send_flags_.free_table_lost) {
@@ -3175,9 +3200,15 @@ namespace XOffsetDatastructure {
                 inband_log_lost();
                 send_flags_.free_table_lost = false;
             }
+            finish_cloned_image(src);
+            if (src.send_flags_.spare_watch) [[unlikely]] copy_spare_watch(src);
+            return detail::vok();
+        }
+
+        XOFFSET_DETAIL_INLINE void finish_cloned_image(const XBufferCore& src) {
             typed_root_access_allowed_ = src.typed_root_access_allowed_;
             root_key_ = src.root_key_;
-            if (src.send_flags_.spare_watch) [[unlikely]] copy_spare_watch(src);
+            if (src.has_deferred_frees()) [[unlikely]] retire_deferred_blocks(src.quarantine_);
         }
 
         // clone_into(): src's used payload replaces this owner's content in
@@ -3197,7 +3228,7 @@ namespace XOffsetDatastructure {
             if (src.buffer_.size() == logical && src.send_flags_clear() && logical >= min_payload_size()) {
                 const size_type used = src.arena()->used_end;
                 const size_type dirty = tail_clean_from();
-                if (ctl_) [[unlikely]] end_lineage();
+                end_lineage();
                 advance_epoch();
                 if (!buffer_.overwrite_in_place(src.buffer_.data(), used)) [[unlikely]] {
                     reset_arena(0);
@@ -3208,8 +3239,7 @@ namespace XOffsetDatastructure {
                     forget_reset_dirt();
                 }
                 send_flags_.free_table_lost = false;
-                typed_root_access_allowed_ = src.typed_root_access_allowed_;
-                root_key_ = src.root_key_;
+                finish_cloned_image(src);
                 return detail::vok();
             }
             XOFFSET_ROLLBACK_BEGIN
@@ -3217,7 +3247,7 @@ namespace XOffsetDatastructure {
                 if (!sm) XOFFSET_VFAIL(XException, XErrc::invalid_state, "clone_into(): source buffer has no arena");
                 XOFFSET_VTRY(reinit_from_bytes(reinterpret_cast<const char*>(sm),
                                                static_cast<size_type>(sm->used_end)));
-                copy_clone_state(src);
+                XOFFSET_VTRY(copy_clone_state_v(src));
             XOFFSET_ROLLBACK_END(reset_arena(0))
             return detail::vok();
         }
@@ -3237,7 +3267,7 @@ namespace XOffsetDatastructure {
             // src.size() >= 40: its header is there, and used_end <= size().
             const size_type used = src.arena()->used_end;
             const size_type dirty = tail_clean_from();
-            if (ctl_) [[unlikely]] end_lineage();
+            end_lineage();
             advance_epoch();
             if (!buffer_.overwrite_in_place(src.buffer_.data(), used)) [[unlikely]] {
                 reset_arena(0);
@@ -3253,8 +3283,7 @@ namespace XOffsetDatastructure {
             // A touch log describes the epoch it was made in: the new epoch
             // starts it over at its next use.
             send_flags_.free_table_lost = false;
-            typed_root_access_allowed_ = src.typed_root_access_allowed_;
-            root_key_ = src.root_key_;
+            finish_cloned_image(src);
             return true;
         }
         XOFFSET_DETAIL_NOINLINE void clone_state_general(const XBufferCore& src) {
@@ -3264,7 +3293,7 @@ namespace XOffsetDatastructure {
                 if (!sm) XOFFSET_THROW(XException(XErrc::invalid_state, "clone_into(): source buffer has no arena"));
                 XOFFSET_VREQUIRE(reinit_from_bytes(reinterpret_cast<const char*>(sm),
                                                    static_cast<size_type>(sm->used_end)));
-                copy_clone_state(src);
+                XOFFSET_VREQUIRE(copy_clone_state_v(src));
             } XOFFSET_CATCH(...) {
                 reset_arena(0);
                 XOFFSET_RETHROW;
@@ -3272,6 +3301,24 @@ namespace XOffsetDatastructure {
         }
 
     protected:
+        // Reserve before reading the pinned payload. A host callback may move
+        // its owner during allocation; the record follows the original image.
+        XOFFSET_DETAIL_NOINLINE detail::vstatus clone_deferred_into_v(XBufferCore& copy, const OwnerRecordPtr& id) const {
+            XOFFSET_VTRY(copy.init_fresh_v(buffer_.size(), clone_capacity()));
+            XBufferCore* current = nullptr;
+            XOFFSET_VTRY(require_record_owner_v(id, current));
+            return copy.clone_state_from_v(*current);
+        }
+
+        // Fill the final owner directly, including a buffer inside XResult.
+        detail::vstatus clone_fresh_into_v(XBufferCore& copy) const {
+            if (has_deferred_frees()) [[unlikely]] return clone_deferred_into_v(copy, clone_identity());
+            const auto* image = arena();
+            if (!image) XOFFSET_VFAIL(XException, XErrc::invalid_state, "clone(): buffer has no arena");
+            XOFFSET_VTRY(copy.init_bytes_v(reinterpret_cast<const char*>(image), image->used_end, clone_capacity()));
+            return copy.copy_clone_state_v(*this);
+        }
+
         // clone(): a new owner with src's maximum capacity, growth policy,
         // pool and kind of storage: a movable slot onto a movable slot, a VM
         // owner onto VM, a pinned slot onto a pinned slot (Auto picks one,
@@ -3443,11 +3490,14 @@ namespace XOffsetDatastructure {
         // A clone holds src's bytes: src's list applies to it as it is.
         XOFFSET_DETAIL_COLD void copy_spare_watch(const XBufferCore& src) noexcept {
             if (!src.spare_list_ || src.spare_list_->epoch != src.m_epoch) return;
+            // Allocating the destination list may run a host callback that
+            // moves the source. Its entries belong to the image already copied.
+            const SpareList saved = *src.spare_list_;
             if (!spare_list_) {
                 spare_list_.reset(new (std::nothrow) SpareList{});
                 if (!spare_list_) return;
             }
-            *spare_list_ = *src.spare_list_;
+            *spare_list_ = saved;
             spare_list_->epoch = m_epoch;
             send_flags_.spare_watch = spare_list_->count != 0;
         }
@@ -3531,7 +3581,7 @@ namespace XOffsetDatastructure {
         // Kept across the epochs that keep the type (reload, reset, clone).
         const RootKey* root_key_ = nullptr;
         detail::VirtualMemoryStorage buffer_;
-        OwnerRecordPtr owner_record_;
+        mutable OwnerRecordPtr owner_record_;
 
     private:
         uint64_t dirty_epoch_ = 0;  // m_epoch when dirty_step_ was last reset

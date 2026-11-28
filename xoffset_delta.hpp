@@ -2151,6 +2151,20 @@ namespace XOffsetDatastructure {
                 return w;
             }
 
+            // The live touch log omits retirements held by a pin. A copy
+            // baseline compares the completed image; a touches baseline
+            // takes a key and pairs with the live owner again after the pin.
+            template <typename T>
+            XOFFSET_DETAIL_NOINLINE static vstatus encode_quarantined_v(XBuffer& source, std::string& out,
+                    XDeltaBaseline& b, XDeltaOptions options, XDeltaStats& stats) {
+                XBuffer image;
+                XOFFSET_VTRY(source.clone_fresh_into_v(image));
+                XOFFSET_VTRY(image.template save_delta_into_general_v<T>(out, b, options, stats));
+                b.touch_log_ = 0;
+                b.token_.v = 0;
+                return vok();
+            }
+
             template <typename T>
             static vstatus encode_v(XBuffer& xbuf, std::string& out, XDeltaBaseline& b, XDeltaOptions options,
                                     XDeltaStats& out_stats) {
@@ -4371,6 +4385,8 @@ namespace XOffsetDatastructure {
             out_stats = detail::DeltaAccess::take_pending(baseline, out);
             return detail::vok();
         }
+        if (this->has_deferred_frees()) [[unlikely]]
+            return detail::DeltaAccess::encode_quarantined_v<T>(*this, out, baseline, options, out_stats);
         T* root_ptr;
         if (this->template root_is<T>()) [[likely]] {
             // The root key is T's: the checks below hold (root<T>()).
@@ -4391,6 +4407,11 @@ namespace XOffsetDatastructure {
                                                                          XDeltaOptions options) {
         if (refuse_failed_emit(out)) return XDeltaStats{};
         if (detail::DeltaAccess::has_pending(baseline)) [[unlikely]] return detail::DeltaAccess::take_pending(baseline, out);
+        if (this->has_deferred_frees()) [[unlikely]] {
+            XDeltaStats stats{};
+            XOFFSET_VREQUIRE(detail::DeltaAccess::encode_quarantined_v<T>(*this, out, baseline, options, stats));
+            return stats;
+        }
         T* root_ptr;
         if (this->template root_is<T>()) [[likely]] {
             // The root key is T's: the checks below hold (root<T>()).

@@ -115,6 +115,9 @@ buf.clone_into(scratch);      // reuses scratch
   the source then make the same changes, allocation positions and bytes are identical; the
   `save_verified` output equals the source's. Typed root access and schema binding carry over too: an
   unvalidated source still only allows `unsafe_root<T>()` after copying.
+- A clone taken while an edit holds retired blocks records those blocks in the destination's free
+  directory. The destination can reuse them immediately. In the source they remain reserved until
+  the outermost pin closes. A later edit of the source leaves the clone at the captured state.
 - It does not go through a wire and does not validate: the source is a buffer in use in this process, and
   its bytes are trusted as they are.
 - The copy and the source are independent; changing or destroying either does not affect the other. Bytes

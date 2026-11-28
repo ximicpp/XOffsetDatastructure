@@ -165,6 +165,7 @@ set(REFLECTION_TESTS
     test_reload_reset
     test_reset_used_range
     test_clone
+    test_scoped_checkpoint
     test_relayout
     test_delta_sync
     test_delta_small
@@ -380,6 +381,7 @@ endif()
 # receive have none yet).
 add_xoffset_test(test_no_exceptions reflection)
 set(NO_EXCEPTIONS_TESTS
+    test_scoped_checkpoint
     test_no_exceptions
     test_automatic_emission
     test_spare_watch
@@ -449,6 +451,7 @@ endforeach()
 # covers both settings. A build configured with XOFFSET_HARDENED=ON is that
 # build already and adds none.
 set(HARDENED_TESTS
+    test_scoped_checkpoint
     test_wire_hole_zeroing
     test_implicit_padding
     test_subtree_copy

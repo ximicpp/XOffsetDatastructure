@@ -35,8 +35,7 @@ namespace detail {
         std::vector<XBufferCore::WireHole> holes;
         XOFFSET_VTRY(verify_structural_wire_graph(root, source, default_memory_resource(),
                                                   nullptr, 0, false, &holes));
-        source.replace_free_blocks(holes);
-        return vok();
+        return source.replace_free_blocks_v(holes);
     }
 
     template<class T>
@@ -44,7 +43,7 @@ namespace detail {
         XOFFSET_VREQUIRE(rebuild_free_table_v<T>(root, source));
     }
 
-    template<class T>
+    template<class T, bool ImageDirectory>
     vstatus VerifiedPathsAccess::header_v(XBufferCore& source, XWireHeader& out_header) {
         static_assert(member_types_explained_v<T> && is_wire_admitted_v<T>,
             "XOffset: T cannot be sent or received: it is not an admitted wire type. The other errors "
@@ -78,7 +77,9 @@ namespace detail {
         }
         // The free state travels in the image: recompute it exactly if a
         // host allocation failure (or an unverified load) left it incomplete.
-        if (!source.free_table_complete()) [[unlikely]] XOFFSET_VTRY(rebuild_free_table_v<T>(*root, source));
+        if constexpr (ImageDirectory) {
+            if (!source.free_table_complete()) [[unlikely]] XOFFSET_VTRY(rebuild_free_table_v<T>(*root, source));
+        }
         const auto* sm = source.arena();
         out_header = make_wire_header<T>(sm->used_end, sm->free_dir, sm->free_bytes);
         return vok();
@@ -106,18 +107,63 @@ namespace detail {
         XOFFSET_VREQUIRE(save_check_alias_v(out, candidate));
     }
 
+    // Snapshot held blocks in a separate owner. Releasing them in the live
+    // arena would invalidate the running scope's borrowing guarantees.
+    template<class T>
+    XOFFSET_DETAIL_NOINLINE vstatus VerifiedPathsAccess::save_quarantined_into_v(
+            XBufferCore& source, std::string& out, XSaveOptions options) {
+        XOFFSET_VTRY(save_check_alias_v(out, source));
+        const auto id = identity(source);
+        const auto used = source.arena()->used_end;
+        const auto dir = source.arena()->free_dir;
+        const auto free_bytes = source.arena()->free_bytes;
+        const auto held = source.quarantine_.size();
+        XBuffer image;
+        XOFFSET_VTRY(source.clone_deferred_into_v(image, id));
+        auto check_source = [&]() -> vstatus {
+            XBufferCore* current = nullptr;
+            XOFFSET_VTRY(owner_v(id, current));
+            XOFFSET_VTRY(save_check_alias_v(out, *current));
+            const auto* h = current->arena();
+            if (!h || !current->has_deferred_frees() || h->used_end != used ||
+                h->free_dir != dir || h->free_bytes != free_bytes || current->quarantine_.size() != held)
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_verified_into: source changed during checkpoint");
+            return vok();
+        };
+        if (options.emission == XWireEmission::dense) {
+            XWireHeader h{};
+            XOFFSET_VTRY(header_v<T>(image, h));
+            if (h.used_bytes > out.capacity()) out.reserve(h.used_bytes);
+            XOFFSET_VTRY(check_source());
+            return save_into_v<T>(image, out, options);
+        }
+        // Gap lists and compact sizing may allocate. Publish only after the
+        // original source and the destination still pass their checks.
+        std::string staged;
+        XOFFSET_VTRY(save_into_v<T>(image, staged, options));
+        XOFFSET_VTRY(check_source());
+        if (staged.size() > out.capacity()) out.swap(staged);
+        else out.assign(staged);
+        return vok();
+    }
+
     // A dense wire into a reused output (each message of a stream) is
     // written by save_small_into, inline in this function's small frame;
     // every other save takes save_into_general, whose locals (gap list,
     // reserve path) a message written here does not touch.
     template<class T>
     void VerifiedPathsAccess::save_into(XBufferCore& source, std::string& out, XSaveOptions options) {
+        if (source.has_deferred_frees()) [[unlikely]] {
+            XOFFSET_VREQUIRE(save_quarantined_into_v<T>(source, out, options));
+            return;
+        }
         if (save_small_into<T, false>(source, out, options.emission)) [[likely]] return;
         save_into_general<T>(source, out, options);
     }
 
     template<class T>
     vstatus VerifiedPathsAccess::save_into_v(XBufferCore& source, std::string& out, XSaveOptions options) {
+        if (source.has_deferred_frees()) [[unlikely]] return save_quarantined_into_v<T>(source, out, options);
         if (!source.send_flags_clear()) [[unlikely]] {
             if (source.spare_watched() && options.emission == XWireEmission::automatic) {
                 bool handled = false;
@@ -1353,9 +1399,10 @@ namespace detail {
         XOFFSET_VTRY(owner_v(token, current));
         auto check_alias = [&](XBufferCore& candidate) -> vstatus { return compact_check_alias_v(out, candidate); };
         XOFFSET_VTRY(check_alias(*current));
+        // A compact wire walks only live blocks and writes its own directory-free header.
         XWireHeader h{};
-        XOFFSET_VTRY(header_v<T>(*current, h));
-        XOFFSET_VTRY(owner_v(token, current)); // header may have recomputed the free table
+        XOFFSET_VTRY(header_v<T, false>(*current, h));
+        XOFFSET_VTRY(owner_v(token, current));
         XOFFSET_VTRY(check_alias(*current));
         const ComposeSet<> none{};
         auto write = [&](XBufferCore& core, std::size_t capacity) -> std::size_t {
@@ -1406,7 +1453,7 @@ namespace detail {
             XOFFSET_VTRY(owner_v(token, current));
             XOFFSET_VTRY(check_alias(*current));
             const auto used = std::size_t(h.used_bytes);
-            XOFFSET_VTRY(header_v<T>(*current, h));
+            XOFFSET_VTRY(header_v<T, false>(*current, h));
             if (std::size_t(h.used_bytes) != used)
                 XOFFSET_VFAIL(XException, XErrc::invalid_state,
                               "save_compact_into: source changed beyond prepared output capacity");

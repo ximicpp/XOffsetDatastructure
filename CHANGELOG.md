@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- A verified save, clone or delta taken after a container grows inside a hardened edit now restores
+  the state at that point. The live buffer holds retired blocks until its outermost scope closes.
+  Typed clones also construct their destination directly, including when returned by `try_clone()`.
+
 - Shared-delta senders can route sparse changes through an interest manager with
   `XSyncTrackedDirtyTable::published_changes`. Slot-aware release keeps delivery checks
   accurate when clients disconnect or re-key before or after receiving a change.
