@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Writing a composed packet with external strings or vectors skips overlap checks on nested
+  blocks when the packet is empty or lies beyond the reach of every source image. Nearby
+  packet slots are checked against the source blocks before the first write.
+
 - Composed compact saves locate members of a fixed array from the registered record layout.
   Replacing scalars, fixed records or whole inline rows reuses the ordinary compact traversal
   and copies the replacement fields to their validated wire positions.

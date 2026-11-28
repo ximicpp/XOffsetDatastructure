@@ -47,9 +47,11 @@ if (n && *n <= payload.size())
 
 A short span retains every byte. Passing an empty span queries the required size. A retry encodes
 the source's current state. Both tight and default slack, and assignments made with `xassign`,
-are supported. Keep the packet separate from the draft and from every assignment source. An
-overlap with input bytes is reported as `XErrc::invalid_state`. Bytes after a successful wire
-remain available for the next message.
+are supported. The slot must be outside the draft. When an assignment reads from another
+buffer, the slot may occupy a separate block in that buffer. An overlap with an assignment
+descriptor, source value or block read through that value returns `XErrc::invalid_state`,
+including when the slot is short. The check covers the whole supplied slot. Bytes after a
+successful wire remain available for the next message.
 
 For a loadout with fixed skill slots, a single save can project a reward into a slot and update
 the tick in the outgoing packet. Inline array elements and entire rows are valid assignment targets.

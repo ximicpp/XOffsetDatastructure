@@ -181,6 +181,60 @@ CmpBuffer make_cmp(std::uint32_t seed) {
     return b;
 }
 
+// An outgoing packet slot may share an image with a selected donor. Only
+// the head and blocks read through the donor forbid a write to that slot.
+void nearby_packet_slots() {
+    auto draft = make_cmp(9);
+    auto owner = make_cmp(17);
+    auto sender = make_cmp(25);
+    owner.plain_root().list[0].ids.resize(2048);
+    auto& left = owner.plain_root().list[3];
+    left.ids.push_back(888);
+    sender.plain_root().named.name = "defending army with a separately stored name";
+    auto wire = sender.save_compact(kTight);
+    const auto wire_before = wire;
+    xo::XReceiver<xo::XLink::from_client> rx(xo::XBuffer::maximum_capacity(1u << 22));
+    auto view = rx.view<cmp::Root, xo::XCheck::bounds>(wire);
+    need(bool(view), "packet donor wire rejected");
+    const auto& right = view->root().named;
+    auto& root = draft.plain_root();
+    auto expected = draft.clone();
+    expected.plain_root().named = left;
+    expected.plain_root().other = right;
+    const auto draft_before = draft.copy_bytes();
+    auto& unused = owner.plain_root().list[0].ids;
+    auto slot = std::span<char>(reinterpret_cast<char*>(unused.data()), unused.size() * sizeof(std::uint32_t));
+    for (const auto options : {kTight, xo::XCompactOptions{}, xo::XCompactOptions{.slack_div = 1}}) {
+        const auto want = expected.save_compact(options);
+        auto save = [&](std::span<char> out) {
+            return draft.try_save_compact_into(out, options, xo::xassign(root.named, left), xo::xassign(root.other, right));
+        };
+        need(want.size() + 8 < slot.size(), "nearby packet fixture fits");
+        std::fill(slot.begin(), slot.end(), 'P');
+        const auto before = owner.copy_bytes();
+        // Check each donor, including a nested block of a read-only wire view.
+        auto left_data = std::span<char>(reinterpret_cast<char*>(left.ids.data()), 1);
+        const auto offset = right.name.view().data() - wire.data();
+        auto right_data = std::span<char>(wire).subspan(offset + right.name.size() - 1, 1);
+        for (auto block : {left_data, right_data}) {
+            auto q = save(block.first(0));
+            need(q && *q == want.size(), "zero-length span inside a selected block");
+            auto result = save(block);
+            need(!result && result.code() == xo::XErrc::invalid_state, "one-byte overlap with selected donor");
+        }
+        auto near = slot.subspan(7, want.size());
+        auto need_more = save(near.first(near.size() - 1));
+        need(need_more && *need_more == want.size() && owner.copy_bytes() == before && wire == wire_before,
+             "nearby short packet or rejected overlap changed a donor");
+        auto got = save(near);
+        std::string expected_slot(slot.size(), 'P');
+        expected_slot.replace(7, want.size(), want);
+        need(got && *got == want.size() && std::string_view(slot.data(), slot.size()) == expected_slot,
+             "exact-fit packet in a separate donor block");
+    }
+    need(draft.copy_bytes() == draft_before && wire == wire_before, "packet changed draft or donor wire");
+}
+
 // A target with implicit padding: the composed wire carries zero padding
 // bytes even when the source's padding holds garbage (a Pod on the stack, a
 // buffer member whose padding was scribbled), and otherwise equals assign +
@@ -357,6 +411,7 @@ void heap_string_words() {
 } // namespace
 
 int main(int argc, char** argv) {
+    nearby_packet_slots();
     padded_targets();
     inline_loadout();
     heap_string_words();

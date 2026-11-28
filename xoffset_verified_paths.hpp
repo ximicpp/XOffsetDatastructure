@@ -551,6 +551,11 @@ namespace detail {
         std::size_t limit;       // payload limit
         std::uint32_t slack_div; // XCompactOptions::slack_div
         bool overflow = false;   // the source graph did not fit (corrupted source)
+        template<class E>
+        XOFFSET_DETAIL_INLINE std::uint32_t capacity_for(std::uint32_t n) const noexcept {
+            return compact_capacity<E>(n, slack_div);
+        }
+
         // Advances over a block of `bytes` (padded to 8).
         bool block(std::size_t bytes) noexcept {
             const auto padded = (bytes + 7u) & ~std::size_t(7u);
@@ -559,13 +564,36 @@ namespace detail {
             return true;
         }
     };
-    // A composed span can be part of a different buffer supplying an assignment.
-    // Check every block the writer will read before changing caller storage.
+    struct CompactPacketRange {
+        std::uintptr_t first;
+        std::uintptr_t last; // inclusive for a nonempty packet
+
+        template<class M>
+        bool may_share_image(const XAssign<M>& assignment) const noexcept {
+            if constexpr (!compact_has_heads<M>()) return false;
+            // Every byte read through a valid container belongs to the image
+            // holding its head. Two bytes in that image are < MAX_PAYLOAD apart.
+            const auto p = reinterpret_cast<std::uintptr_t>(assignment.source);
+            if (p < first) return first - p < XBufferCore::MAX_PAYLOAD;
+            return p <= last || p - last < XBufferCore::MAX_PAYLOAD;
+        }
+    };
+
+    template<bool Tight, bool CheckSources>
     struct CompactSpanMeasure : CompactMeasure {
-        std::span<char> out;
+        CompactPacketRange out;
         bool aliases = false;
-        void reads(const void* data, std::size_t bytes) noexcept {
-            aliases |= verified_paths_intersect(out.data(), out.size(), data, bytes);
+
+        template<class E>
+        XOFFSET_DETAIL_INLINE std::uint32_t capacity_for(std::uint32_t n) const noexcept {
+            if constexpr (Tight) return n;
+            else return CompactMeasure::capacity_for<E>(n);
+        }
+        void reads(const void* src, std::size_t bytes) noexcept requires CheckSources {
+            const auto p = reinterpret_cast<std::uintptr_t>(src);
+            // The reader supplies a nonempty block. Subtraction also works
+            // for an input block whose last address is the last addressable byte.
+            aliases |= (p <= out.last) & ((p >= out.first) | (out.first - p < bytes));
         }
     };
     static_assert(offsetof(XString, data_delta) == 0 && offsetof(XString, size_) == 4 &&
@@ -580,7 +608,7 @@ namespace detail {
     template <class W>
     inline void compact_string(const XString& src, W& w) noexcept {
         const auto n = src.size();
-        if constexpr (std::is_same_v<W, CompactSpanMeasure>) {
+        if constexpr (requires { w.reads(&src, std::size_t{}); }) {
             const auto bytes = n <= XString::inline_max ? std::size_t(n) : (std::size_t(n) + 8u) & ~std::size_t(7u);
             if (bytes != 0) w.reads(src.view().data(), bytes);
         }
@@ -591,9 +619,9 @@ namespace detail {
     void compact_vector(const XVectorCore<E>& src, W& w) noexcept {
         const auto n = src.size_;
         if (n == 0) return;
-        if constexpr (std::is_same_v<W, CompactSpanMeasure>)
+        if constexpr (requires { w.reads(&src, std::size_t{}); })
             w.reads(src.data(), (std::size_t(n) * sizeof(E) + 7u) & ~std::size_t(7u));
-        if (!w.block(std::size_t(compact_capacity<E>(n, w.slack_div)) * sizeof(E))) return;
+        if (!w.block(std::size_t(w.template capacity_for<E>(n)) * sizeof(E))) return;
         if constexpr (compact_has_heads<E>()) {
             const E* elements = src.data();
             for (std::uint32_t i = 0; i < n; ++i) compact_value(elements[i], w);
@@ -1715,14 +1743,26 @@ namespace detail {
                 XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_into: output aliases an assignment source");
         }
         if constexpr ((detail::compact_has_heads<M>() || ...)) {
-            // Dynamic assignments can bring in blocks from outside this draft.
-            detail::CompactSpanMeasure measure{{detail::compact_root_end<T>(), MAX_PAYLOAD, slack}, out};
-            detail::compose_value(root, XWIRE_PAYLOAD_BEGIN, measure, set);
-            if (measure.aliases)
+            const detail::CompactPacketRange packet{reinterpret_cast<std::uintptr_t>(out.data()),
+                out.empty() ? 0 : reinterpret_cast<std::uintptr_t>(&out.back())};
+            // The entire draft and all assignment heads have already been checked.
+            // Nearby packet storage needs an exact check of each block the writer reads.
+            const bool check_sources = !out.empty() && (packet.may_share_image(assigns) || ...);
+            bool aliases = false;
+            auto scan = [&]<bool Tight, bool CheckSources>() XOFFSET_DETAIL_LAMBDA_INLINE {
+                detail::CompactSpanMeasure<Tight, CheckSources> w{{detail::compact_root_end<T>(), MAX_PAYLOAD, slack}, packet};
+                detail::compose_value(root, XWIRE_PAYLOAD_BEGIN, w, set);
+                aliases = w.aliases;
+                return w.overflow ? std::size_t{} : w.cursor;
+            };
+            auto measure = [&]<bool Tight>() XOFFSET_DETAIL_LAMBDA_INLINE {
+                return check_sources ? scan.template operator()<Tight, true>() : scan.template operator()<Tight, false>();
+            };
+            size = slack == 0 ? measure.template operator()<true>() : measure.template operator()<false>();
+            if (aliases)
                 XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_into: output aliases an assignment source");
-            if (measure.overflow)
+            if (size == 0)
                 XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_into: composed payload exceeds the wire limit");
-            size = measure.cursor;
             if (size > out.size()) return detail::vok();
         } else {
             // Scalar assignments preserve the layout. Tight blocks fit in the
