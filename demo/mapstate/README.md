@@ -71,6 +71,9 @@ folder (`slg-demo-20261022/MAP_DEMO_DESIGN_20261022.md`). Results:
 
 The demo is off by default; it needs the same toolchain as the library.
 
+C++20 and C++23 builds can run the servers, clients and self-test. The schema lock tool and
+the complete `run_all_tiers.sh` check require a C++26 reflection build.
+
 **Linux, GCC 16 (Docker; the project's local validation)**
 
 ```bash
