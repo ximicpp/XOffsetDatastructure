@@ -455,9 +455,12 @@ touch log.
   buffer.
 - A verified save, clone or delta inside an `edit()` or nested `read()` captures the state at the
   call, including completed container operations. With `XOFFSET_PIN_QUARANTINE=1`, retiring a block
-  defers its reuse until the outermost scope closes. An in-scope image save or delta then creates
-  a temporary buffer to record the free blocks. For a checkpoint at the end of a game tick, saving
-  just after the callback returns avoids this copy. `save_compact` walks the live objects directly.
+  defers its reuse until the outermost scope closes. If a reused output has room, a dense
+  `save_verified_into` can write the retired blocks' free directory directly. Automatic emission can
+  also write a compact checkpoint straight from the live objects. A growing directory, a sparse
+  wire or a growing output can require a temporary image. A delta in that scope captures its own
+  image. Saving after a tick's outermost edit avoids this extra work. `save_compact` walks the live
+  objects directly.
   If the capacity limit leaves no space for the image's free directory, an exact-image
   `try_save_verified` reports `capacity_exceeded`. `try_save_compact` can still produce a wire.
 

@@ -116,6 +116,7 @@ namespace XOffsetDatastructure {
             template<class T> static void save_into(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_v(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_quarantined_into_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static bool write_reserved_checkpoint(XBufferCore&, std::string&, XWireEmission);
             template<class T, bool Band> static bool save_small_into(XBufferCore&, std::string&, XWireEmission);
             template<class T> static void save_into_general(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_general_v(XBufferCore&, std::string&, XSaveOptions);

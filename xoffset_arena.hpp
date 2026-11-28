@@ -1628,6 +1628,43 @@ namespace XOffsetDatastructure {
             }
         }
 
+    private:
+        // Entries in an output string have no alignment guarantee. Locate
+        // the insertion position with byte loads, including the end sentinel.
+        template<class Byte>
+        static Byte* inband_find_bytes(Byte* directory, std::uint32_t bytes) noexcept {
+            std::uint32_t first = 0, last = inband_word(directory);
+            while (first < last) {
+                const auto mid = first + (last - first) / 2u;
+                if (inband_word(directory + 8u + 8u * mid) < bytes) first = mid + 1u;
+                else last = mid;
+            }
+            return directory + 8u + 8u * first;
+        }
+
+        static constexpr std::uint32_t inband_hosted_capacity(std::uint32_t bytes) noexcept {
+            return bytes < inband_dir_bytes(inband_hosted_cap_min) ? 0u
+                   : (std::min)((bytes - 8u) / 8u, inband_hosted_cap_max);
+        }
+
+        // Link a block after the directory has room for its size class.
+        // Byte access also permits a directory in a string with arbitrary alignment.
+        static XOFFSET_DETAIL_INLINE std::uint32_t inband_link_entry(char* d, char* e, std::uint32_t offset,
+                                                                     std::uint32_t bytes) noexcept {
+            std::uint32_t previous = 0;
+            if (inband_word(e) == bytes) {
+                previous = inband_word(e + 4);
+            } else {
+                const auto n = inband_word(d);
+                std::memmove(e + 8, e, static_cast<std::size_t>(d + 8u + 8u * n - e));
+                inband_set(e, bytes);
+                inband_set(d, n + 1);
+            }
+            inband_set(e + 4, offset);
+            return previous;
+        }
+
+    public:
         // A directory of `cap` entries at `at`, n of them (already there) in
         // use: its header and the unused entries.
         static void inband_dir_init(char* at, std::uint32_t n, std::uint32_t cap) noexcept {
@@ -1740,11 +1777,10 @@ namespace XOffsetDatastructure {
             char* const base = buffer_.data();
             std::uint32_t dir = inband_word(base + inband_dir_at);
             if (dir == 0) {
-                std::uint32_t cap;
-                if (bytes >= inband_dir_bytes(inband_hosted_cap_min)) {
+                std::uint32_t cap = inband_hosted_capacity(bytes);
+                if (cap != 0) {
                     // The block's end holds the directory (its start stays
                     // the free block, where a split takes its head).
-                    cap = (std::min)((bytes - 8u) / 8u, inband_hosted_cap_max);
                     bytes -= inband_dir_bytes(cap);
                     dir = offset + bytes;
                 } else {
@@ -1796,24 +1832,100 @@ namespace XOffsetDatastructure {
                     if (bytes == 0) return;
                 }
             }
-            std::uint32_t* const e = inband_find(d, bytes);
-            if (e[0] == bytes) {
-                // The size came in with the old directory's block.
-                inband_set(base + offset, e[1]);
-                e[1] = offset;
-            } else {
-                // The entries from e (and the first unused one) move up one.
-                for (std::uint32_t* p = d + 2u + 2u * d[0]; p != e; p -= 2) {
-                    p[0] = p[-2];
-                    p[1] = p[-1];
-                }
-                e[0] = bytes;
-                e[1] = offset;
-                ++d[0];
-            }
+            auto* const entry = inband_find(d, bytes);
+            const auto next = inband_link_entry(reinterpret_cast<char*>(d), reinterpret_cast<char*>(entry), offset, bytes);
+            inband_set(base + offset, next);
             inband_set(base + inband_bytes_at, inband_word(base + inband_bytes_at) + bytes);
         }
 
+    private:
+        struct DeferredImage {
+            std::uint32_t used, directory, free_bytes;
+            std::uint32_t new_capacity, hosted_bytes;
+        };
+
+        // Compute the directory a checkpoint needs without touching its source.
+        // A directory that could move or grow is settled by the ordinary clone path.
+        bool prepare_deferred_image(DeferredImage& image) const noexcept {
+            const auto* sm = arena();
+            if (!sm || !free_table_complete() || quarantine_.empty() || sm->magic != image_magic ||
+                sm->used_end < min_payload_size() || sm->used_end > buffer_.size() || (sm->used_end & 7u) != 0) return false;
+            image = {sm->used_end, sm->free_dir, sm->free_bytes, 0, 0};
+            const char* existing = nullptr;
+            std::uint32_t available;
+            if (image.directory != 0) {
+                if ((image.directory & 7u) != 0 || image.directory > image.used - 8u) return false;
+                existing = buffer_.data() + image.directory;
+                const auto n = inband_word(existing), cap = inband_word(existing + 4);
+                if (n >= cap || 8ull + 8ull * cap > image.used - image.directory) return false;
+                available = cap - 1u - n;
+            } else {
+                const auto first = quarantine_.front();
+                image.new_capacity = inband_hosted_capacity(static_cast<std::uint32_t>(first));
+                if (image.new_capacity != 0) {
+                    image.hosted_bytes = inband_dir_bytes(image.new_capacity);
+                    image.directory = static_cast<std::uint32_t>(first >> 32) +
+                                      static_cast<std::uint32_t>(first) - image.hosted_bytes;
+                } else {
+                    image.new_capacity = inband_first_cap;
+                    const auto extra = inband_dir_bytes(image.new_capacity);
+                    if (extra > buffer_.size() - image.used) return false;
+                    image.directory = image.used;
+                    image.used += extra;
+                }
+                available = image.new_capacity - 1u;
+            }
+            const bool check_classes = quarantine_.size() > available;
+            std::uint32_t hosted = image.hosted_bytes;
+            std::uint64_t free_bytes = image.free_bytes;
+            for (const auto held : quarantine_) {
+                const auto at = static_cast<std::uint32_t>(held >> 32), size = static_cast<std::uint32_t>(held);
+                if (at < root_at || at > sm->used_end || size == 0 || ((at | size) & 7u) != 0 ||
+                    size > sm->used_end - at) return false;
+                const auto bytes = size - hosted;
+                hosted = 0;
+                free_bytes += bytes;
+                if (check_classes && bytes != 0 && (!existing || inband_word(inband_find_bytes(existing, bytes)) != bytes)) {
+                    if (available == 0) return false;
+                    --available;
+                }
+            }
+            if (free_bytes > image.used) return false;
+            image.free_bytes = static_cast<std::uint32_t>(free_bytes);
+            return true;
+        }
+
+        void write_deferred_image(char* out, const DeferredImage& image) const noexcept {
+            const auto used = arena()->used_end;
+            const char* const base = buffer_.data();
+            if (quarantine_.size() == 1) {
+                // A container growth often leaves one large obsolete allocation.
+                const auto held = quarantine_.front();
+                const auto begin = static_cast<std::uint32_t>(held >> 32);
+                const auto end = begin + static_cast<std::uint32_t>(held);
+                std::memcpy(out, base, begin);
+                std::memcpy(out + end, base + end, used - end);
+            } else {
+                std::memcpy(out, base, used);
+            }
+            char* const directory = out + image.directory;
+            if (image.new_capacity != 0) inband_dir_init(directory, 0, image.new_capacity);
+            auto hosted = image.hosted_bytes;
+            for (const auto held : quarantine_) {
+                const auto at = static_cast<std::uint32_t>(held >> 32);
+                const auto bytes = static_cast<std::uint32_t>(held) - hosted;
+                hosted = 0;
+                if (bytes == 0) continue;
+                zero_retired(out + at, bytes);
+                char* const entry = inband_find_bytes(directory, bytes);
+                inband_set(out + at, inband_link_entry(directory, entry, at, bytes));
+            }
+            inband_set(out + offsetof(arena_header, used_end), image.used);
+            inband_set(out + inband_dir_at, image.directory);
+            inband_set(out + inband_bytes_at, image.free_bytes);
+        }
+
+    public:
         // The in-band allocator wrote image bytes [at, at + bytes) (none for
         // bytes 0), the header's free_dir and free_bytes, and the directory:
         // into the touch log, which a delta from touch marks sends. The
@@ -3184,9 +3296,8 @@ namespace XOffsetDatastructure {
         // copied from a live buffer of this process. The logical size grows
         // to src's (at most this owner's maximum; the tail reads as zero),
         // the free state is copied (an incomplete one stays incomplete),
-        // and so are typed root access and the root/schema binding, because
-        // The copied bytes carry the source's free state. If logical growth
-        // fails, propagate the storage error to the caller.
+        // and so are typed root access and the root/schema binding. If logical
+        // growth fails, propagate the storage error to the caller.
         detail::vstatus copy_clone_state_v(const XBufferCore& src) {
             const auto logical = std::min(src.buffer_.size(), buffer_.maximum_capacity());
             if (logical > buffer_.size() && !buffer_.grow_to(logical) &&

@@ -27,6 +27,11 @@ for (...) {
 `TypedXBuffer<T>` has `reload_verified(wire)`, `reset()` and `save_verified_into(out)` with the same
 names.
 
+For compact and composed messages, the same string can serve a large snapshot and the next small
+update. On C++20 the writer uses the initialized characters and measures a message that needs more
+space. A tight compact save (`slack_div = 0`) sizes a new output from the live objects, including
+when a small inventory still owns a large allocation.
+
 ## Receiving directly into a reused slot
 
 `reload_verified(wire)` needs one contiguous wire first, and the library then copies the payload into the

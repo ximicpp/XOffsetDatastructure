@@ -107,12 +107,13 @@ namespace detail {
         XOFFSET_VREQUIRE(save_check_alias_v(out, candidate));
     }
 
-    // Snapshot held blocks in a separate owner. Releasing them in the live
-    // arena would invalidate the running scope's borrowing guarantees.
+    // Reuse the output when the held blocks can be described directly. For
+    // other formats or a growing output, settle them in an independent owner.
     template<class T>
     XOFFSET_DETAIL_NOINLINE vstatus VerifiedPathsAccess::save_quarantined_into_v(
             XBufferCore& source, std::string& out, XSaveOptions options) {
         XOFFSET_VTRY(save_check_alias_v(out, source));
+        if (write_reserved_checkpoint<T>(source, out, options.emission)) return vok();
         const auto id = identity(source);
         const auto used = source.arena()->used_end;
         const auto dir = source.arena()->free_dir;
@@ -1128,6 +1129,92 @@ namespace detail {
     }
 
 
+    // The destination owns this many characters already or has reserved room
+    // for them. One graph walk writes the compact wire and sets its length.
+    template<class T, class... M>
+    XOFFSET_DETAIL_INLINE std::size_t write_compact_at_limit(std::string& out, std::size_t limit,
+            const T& root, std::uint32_t slack_div, const ComposeSet<M...>& set) {
+        auto emit = [&](char* dst) noexcept {
+            return slack_div == 0 ? write_compact_wire<true>(dst, limit, root, 0, set)
+                                  : write_compact_wire<false>(dst, limit, root, slack_div, set);
+        };
+        std::size_t written = 0;
+#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
+        out.resize_and_overwrite(limit, [&](char* dst, std::size_t) noexcept {
+            return written = emit(dst);
+        });
+#else
+        out.resize(limit);
+        written = emit(out.data());
+        out.resize(written);
+#endif
+        return written;
+    }
+
+    template<class T, class... M>
+    XOFFSET_DETAIL_INLINE std::size_t write_reserved_compact(std::string& out, const T& root,
+            std::uint32_t slack_div, const ComposeSet<M...>& set) {
+        auto limit = compact_wire_limit(out.capacity());
+        if (limit < compact_root_end<T>()) return 0;
+#if !defined(__cpp_lib_string_resize_and_overwrite) || __cpp_lib_string_resize_and_overwrite < 202110L
+        // resize() initializes new characters. A reusable network buffer can
+        // have megabytes of capacity left from its previous large message.
+        // Try the existing characters first, then grow only to the measured wire.
+        const auto initialized = compact_wire_limit(out.size());
+        if (initialized < limit) {
+            if (initialized >= compact_root_end<T>()) {
+                const auto written = write_compact_at_limit(out, initialized, root, slack_div, set);
+                if (written != 0) return written;
+            }
+            if constexpr (sizeof...(M) == 0) limit = measure_compact(root, limit, slack_div);
+            else limit = measure_composed(root, limit, slack_div, set);
+            if (limit == 0) return 0;
+        }
+#endif
+        return write_compact_at_limit(out, limit, root, slack_div, set);
+    }
+
+    // The caller has checked aliasing and sticky errors. Only write after the
+    // format and size are known to fit, so a miss leaves the prior output intact.
+    template<class T>
+    bool VerifiedPathsAccess::write_reserved_checkpoint(XBufferCore& source, std::string& out,
+                                                         XWireEmission emission) {
+        if (out.capacity() < compact_root_end<T>() || !source.template root_is<T>()) return false;
+        XBufferCore::DeferredImage image;
+        if (!source.prepare_deferred_image(image)) return false;
+        if (emission == XWireEmission::automatic) {
+            if constexpr (compact_direct_supported<T>()) {
+                bool compact = wire_prefers_compact(image.used, image.free_bytes);
+                // A watched head can itself be in a retired block. The ordinary
+                // snapshot resolves that watch after it has settled the block.
+                if (!compact && source.spare_watched()) return false;
+                compact = compact || root_spare_compact<T>(source, image.used, image.free_bytes);
+                if (compact) {
+                    constexpr auto slack = XCompactOptions{}.slack_div;
+                    const T& root = *image_root<T>(source);
+                    const auto size = measure_compact(root, compact_wire_limit(out.capacity()), slack);
+                    if (size == 0) return false;
+                    return write_compact_at_limit(out, size, root, slack, ComposeSet<>{}) != 0;
+                }
+            }
+            emission = XWireEmission::free_runs;
+        }
+        if (image.used > out.capacity() ||
+            (emission == XWireEmission::free_runs && image.free_bytes >= wire_free_run_min_gap) ||
+            (emission == XWireEmission::zero_runs && image.used >= wire_zero_scan_min_payload)) return false;
+#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
+        out.resize_and_overwrite(image.used, [&](char* dst, std::size_t) noexcept {
+            source.write_deferred_image(dst, image);
+            return image.used;
+        });
+#else
+        out.resize(image.used);
+        source.write_deferred_image(out.data(), image);
+#endif
+        return true;
+    }
+
+
     template <class Root, std::size_t Member, std::size_t... I>
     consteval bool flat_projection_members(std::index_sequence<I...>) {
         return ((!compact_has_heads<typename schema::member_t<Root, I>::type>() || I == Member) && ...);
@@ -1317,14 +1404,9 @@ namespace detail {
         }
     };
 
-    // save_compact_into's path for a reused output (each message of a
-    // stream): a root key of T (so the checks of the general path hold, as
-    // in save_small_into) and an output whose storage holds the wire. Plain:
-    // the wire is never longer than the source's used bytes, so those bound
-    // it; with slack the write stops at the output's capacity. One walk of
-    // the source writes the wire into the output: no host allocation, no
-    // owner identity. False for anything else (out is then rewritten by the
-    // general path).
+    // Compact output first uses the caller's existing storage. A tight wire
+    // may fit even when the source arena is much larger. The general path
+    // handles an output allocation and re-resolves the source afterwards.
     // The output must not alias the source's storage (or hold it).
     XOFFSET_DETAIL_INLINE vstatus compact_check_alias_v(const std::string& out, const XBufferCore& candidate) {
         if (out.capacity() == (std::numeric_limits<std::size_t>::max)())
@@ -1350,7 +1432,6 @@ namespace detail {
         const auto* image = static_cast<const char*>(source.get_address());
         const auto* arena = std::launder(reinterpret_cast<const XBufferCore::arena_header*>(image));
         const std::size_t room = out.capacity();
-        if (slack_div == 0 && arena->used_end > room) return false;
         if constexpr (detail::save_self_check) {
 #if XOFFSET_NO_EXCEPTIONS
             if (arena->magic != XBufferCore::image_magic || arena->used_end < XBufferCore::root_at ||
@@ -1367,26 +1448,13 @@ namespace detail {
             compact_check_alias(out, source);
 #endif
         }
-        const auto limit = compact_wire_limit(room);
-        if (limit == 0) return false;
         const T& root = *image_root<T>(source);
-        const ComposeSet<> none{};
-        std::size_t written = 0;
-        auto emit = [&](char* destination) noexcept {
-            return slack_div == 0 ? write_compact_wire<true>(destination, limit, root, 0, none)
-                                  : write_compact_wire<false>(destination, limit, root, slack_div, none);
-        };
-#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
-        out.resize_and_overwrite(room, [&](char* destination, std::size_t) noexcept {
-            written = emit(destination);
-            return written;
-        });
-#else
-        out.resize(room);
-        written = emit(out.data());
-        out.resize(written);
-#endif
-        return written != 0;
+        if (slack_div == 0 && arena->used_end > room) {
+            // A mostly empty inventory can occupy a much larger arena than its wire.
+            const auto size = measure_compact(root, compact_wire_limit(room), 0);
+            return size != 0 && write_compact_at_limit(out, size, root, 0, ComposeSet<>{}) != 0;
+        }
+        return write_reserved_compact(out, root, slack_div, ComposeSet<>{}) != 0;
     }
 
     template<class T>
@@ -1405,44 +1473,16 @@ namespace detail {
         XOFFSET_VTRY(owner_v(token, current));
         XOFFSET_VTRY(check_alias(*current));
         const ComposeSet<> none{};
-        auto write = [&](XBufferCore& core, std::size_t capacity) -> std::size_t {
-            const auto limit = compact_wire_limit(capacity);
-            if (limit == 0) return 0;
-            const T& root = *find_root<T>(core);
-            std::size_t written = 0;
-            auto emit = [&](char* destination) noexcept {
-                return options.slack_div == 0
-                    ? write_compact_wire<true>(destination, limit, root, 0, none)
-                    : write_compact_wire<false>(destination, limit, root, options.slack_div, none);
-            };
-#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
-            out.resize_and_overwrite(capacity, [&](char* destination, std::size_t) noexcept {
-                written = emit(destination);
-                return written;
-            });
-#else
-            out.resize(capacity);
-            written = emit(out.data());
-            out.resize(written);
-#endif
-            return written;
+        auto write = [&](XBufferCore& core) {
+            return write_reserved_compact(out, *find_root<T>(core), options.slack_div, none);
         };
-        // The tight payload is never larger than the source's used bytes:
-        // each live block shrinks to its size, holes vanish. With slack it
-        // can be larger: an output with room is written without measuring,
-        // otherwise the payload is measured first (a walk of the heads).
-        auto bound = std::size_t(h.used_bytes);
-        if (options.slack_div != 0 || sizeof(XWireHeader) + bound - XWIRE_PAYLOAD_BEGIN <= out.capacity()) {
-            if (write(*current, out.capacity()) != 0) return vok();
+        if (options.slack_div != 0 || h.used_bytes <= out.capacity()) {
+            if (write(*current) != 0) return vok();
         }
-        if (options.slack_div != 0) {
-            bound = measure_compact(*find_root<T>(*current), (std::numeric_limits<std::uint32_t>::max)(),
-                                    options.slack_div);
-            if (bound == 0)
-                XOFFSET_VFAIL(XException, XErrc::capacity_exceeded,
-                              "save_compact_into: compact payload exceeds the wire limit");
-        }
-        const auto size = sizeof(XWireHeader) + bound - XWIRE_PAYLOAD_BEGIN;
+        const T& root = *find_root<T>(*current);
+        const auto size = measure_compact(root, XBufferCore::MAX_PAYLOAD, options.slack_div);
+        if (size == 0)
+            XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_into: compact payload exceeds the wire limit");
         if (size > out.max_size())
             XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error,
                               "save_compact_into: output size exceeds string limit");
@@ -1458,7 +1498,7 @@ namespace detail {
                 XOFFSET_VFAIL(XException, XErrc::invalid_state,
                               "save_compact_into: source changed beyond prepared output capacity");
         }
-        if (write(*current, out.capacity()) == 0)
+        if (write(*current) == 0)
             XOFFSET_VFAIL(XException, XErrc::capacity_exceeded,
                           "save_compact_into: source graph exceeds its payload");
         return vok();
@@ -1529,30 +1569,12 @@ namespace detail {
                               "(an element of a container cannot be a target)");
 
             constexpr std::size_t kMaxLimit = XBufferCore::MAX_PAYLOAD;
-            auto write = [&](const T& from, std::size_t capacity) -> std::size_t {
-                const auto limit = compact_wire_limit(capacity);
-                if (limit == 0) return 0;
-                std::size_t written = 0;
-                auto emit = [&](char* destination) noexcept {
-                    return options.slack_div == 0
-                        ? write_compact_wire<true>(destination, limit, from, 0, set)
-                        : write_compact_wire<false>(destination, limit, from, options.slack_div, set);
-                };
-#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
-                out.resize_and_overwrite(capacity, [&](char* destination, std::size_t) noexcept {
-                    written = emit(destination);
-                    return written;
-                });
-#else
-                out.resize(capacity);
-                written = emit(out.data());
-                out.resize(written);
-#endif
-                return written;
+            auto write = [&](const T& from) {
+                return write_reserved_compact(out, from, options.slack_div, set);
             };
             // Fast path: a reused output usually has room. Writing allocates
             // nothing and runs no host callback, so nothing can move.
-            if (write(*root, out.capacity()) == 0) {
+            if (write(*root) == 0) {
                 // Measure, reserve (the only allocation/callback boundary), and
                 // write again against the re-resolved owner. Targets are
                 // addresses in the draft: if the draft moved, they are stale.
@@ -1574,7 +1596,7 @@ namespace detail {
                 if (find_root<T>(*current) != root)
                     XOFFSET_VFAIL(XException, XErrc::invalid_state,
                                   "save_compact_into: the draft moved while the output was allocated");
-                if (write(*root, out.capacity()) == 0)
+                if (write(*root) == 0)
                     XOFFSET_VFAIL(XException, XErrc::invalid_state,
                                   "save_compact_into: source changed beyond prepared output capacity");
             }

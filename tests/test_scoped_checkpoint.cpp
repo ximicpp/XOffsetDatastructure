@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
+#include <cstring>
 using namespace XOffsetDatastructure;
 
 struct CheckpointTown {
@@ -154,6 +156,94 @@ void replace_content_during_edit() {
     }
 }
 
+// The reference closes each retirement before saving. The source retains the
+// second group through the edit. Equal wires also check directory placement,
+// size-class ordering and links between blocks of equal size.
+void check_directory(std::vector<unsigned> existing, std::vector<unsigned> held) {
+    using Coin = TypedXBuffer<CheckpointCoin>;
+    auto live = Coin::create(131072, limit()), reference = Coin::create(131072, limit());
+    auto prepare = [&](Coin& owner) {
+        owner.plain_root().value = 73;
+        auto* arena = owner.arena();
+        auto allocate = [&](const std::vector<unsigned>& sizes) {
+            std::vector<void*> blocks;
+            for (const auto size : sizes) {
+                auto* ptr = arena->allocate_aligned(size, 8);
+                std::memset(ptr, 0x39, size);
+                blocks.push_back(ptr);
+            }
+            return blocks;
+        };
+        const auto old = allocate(existing);
+        auto blocks = allocate(held);
+        for (std::size_t i = 0; i < old.size(); ++i) arena->deallocate(old[i], existing[i]);
+        return blocks;
+    };
+    const auto live_blocks = prepare(live), reference_blocks = prepare(reference);
+    for (std::size_t i = 0; i < held.size(); ++i) reference.arena()->deallocate(reference_blocks[i], held[i]);
+    std::string out;
+    out.reserve(131072);
+    const char* const mapping = out.data();
+    require(live.edit([&](CheckpointCoin&) {
+        for (std::size_t i = 0; i < held.size(); ++i) live.arena()->deallocate(live_blocks[i], held[i]);
+        for (auto mode : modes) {
+            const XSaveOptions opt{.emission = mode};
+            out.clear();
+            require(bool(live.try_save_verified_into(out, opt)), "save into cleared but reserved output");
+            require(out == reference.save_verified(opt) && out.data() == mapping, "settled directory and output reuse");
+            require(bool(Coin::try_load_verified(out, limit())), "receiver accepted directory and block links");
+        }
+        if constexpr (detail::pin_quarantine)
+            require(*static_cast<const unsigned char*>(live_blocks.front()) == 0x39, "retired bytes survived saves");
+    }), "directory edit");
+    require(live.save_verified(dense) == reference.save_verified(dense), "settled source after directory edits");
+}
+
+void reserved_directories() {
+    check_directory({}, {8});                          // first directory appended at the end
+    check_directory({}, {40});                         // directory consumes the first retired block
+    check_directory({}, {256, 96, 192, 96, 128, 96});  // hosted directory, insertion and chaining
+    check_directory({128, 96, 192}, {192, 96, 64, 96, 128});
+    check_directory({72, 8, 16, 24, 32, 40, 48, 56}, {80, 88, 96, 104});  // directory grows
+    std::vector<unsigned> classes;
+    for (unsigned size = 8; size <= 248; size += 8) classes.push_back(size);
+    check_directory(classes, {128, 48, 16, 224});
+    check_directory({}, {8192, 16384, 8192});          // sparse emission
+}
+
+void reserved_checkpoint_storage() {
+    auto live = initial(), reference = initial();
+    require(reference.edit(grow), "reference storage edit");
+    const auto expected = reference.save_verified(dense);
+    std::string out;
+    out.reserve(32768);
+    require(live.edit([&](CheckpointTown& root) {
+        grow(root);
+        detail::fail_next_vm_operation(detail::VmOperation::Reserve);
+        auto status = live.try_save_verified_into(out, dense);
+        detail::clear_vm_failures();
+        require(status && out == expected, "reserved dense checkpoint needs no separate arena");
+    }), "save with a reserved output");
+}
+
+void tight_wire_with_spare_inventory() {
+    auto town = Town::create(2u << 20, XBuffer::maximum_capacity(2u << 20));
+    town.plain_root().inventory.reserve(1u << 18);
+    town.plain_root().inventory.push_back(42);
+    std::string out;
+    out.reserve(512);
+    const auto* const storage = out.data();
+    const auto capacity = out.capacity();
+    const XCompactOptions tight{.slack_div = 0};
+    require(bool(town.try_save_compact_into(out, tight)), "tight save of sparse inventory");
+    require(out.data() == storage && out.capacity() == capacity, "reserve follows the compact wire size");
+    const auto standalone = town.try_save_compact(tight);
+    require(standalone && *standalone == out, "fresh and reused tight saves agree");
+    auto restored = Town::try_load_verified(out, limit());
+    require(restored && restored->plain_root().inventory.size() == 1 &&
+            restored->plain_root().inventory[0] == 42, "only live inventory is transmitted");
+}
+
 void no_directory_space() {
     using Coin = TypedXBuffer<CheckpointCoin>;
     constexpr auto size = XWIRE_PAYLOAD_BEGIN + sizeof(CheckpointCoin) + 8u;
@@ -176,4 +266,7 @@ int main() {
     checkpoint_during_edit();
     replace_content_during_edit();
     no_directory_space();
+    reserved_directories();
+    reserved_checkpoint_storage();
+    tight_wire_with_spare_inventory();
 }
