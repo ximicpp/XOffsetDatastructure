@@ -41,6 +41,11 @@ if(XOFFSET_BUILD_TESTS AND GS_REDIS_SERVER AND GS_REDIS_CLI)
                      NODE_PORT=7295 RECONNECTS=5 MIGRATIONS=5
                      bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_demo.sh $<TARGET_FILE_DIR:gs_bot> 100 5 10 2 2)
     set_tests_properties(gameserver_demo PROPERTIES LABELS "demo" TIMEOUT 120)
+    add_test(NAME gameserver_bot_save_check
+             COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_CLI=${GS_REDIS_CLI}
+                     REDIS_PORT=6396 GATEWAY_PORT=7196 NODE_PORT=7298
+                     bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_bot_save_check.sh $<TARGET_FILE_DIR:gs_bot>)
+    set_tests_properties(gameserver_bot_save_check PROPERTIES LABELS "demo" TIMEOUT 90)
 elseif(XOFFSET_BUILD_TESTS)
     message(STATUS "gameserver demo: the end-to-end test needs redis-server and redis-cli")
 endif()

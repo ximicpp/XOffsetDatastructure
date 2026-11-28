@@ -218,8 +218,8 @@ private:
     void on_frame(Conn& c, std::uint8_t type, std::string_view body);
     void send_command(Bot& b, std::uint64_t now);
     void tick();
-    void verify();
-    void write_report();
+    void verify(std::size_t expected);
+    void write_report(std::size_t expected);
 
     Options opt_;
     Loop loop_;
@@ -472,7 +472,8 @@ void Runner::tick() {
     }
 }
 
-void Runner::verify() {
+void Runner::verify(std::size_t expected) {
+    if (expected == 0) return;
     Redis redis;
     std::string host;
     std::uint16_t port = 0;
@@ -483,9 +484,8 @@ void Runner::verify() {
     // Saves are the servers' own data: an operator tool reads them at the
     // trusted tier.
     XReceiver<XLink::server_peer> rx(XBuffer::maximum_capacity(kPlayerLimit));
-    const std::size_t n = std::min<std::size_t>(opt_.verify, bots_.size());
-    for (std::size_t i = 0; i < n; ++i) {
-        Bot& b = *bots_[i * bots_.size() / (n ? n : 1)];
+    for (std::size_t i = 0; i < expected; ++i) {
+        Bot& b = *bots_[i * bots_.size() / expected];
         ++verify_checked_;
         auto bytes = redis.get(player_key(b.player));
         if (!bytes) continue;
@@ -502,7 +502,7 @@ void Runner::verify() {
     }
 }
 
-void Runner::write_report() {
+void Runner::write_report(std::size_t expected) {
     const double secs = double(measure_end_us_ - measure_start_us_) / 1e6;
     const double thr = secs > 0 ? double(completed_) / secs : 0;
     const double up_per = completed_ ? double(up_bytes_) / double(sent_) : 0;
@@ -529,7 +529,8 @@ void Runner::write_report() {
     std::printf("migrations: %u requested, %llu completed, request -> new owner's key deltas (us) p50 %llu max %llu\n",
                 migrations_done_, ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(migrate_.max()));
     std::printf("errors %llu, delta apply failures %llu\n", ull(errors_), ull(apply_failures_));
-    std::printf("saves checked against replicas: %llu of %llu match\n", ull(verified_), ull(verify_checked_));
+    std::printf("saves checked against replicas: %llu matched, %llu checked, %zu expected\n",
+                ull(verified_), ull(verify_checked_), expected);
 
     if (opt_.report.empty()) return;
     FILE* f = std::fopen(opt_.report.c_str(), "w");
@@ -540,14 +541,17 @@ void Runner::write_report() {
                  "\"latency_us\":{\"p50\":%llu,\"p90\":%llu,\"p99\":%llu,\"p999\":%llu,\"max\":%llu,\"mean\":%.1f},"
                  "\"small_deltas\":%llu,\"small_delta_avg_bytes\":%.1f,\"key_deltas\":%llu,\"key_delta_avg_bytes\":%.1f,"
                  "\"up_bytes_per_command\":%.1f,\"down_bytes_per_command\":%.1f,"
-                 "\"resumes\":%u,\"resume_p50_us\":%llu,\"migrations\":%u,\"migrations_completed\":%llu,"
-                 "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"verified\":%llu,\"verify_checked\":%llu}\n",
+                 "\"resumes\":%u,\"resumes_completed\":%llu,\"resume_p50_us\":%llu,"
+                 "\"migrations\":%u,\"migrations_completed\":%llu,"
+                 "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,"
+                 "\"verified\":%llu,\"verify_checked\":%llu,\"verify_expected\":%zu}\n",
                  opt_.bots, opt_.rate, secs, ull(sent_), ull(completed_), thr, ull(timeouts_), ull(aborted_),
                  ull(latency_.percentile(0.5)), ull(latency_.percentile(0.9)), ull(latency_.percentile(0.99)),
                  ull(latency_.percentile(0.999)), ull(latency_.max()), latency_.mean(), ull(small_deltas_), small_avg,
-                 ull(key_deltas_), key_avg, up_per, down_per, reconnects_done_, ull(reconnect_.percentile(0.5)),
+                 ull(key_deltas_), key_avg, up_per, down_per, reconnects_done_, ull(reconnect_.count()),
+                 ull(reconnect_.percentile(0.5)),
                  migrations_done_, ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(errors_),
-                 ull(apply_failures_), ull(verified_), ull(verify_checked_));
+                 ull(apply_failures_), ull(verified_), ull(verify_checked_), expected);
     std::fclose(f);
 }
 
@@ -604,12 +608,13 @@ int Runner::run() {
             snap = false;
         }
     });
-    verify();
-    write_report();
+    const auto expected = std::min<std::size_t>(opt_.verify, bots_.size());
+    verify(expected);
+    write_report(expected);
     if (opt_.hostile)
         std::printf("hostile-client checks: %s\n", hostile_failed ? "FAILED (see the bot log)" : "all passed");
-    const bool ok = hostile_failed == 0 && errors_ == 0 && timeouts_ == 0 && completed_ > 0 && verified_ == verify_checked_ &&
-                    migrate_.count() == migrations_done_;
+    const bool ok = hostile_failed == 0 && errors_ == 0 && timeouts_ == 0 && completed_ > 0 && verified_ == expected &&
+                    reconnect_.count() == reconnects_done_ && migrate_.count() == migrations_done_;
     std::printf("%s\n", ok ? "OK" : "FAILED");
     return ok ? 0 : 1;
 }

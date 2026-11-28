@@ -82,7 +82,8 @@ services, and the in-house stacks they inspired):
 - During the run: session resumes (drop the connection, reconnect with the token), migrations of players
   to another node (an operator frame), and before the run a set of hostile-client checks.
 - At the end every bot logs out, and the bot reads a sample of saves from Redis and compares them with
-  the replicas.
+  the replicas. The JSON report records the sample size (`verify_expected`), the number checked and the number
+  matched. Every sampled save must match for the run to pass. Use `gs_bot --verify 0` to skip the reads.
 
 ## 3. Frames
 
