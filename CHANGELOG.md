@@ -5,6 +5,9 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- ARM64 delta senders use NEON to compare 64-byte image blocks when producing key frames or
+  scanning for changes against a saved copy.
+
 - Shared-delta publishers can use `XSyncSparse` for sharded 32-bit entity IDs. Storage follows the
   peak number of images and reuses space when entities despawn. Fixed image tables use the same ID
   in key and change messages.
