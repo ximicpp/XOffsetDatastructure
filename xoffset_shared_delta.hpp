@@ -573,6 +573,15 @@ namespace XOffsetDatastructure::xsync {
                 }(std::make_index_sequence<N>{});
                 return m;
             }();
+            static constexpr std::uint64_t plain_bool_mask = [] {
+                std::uint64_t mask = 0;
+                if constexpr (Info<T>::bool_count != 0) {
+                    [&]<std::size_t... K>(std::index_sequence<K...>) {
+                        ((mask |= kind<K> == kMemberPlain && bools<K>.size() != 0 ? std::uint64_t(1) << K : 0), ...);
+                    }(std::make_index_sequence<N>{});
+                }
+                return mask;
+            }();
             static constexpr std::uint64_t all = low_bits<N>;
             static constexpr std::uint64_t container_mask = all & ~plain_mask;
             static constexpr std::size_t container_member_count = std::size_t(std::popcount(container_mask));
@@ -689,12 +698,6 @@ namespace XOffsetDatastructure::xsync {
                 }
             }
 
-            // f.template operator()<K>() for member k (k < N).
-            template <class F> XOFFSET_DETAIL_INLINE static void member(unsigned k, F&& f) {
-                [&]<std::size_t... K>(std::index_sequence<K...>) XOFFSET_DETAIL_LAMBDA_INLINE {
-                    (void)((k == K ? (f.template operator()<K>(), true) : false) || ...);
-                }(std::make_index_sequence<N>{});
-            }
             // f.template operator()<K>() for container member k (bit k in container_mask).
             template <class F> XOFFSET_DETAIL_INLINE static void container_member(unsigned k, F&& f) {
                 [&]<std::size_t... K>(std::index_sequence<K...>) XOFFSET_DETAIL_LAMBDA_INLINE {
@@ -761,16 +764,7 @@ namespace XOffsetDatastructure::xsync {
                 // reservation while keeping reservation headroom tiny (<= 256 B).
                 n += M::plain_max_bytes;
             } else {
-                n += plain_size_room<1>(mask) + plain_size_room<2>(mask)
-                   + plain_size_room<4>(mask) + plain_size_room<8>(mask);
-                if constexpr (M::plain_other_mask != 0) {
-                    if (mask & M::plain_other_mask) {
-                        [&]<std::size_t... K>(std::index_sequence<K...>) XOFFSET_DETAIL_LAMBDA_INLINE {
-                            (((((M::plain_other_mask >> K) & 1u) && ((mask >> K) & 1u))
-                                  ? (void)(n += M::template size<K>) : (void)0), ...);
-                        }(std::make_index_sequence<M::N>{});
-                    }
-                }
+                n += plain_change_bytes(mask);
             }
             if constexpr (M::container_mask != 0) {
                 if (const std::uint64_t cm = mask & M::container_mask) {
@@ -896,14 +890,21 @@ namespace XOffsetDatastructure::xsync {
             const std::uint64_t mask = sd_detail::load<typename M::Mask>(p);
             p += sizeof(typename M::Mask);
             if (mask & ~M::all) return nullptr;
-            bool ok = true;
-            [&]<std::size_t... K>(std::index_sequence<K...>) {
-                ((ok = ok && (M::template kind<K> != sd_detail::kMemberPlain || !(mask >> K & 1u) || check_plain<K>(p, end))), ...);
-            }(std::make_index_sequence<M::N>{});
-            if (!ok) return nullptr;
+            if (mask & M::plain_bool_mask) {
+                bool ok = true;
+                [&]<std::size_t... K>(std::index_sequence<K...>) {
+                    ((ok = ok && (M::template kind<K> != sd_detail::kMemberPlain || !(mask >> K & 1u) || check_plain<K>(p, end))), ...);
+                }(std::make_index_sequence<M::N>{});
+                if (!ok) return nullptr;
+            } else {
+                // All named plain fields can be checked as one packed span.
+                const std::size_t bytes = plain_change_bytes(mask);
+                if (std::size_t(end - p) < bytes) return nullptr;
+                p += bytes;
+            }
             if constexpr (M::container_mask != 0) {
                 for (std::uint64_t m = mask & M::container_mask; m && p; m &= m - 1)
-                    M::member(unsigned(std::countr_zero(m)), [&]<std::size_t K>() { p = check_member<K>(p, end); });
+                    M::container_member(unsigned(std::countr_zero(m)), [&]<std::size_t K>() { p = check_member<K>(p, end); });
             }
             return p;
         }
@@ -1002,6 +1003,19 @@ namespace XOffsetDatastructure::xsync {
                 const std::uint64_t m = mask & sm;
                 return m ? std::size_t(fast_popcount32(std::uint32_t(m)) + fast_popcount32(std::uint32_t(m >> 32))) * S : 0;
             }
+        }
+        XOFFSET_DETAIL_INLINE static std::size_t plain_change_bytes(std::uint64_t mask) noexcept {
+            using M = members;
+            std::size_t bytes = plain_size_room<1>(mask) + plain_size_room<2>(mask)
+                              + plain_size_room<4>(mask) + plain_size_room<8>(mask);
+            if constexpr (M::plain_other_mask != 0) {
+                if (mask & M::plain_other_mask) {
+                    [&]<std::size_t... K>(std::index_sequence<K...>) XOFFSET_DETAIL_LAMBDA_INLINE {
+                        (((M::plain_other_mask >> K & 1u) && (mask >> K & 1u) ? (void)(bytes += M::template size<K>) : (void)0), ...);
+                    }(std::make_index_sequence<M::N>{});
+                }
+            }
+            return bytes;
         }
         template <std::size_t Lo, std::size_t Len>
         XOFFSET_DETAIL_INLINE static void put_plain_chunk(char*& d, const char* s, std::uint64_t mask) noexcept {
@@ -1337,20 +1351,29 @@ namespace XOffsetDatastructure::xsync {
         };
     } // namespace sd_detail
 
-    /// Receiver side of one XS stream: the stream and version of the last
-    /// message applied, and the scratch the full check uses (kept, so applying
-    /// messages does not allocate once it has grown). One cursor per stream,
-    /// next to the records it keeps.
-    class XSyncCursor {
+    /// Position of one replica in its XS stream. Keep one per target when
+    /// several replicas take turns using the same XSyncScratch.
+    class XSyncStreamState {
     public:
-        /// No key message applied yet, or the last message failed while it
-        /// was being applied: only a key message applies.
         bool empty() const noexcept { return !keyed_; }
         std::uint64_t stream() const noexcept { return stream_; }
         std::uint32_t version() const noexcept { return version_; }
-        /// Forget the state: only a key message applies next.
+        /// Forget the stream. A key message is required to resume.
         void clear() noexcept { stream_ = 0; version_ = 0; keyed_ = false; }
-        void release_scratch() noexcept {
+
+    private:
+        friend struct sd_detail::SyncAccess;
+        std::uint64_t stream_ = 0;
+        std::uint32_t version_ = 0;
+        bool keyed_ = false;
+    };
+
+    /// Temporary storage for one full apply. Reuse it across streams and
+    /// record types after the preceding apply returns. Concurrent or nested
+    /// calls need separate scratch. It holds no replica or stream position.
+    class XSyncScratch {
+    public:
+        void release() noexcept {
             std::vector<sd_detail::SyncOp>().swap(ops_);
             std::vector<std::uint64_t>().swap(seen_);
             stamp_ = 0;
@@ -1358,12 +1381,24 @@ namespace XOffsetDatastructure::xsync {
 
     private:
         friend struct sd_detail::SyncAccess;
-        std::uint64_t stream_ = 0;
-        std::uint32_t version_ = 0;
-        bool keyed_ = false;
-        std::uint32_t stamp_ = 0;               // this message's mark in seen_
+        std::uint32_t stamp_ = 0;
         std::vector<sd_detail::SyncOp> ops_;
-        std::vector<std::uint64_t> seen_;      // (stamp << 38) | (table << 32 | id)
+        std::vector<std::uint64_t> seen_;      // (stamp << 38) | (table << 32) | id
+    };
+
+    /// One stream position with its own reusable full-check scratch.
+    class XSyncCursor {
+    public:
+        bool empty() const noexcept { return state_.empty(); }
+        std::uint64_t stream() const noexcept { return state_.stream(); }
+        std::uint32_t version() const noexcept { return state_.version(); }
+        void clear() noexcept { state_.clear(); }
+        void release_scratch() noexcept { scratch_.release(); }
+
+    private:
+        friend struct sd_detail::SyncAccess;
+        XSyncStreamState state_;
+        XSyncScratch scratch_;
     };
 
     /// Whether msg is a key message: an XS 2.0 head with the KEY flag. A
@@ -1620,6 +1655,9 @@ namespace XOffsetDatastructure::xsync {
         struct SyncAccess {
             using vstatus = ::XOffsetDatastructure::detail::vstatus;
 
+            static XSyncStreamState& state(XSyncCursor& cur) noexcept { return cur.state_; }
+            static XSyncScratch& scratch(XSyncCursor& cur) noexcept { return cur.scratch_; }
+
             XOFFSET_DETAIL_COLD static vstatus fail(XErrc code, const char* why) {
                 XOFFSET_VFAIL(XException, code, why);
             }
@@ -1636,7 +1674,7 @@ namespace XOffsetDatastructure::xsync {
             // The head and the stream and version rules against cur, with
             // room for the root (root bytes): where the root starts, or
             // nullptr (head_error() says why).
-            XOFFSET_DETAIL_INLINE static const char* head(const char* p, const char* end, const XSyncCursor& cur, SyncHead& h,
+            XOFFSET_DETAIL_INLINE static const char* head(const char* p, const char* end, const XSyncStreamState& cur, SyncHead& h,
                                                         std::size_t root) noexcept {
                 if (std::size_t(end - p) < kSyncHead + root || p[0] != 'X' || p[1] != 'S' ||
                     static_cast<unsigned char>(p[2]) != kFormat) return nullptr;
@@ -1651,7 +1689,7 @@ namespace XOffsetDatastructure::xsync {
                 } else if (!cur.keyed_ || h.version != std::uint32_t(cur.version_ + 1)) return nullptr;
                 return p;
             }
-            XOFFSET_DETAIL_COLD static vstatus head_error(const char* p, const char* end, const XSyncCursor& cur, std::size_t root) {
+            XOFFSET_DETAIL_COLD static vstatus head_error(const char* p, const char* end, const XSyncStreamState& cur, std::size_t root) {
                 const std::size_t n = std::size_t(end - p);
                 if ((n >= 1 && p[0] != 'X') || (n >= 2 && p[1] != 'S'))
                     return fail(XErrc::bad_magic, "shared delta: not an XS message");
@@ -1669,7 +1707,7 @@ namespace XOffsetDatastructure::xsync {
                 return fail(XErrc::truncated, "shared delta: message ends inside its head or root record");
             }
 
-            static void done(XSyncCursor& cur, const SyncHead& h) noexcept {
+            static void done(XSyncStreamState& cur, const SyncHead& h) noexcept {
                 cur.stream_ = h.stream;
                 cur.version_ = h.version;
                 cur.keyed_ = true;
@@ -1686,7 +1724,7 @@ namespace XOffsetDatastructure::xsync {
             // Bodies are the sender's. A message rejected after its head may
             // be partly applied: the cursor is then empty (ask for a key).
             template <class Target>
-            static vstatus admit(const char* const begin, const char* const end, XSyncCursor& cur, Target& t) {
+            static vstatus admit(const char* const begin, const char* const end, XSyncStreamState& cur, Target& t) {
                 check_target<Target>();
                 using R0 = sync_record_t<Target, 0>;
                 constexpr std::size_t root = XRecordBody<R0>::whole_body::fixed;
@@ -1763,7 +1801,7 @@ namespace XOffsetDatastructure::xsync {
             // Entries seen in this message. The first 64 ops: a 256-bit
             // filter on the stack, and an op whose bit is set is compared with
             // the ops before it. Past them: open addressing over (table, id)
-            // in the cursor, marked with the message's stamp (no clearing per
+            // in the scratch, marked with the message's stamp (no clearing per
             // message).
             struct Seen {
                 std::uint64_t filter[4] = {0, 0, 0, 0};
@@ -1784,24 +1822,24 @@ namespace XOffsetDatastructure::xsync {
                 }
             }
             // The table for ops 0..n-1 (n >= 64) and their keys in it.
-            XOFFSET_DETAIL_NOINLINE static void seen_grow(XSyncCursor& cur, Seen& s, const SyncOp* ops, std::size_t n) {
+            XOFFSET_DETAIL_NOINLINE static void seen_grow(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n) {
                 if (s.size == 0) {
                     // This message's first use: a new stamp.
-                    if (++cur.stamp_ == (1u << 26)) {
-                        cur.stamp_ = 1;
-                        std::fill(cur.seen_.begin(), cur.seen_.end(), std::uint64_t(0));
+                    if (++scratch.stamp_ == (1u << 26)) {
+                        scratch.stamp_ = 1;
+                        std::fill(scratch.seen_.begin(), scratch.seen_.end(), std::uint64_t(0));
                     }
-                    s.mark = std::uint64_t(cur.stamp_) << 38;
+                    s.mark = std::uint64_t(scratch.stamp_) << 38;
                 }
-                std::size_t size = std::max<std::size_t>(cur.seen_.size(), 256);
+                std::size_t size = std::max<std::size_t>(scratch.seen_.size(), 256);
                 while (size < 2 * (n + 1)) size *= 2;
-                if (cur.seen_.size() < size) cur.seen_.assign(size, 0);
-                s.cells = cur.seen_.data();
-                s.size = cur.seen_.size();
+                if (scratch.seen_.size() < size) scratch.seen_.assign(size, 0);
+                s.cells = scratch.seen_.data();
+                s.size = scratch.seen_.size();
                 for (std::size_t k = 0; k < n; ++k) (void)seen_add(s, op_key(ops[k]));
             }
             // Whether entry key, op n's, is one of ops 0..n-1's; notes it.
-            XOFFSET_DETAIL_INLINE static bool seen_before(XSyncCursor& cur, Seen& s, const SyncOp* ops, std::size_t n, std::uint64_t key) {
+            XOFFSET_DETAIL_INLINE static bool seen_before(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n, std::uint64_t key) {
                 if (n < 64) {
                     const unsigned bit = unsigned((key * 0x9E3779B97F4A7C15ull) >> 56);
                     const std::uint64_t m = std::uint64_t(1) << (bit & 63u);
@@ -1812,7 +1850,7 @@ namespace XOffsetDatastructure::xsync {
                     s.filter[bit >> 6] |= m;
                     return false;
                 }
-                if (s.size < 2 * (n + 1)) [[unlikely]] seen_grow(cur, s, ops, n);
+                if (s.size < 2 * (n + 1)) [[unlikely]] seen_grow(scratch, s, ops, n);
                 return !seen_add(s, key);
             }
 
@@ -1847,7 +1885,7 @@ namespace XOffsetDatastructure::xsync {
             // ops apply (the receiver could not add an entry, out of storage)
             // leaves the ops before it applied and the cursor empty.
             template <class Target>
-            static vstatus full(const char* const begin, const char* const end, XSyncCursor& cur, Target& t) {
+            static vstatus full(const char* const begin, const char* const end, XSyncStreamState& cur, Target& t, XSyncScratch& scratch) {
                 check_target<Target>();
                 using R0 = sync_record_t<Target, 0>;
                 constexpr std::size_t root = XRecordBody<R0>::whole_body::fixed;
@@ -1859,6 +1897,12 @@ namespace XOffsetDatastructure::xsync {
                 const char* const root_body = p;
                 p = XRecordBody<R0>::check_whole(p, end);
                 if (!p) [[unlikely]] return fail(XErrc::invalid_payload, kBadBody);
+                // Short deltas need no per-stream scratch access. If a later
+                // section spills, keep the checked handles for the apply pass.
+                constexpr std::size_t local_capacity = 16;
+                SyncOp local[local_capacity];
+                SyncOp* ops = local;
+                std::size_t capacity = local_capacity;
                 Seen seen;
                 std::size_t n = 0;
                 while (p != end) {
@@ -1869,8 +1913,13 @@ namespace XOffsetDatastructure::xsync {
                     const std::uint32_t count = w >> 8;
                     // Every op takes at least four bytes.
                     if (std::size_t(end - p) / 4 < count) [[unlikely]] return fail_op(kCut);
-                    if (cur.ops_.size() < n + count) cur.ops_.resize(std::max(n + count, 2 * cur.ops_.size()));
-                    SyncOp* const ops = cur.ops_.data();
+                    if (n + count > capacity) {
+                        if (scratch.ops_.size() < n + count)
+                            scratch.ops_.resize(std::max(n + count, 2 * scratch.ops_.size()));
+                        if (capacity == local_capacity) std::copy_n(local, n, scratch.ops_.data());
+                        ops = scratch.ops_.data();
+                        capacity = scratch.ops_.size();
+                    }
                     const char* e = sync_switch<sync_tables<Target>>(table, [&]<unsigned K>() XOFFSET_DETAIL_LAMBDA_INLINE -> const char* {
                         if constexpr (K == 0) return kBadKind;
                         else {
@@ -1881,7 +1930,7 @@ namespace XOffsetDatastructure::xsync {
                                 if (end - p < 4) [[unlikely]] return kCut;
                                 const std::uint32_t id = load<std::uint32_t>(p);
                                 p += 4;
-                                if (seen_before(cur, seen, ops, n, std::uint64_t(K) << 32 | id)) [[unlikely]] return kTwice;
+                                if (seen_before(scratch, seen, ops, n, std::uint64_t(K) << 32 | id)) [[unlikely]] return kTwice;
                                 const std::int64_t hd = t.template find<K>(id);
                                 const char* const body = p;
                                 if (kind == XSyncKind::change) {
@@ -1903,7 +1952,6 @@ namespace XOffsetDatastructure::xsync {
                 cur.keyed_ = false;
                 XRecordBody<R0>::apply_whole(root_body, t.template record<0>(rh));
                 sync_applied<0>(t, 0, rh);
-                const SyncOp* const ops = cur.ops_.data();
                 for (std::size_t i = 0; i < n; ++i) {
                     const char* e = sync_switch<sync_tables<Target>>(unsigned(ops[i].code >> 2), [&]<unsigned K>() XOFFSET_DETAIL_LAMBDA_INLINE -> const char* {
                         if constexpr (K == 0) return kBadKind;

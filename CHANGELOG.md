@@ -5,6 +5,11 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta receivers can keep an `XSyncStreamState` per replica and reuse one
+  `XSyncScratch` per active worker for full checks. Short deltas keep their checked
+  operations on the stack. Scalar change bodies without selected boolean fields use
+  a single bounds check for their packed data.
+
 - Composed saves to a string capture their inputs before growing the output. Host allocation
   callbacks can change or release the source buffers after capture. Output that overlaps an
   input is rejected intact. Compact vectors with a small scalar prefix followed by container

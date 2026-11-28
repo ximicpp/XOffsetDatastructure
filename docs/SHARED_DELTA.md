@@ -244,6 +244,28 @@ server does not read a client's uplink as a shared delta). The tier follows
 the link (admit by default, section 3); `apply_sync<XCheck::full>` checks
 every body first.
 
+### Receiving many streams on a worker
+
+Keep one `xs::XSyncStreamState` with each replica and one `xs::XSyncScratch` on each
+worker that runs full checks. Route each message to its own replica and position.
+
+```cpp
+xs::XSyncScratch scratch;
+for (auto& delivery : ready) {
+    auto& client = clients[delivery.client_id];
+    auto result = rx.apply_sync<XCheck::full>(delivery.wire, client.state, client.target, scratch);
+    if (!result) request_key(client);
+}
+```
+
+The worker can reuse its scratch after each call, including calls that return an error.
+A stream can use another worker's scratch for its next message. Keep exclusive access
+to the target and state throughout an apply. Overlapping or reentrant full applies need
+separate scratch. Each active worker retains room for its largest full check.
+`scratch.release()` returns that memory without clearing any stream. The three-argument
+overload with `XSyncCursor` keeps a position and scratch together for a single replica.
+Both forms accept a string view or a byte span and use the same wire and checks.
+
 ### The target
 
 | Member | Called | Contract |

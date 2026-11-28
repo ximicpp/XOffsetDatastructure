@@ -88,7 +88,7 @@ namespace detail {
         }
     };
 
-    inline std::span<const std::byte> as_wire(const std::string& data) noexcept {
+    inline std::span<const std::byte> as_wire(std::string_view data) noexcept {
         return {reinterpret_cast<const std::byte*>(data.data()), data.size()};
     }
 
@@ -355,6 +355,21 @@ public:
     /// load_verified<T> accepts.
     template <XCheck C = default_mutable_check<L>, class Target>
     [[nodiscard]] XStatus apply_sync(std::span<const std::byte> msg, xsync::XSyncCursor& cursor, Target& target) {
+        using Access = xsync::sd_detail::SyncAccess;
+        return apply_sync<C>(msg, Access::state(cursor), target, Access::scratch(cursor));
+    }
+
+    template <XCheck C = default_mutable_check<L>, class Target>
+    [[nodiscard]] XStatus apply_sync(std::string_view msg, xsync::XSyncCursor& cursor, Target& target) {
+        return apply_sync<C>(detail::as_wire(msg), cursor, target);
+    }
+
+    /// Keep a position per replica and reuse one worker's scratch for
+    /// successive applies. Scratch is used only when the effective check
+    /// is full. The records and state belong to the supplied target.
+    template <XCheck C = default_mutable_check<L>, class Target>
+    [[nodiscard]] XStatus apply_sync(std::span<const std::byte> msg, xsync::XSyncStreamState& state, Target& target,
+                                     xsync::XSyncScratch& scratch) {
         static_assert(L != XLink::from_client,
                       "XReceiver<XLink::from_client>::apply_sync: shared deltas go from a server to its clients "
                       "and between servers; a client's uplink is not read as one");
@@ -363,15 +378,16 @@ public:
         const char* const end = p + msg.size();
         return detail::try_v([&] {
             if constexpr (C == XCheck::full || detail::force_full_check)
-                return xsync::sd_detail::SyncAccess::full(p, end, cursor, target);
+                return xsync::sd_detail::SyncAccess::full(p, end, state, target, scratch);
             else
-                return xsync::sd_detail::SyncAccess::admit(p, end, cursor, target);
+                return xsync::sd_detail::SyncAccess::admit(p, end, state, target);
         });
     }
 
     template <XCheck C = default_mutable_check<L>, class Target>
-    [[nodiscard]] XStatus apply_sync(std::string_view msg, xsync::XSyncCursor& cursor, Target& target) {
-        return apply_sync<C>(std::span<const std::byte>(reinterpret_cast<const std::byte*>(msg.data()), msg.size()), cursor, target);
+    [[nodiscard]] XStatus apply_sync(std::string_view msg, xsync::XSyncStreamState& state, Target& target,
+                                     xsync::XSyncScratch& scratch) {
+        return apply_sync<C>(detail::as_wire(msg), state, target, scratch);
     }
 
     /// A read-only view of `wire`'s root in the wire's own bytes, without a

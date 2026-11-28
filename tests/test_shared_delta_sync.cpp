@@ -66,6 +66,86 @@ std::string change(const Unit& u, std::uint64_t mask) {
     return std::string(o.view().substr(4));
 }
 
+struct SlotLimitedTarget : Target {
+    template <unsigned K> std::int64_t enter(std::uint32_t id) {
+        return idx.size() == 20 ? -1 : Target::template enter<K>(id);
+    }
+};
+
+// A fanout worker visits independent streams and may hand a stream to another
+// worker for the next tick. Keys and changes reuse operation IDs across streams.
+void shared_scratch() {
+    constexpr std::size_t counts[] = {15, 65, 137};
+    Server servers[3];
+    Replica clients[3], reference[3];
+    xs::XSyncStreamState states[3];
+    xs::XSyncScratch workers[2];
+    for (unsigned i = 0; i < 3; ++i) {
+        auto& s = servers[i];
+        s.stream += i;
+        s.version = 100 * i;
+        s.v().units.resize(counts[i]);
+        s.b().units.resize(counts[i]);
+        for (std::size_t k = 0; k < counts[i]; ++k) {
+            s.ids.push_back(std::uint32_t(k + 1));
+            auto& u = s.v().units[k];
+            u.id = s.ids.back();
+            u.hp = std::int32_t(1000 * i + k);
+        }
+    }
+    for (unsigned tick = 0; tick < 9; ++tick) {
+        if (tick == 4) workers[0].release();
+        for (unsigned i = 0; i < 3; ++i) {
+            auto& s = servers[i];
+            bool key = tick == 0 || (tick == 6 && i == 1);
+            if (key) {
+                states[i].clear();
+                clients[i].reset();
+                reference[i].reset();
+            }
+            s.v().head.tick = tick;
+            for (std::size_t k = 0; k < counts[i]; k += (tick % 3 == 1 ? 11 : 1))
+                s.v().units[k].hp += std::int32_t(i + tick);
+            const std::string_view msg = key ? s.key() : s.delta();
+            auto& worker = workers[tick == 0 ? 0 : (tick + i) % 2];
+            auto result = tick % 3 == 1
+                ? receiver().apply_sync<xo::XCheck::admit>(msg, states[i], clients[i].t, worker)
+                : receiver().apply_sync<xo::XCheck::full>(std::as_bytes(std::span(msg.data(), msg.size())),
+                                                         states[i], clients[i].t, worker);
+            expect(result, XErrc::ok, "worker scratch receive", int(tick));
+            expect(apply_full(reference[i], msg), XErrc::ok, "cursor receive", int(tick));
+            if (states[i].empty() || states[i].stream() != s.stream || states[i].version() != s.version ||
+                !s.matches(clients[i]) || !s.matches(reference[i]) ||
+                clients[i].t.applied_ops != reference[i].t.applied_ops)
+                fail("independent stream state or target", int(tick));
+            if (tick == 3) {
+                expect(receiver().apply_sync<xo::XCheck::full>(msg, states[i], clients[i].t, worker),
+                       XErrc::delta_base_mismatch, "redelivery on worker", int(tick));
+                if (states[i].version() != s.version || !s.matches(clients[i]) ||
+                    clients[i].t.applied_ops != reference[i].t.applied_ops)
+                    fail("redelivery changed the replica", int(tick));
+            }
+        }
+    }
+
+    // The message is valid, but this target runs out of slots while applying
+    // its key. The worker remains usable by an unrelated, current stream.
+    Replica limited_view;
+    SlotLimitedTarget limited;
+    limited.buf = &limited_view.buf;
+    xs::XSyncStreamState limited_state;
+    Server empty;
+    expect(receiver().apply_sync<xo::XCheck::full>(empty.key(), limited_state, limited, workers[0]),
+           XErrc::ok, "initialize limited target", -1);
+    expect(receiver().apply_sync<xo::XCheck::full>(servers[2].key(), limited_state, limited, workers[0]),
+           XErrc::invalid_payload, "target at capacity", -1);
+    if (!limited_state.empty() || limited.idx.size() != 20) fail("partial apply on limited target", -1);
+    expect(receiver().apply_sync<xo::XCheck::full>(servers[0].delta(), states[0], clients[0].t, workers[0]),
+           XErrc::ok, "reuse worker after target refusal", -1);
+    if (!servers[0].matches(clients[0]) || states[0].version() != servers[0].version)
+        fail("worker after target refusal", -1);
+}
+
 void rules() {
     Server s;
     std::mt19937 rng(7);
@@ -228,6 +308,7 @@ std::string corrupt(std::string m, std::mt19937& rng, const std::string& other) 
 } // namespace
 
 int main() {
+    shared_scratch();
     rules();
     std::mt19937 rng(20261110);
     auto pick = [&](unsigned n) { return unsigned(rng() % n); };
