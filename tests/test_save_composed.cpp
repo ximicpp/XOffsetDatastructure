@@ -110,6 +110,19 @@ void check(Buffer& draft, Buffer& a, Buffer& b, const std::string& where) {
             outputs_agree(want, [&](auto& out) {
                 return draft.save_compact_into(out, options, xo::xassign(d.items, a.plain_root().items), xo::xassign(d.title, b.plain_root().title));
             }, w + " items+title");
+            const std::string header("B\0\0\0\1", 5);
+            std::string queue = header;
+            auto items = xo::xassign(d.items, a.plain_root().items);
+            auto title = xo::xassign(d.title, b.plain_root().title);
+            const auto n = draft.save_compact_at(queue, header.size(), options, items, title);
+            need(n == want.size() && queue == header + want, w + ": first framed wire");
+            queue += header;
+            const auto offset = queue.size();
+            queue.append(want.size() + 17, 'Q');
+            auto result = static_cast<xo::XBuffer&>(draft).try_save_compact_at<fz::Root>(
+                queue, offset, options, items, title);
+            need(result && *result == n && queue == header + want + header + want,
+                 w + ": replace second frame and discard old suffix");
             auto loaded = typed_load(want);
             need(bool(loaded), w + ": composed wire rejected by load_verified");
             ++composed_cases;
@@ -233,6 +246,63 @@ void nearby_packet_slots() {
              "exact-fit packet in a separate donor block");
     }
     need(draft.copy_bytes() == draft_before && wire == wire_before, "packet changed draft or donor wire");
+}
+
+void framed_errors_and_views() {
+    auto draft = make_cmp(11);
+    auto donor = make_cmp(21);
+    auto& d = draft.plain_root();
+    auto& src = donor.plain_root();
+    const auto a = xo::xassign(d.named, src.named);
+    const std::string previous("queue\0old", 9);
+    auto out = previous;
+    for (auto off : {out.size() + 1, (std::numeric_limits<std::size_t>::max)()}) {
+        const auto bad = draft.try_save_compact_at(out, off, kTight, a);
+        need(!bad && bad.code() == xo::XErrc::invalid_argument && out == previous, "bad frame offset");
+    }
+    auto rejects_at = [&](const auto&... assignments) {
+        out = previous;
+        auto bad = draft.try_save_compact_at(out, 6, kTight, assignments...);
+        need(!bad && bad.code() == xo::XErrc::invalid_argument && out == previous.substr(0, 6),
+             "invalid framed assignment kept stale suffix");
+    };
+    rejects_at(a, a);
+    rejects_at(xo::xassign(src.other, src.named));
+    rejects_at(xo::XAssign<cmp::Named>{&d.named, nullptr});
+    auto wire = donor.save_compact(kTight);
+    const auto snapshot = wire;
+    xo::XReceiver<xo::XLink::from_client> rx(xo::XBuffer::maximum_capacity(1u << 22));
+    auto view = rx.view<cmp::Root, xo::XCheck::bounds>(wire);
+    need(bool(view), "framed donor view");
+    const auto assignment = xo::xassign(d.named, view->root().named);
+    auto overlap = draft.try_save_compact_at(wire, 5, kTight, assignment);
+    need(!overlap && overlap.code() == xo::XErrc::invalid_state && wire == snapshot,
+         "framed save changed its donor view");
+    auto expected = draft.clone();
+    expected.plain_root().named = src.named;
+    const auto want = expected.save_compact(kTight);
+    out.reserve(1u << 18);
+    const auto* storage = out.data();
+    auto first = draft.try_save_compact_at(out, 0, kTight, assignment);
+    need(first && *first == want.size() && out == want && out.data() == storage,
+         "external view into a separate reserved frame");
+    auto second = draft.try_save_compact_at(out, out.size(), kTight);
+    need(second && out == want + draft.save_compact(kTight) && out.data() == storage,
+         "append plain frame to existing framed wire");
+    auto wrong = static_cast<xo::XBuffer&>(draft).try_save_compact_at<cmp::Loadout>(out, 2);
+    need(!wrong && out == want.substr(0, 2), "wrong root retained a framed suffix");
+    out = previous;
+    draft.record_error(xo::XErrc::out_of_storage);
+    auto sticky = draft.try_save_compact_at(out, 2, kTight);
+    need(!sticky && sticky.code() == xo::XErrc::out_of_storage && out == previous.substr(0, 2),
+         "framed save ignored a failed edit");
+    draft.clear_error();
+    auto owner = std::move(draft);
+    out = previous;
+    auto moved = draft.try_save_compact_at(out, 2, kTight);
+    need(!moved && out == previous.substr(0, 2), "moved-from writer retained a framed suffix");
+    auto retry = owner.try_save_compact_at(out, 2, kTight);
+    need(retry && out == previous.substr(0, 2) + owner.save_compact(kTight), "moved owner failed to append");
 }
 
 // A target with implicit padding: the composed wire carries zero padding
@@ -412,6 +482,7 @@ void heap_string_words() {
 
 int main(int argc, char** argv) {
     nearby_packet_slots();
+    framed_errors_and_views();
     padded_targets();
     inline_loadout();
     heap_string_words();

@@ -568,6 +568,20 @@ namespace detail {
         std::uintptr_t first;
         std::uintptr_t last; // inclusive for a nonempty packet
 
+        static CompactPacketRange from(const void* p, std::size_t n) noexcept {
+            const auto start = reinterpret_cast<std::uintptr_t>(p);
+            return {start, start + (n - 1)}; // n is nonzero, in a live allocation
+        }
+        bool overlaps(const void* ptr, std::size_t bytes) const noexcept {
+            const auto p = reinterpret_cast<std::uintptr_t>(ptr);
+            return bytes != 0 && ((p <= last) & ((p >= first) | (first - p < bytes)));
+        }
+        bool outside_arenas() const noexcept {
+            // A nonzero directory entry covers a whole granule reserved by XOffset.
+            // Only prove separation for a single addressable, unregistered granule.
+            return (last >> OwnerMap::address_bits) == 0 && ((first ^ last) >> OwnerMap::granule_shift) == 0 &&
+                   OwnerMap::entry(first) == 0;
+        }
         template<class M>
         bool may_share_image(const XAssign<M>& assignment) const noexcept {
             if constexpr (!compact_has_heads<M>()) return false;
@@ -595,6 +609,17 @@ namespace detail {
             // for an input block whose last address is the last addressable byte.
             aliases |= (p <= out.last) & ((p >= out.first) | (out.first - p < bytes));
         }
+    };
+    struct CompactStringStorage {
+        CompactPacketRange object, characters;
+        bool overlaps(const void* p, std::size_t n) const noexcept {
+            return object.overlaps(p, n) || characters.overlaps(p, n);
+        }
+    };
+    struct CompactStringInputMeasure : CompactMeasure {
+        CompactStringStorage out;
+        bool aliases = false;
+        void reads(const void* p, std::size_t n) noexcept { aliases |= out.overlaps(p, n); }
     };
     static_assert(offsetof(XString, data_delta) == 0 && offsetof(XString, size_) == 4 &&
                   offsetof(XString, capacity_) == 8 && sizeof(XString) == 12);
@@ -1211,7 +1236,7 @@ namespace detail {
     // for them. One graph walk writes the compact wire and sets its length.
     template<class T, class... M>
     XOFFSET_DETAIL_INLINE std::size_t write_compact_at_limit(std::string& out, std::size_t limit,
-            const T& root, std::uint32_t slack_div, const ComposeSet<M...>& set) {
+            const T& root, std::uint32_t slack_div, const ComposeSet<M...>& set, std::size_t offset = 0) {
         auto emit = [&root, &set, slack_div](char* dst, std::size_t room) noexcept {
             return slack_div == 0 ? write_compact_wire<true>(dst, room, root, 0, set)
                                   : write_compact_wire<false>(dst, room, root, slack_div, set);
@@ -1221,33 +1246,40 @@ namespace detail {
         // in the live string, it can be written without resizing to capacity.
         // Bound the first attempt so larger changing snapshots still take one walk.
         constexpr std::size_t small_packet = 512;
-        const auto previous = out.size();
+        const auto previous = out.size() - offset;
         if (previous >= compact_root_end<T>() && previous <= small_packet && previous < limit) {
-            const auto actual = emit(out.data(), previous);
+            const auto actual = emit(out.data() + offset, previous);
             if (actual != 0) {
-                if (actual != previous) out.resize(actual);
+                if (actual != previous) out.resize(offset + actual);
                 return actual;
             }
         }
-        out.resize_and_overwrite(limit, emit);
+        out.resize_and_overwrite(offset + limit, [&](char* dst, std::size_t) noexcept {
+            return offset + emit(dst + offset, limit);
+        });
 #else
-        out.resize(limit);
-        out.resize(emit(out.data(), limit));
+        out.resize(offset + limit);
+        out.resize(offset + emit(out.data() + offset, limit));
 #endif
-        return out.size();
+        return out.size() - offset;
     }
 
     template<class T, class... M>
     XOFFSET_DETAIL_INLINE std::size_t write_reserved_compact(std::string& out, const T& root,
-            std::uint32_t slack_div, const ComposeSet<M...>& set) {
-        auto limit = compact_wire_limit(out.capacity());
+            std::uint32_t slack_div, const ComposeSet<M...>& set, std::size_t offset = 0, [[maybe_unused]] std::size_t hint = 0) {
+        auto limit = compact_wire_limit(out.capacity() - offset);
         if (limit < compact_root_end<T>()) return 0;
 #if !defined(__cpp_lib_string_resize_and_overwrite) || __cpp_lib_string_resize_and_overwrite < 202110L
         // resize() initializes new characters. A reusable network buffer can
         // have megabytes of capacity left from its previous large message.
         // Try the existing characters first, then grow only to the measured wire.
-        const auto initialized = compact_wire_limit(out.size());
+        const auto initialized = compact_wire_limit(out.size() - offset);
         if (initialized < limit) {
+            if (initialized == 0 && hint != 0) {
+                const auto trial = (std::min)(hint, limit);
+                const auto written = write_compact_at_limit(out, trial, root, slack_div, set, offset);
+                if (written != 0 || trial == limit) return written;
+            }
             if (initialized >= compact_root_end<T>()) {
                 // For similarly sized snapshots a little writable headroom can
                 // avoid restarting a nested graph just because the next player
@@ -1256,7 +1288,7 @@ namespace detail {
                 constexpr std::size_t max_headroom = 4096;
                 const auto extra = limit / 4 <= initialized
                     ? (std::min)(limit - initialized, max_headroom) : 0;
-                const auto written = write_compact_at_limit(out, initialized + extra, root, slack_div, set);
+                const auto written = write_compact_at_limit(out, initialized + extra, root, slack_div, set, offset);
                 if (written != 0) return written;
             }
             if constexpr (sizeof...(M) == 0) limit = measure_compact(root, limit, slack_div);
@@ -1264,7 +1296,7 @@ namespace detail {
             if (limit == 0) return 0;
         }
 #endif
-        return write_compact_at_limit(out, limit, root, slack_div, set);
+        return write_compact_at_limit(out, limit, root, slack_div, set, offset);
     }
 
     // The caller has checked aliasing and sticky errors. Only write after the
@@ -1705,7 +1737,133 @@ namespace detail {
                                                  const XAssign<M>&... assigns) {
         XOFFSET_VREQUIRE(save_composed_into_v<T>(source, out, options, assigns...));
     }
+    template<class... M>
+    XOFFSET_DETAIL_INLINE vstatus check_compact_string_inputs_v(const XBuffer& source, const std::string& out,
+            bool& too_large, const XAssign<M>&... assigns) {
+        if (out.capacity() == (std::numeric_limits<std::size_t>::max)())
+            XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "save_compact_at: invalid output capacity");
+        const CompactStringStorage storage{CompactPacketRange::from(&out, sizeof(out)),
+            CompactPacketRange::from(out.data(), out.capacity() + 1)};
+        if (storage.overlaps(&source, sizeof(source)) || storage.overlaps(source.get_address(), source.get_size()))
+            XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_at: output aliases the draft");
+        if constexpr (sizeof...(M) != 0) {
+            const bool outside = storage.object.outside_arenas() && storage.characters.outside_arenas();
+            const auto aliases = [&]<class U>(const XAssign<U>& a) {
+                if (storage.overlaps(&a, sizeof(a))) return true;
+                if constexpr (compact_has_heads<U>()) {
+                    // An arena owns whole registered granules. A live value there,
+                    // including a wire view backed by that arena, reads registered
+                    // bytes. A nearby view in ordinary storage takes the exact walk.
+                    if (outside && OwnerMap::reachable(a.source, sizeof(U)) &&
+                        OwnerMap::entry(reinterpret_cast<std::uintptr_t>(a.source)) != 0) return false;
+                    if (storage.overlaps(a.source, sizeof(U))) return true;
+                    if (!a.source || (!storage.object.may_share_image(a) && !storage.characters.may_share_image(a))) return false;
+                    CompactStringInputMeasure scan{{0, XBufferCore::MAX_PAYLOAD, 0}, storage};
+                    compact_value(*a.source, scan);
+                    too_large |= scan.overflow;
+                    return scan.aliases;
+                } else {
+                    return storage.overlaps(a.source, sizeof(U));
+                }
+            };
+            if ((aliases(assigns) || ...))
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_at: output aliases an assignment");
+        }
+
+        return vok();
+    }
+
+    // Only a capacity miss takes a snapshot. Growing out may invoke a host
+    // allocation callback that moves a donor. Read the complete wire first.
+    template<class T, class... M>
+    XOFFSET_DETAIL_NOINLINE vstatus grow_compact_frame_v(std::string& out, std::size_t offset,
+            const T& root, std::uint32_t slack, const ComposeSet<M...>& set, std::size_t hint) {
+        // A small frame can be captured in one walk, even on its first send.
+        char small[2048];
+        std::unique_ptr<char, decltype(&std::free)> heap(nullptr, &std::free);
+        auto room = sizeof(small);
+        if (hint > room) {
+            heap.reset(static_cast<char*>(std::malloc(hint)));
+            if (heap) room = hint;
+        }
+        auto capture = [&](char* dst, std::size_t limit) noexcept {
+            return slack == 0 ? write_compact_wire<true>(dst, limit, root, 0, set)
+                              : write_compact_wire<false>(dst, limit, root, slack, set);
+        };
+        char* data = heap ? heap.get() : small;
+        const auto captured = capture(data, room);
+        const auto size = captured ? captured : measure_composed(root, XBufferCore::MAX_PAYLOAD, slack, set);
+        if (size == 0)
+            XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_at: payload exceeds the wire limit");
+        if (size > out.max_size() - offset)
+            XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "save_compact_at: frame exceeds the string limit");
+        if (!captured) {
+            heap.reset();
+            heap.reset(static_cast<char*>(std::malloc(size)));
+            if (!heap) XOFFSET_VFAIL_BAD_ALLOC();
+            data = heap.get();
+            if (capture(data, size) != size)
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_at: source changed during capture");
+        }
+        const auto total = offset + size;
+        out.resize(offset);
+        out.reserve(total + (std::min)(size / 8, out.max_size() - total));
+        out.append(data, size);
+        return vok();
+    }
+
 }
+
+    template<class T, class... M>
+    detail::vstatus XBuffer::save_compact_at_v(std::string& out, std::size_t offset,
+                                               XCompactOptions options, const XAssign<M>&... assigns) {
+        static_assert(detail::compact_direct_supported<T>() && is_wire_admitted_v<T>,
+                      "save_compact_at<T>(): T must be an admitted wire type with at most 8-byte alignment");
+#ifdef XOFFSET_REJECT_IMPLICIT_PADDING
+        static_assert(!has_implicit_padding_v<T>, "save_compact_at<T>(): implicit padding is disabled");
+#endif
+        if (offset > out.size())
+            XOFFSET_VFAIL(XException, XErrc::invalid_argument, "save_compact_at: offset past the end of the string");
+        bool too_large = false;
+        XOFFSET_VTRY(detail::check_compact_string_inputs_v(*this, out, too_large, assigns...));
+        XOFFSET_ROLLBACK_BEGIN
+            if (emit_failed()) XOFFSET_VTRY(recorded_emit_error_v());
+            if (!root_is<T>()) XOFFSET_VTRY(require_compact_root_v<T>());
+            const auto* image = arena();
+            if (!image || image->magic != XBufferCore::image_magic || image->used_end < detail::compact_root_end<T>() ||
+                image->used_end > get_size() || image->used_end > MAX_PAYLOAD)
+                XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "save_compact_at: invalid source image extent");
+            const T& root = *detail::image_root<T>(*this);
+            if constexpr (sizeof...(M) != 0) {
+                if ((!assigns.source || ...))
+                    XOFFSET_VFAIL(XException, XErrc::invalid_argument, "save_compact_at: missing assignment source");
+                XOFFSET_VTRY(detail::check_compact_targets_v(root, assigns...));
+            }
+            if (too_large)
+                XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_at: source exceeds the wire limit");
+            const detail::ComposeSet<M...> set{std::tuple<const XAssign<M>&...>(assigns...)};
+            // A scalar hint helps a queue append to an empty suffix. Bound the
+            // speculative write and always fall back to measuring the current values.
+#if XOFFSET_THREAD_CACHES
+            static thread_local std::uint32_t hint = 0;
+#else
+            constexpr std::size_t hint = 0;
+#endif
+            if (!detail::write_reserved_compact(out, root, options.slack_div, set, offset, hint)) {
+                XOFFSET_VTRY(detail::grow_compact_frame_v(out, offset, root, options.slack_div, set, hint));
+            }
+#if XOFFSET_THREAD_CACHES
+            const auto size = out.size() - offset;
+            if (size <= 64 * 1024) {
+                const auto next = std::uint32_t(size + (std::min)(std::size_t(1024), size / 8 + 64));
+                hint = (std::max)(next, hint - hint / 32);
+            } else {
+                hint = 0;
+            }
+#endif
+        XOFFSET_ROLLBACK_END(out.resize(offset))
+        return detail::vok();
+    }
 
     template<class T, class... M>
     detail::vstatus XBuffer::save_compact_span_v(std::span<char> out, XCompactOptions options,

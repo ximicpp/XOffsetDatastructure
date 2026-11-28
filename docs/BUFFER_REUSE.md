@@ -58,6 +58,40 @@ the tick in the outgoing packet. Inline array elements and entire rows are valid
 Every source is read from the original state, including a neighboring slot in the same loadout.
 To replace a row and adjust one entry in it, adjust the donor row before saving.
 
+## Appending to a transport queue
+
+A sender can write directly after an existing transport header with
+`try_save_compact_at`. The offset is a byte position in the current string.
+The call keeps every preceding byte, replaces the old suffix with one compact
+wire and returns the length of that wire. An offset equal to the string length
+appends. A typed buffer infers its root type. An untyped buffer takes
+`try_save_compact_at<Msg>`.
+
+```cpp
+const auto start = queue.size();
+queue.append(5, '\0');  // four little-endian length bytes and a message type
+const auto body = queue.size();
+auto n = battle.try_save_compact_at(queue, body, XCompactOptions{.slack_div = 0},
+    xassign(battle.plain_root().attacker, player.plain_root().army));
+if (!n) {
+    queue.resize(start);  // discard this header and keep the queued messages
+    return n.error();
+}
+const auto length = static_cast<std::uint32_t>(*n);
+for (unsigned i = 0; i != 4; ++i)
+    queue[start + i] = static_cast<char>(length >> (8 * i));
+queue[start + 4] = battle_message_type;
+```
+
+Both the string object and its character allocation must be separate from the
+draft, assignment descriptors and all source bytes read by the assignments.
+Overlapping storage or an offset past the end leaves the entire string intact.
+Other errors truncate it at the supplied offset. Reserving space in a send
+queue lets successive messages reuse that allocation. If the wire needs more
+room, the writer captures its bytes before growing the queue. A transport
+header may have any byte length. On receive, an in-place `view` needs a suitably
+aligned wire address. A verified load can consume an unaligned byte range.
+
 ## Receiving directly into a reused slot
 
 `reload_verified(wire)` needs one contiguous wire first, and the library then copies the payload into the

@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Compact saves can replace a suffix or append a complete wire to a transport queue with
+  `save_compact_at` and `try_save_compact_at`. Both accept ordinary and composed messages
+  and retain existing headers and earlier frames. A capacity hit writes into the queue directly.
+
 - Writing a composed packet with external strings or vectors skips overlap checks on nested
   blocks when the packet is empty or lies beyond the reach of every source image. Nearby
   packet slots are checked against the source blocks before the first write.

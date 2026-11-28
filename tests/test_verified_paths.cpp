@@ -1,4 +1,5 @@
 #include "xoffsetdatastructure.hpp"
+#include "xoffset_receiver.hpp"
 #include <array>
 #include <cassert>
 #include <cstdlib>
@@ -193,6 +194,111 @@ void into_alias_and_unverified() {
     rejects([&]{unverified.save_verified_into<PathsRoot>(out);});need(out=="keep","unverified changed output");
 }
 
+void compact_frame_storage() {
+    const xo::XCompactOptions tight{.slack_div = 0};
+    const std::string prefix("Q\0\3", 3);
+    auto draft = make();
+    auto donor = make();
+    auto& target = draft.plain_root().blob;
+    donor.plain_root().blob[0] = 67;
+    auto assignment = xo::xassign(target, donor.plain_root().blob);
+    auto oracle = draft.clone();
+    oracle.plain_root().blob = donor.plain_root().blob;
+    const auto want = oracle.save_compact(tight);
+    std::string frame = prefix;
+    frame.reserve(want.size() + 128);
+    const auto* ptr = frame.data();
+    {
+        Arm arm;
+        auto got = draft.try_save_compact_at(frame, prefix.size(), tight, assignment);
+        need(got && *got == want.size() && host::calls == 0, "framed save with reserved space allocated");
+    }
+    need(frame == prefix + want && frame.data() == ptr, "reserved frame changed storage or wire");
+    frame = std::string(prefix + "stale");
+    {
+        Arm arm;
+        auto bad = draft.try_save_compact_at(frame, prefix.size(), tight, assignment);
+        need(!bad && bad.code() == xo::XErrc::host_allocation_failed && host::calls == 1 && frame == prefix,
+             "framed output allocation failure retained partial data");
+    }
+    for (const bool release_draft : {false, true}) {
+        for (const auto bytes : {80u, 8192u}) {
+            auto original = make();
+            auto external = make();
+            external.plain_root().blob.resize(bytes);
+            external.plain_root().blob[0] = 183;
+            auto a = xo::xassign(original.plain_root().blob, external.plain_root().blob);
+            auto model = original.clone();
+            model.plain_root().blob = external.plain_root().blob;
+            const auto expected = model.save_compact(tight);
+            auto queue = prefix;
+            from = release_draft ? static_cast<xo::XBufferCore*>(&original)
+                                 : static_cast<xo::XBufferCore*>(&external);
+            {
+                Arm arm(release_owner);
+                auto got = original.try_save_compact_at(queue, prefix.size(), tight, a);
+                need(got && *got == expected.size() && host::calls == 1, "framed allocation callback");
+            }
+            need(queue == prefix + expected, "framed save read inputs after the output allocation callback");
+        }
+    }
+
+    // The destination object itself occupies bytes of the selected vector.
+    // Both a registered arena and a separately allocated read-only view must
+    // detect a nested overlap even though the vector head is elsewhere.
+    auto object_in = [](std::uint8_t* raw, std::size_t bytes) {
+        void* space = raw;
+        auto* slot = std::align(alignof(std::string), sizeof(std::string), space, bytes);
+        need(slot != nullptr, "no room for frame test object");
+        return std::construct_at(static_cast<std::string*>(slot), "keep");
+    };
+    auto& block = donor.plain_root().blob;
+    block.resize(256 + sizeof(std::string) + alignof(std::string));
+    {
+        auto* nested = object_in(block.data(), block.size());
+        const auto before = donor.copy_bytes();
+        auto bad = draft.try_save_compact_at(*nested, 2, tight, assignment);
+        need(!bad && bad.code() == xo::XErrc::invalid_state && *nested == "keep" && donor.copy_bytes() == before,
+             "framed output object inside a donor block");
+        std::destroy_at(nested);
+    }
+    {
+        // Only the retained character allocation overlaps the selected block.
+        std::string external;
+        void* chars = block.data();
+        std::size_t room = block.size();
+        host::arena_allocation = std::align(alignof(std::max_align_t), 128, chars, room);
+        need(host::arena_allocation != nullptr, "no room for character allocation");
+        host::arena_bytes = room;
+        host::route_arena = true;
+        external.reserve(64);
+        need(external.data() == host::arena_allocation, "expected routed character allocation");
+        const auto before = donor.copy_bytes();
+        auto bad = draft.try_save_compact_at(external, 0, tight, assignment);
+        need(!bad && bad.code() == xo::XErrc::invalid_state && external.empty() && donor.copy_bytes() == before,
+             "framed output character capacity overlaps a donor block");
+    }
+    oracle.plain_root().blob.resize(block.size());
+    auto wire = oracle.save_compact(tight);
+    xo::XReceiver<xo::XLink::from_client> rx(xo::XBuffer::maximum_capacity(1u << 20));
+    std::size_t block_offset;
+    {
+        auto v = rx.view<PathsRoot, xo::XCheck::bounds>(wire);
+        need(bool(v), "view offset fixture");
+        block_offset = reinterpret_cast<const char*>(v->root().blob.data()) - wire.data();
+    }
+    auto* nested = object_in(reinterpret_cast<std::uint8_t*>(wire.data() + block_offset), block.size());
+    {
+        auto v = rx.view<PathsRoot, xo::XCheck::bounds>(wire);
+        need(bool(v), "view backed by ordinary string");
+        const auto before = wire;
+        auto bad = draft.try_save_compact_at(*nested, 2, tight, xo::xassign(target, v->root().blob));
+        need(!bad && bad.code() == xo::XErrc::invalid_state && *nested == "keep" && wire == before,
+             "framed output object inside a block read through a view");
+    }
+    std::destroy_at(nested);
+}
+
 // The free blocks and their directory travel as image bytes.
 // save_verified_into and save_verified emit identical bytes.
 xo::XWireHeader header_of(const std::string& wire) {
@@ -269,6 +375,7 @@ int main(int argc,char** argv) {try {
     }
     into_exact_hot_and_oom();into_owner_callbacks();into_alias_and_unverified();
     hole_table_paths();
-    std::cout<<"verified paths: four groups, exact/hot/OOM/owner callbacks/alias/V2 hole table passed\n";
+    compact_frame_storage();
+    std::cout<<"verified paths: five groups, exact/hot/OOM/owner callbacks/alias/V2 hole table/framed writes passed\n";
     return 0;
 }catch(const std::exception& e){host::remaining=-1;host::callback=nullptr;std::cerr<<e.what()<<'\n';return 1;}}

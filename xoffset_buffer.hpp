@@ -752,6 +752,28 @@ namespace XOffsetDatastructure {
             });
         }
 
+        /// Writes a compact wire at an existing byte offset in a reusable string.
+        /// Returns the wire length and keeps the preceding bytes (offset == size appends).
+        /// An invalid offset or overlapping input leaves the string untouched. Other
+        /// failures discard the suffix so that a partial wire cannot be published.
+        template<class T, class... M>
+        [[nodiscard]] std::size_t save_compact_at(std::string& out, std::size_t offset,
+                XCompactOptions options = {}, const XAssign<M>&... assigns) {
+            XOFFSET_VREQUIRE(save_compact_at_v<T>(out, offset, options, assigns...));
+            return out.size() - offset;
+        }
+
+        template<class T, class... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_at(std::string& out, std::size_t offset,
+                XCompactOptions options = {}, const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            return detail::try_v_into(size, [&]() -> detail::vstatus {
+                XOFFSET_VTRY(save_compact_at_v<T>(out, offset, options, assigns...));
+                size = out.size() - offset;
+                return detail::vok();
+            });
+        }
+
         // Composes a wire from parts: writes the wire save_compact_into would
         // write after `*a.target = *a.source` for every assignment (all
         // sources read as they were), without changing this buffer or any
@@ -992,6 +1014,9 @@ namespace XOffsetDatastructure {
 #endif
             return out;
         }
+
+        template<class T, class... M>
+        detail::vstatus save_compact_at_v(std::string&, std::size_t, XCompactOptions, const XAssign<M>&...);
 
         template <typename T, typename... M>
         detail::vstatus save_compact_span_v(std::span<char>, XCompactOptions, std::size_t&, const XAssign<M>&...);
@@ -1941,6 +1966,16 @@ namespace XOffsetDatastructure {
         [[nodiscard]] XResult<std::size_t> try_save_compact_into(std::span<char> out, XCompactOptions options = {},
                                                   const XAssign<M>&... assigns) {
             return XBuffer::try_save_compact_into<T>(out, options, assigns...);
+        }
+        template<class... M>
+        [[nodiscard]] std::size_t save_compact_at(std::string& out, std::size_t offset,
+                XCompactOptions options = {}, const XAssign<M>&... assigns) {
+            return XBuffer::save_compact_at<T>(out, offset, options, assigns...);
+        }
+        template<class... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_at(std::string& out, std::size_t offset,
+                XCompactOptions options = {}, const XAssign<M>&... assigns) {
+            return XBuffer::try_save_compact_at<T>(out, offset, options, assigns...);
         }
         XStatus try_save_compact_into(std::string& out, XCompactOptions options = {}) {
             return XBuffer::try_save_compact_into<T>(out, options);
