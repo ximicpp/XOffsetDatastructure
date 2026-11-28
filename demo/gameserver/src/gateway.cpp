@@ -14,10 +14,12 @@
 #include "xoffset_handshake.hpp"
 
 #include <atomic>
+#include <charconv>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -71,7 +73,7 @@ private:
     void on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_view body);
     void on_close(Conn& c);
     bool to_node(std::uint32_t node, std::uint8_t type, std::uint64_t player, std::string_view rest = {});
-    std::uint32_t route(std::uint64_t player);
+    std::optional<std::uint32_t> route(std::uint64_t player);
     void connect_nodes();
     void tick();
     void report();
@@ -100,12 +102,17 @@ bool Gateway::to_node(std::uint32_t node, std::uint8_t type, std::uint64_t playe
     return true;
 }
 
-std::uint32_t Gateway::route(std::uint64_t player) {
-    if (auto v = redis_.get(route_key(player))) {
-        const unsigned long n = std::strtoul(v->c_str(), nullptr, 10);
-        if (n < nodes()) return std::uint32_t(n);
+std::optional<std::uint32_t> Gateway::route(std::uint64_t player) {
+    const auto value = redis_.get(route_key(player));
+    if (!value) {
+        if (redis_.ok()) return home_node(player, nodes());
+        return std::nullopt;
     }
-    return home_node(player, nodes());
+    std::uint32_t node = 0;
+    const auto end = value->data() + value->size();
+    const auto parsed = std::from_chars(value->data(), end, node);
+    if (parsed.ec == std::errc{} && parsed.ptr == end && node < nodes()) return node;
+    return std::nullopt;
 }
 
 void Gateway::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
@@ -138,6 +145,12 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
             if (!r.ok || player == 0) break;
             auto it = sessions_.find(player);
             const bool resume = it != sessions_.end() && token != 0 && token == it->second.token;
+            const auto owner = resume ? std::optional{it->second.node} : route(player);
+            if (!owner) {
+                loop_.send(c, g_error, "player directory unavailable");
+                loop_.close_after_send(c);
+                return;
+            }
             if (it != sessions_.end() && it->second.conn && it->second.conn != c.id) {
                 // One connection per player: the newer login wins.
                 if (Conn* old = loop_.find(it->second.conn)) {
@@ -154,7 +167,7 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
                 to_node(s.node, l_resync, player);  // the client may have missed deltas: key deltas
             } else {
                 s.token = rng_() | 1;
-                s.node = route(player);
+                s.node = *owner;
                 s.conn = c.id;
                 logins_.add();
                 if (!to_node(s.node, l_login, player)) {

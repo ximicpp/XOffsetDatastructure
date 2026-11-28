@@ -12,7 +12,7 @@ if(WIN32)
     return()
 endif()
 
-add_library(gs_common STATIC src/net.cpp src/redis.cpp)
+add_library(gs_common STATIC src/net.cpp src/redis.cpp src/persister.cpp)
 target_include_directories(gs_common PUBLIC include "${PROJECT_SOURCE_DIR}/examples")
 target_link_libraries(gs_common PUBLIC xoffset_common)
 
@@ -35,6 +35,19 @@ endif()
 find_program(GS_REDIS_SERVER redis-server)
 find_program(GS_REDIS_CLI redis-cli)
 if(XOFFSET_BUILD_TESTS AND GS_REDIS_SERVER AND GS_REDIS_CLI)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(gs_persistence_test tools/test_persistence.cpp)
+    target_link_libraries(gs_persistence_test PRIVATE gs_common)
+    add_test(NAME gameserver_persistence_recovery
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_persistence.py
+                     ${GS_REDIS_SERVER} ${GS_REDIS_CLI} $<TARGET_FILE:gs_persistence_test> $<TARGET_FILE:gs_logic>)
+    set_tests_properties(gameserver_persistence_recovery PROPERTIES LABELS "demo" TIMEOUT 90)
+    add_test(NAME gameserver_migration_storage
+             COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_CLI=${GS_REDIS_CLI}
+                     REDIS_PORT=6397 GATEWAY_PORT=7197 NODE_PORT=7300
+                     ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_migration_storage.py
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_demo.sh $<TARGET_FILE_DIR:gs_bot>)
+    set_tests_properties(gameserver_migration_storage PROPERTIES LABELS "demo" TIMEOUT 90)
     add_test(NAME gameserver_demo
              COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_CLI=${GS_REDIS_CLI}
                      REDIS_PORT=6395 GATEWAY_PORT=7195

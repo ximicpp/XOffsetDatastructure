@@ -48,6 +48,7 @@ enum Frame : std::uint8_t {
     n_joined = 83,     // u64 player, u64 alliance (0: refused)
     n_migrate = 84,    // u64 player, u32 gateway id, u8 dirty, u32 player wire size, player wire, city wire
     n_command = 85,    // u64 player, u32 gateway id, command wire (forwarded after a migration)
+    n_session = 86,    // u64 player, u32 gateway/target, u8 login/logout/resync/migrate (forwarded)
 };
 
 enum class Stream : std::uint8_t { player = 0, city = 1 };

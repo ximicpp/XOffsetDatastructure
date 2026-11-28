@@ -19,6 +19,8 @@
 #include "xoffset_handshake.hpp"
 #include "xoffset_receiver.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <poll.h>
@@ -26,6 +28,7 @@
 #include <unistd.h>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -481,6 +484,33 @@ void Runner::tick() {
     }
 }
 
+template <class Map> bool same_entries(const Map& a, const Map& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
+        return x.first == y.first && x.second == y.second;
+    });
+}
+
+bool same_record(const game::Player& a, const game::Player& b) {
+    return a.player_id == b.player_id && a.city_id == b.city_id && a.gold == b.gold && a.food == b.food &&
+           a.alliance_id == b.alliance_id && a.name == b.name && a.level == b.level && a.vip_level == b.vip_level &&
+           same_entries(a.items, b.items) &&
+           std::equal(a.heroes.begin(), a.heroes.end(), b.heroes.begin(), b.heroes.end(), [](const auto& x, const auto& y) {
+               return x.id == y.id && x.level == y.level && x.star == y.star;
+           });
+}
+
+bool same_record(const game::City& a, const game::City& b) {
+    return a.city_id == b.city_id && a.owner_id == b.owner_id && a.x == b.x && a.y == b.y && a.level == b.level &&
+           same_entries(a.buildings, b.buildings);
+}
+
+template <class T>
+bool matches_save(XReceiver<XLink::server_peer>& rx, const std::optional<std::string>& wire, TypedXBuffer<T>& replica) {
+    if (!wire) return false;
+    auto saved = rx.load_typed<T>(*wire);
+    return saved && saved->read([&](const T& a) { return replica.read([&](const T& b) { return same_record(a, b); }); });
+}
+
 void Runner::verify(std::size_t expected) {
     if (expected == 0) return;
     Redis redis;
@@ -496,16 +526,9 @@ void Runner::verify(std::size_t expected) {
     for (std::size_t i = 0; i < expected; ++i) {
         Bot& b = *bots_[i * bots_.size() / expected];
         ++verify_checked_;
-        auto bytes = redis.get(player_key(b.player));
-        if (!bytes) continue;
-        auto saved = rx.load_typed<game::Player>(*bytes);
-        if (!saved) continue;
-        const bool same = saved->read([&](const game::Player& s) {
-            return b.player_view.read([&](const game::Player& v) {
-                return s.gold == v.gold && s.food == v.food && s.alliance_id == v.alliance_id &&
-                       s.name.view() == v.name.view() && s.level == v.level;
-            });
-        });
+        std::array<std::optional<std::string>, 2> images;
+        const bool same = redis.get_pair(player_key(b.player), city_key(b.player), images) &&
+                          matches_save(rx, images[0], b.player_view) && matches_save(rx, images[1], b.city_view);
         verified_ += same;
         if (!same) std::fprintf(stderr, "bot: save of %llu differs from its replica\n", ull(b.player));
     }

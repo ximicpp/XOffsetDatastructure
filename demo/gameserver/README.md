@@ -9,7 +9,7 @@ logic nodes, Redis as the store, and a load generator that measures them:
  ------------------          ----------                      --------------------                -----
  TCP, length-prefixed  --->  handshake, login, token   --->  IO thread (epoll)                   gs:player:<id>
  frames                      heartbeat, rate limit           shard threads (actors) ---------->  gs:city:<id>
- replica per player    <---  route by session          <---  write-behind thread (batched SET)   gs:alliance:<id>
+ replica per player    <---  route by session          <---  write-behind thread (atomic MSET)   gs:alliance:<id>
                              directory lookup  <---------------------------------------------    gs:route:<id>
                                                              node <-> node links (join, migrate)
 ```
@@ -35,7 +35,7 @@ services, and the in-house stacks they inspired):
 | Game logic | Entities sharded by id over nodes; inside a node, actors or single-threaded services own entities (no locks) | `gs_logic`: an IO thread, N shard threads with mailboxes; one `TypedXBuffer` per entity, owned by one shard | Changes in place (proxies, `edit()`), no object model to keep in sync with a wire format |
 | Entity directory | A routing table (Redis, etcd, ZooKeeper) for entities that moved off their home node | `gs:route:<id>` in Redis, written by the node that receives a migrated player | — |
 | State to clients | Snapshot on login, then deltas or events; full resync on gaps | Key delta at login and resume, small deltas after every change | `save_delta_into` / `apply_delta`: changed bytes only (about 21 B per command here) |
-| Persistence | Redis as the hot store, MySQL / MongoDB as cold storage; one blob per player (often a protobuf blob); dirty flags, periodic write-back, a write on logout | Write-behind thread, one pipelined batch per round, dirty entities saved every second and on logout; a load first looks at saves not yet written | The blob is the arena image (`save_verified_into`), loaded with `reload` at the trusted tier |
+| Persistence | Redis as the hot store, MySQL / MongoDB as cold storage; one blob per player (often a protobuf blob); dirty flags, periodic write-back, a write on logout | Write-behind thread, atomic player/city snapshots, retry after a Redis outage, a checkpoint on logout | The blob is the arena image (`save_verified_into`), loaded with `reload` at the trusted tier |
 | Cross-server moves | Serialize the player, send it to the target, switch the route, resync the client | `l_migrate` -> `n_migrate` (both images) -> route in Redis -> `l_moved` to the gateway -> key deltas | The images are sent as they are |
 | Cross-entity requests | Messages between actors by id (alliance, mail, trade) | Joining an alliance: player's node -> alliance's node -> back, by id | — |
 | Scenes and AOI | Grid or cross-linked-list AOI on scene servers, viewport updates | Not repeated here: see shared deltas ([SHARED_DELTA.md](../../docs/SHARED_DELTA.md)) and [`demo/mapstate`](../mapstate/README.md) | Shared deltas per viewport |
@@ -67,13 +67,18 @@ services, and the in-house stacks they inspired):
 - A shard owns players (with their cities) and alliances: one `TypedXBuffer` each, plus a delta baseline
   per client stream. Commands: `XReceiver<from_client>::view`, then the game rules, then the change in
   place and `save_delta_into` for the client.
-- Saves: every second for dirty entities, on logout, and for every loaded entity at shutdown (`SIGTERM`). The shard
-  hands the image to the write-behind thread and goes on; the thread writes all pending saves in one
-  pipelined Redis round. Loads check the pending saves first, so a player who logs out and straight back
-  in sees the save not yet written.
-- Migration: the source shard saves both images, erases the player, remembers where it went (frames that
-  were already routed to it are forwarded) and sends `n_migrate`. The target reloads the images at the
-  trusted tier, writes the directory, tells the gateway (`l_moved`), and sends key deltas.
+- The shard checkpoints dirty entities every second, on logout, and at graceful shutdown. The writer
+  commits a player's and city's existing Redis keys together with `MSET`. It retains the newest complete
+  group for each entity in memory until Redis confirms it. Local logins can read that pending pair.
+- After a write failure the writer backs off and retries. Each new writer socket first increments
+  `gs:writer:<node>` on this standalone Redis instance. Redis checks that generation in the same
+  operation as the write, so a delayed command from a retired socket cannot overwrite a confirmed retry.
+  Graceful shutdown waits for storage recovery and drains the queue.
+- During a migration the source checkpoints both images before handing the player to its peer.
+  The receiving shard commits the images and the route in one operation before it announces
+  `l_moved` and sends key deltas. Each shard holds that player's arriving commands in order while
+  its checkpoint is pending. Other players continue on the shard. Follow-up commands, logins and
+  resumes sent to the former owner are forwarded to the new owner.
 
 **`gs_bot`** (one event loop thread)
 
@@ -85,9 +90,9 @@ services, and the in-house stacks they inspired):
   to another node (an operator frame), and before the run a set of hostile-client checks. A resume
   completes when both new key frames arrive. The report counts scheduled and automatic resumes separately.
   If a delta fails to apply, the bot resynchronizes to finish the run and reports a failed check.
-- At the end every bot logs out, and the bot reads a sample of saves from Redis and compares them with
-  the replicas. The JSON report records the sample size (`verify_expected`), the number checked and the number
-  matched. Every sampled save must match for the run to pass. Use `gs_bot --verify 0` to skip the reads.
+- At the end every bot logs out. The bot reads both stored images for each sampled player and compares
+  all gameplay fields with the client replicas, including heroes, inventory and city buildings. The JSON report records the sample size
+  (`verify_expected`), the number checked and the number matched. Every sampled save must match for the run to pass. Use `gs_bot --verify 0` to skip the reads.
 
 ## 3. Frames
 
@@ -118,7 +123,8 @@ demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
 
 The script starts its own Redis on loopback port 6390 with a fresh data directory and persistence
 disabled. The script binds the logic nodes and gateway to loopback and checks that each has started
-before launching the bots. The report includes each server's CPU time during the run and its last
+before launching the bots. For 1,000 clients the gateway and bot each need a file descriptor limit
+above 1,000 (for example, `ulimit -n 4096` in the launching shell). The report includes each server's CPU time during the run and its last
 metrics line. When running the binaries separately, use `--bind IPv4` to choose their listen address.
 `RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. When `redis-server` and
 `redis-cli` are available at configure time, CTest runs a short version (`ctest -R '^gameserver_demo$'`).
@@ -181,9 +187,11 @@ programs (three logic nodes, 200 bots, resumes and migrations): no reports.
   its signature.
 - **Transport security**: TLS on client links; mTLS or a private network on server links (the trusted tier
   between servers assumes one).
-- **Node failure**: a logic node that dies loses at most the changes since its last save round (1 s by
-  default); its players' sessions need a re-login on a live node. Production adds health checks and
-  takeover (and often a write-ahead log of commands).
+- **Process and storage failures.** A forcibly terminated node can lose every change since Redis last
+  acknowledged its saves. An outage can extend this interval beyond the normal one-second flush period.
+  A peer link failure during migration can require operator recovery from the last checkpoint.
+  The demo's Redis is ephemeral. Durable Redis configuration, a command log and node failover are
+  deployment concerns.
 - **Cold storage**: saves stay in Redis; a production system also writes them to a database.
 - **Scenes, AOI, battles**: see shared deltas and `demo/mapstate`; a battle service receives entity images
   and returns results the way migration does here.

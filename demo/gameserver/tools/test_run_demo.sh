@@ -12,6 +12,10 @@ cat >"$fixture/bin/redis-server" <<'SERVER'
 #!/usr/bin/env bash
 if [ -n "${REDIS_PIDFILE:-}" ]; then
     printf '%s\n' "$$" > "$REDIS_PIDFILE"
+    if [ -n "${REDIS_STOPFILE:-}" ]; then
+        while [ ! -e "$REDIS_STOPFILE" ]; do sleep 0.05; done
+        exit 0
+    fi
     exec sleep 20
 fi
 exec sleep 1
@@ -70,3 +74,25 @@ test ! -e "$fixture/gateway-started"
 grep -Fxq -- --bind "$fixture/logic-args"
 grep -Fxq 127.0.0.1 "$fixture/logic-args"
 grep -F "Demo startup failed waiting for 'node 0: listening on '" "$fixture/logic-launcher.log"
+
+# A permanently dead private store cannot recover a writer's pending saves.
+cat >"$fixture/bin/gs_logic" <<'LOGIC'
+#!/usr/bin/env bash
+trap '' TERM
+echo 'node 0: listening on 7200' >&2
+exec sleep 20
+LOGIC
+cat >"$fixture/bin/gs_gateway" <<'GATEWAY'
+#!/usr/bin/env bash
+touch "$REDIS_STOPFILE"
+while kill -0 "$(cat "$REDIS_PIDFILE")" 2>/dev/null; do sleep 0.05; done
+exit 1
+GATEWAY
+if PATH="$fixture/bin:$PATH" OUT_DIR="$fixture/dead-out" REDIS_COMMANDS="$fixture/dead-commands" \
+    REDIS_PIDFILE="$fixture/dead.pid" REDIS_STOPFILE="$fixture/stop-store" \
+    REDIS_SERVER="$fixture/bin/redis-server" REDIS_CLI="$fixture/bin/redis-cli" \
+    bash "$runner" "$fixture/bin" 1 1 1 1 1 >"$fixture/dead-launcher.log" 2>&1; then
+    echo "The demo succeeded after its own Redis exited" >&2
+    exit 1
+fi
+grep -F 'Demo Redis exited before its clients drained' "$fixture/dead-launcher.log"

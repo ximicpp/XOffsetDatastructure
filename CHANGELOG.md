@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- The game-server demo checkpoints a player and city together, retains unconfirmed saves across
+  Redis outages and waits for acknowledged storage at both ends of a migration. Its load test
+  verifies the full player and city against their replicas.
+
 - Shared-delta senders reject changes and messages before the first `begin_tick`.
   Checks builds also diagnose a message finished in a later tick, including a root-only frame.
 

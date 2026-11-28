@@ -29,8 +29,27 @@ mkdir -p "$OUT_DIR"
 
 pids=()
 cleanup() {
-    for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
-    wait 2>/dev/null || true
+    local result=$? i child
+    # Logic nodes drain pending saves on SIGTERM. Keep this run's Redis alive
+    # until its clients finish. If that child already died, the drain cannot finish.
+    for ((i=${#pids[@]}-1; i>=1; --i)); do kill "${pids[i]}" 2>/dev/null || true; done
+    for ((i=${#pids[@]}-1; i>=1; --i)); do
+        child=${pids[i]}
+        while kill -0 "$child" 2>/dev/null; do
+            if ! kill -0 "$redis_pid" 2>/dev/null; then
+                echo "Demo Redis exited before its clients drained. See $OUT_DIR/redis.log." >&2
+                kill -KILL "$child" 2>/dev/null || true
+                result=1
+                break
+            fi
+            sleep 0.1
+        done
+        wait "$child" 2>/dev/null || true
+    done
+    if ! kill -0 "$redis_pid" 2>/dev/null; then result=1; fi
+    kill "$redis_pid" 2>/dev/null || true
+    wait "$redis_pid" 2>/dev/null || true
+    exit "$result"
 }
 # Wait for a message from this invocation before starting its clients.
 wait_for_log() {
