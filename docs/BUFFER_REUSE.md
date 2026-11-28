@@ -28,8 +28,9 @@ for (...) {
 names.
 
 For compact and composed messages, the same string can serve a large snapshot and the next small
-update. On C++20 the writer uses the initialized characters and measures a message that needs more
-space. A tight compact save (`slack_div = 0`) sizes a new output from the live objects, including
+update. On C++20 the writer starts from the previous message length. For similarly sized frames
+it can initialize up to 4 KiB of additional reserved space, so a slightly larger player snapshot
+usually takes one traversal. When a frame does not fit, the writer measures its live objects. A tight compact save (`slack_div = 0`) sizes a new output from the live objects, including
 when a small inventory still owns a large allocation.
 
 ## Receiving directly into a reused slot

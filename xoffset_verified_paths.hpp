@@ -1134,21 +1134,17 @@ namespace detail {
     template<class T, class... M>
     XOFFSET_DETAIL_INLINE std::size_t write_compact_at_limit(std::string& out, std::size_t limit,
             const T& root, std::uint32_t slack_div, const ComposeSet<M...>& set) {
-        auto emit = [&](char* dst) noexcept {
-            return slack_div == 0 ? write_compact_wire<true>(dst, limit, root, 0, set)
-                                  : write_compact_wire<false>(dst, limit, root, slack_div, set);
+        auto emit = [&](char* dst, std::size_t room) noexcept {
+            return slack_div == 0 ? write_compact_wire<true>(dst, room, root, 0, set)
+                                  : write_compact_wire<false>(dst, room, root, slack_div, set);
         };
-        std::size_t written = 0;
 #if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
-        out.resize_and_overwrite(limit, [&](char* dst, std::size_t) noexcept {
-            return written = emit(dst);
-        });
+        out.resize_and_overwrite(limit, emit);
 #else
         out.resize(limit);
-        written = emit(out.data());
-        out.resize(written);
+        out.resize(emit(out.data(), limit));
 #endif
-        return written;
+        return out.size();
     }
 
     template<class T, class... M>
@@ -1163,7 +1159,14 @@ namespace detail {
         const auto initialized = compact_wire_limit(out.size());
         if (initialized < limit) {
             if (initialized >= compact_root_end<T>()) {
-                const auto written = write_compact_at_limit(out, initialized, root, slack_div, set);
+                // For similarly sized snapshots a little writable headroom can
+                // avoid restarting a nested graph just because the next player
+                // is larger. An output more than four times the previous length
+                // may be left over from another workload. Leave its tail alone.
+                constexpr std::size_t max_headroom = 4096;
+                const auto extra = limit / 4 <= initialized
+                    ? (std::min)(limit - initialized, max_headroom) : 0;
+                const auto written = write_compact_at_limit(out, initialized + extra, root, slack_div, set);
                 if (written != 0) return written;
             }
             if constexpr (sizeof...(M) == 0) limit = measure_compact(root, limit, slack_div);

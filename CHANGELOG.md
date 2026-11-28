@@ -7,8 +7,9 @@ of this file and in the pull requests.
 
 - Reused output can hold a hardened checkpoint directly when its free directory fits. A dense
   save records retired blocks in the output. Automatic emission can write the compact live graph
-  directly. C++20 compact and composed saves limit string initialization to the current message.
-  A tight save reserves space for the live wire even after a large inventory has shrunk.
+  directly. C++20 compact and composed saves reuse the previous message length, with up to 4 KiB
+  of writable headroom for similarly sized messages. A tight save reserves space for the live wire
+  even after a large inventory has shrunk.
 
 - A verified save, clone or delta taken after a container grows inside a hardened edit now restores
   the state at that point. The live buffer holds retired blocks until its outermost scope closes.

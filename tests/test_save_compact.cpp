@@ -111,6 +111,19 @@ void check(Buffer& b, const std::string& where) {
 }
 
 void fixed_cases() {
+    {   // Different players reuse one frame. Cover growth inside and beyond
+        // the first writable window, then a short message and a large one.
+        auto b = Buffer::create(65536);
+        std::string out;
+        out.reserve(16384);
+        const char* storage = out.data();
+        for (unsigned n : {5900u, 6300u, 12000u, 400u, 9700u, 5000u}) {
+            b.plain_root().title = std::string(n, static_cast<char>('A' + n % 26));
+            const auto expected = reference(b);
+            b.save_compact_into(out);
+            need(out == expected && out.data() == storage, "changing-size checkpoint differs");
+        }
+    }
     {   // Empty root: no blocks at all.
         auto b = Buffer::create(4096);
         check(b, "empty root");
