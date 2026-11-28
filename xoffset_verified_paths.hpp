@@ -914,6 +914,27 @@ namespace detail {
         }
     }
 
+    // Every trailing 12-byte container head is written in full by direct_value.
+    // Copy only the prefix before those heads. Tail padding or any other field
+    // ends the suffix, preserving all original non-head bytes and padding.
+    template<class T, std::size_t I = 0>
+    consteval std::size_t compact_copy_prefix(std::size_t end = sizeof(T)) {
+        if constexpr (is_fixed_string_v<T> || is_fixed_vector_v<T>) {
+            return sizeof(T) == sizeof(XString) ? 0 : end;
+        } else if constexpr (std::is_class_v<T>) {
+            constexpr auto count = schema::member_count_v<T>;
+            if constexpr (I < count) {
+                using member = schema::member_t<T, count - 1 - I>;
+                using M = std::remove_cv_t<typename member::type>;
+                if constexpr ((is_fixed_string_v<M> || is_fixed_vector_v<M>) && sizeof(M) == sizeof(XString)) {
+                    if (member::offset + sizeof(M) == end)
+                        return compact_copy_prefix<T, I + 1>(member::offset);
+                }
+            }
+        }
+        return end;
+    }
+
     template <class U, bool P>
     void direct_value(const U& src, std::size_t at, DirectWriter<P>& w) noexcept;
 
@@ -968,19 +989,34 @@ namespace detail {
         // past `live` in the last word cleared (that word is taken from the
         // source), then spare capacity zeroed.
         const std::size_t words = (live + 7u) & ~std::size_t(7u);
-        direct_copy_words(dst, from, words);
-        if constexpr (sizeof(E) % 8u != 0) {
-            if (const auto keep = live & 7u) { // live bytes of the last word
-                std::uint64_t last;
-                std::memcpy(&last, from + words - 8u, 8);
-                last &= ~std::uint64_t(0) >> (64u - 8u * keep);
-                std::memcpy(dst + words - 8u, &last, 8);
+        constexpr auto prefix = compact_copy_prefix<E>();
+        // The fixup visits each element anyway. Copy a prefix of at most two
+        // words on that visit when every remaining byte is a rewritten head.
+        constexpr bool copy_prefix_per_element = prefix < sizeof(E) && prefix <= 16;
+        if constexpr (copy_prefix_per_element) {
+            if constexpr (sizeof(E) % 8u != 0) {
+                if (words > live) std::memset(dst + live, 0, words - live);
+            }
+        } else {
+            direct_copy_words(dst, from, words);
+            if constexpr (sizeof(E) % 8u != 0) {
+                if (const auto keep = live & 7u) { // live bytes of the last word
+                    std::uint64_t last;
+                    std::memcpy(&last, from + words - 8u, 8);
+                    last &= ~std::uint64_t(0) >> (64u - 8u * keep);
+                    std::memcpy(dst + words - 8u, &last, 8);
+                }
             }
         }
         if constexpr (!P) direct_zero_words(dst + words, padded - words);
         write_container_head(w.base, at, static_cast<std::int32_t>(data - at), n, cap);
         if constexpr (compact_has_heads<E>()) {
-            for (std::uint32_t i = 0; i < n; ++i) direct_value(elements[i], data + std::size_t(i) * sizeof(E), w);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                const auto offset = std::size_t(i) * sizeof(E);
+                if constexpr (copy_prefix_per_element && prefix != 0)
+                    std::memcpy(dst + offset, from + offset, prefix);
+                direct_value(elements[i], data + offset, w);
+            }
         }
     }
 
@@ -1176,27 +1212,6 @@ namespace detail {
                           std::size_t(XBufferCore::MAX_PAYLOAD));
     }
 
-    // Every trailing 12-byte container head is written in full by direct_value.
-    // Copy only the prefix before those heads. Tail padding or any other field
-    // ends the suffix, preserving all original non-head bytes and padding.
-    template<class T, std::size_t I = 0>
-    consteval std::size_t compact_root_copy_bytes(std::size_t end = sizeof(T)) {
-        if constexpr (is_fixed_string_v<T> || is_fixed_vector_v<T>) {
-            return sizeof(T) == sizeof(XString) ? 0 : end;
-        } else if constexpr (std::is_class_v<T>) {
-            constexpr auto count = schema::member_count_v<T>;
-            if constexpr (I < count) {
-                using member = schema::member_t<T, count - 1 - I>;
-                using M = std::remove_cv_t<typename member::type>;
-                if constexpr ((is_fixed_string_v<M> || is_fixed_vector_v<M>) && sizeof(M) == sizeof(XString)) {
-                    if (member::offset + sizeof(M) == end)
-                        return compact_root_copy_bytes<T, I + 1>(member::offset);
-                }
-            }
-        }
-        return end;
-    }
-
     // Writes the canonical wire of `root` (with the assignments of `set`)
     // into `out`, which holds at least `limit` bytes (sizeof(XWireHeader) is 40)
     // bytes; returns the bytes written, or 0 if the payload would end past
@@ -1208,7 +1223,7 @@ namespace detail {
         if (limit < compact_root_end<T>()) return 0;
         char* payload = out + sizeof(XWireHeader);
         DirectWriter<Plain> w{payload, root_bytes, limit - XWIRE_PAYLOAD_BEGIN, slack_div};
-        constexpr auto prefix = compact_root_copy_bytes<T>();
+        constexpr auto prefix = compact_copy_prefix<T>();
         if constexpr (prefix != 0) std::memcpy(payload, static_cast<const void*>(&root), prefix);
         if (root_bytes != sizeof(T)) std::memset(payload + sizeof(T), 0, root_bytes - sizeof(T));
         if constexpr (sizeof...(M) != 0 && (!compact_has_heads<M>() && ...)) {
@@ -1656,98 +1671,18 @@ namespace detail {
         return vok();
     }
 
-    template<class T, class... M>
-    vstatus VerifiedPathsAccess::save_composed_into_v(XBufferCore& source, std::string& out, XCompactOptions options,
-                                                      const XAssign<M>&... assigns) {
-        static_assert(member_types_explained_v<T> && is_wire_admitted_v<T>,
-            "XOffset: T cannot be sent or received: it is not an admitted wire type. The other errors "
-            "of this build say why (a member type, a base class, the layout, or a missing field list).");
-#ifdef XOFFSET_REJECT_IMPLICIT_PADDING
-        static_assert(!has_implicit_padding_v<T>,
-            "XOFFSET_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
-#endif
-        static_assert(compact_direct_supported<T>(),
-            "save_compact<T>(): every stored type must be at most 8-byte aligned");
-        // An output inside the draft's storage is rejected untouched; after
-        // any other failure out is empty, so a caller that swallows the
-        // error cannot send a partial wire.
-        bool out_aliases = false;
-        auto check_alias = [&](XBufferCore& candidate) -> vstatus {
-            if (out.capacity() == (std::numeric_limits<std::size_t>::max)())
-                XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error,
-                                  "save_compact_into: output capacity overflows alias range");
-            if (verified_paths_intersect(&out, sizeof(out), candidate.get_address(), candidate.get_size()) ||
-                verified_paths_intersect(out.data(), out.capacity() + 1, candidate.get_address(), candidate.get_size())) {
-                out_aliases = true;
-                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_into: output aliases source storage");
-            }
-            return vok();
-        };
-        XOFFSET_ROLLBACK_BEGIN
-            XOFFSET_VTRY(check_alias(source));
-            // Entry checks, before any byte is written.
-            const auto* arena = source.arena();
-            if (!arena || arena->magic != XBufferCore::image_magic)
-                XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "verified paths: payload header mismatch");
-            if (arena->used_end < XBufferCore::min_payload_size() ||
-                arena->used_end > source.get_size() || arena->used_end > XBufferCore::MAX_PAYLOAD)
-                XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "verified paths: payload used_end out of range");
-            const T* root = find_root<T>(source);
-            const ComposeSet<M...> set{std::tuple<const XAssign<M>&...>(assigns...)};
-            XOFFSET_VTRY(check_compact_targets_v(*root, assigns...));
-
-            constexpr std::size_t kMaxLimit = XBufferCore::MAX_PAYLOAD;
-            auto write = [&](const T& from) XOFFSET_DETAIL_LAMBDA_INLINE {
-                return write_reserved_compact(out, from, options.slack_div, set);
-            };
-            // Fast path: a reused output usually has room. Writing allocates
-            // nothing and runs no host callback, so nothing can move.
-            if (write(*root) == 0) {
-                // Measure, reserve (the only allocation/callback boundary), and
-                // write again against the re-resolved owner. Targets are
-                // addresses in the draft: if the draft moved, they are stale.
-                const auto token = identity(source);
-                const auto bound = measure_composed(*root, kMaxLimit, options.slack_div, set);
-                if (bound == 0)
-                    XOFFSET_VFAIL(XException, XErrc::capacity_exceeded,
-                                  "save_compact_into: composed payload exceeds the wire limit");
-                const auto size = sizeof(XWireHeader) + bound - XWIRE_PAYLOAD_BEGIN;
-                if (size > out.max_size())
-                    XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error,
-                                      "save_compact_into: output size exceeds string limit");
-                // Headroom, so a reused output takes the fast path again when the
-                // next message is a little larger.
-                out.reserve(size + (std::min)(size / 8, out.max_size() - size));
-                XBufferCore* current = nullptr;
-                XOFFSET_VTRY(owner_v(token, current));
-                XOFFSET_VTRY(check_alias(*current));
-                if (find_root<T>(*current) != root)
-                    XOFFSET_VFAIL(XException, XErrc::invalid_state,
-                                  "save_compact_into: the draft moved while the output was allocated");
-                if (write(*root) == 0)
-                    XOFFSET_VFAIL(XException, XErrc::invalid_state,
-                                  "save_compact_into: source changed beyond prepared output capacity");
-            }
-        XOFFSET_ROLLBACK_END(if (!out_aliases) out.clear())
-        return vok();
-    }
-
-    template<class T, class... M>
-    void VerifiedPathsAccess::save_composed_into(XBufferCore& source, std::string& out, XCompactOptions options,
-                                                 const XAssign<M>&... assigns) {
-        XOFFSET_VREQUIRE(save_composed_into_v<T>(source, out, options, assigns...));
-    }
     template<class... M>
     XOFFSET_DETAIL_INLINE vstatus check_compact_string_inputs_v(const XBuffer& source, const std::string& out,
             bool& too_large, const XAssign<M>&... assigns) {
         if (out.capacity() == (std::numeric_limits<std::size_t>::max)())
-            XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "save_compact_at: invalid output capacity");
+            XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "compact save: invalid output capacity");
         const CompactStringStorage storage{CompactPacketRange::from(&out, sizeof(out)),
             CompactPacketRange::from(out.data(), out.capacity() + 1)};
         if (storage.overlaps(&source, sizeof(source)) || storage.overlaps(source.get_address(), source.get_size()))
-            XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_at: output aliases the draft");
+            XOFFSET_VFAIL(XException, XErrc::invalid_state, "compact save: output aliases the draft");
         if constexpr (sizeof...(M) != 0) {
-            const bool outside = storage.object.outside_arenas() && storage.characters.outside_arenas();
+            const bool outside = (compact_has_heads<M>() || ...) &&
+                storage.object.outside_arenas() && storage.characters.outside_arenas();
             const auto aliases = [&]<class U>(const XAssign<U>& a) {
                 if (storage.overlaps(&a, sizeof(a))) return true;
                 if constexpr (compact_has_heads<U>()) {
@@ -1767,7 +1702,7 @@ namespace detail {
                 }
             };
             if ((aliases(assigns) || ...))
-                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_at: output aliases an assignment");
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "compact save: output aliases an assignment");
         }
 
         return vok();
@@ -1776,7 +1711,7 @@ namespace detail {
     // Only a capacity miss takes a snapshot. Growing out may invoke a host
     // allocation callback that moves a donor. Read the complete wire first.
     template<class T, class... M>
-    XOFFSET_DETAIL_NOINLINE vstatus grow_compact_frame_v(std::string& out, std::size_t offset,
+    XOFFSET_DETAIL_NOINLINE vstatus grow_compact_string_v(std::string& out, std::size_t offset,
             const T& root, std::uint32_t slack, const ComposeSet<M...>& set, std::size_t hint) {
         // A small frame can be captured in one walk, even on its first send.
         char small[2048];
@@ -1794,16 +1729,16 @@ namespace detail {
         const auto captured = capture(data, room);
         const auto size = captured ? captured : measure_composed(root, XBufferCore::MAX_PAYLOAD, slack, set);
         if (size == 0)
-            XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_at: payload exceeds the wire limit");
+            XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "compact save: payload exceeds the wire limit");
         if (size > out.max_size() - offset)
-            XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "save_compact_at: frame exceeds the string limit");
+            XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "compact save: frame exceeds the string limit");
         if (!captured) {
             heap.reset();
             heap.reset(static_cast<char*>(std::malloc(size)));
             if (!heap) XOFFSET_VFAIL_BAD_ALLOC();
             data = heap.get();
             if (capture(data, size) != size)
-                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_compact_at: source changed during capture");
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "compact save: source changed during capture");
         }
         const auto total = offset + size;
         out.resize(offset);
@@ -1815,15 +1750,15 @@ namespace detail {
 }
 
     template<class T, class... M>
-    detail::vstatus XBuffer::save_compact_at_v(std::string& out, std::size_t offset,
-                                               XCompactOptions options, const XAssign<M>&... assigns) {
-        static_assert(detail::compact_direct_supported<T>() && is_wire_admitted_v<T>,
-                      "save_compact_at<T>(): T must be an admitted wire type with at most 8-byte alignment");
+    detail::vstatus XBuffer::save_compact_string_v(std::string& out, std::size_t offset,
+                                                XCompactOptions options, const XAssign<M>&... assigns) {
+        static_assert(detail::member_types_explained_v<T> && is_wire_admitted_v<T> && detail::compact_direct_supported<T>(),
+                      "compact save: T must be an admitted wire type with at most 8-byte alignment");
 #ifdef XOFFSET_REJECT_IMPLICIT_PADDING
-        static_assert(!has_implicit_padding_v<T>, "save_compact_at<T>(): implicit padding is disabled");
+        static_assert(!has_implicit_padding_v<T>, "compact save: implicit padding is disabled");
 #endif
         if (offset > out.size())
-            XOFFSET_VFAIL(XException, XErrc::invalid_argument, "save_compact_at: offset past the end of the string");
+            XOFFSET_VFAIL(XException, XErrc::invalid_argument, "compact save: offset past the end of the string");
         bool too_large = false;
         XOFFSET_VTRY(detail::check_compact_string_inputs_v(*this, out, too_large, assigns...));
         XOFFSET_ROLLBACK_BEGIN
@@ -1832,31 +1767,45 @@ namespace detail {
             const auto* image = arena();
             if (!image || image->magic != XBufferCore::image_magic || image->used_end < detail::compact_root_end<T>() ||
                 image->used_end > get_size() || image->used_end > MAX_PAYLOAD)
-                XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "save_compact_at: invalid source image extent");
+                XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "compact save: invalid source image extent");
             const T& root = *detail::image_root<T>(*this);
             if constexpr (sizeof...(M) != 0) {
                 if ((!assigns.source || ...))
-                    XOFFSET_VFAIL(XException, XErrc::invalid_argument, "save_compact_at: missing assignment source");
+                    XOFFSET_VFAIL(XException, XErrc::invalid_argument, "compact save: missing assignment source");
                 XOFFSET_VTRY(detail::check_compact_targets_v(root, assigns...));
             }
             if (too_large)
-                XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "save_compact_at: source exceeds the wire limit");
+                XOFFSET_VFAIL(XException, XErrc::capacity_exceeded, "compact save: source exceeds the wire limit");
             const detail::ComposeSet<M...> set{std::tuple<const XAssign<M>&...>(assigns...)};
-            // A scalar hint helps a queue append to an empty suffix. Bound the
-            // speculative write and always fall back to measuring the current values.
+            // A retained wire already supplies a writable size. C++23 can
+            // write directly up to capacity even when the caller cleared the string.
+#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
+            constexpr bool try_without_hint = true;
+#else
+            // Fixed replacements leave all block sizes as in the draft.
+            constexpr bool fixed_fields = sizeof...(M) != 0 && (!detail::compact_has_heads<M>() && ...);
+            const bool try_without_hint = (fixed_fields && offset == 0) ||
+                                          out.size() - offset >= detail::compact_root_end<T>();
+#endif
+            if (try_without_hint && detail::write_reserved_compact(out, root, options.slack_div, set, offset)) {
+                return detail::vok();
+            }
+            // Estimate empty suffixes and cold snapshots from recent writes.
+            // Keep the estimate for varying messages, but drop it immediately
+            // when a large snapshot is followed by a much smaller one.
 #if XOFFSET_THREAD_CACHES
             static thread_local std::uint32_t hint = 0;
 #else
             constexpr std::size_t hint = 0;
 #endif
-            if (!detail::write_reserved_compact(out, root, options.slack_div, set, offset, hint)) {
-                XOFFSET_VTRY(detail::grow_compact_frame_v(out, offset, root, options.slack_div, set, hint));
+            if (try_without_hint || !detail::write_reserved_compact(out, root, options.slack_div, set, offset, hint)) {
+                XOFFSET_VTRY(detail::grow_compact_string_v(out, offset, root, options.slack_div, set, hint));
             }
 #if XOFFSET_THREAD_CACHES
             const auto size = out.size() - offset;
             if (size <= 64 * 1024) {
-                const auto next = std::uint32_t(size + (std::min)(std::size_t(1024), size / 8 + 64));
-                hint = (std::max)(next, hint - hint / 32);
+                const auto next = std::uint32_t(size + (std::min)(std::size_t(8192), size / 4 + 64));
+                hint = hint > 6 * next ? next : (std::max)(next, hint - hint / 96);
             } else {
                 hint = 0;
             }

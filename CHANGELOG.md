@@ -5,6 +5,12 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Composed saves to a string capture their inputs before growing the output. Host allocation
+  callbacks can change or release the source buffers after capture. Output that overlaps an
+  input is rejected intact. Compact vectors with a small scalar prefix followed by container
+  heads copy that prefix as the heads are rebuilt. Send queues discard stale size estimates
+  after a sharp decrease in message size.
+
 - Compact saves can replace a suffix or append a complete wire to a transport queue with
   `save_compact_at` and `try_save_compact_at`. Both accept ordinary and composed messages
   and retain existing headers and earlier frames. A capacity hit writes into the queue directly.

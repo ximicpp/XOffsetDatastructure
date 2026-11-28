@@ -130,10 +130,6 @@ namespace XOffsetDatastructure {
             template<class T> static bool try_save_compact_into(XBufferCore&, std::string&, std::uint32_t);
             template<class T> static void save_compact_into(XBufferCore&, std::string&, XCompactOptions);
             template<class T> static vstatus save_compact_into_v(XBufferCore&, std::string&, XCompactOptions);
-            template<class T, class... M> static void save_composed_into(XBufferCore&, std::string&, XCompactOptions,
-                                                                         const XAssign<M>&...);
-            template<class T, class... M> static vstatus save_composed_into_v(XBufferCore&, std::string&, XCompactOptions,
-                                                                              const XAssign<M>&...);
         };
     }
 
@@ -759,7 +755,7 @@ namespace XOffsetDatastructure {
         template<class T, class... M>
         [[nodiscard]] std::size_t save_compact_at(std::string& out, std::size_t offset,
                 XCompactOptions options = {}, const XAssign<M>&... assigns) {
-            XOFFSET_VREQUIRE(save_compact_at_v<T>(out, offset, options, assigns...));
+            XOFFSET_VREQUIRE(save_compact_string_v<T>(out, offset, options, assigns...));
             return out.size() - offset;
         }
 
@@ -768,7 +764,7 @@ namespace XOffsetDatastructure {
                 XCompactOptions options = {}, const XAssign<M>&... assigns) {
             std::size_t size = 0;
             return detail::try_v_into(size, [&]() -> detail::vstatus {
-                XOFFSET_VTRY(save_compact_at_v<T>(out, offset, options, assigns...));
+                XOFFSET_VTRY(save_compact_string_v<T>(out, offset, options, assigns...));
                 size = out.size() - offset;
                 return detail::vok();
             });
@@ -779,13 +775,13 @@ namespace XOffsetDatastructure {
         // sources read as they were), without changing this buffer or any
         // source. Targets are distinct, non-overlapping member subobjects of
         // this buffer's root (not inside a container); their implicit
-        // padding is written as zero. Throws XException on a bad target or
-        // past the wire limit; out is then empty.
+        // padding is written as zero. Capture inputs before growing out. An
+        // overlap with an input leaves out untouched; a bad target, recorded
+        // error or size failure leaves it empty.
         template <typename T, typename A0, typename... A>
         void save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,
                                const XAssign<A>&... rest) {
-            if (refuse_failed_emit(out)) return;
-            XOFFSET_VREQUIRE(save_composed_into_checked_v<T>(out, options, first, rest...));
+            XOFFSET_VREQUIRE(save_compact_string_v<T>(out, 0, options, first, rest...));
         }
 
         /// Non-throwing composed save_compact_into (safe in -fno-exceptions builds).
@@ -793,8 +789,7 @@ namespace XOffsetDatastructure {
         XStatus try_save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,
                                       const XAssign<A>&... rest) {
             return detail::try_v([&]() -> detail::vstatus {
-                XOFFSET_VTRY(refuse_failed_emit_v(out));
-                return save_composed_into_checked_v<T>(out, options, first, rest...);
+                return save_compact_string_v<T>(out, 0, options, first, rest...);
             });
         }
 
@@ -1016,7 +1011,7 @@ namespace XOffsetDatastructure {
         }
 
         template<class T, class... M>
-        detail::vstatus save_compact_at_v(std::string&, std::size_t, XCompactOptions, const XAssign<M>&...);
+        detail::vstatus save_compact_string_v(std::string&, std::size_t, XCompactOptions, const XAssign<M>&...);
 
         template <typename T, typename... M>
         detail::vstatus save_compact_span_v(std::span<char>, XCompactOptions, std::size_t&, const XAssign<M>&...);
@@ -1041,15 +1036,6 @@ namespace XOffsetDatastructure {
         XOFFSET_DETAIL_NOINLINE detail::vstatus save_compact_into_checked_v(std::string& out, XCompactOptions options) {
             XOFFSET_VTRY(require_compact_root_v<T>());
             return detail::VerifiedPathsAccess::save_compact_into_v<T>(*this, out, options);
-        }
-
-        template <typename T, typename A0, typename... A>
-        XOFFSET_DETAIL_NOINLINE detail::vstatus save_composed_into_checked_v(
-            std::string& out, XCompactOptions options, const XAssign<A0>& first, const XAssign<A>&... rest) {
-            XOFFSET_ROLLBACK_BEGIN
-                XOFFSET_VTRY(require_compact_root_v<T>());
-            XOFFSET_ROLLBACK_END(out.clear())
-            return detail::VerifiedPathsAccess::save_composed_into_v<T>(*this, out, options, first, rest...);
         }
 
         // upstream == nullptr: this buffer's own reload scratch. The small

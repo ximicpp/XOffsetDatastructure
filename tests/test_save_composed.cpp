@@ -278,6 +278,22 @@ void framed_errors_and_views() {
     auto overlap = draft.try_save_compact_at(wire, 5, kTight, assignment);
     need(!overlap && overlap.code() == xo::XErrc::invalid_state && wire == snapshot,
          "framed save changed its donor view");
+    auto whole = static_cast<xo::XBuffer&>(draft).try_save_compact_into<cmp::Root>(wire, kTight, assignment);
+    need(!whole && whole.code() == xo::XErrc::invalid_state && wire == snapshot,
+         "whole-string composition changed its donor view");
+    draft.record_error(xo::XErrc::out_of_storage);
+    auto failed_alias = draft.try_save_compact_into(wire, kTight, assignment);
+    need(!failed_alias && failed_alias.code() == xo::XErrc::invalid_state && wire == snapshot,
+         "recorded failure cleared a live donor view");
+    out = previous;
+    auto failed = draft.try_save_compact_into(out, kTight, assignment);
+    need(!failed && failed.code() == xo::XErrc::out_of_storage && out.empty(),
+         "recorded failure kept a stale composed wire");
+    draft.clear_error();
+    out = previous;
+    auto missing = draft.try_save_compact_into(out, kTight, xo::XAssign<cmp::Named>{&d.named, nullptr});
+    need(!missing && missing.code() == xo::XErrc::invalid_argument && out.empty(),
+         "whole-string compose accepted a missing source");
     auto expected = draft.clone();
     expected.plain_root().named = src.named;
     const auto want = expected.save_compact(kTight);

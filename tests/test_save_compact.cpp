@@ -149,6 +149,21 @@ void fixed_cases() {
             need(out == expected && out.data() == storage, "changing-size checkpoint differs");
         }
     }
+    {   // A vector of strings has no fixed element prefix, while Item has
+        // scalar fields before its trailing heads. Odd counts also exercise
+        // the rounded end of the strings' 12-byte element array.
+        auto b = Buffer::create(32768);
+        auto& root = b.plain_root();
+        for (unsigned i = 0; i != 17; ++i) {
+            auto& item = root.items.emplace_back();
+            item.id = 9000 + i;
+            item.flag = i % 2 != 0;
+            item.name = std::string((i * 7) % 31, char('a' + i));
+            for (unsigned j = 0; j < i % 5; ++j) item.vals.push_back(std::uint16_t(11 + i + j));
+            root.tags.push_back(item.name);
+            check(b, "nested element prefixes " + std::to_string(i + 1));
+        }
+    }
     {   // Empty root: no blocks at all.
         auto b = Buffer::create(4096);
         check(b, "empty root");

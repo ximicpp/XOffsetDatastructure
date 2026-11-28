@@ -194,9 +194,21 @@ void into_alias_and_unverified() {
     rejects([&]{unverified.save_verified_into<PathsRoot>(out);});need(out=="keep","unverified changed output");
 }
 
-void compact_frame_storage() {
+void revise_owner_value() {
+    typed->plain_root().value = 509;
+    typed->plain_root().blob[0] = 222;
+}
+
+void compact_string_storage(bool framed) {
     const xo::XCompactOptions tight{.slack_div = 0};
-    const std::string prefix("Q\0\3", 3);
+    const auto prefix = framed ? std::string("Q\0\3", 3) : std::string{};
+    const auto save = [&]<class Buffer, class... Assign>(Buffer& source, std::string& out, std::size_t offset,
+            xo::XCompactOptions options, const Assign&... assigns) -> xo::XResult<std::size_t> {
+        if (framed) return source.try_save_compact_at(out, offset, options, assigns...);
+        auto status = source.try_save_compact_into(out, options, assigns...);
+        if (!status) return std::move(status).error();
+        return out.size();
+    };
     auto draft = make();
     auto donor = make();
     auto& target = draft.plain_root().blob;
@@ -210,36 +222,38 @@ void compact_frame_storage() {
     const auto* ptr = frame.data();
     {
         Arm arm;
-        auto got = draft.try_save_compact_at(frame, prefix.size(), tight, assignment);
-        need(got && *got == want.size() && host::calls == 0, "framed save with reserved space allocated");
+        auto got = save(draft, frame, prefix.size(), tight, assignment);
+        need(got && *got == want.size() && host::calls == 0, "compact string with reserved space allocated");
     }
-    need(frame == prefix + want && frame.data() == ptr, "reserved frame changed storage or wire");
+    need(frame == prefix + want && frame.data() == ptr, "reserved string changed storage or wire");
     frame = std::string(prefix + "stale");
     {
         Arm arm;
-        auto bad = draft.try_save_compact_at(frame, prefix.size(), tight, assignment);
+        auto bad = save(draft, frame, prefix.size(), tight, assignment);
         need(!bad && bad.code() == xo::XErrc::host_allocation_failed && host::calls == 1 && frame == prefix,
-             "framed output allocation failure retained partial data");
+             "failed string allocation retained partial data");
     }
-    for (const bool release_draft : {false, true}) {
-        for (const auto bytes : {80u, 8192u}) {
-            auto original = make();
-            auto external = make();
-            external.plain_root().blob.resize(bytes);
-            external.plain_root().blob[0] = 183;
-            auto a = xo::xassign(original.plain_root().blob, external.plain_root().blob);
-            auto model = original.clone();
-            model.plain_root().blob = external.plain_root().blob;
-            const auto expected = model.save_compact(tight);
-            auto queue = prefix;
-            from = release_draft ? static_cast<xo::XBufferCore*>(&original)
-                                 : static_cast<xo::XBufferCore*>(&external);
-            {
-                Arm arm(release_owner);
-                auto got = original.try_save_compact_at(queue, prefix.size(), tight, a);
-                need(got && *got == expected.size() && host::calls == 1, "framed allocation callback");
+    for (const bool callback_on_draft : {false, true}) {
+        for (const auto callback : {revise_owner_value, release_owner}) {
+            for (const auto bytes : {80u, 8192u}) {
+                auto original = make();
+                auto external = make();
+                external.plain_root().blob.resize(bytes);
+                external.plain_root().blob[0] = 183;
+                auto a = xo::xassign(original.plain_root().blob, external.plain_root().blob);
+                auto model = original.clone();
+                model.plain_root().blob = external.plain_root().blob;
+                const auto expected = model.save_compact(tight);
+                auto queue = prefix;
+                typed = callback_on_draft ? &original : &external;
+                from = typed;
+                {
+                    Arm arm(callback);
+                    auto got = save(original, queue, prefix.size(), tight, a);
+                    need(got && *got == expected.size() && host::calls == 1, "compact string allocation callback");
+                }
+                need(queue == prefix + expected, "compact string read inputs after the output allocation callback");
             }
-            need(queue == prefix + expected, "framed save read inputs after the output allocation callback");
         }
     }
 
@@ -257,9 +271,9 @@ void compact_frame_storage() {
     {
         auto* nested = object_in(block.data(), block.size());
         const auto before = donor.copy_bytes();
-        auto bad = draft.try_save_compact_at(*nested, 2, tight, assignment);
+        auto bad = save(draft, *nested, 2, tight, assignment);
         need(!bad && bad.code() == xo::XErrc::invalid_state && *nested == "keep" && donor.copy_bytes() == before,
-             "framed output object inside a donor block");
+             "compact string output object inside a donor block");
         std::destroy_at(nested);
     }
     {
@@ -274,9 +288,9 @@ void compact_frame_storage() {
         external.reserve(64);
         need(external.data() == host::arena_allocation, "expected routed character allocation");
         const auto before = donor.copy_bytes();
-        auto bad = draft.try_save_compact_at(external, 0, tight, assignment);
+        auto bad = save(draft, external, 0, tight, assignment);
         need(!bad && bad.code() == xo::XErrc::invalid_state && external.empty() && donor.copy_bytes() == before,
-             "framed output character capacity overlaps a donor block");
+             "compact string output character capacity overlaps a donor block");
     }
     oracle.plain_root().blob.resize(block.size());
     auto wire = oracle.save_compact(tight);
@@ -292,9 +306,9 @@ void compact_frame_storage() {
         auto v = rx.view<PathsRoot, xo::XCheck::bounds>(wire);
         need(bool(v), "view backed by ordinary string");
         const auto before = wire;
-        auto bad = draft.try_save_compact_at(*nested, 2, tight, xo::xassign(target, v->root().blob));
+        auto bad = save(draft, *nested, 2, tight, xo::xassign(target, v->root().blob));
         need(!bad && bad.code() == xo::XErrc::invalid_state && *nested == "keep" && wire == before,
-             "framed output object inside a block read through a view");
+             "compact string output object inside a block read through a view");
     }
     std::destroy_at(nested);
 }
@@ -375,7 +389,8 @@ int main(int argc,char** argv) {try {
     }
     into_exact_hot_and_oom();into_owner_callbacks();into_alias_and_unverified();
     hole_table_paths();
-    compact_frame_storage();
-    std::cout<<"verified paths: five groups, exact/hot/OOM/owner callbacks/alias/V2 hole table/framed writes passed\n";
+    compact_string_storage(false);
+    compact_string_storage(true);
+    std::cout<<"verified paths: hot/OOM/owner callbacks/alias/V2 hole table/compact strings and frames passed\n";
     return 0;
 }catch(const std::exception& e){host::remaining=-1;host::callback=nullptr;std::cerr<<e.what()<<'\n';return 1;}}

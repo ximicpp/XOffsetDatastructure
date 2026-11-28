@@ -33,6 +33,14 @@ it can initialize up to 4 KiB of additional reserved space, so a slightly larger
 usually takes one traversal. When a frame does not fit, the writer measures its live objects. A tight compact save (`slack_div = 0`) sizes a new output from the live objects, including
 when a small inventory still owns a large allocation.
 
+A composed string save reads the draft and every selected source as they stood
+when writing began. If growing the output runs a host allocation callback, changes
+made by that callback belong to a later message. The string object and its
+retained character allocation must be disjoint from the draft, the assignment
+descriptors and the source bytes read by those assignments. An overlap leaves
+the original string intact. With a separate output, a failed composed save
+clears the string. Both the throwing and status-returning APIs follow this rule.
+
 ## Writing a compact wire into a packet
 
 A sender with a writable packet slot can encode after its transport header. The return value is
@@ -88,7 +96,8 @@ draft, assignment descriptors and all source bytes read by the assignments.
 Overlapping storage or an offset past the end leaves the entire string intact.
 Other errors truncate it at the supplied offset. Reserving space in a send
 queue lets successive messages reuse that allocation. If the wire needs more
-room, the writer captures its bytes before growing the queue. A transport
+room, the writer captures its bytes before growing the queue. On C++20, an append that uses a size
+estimate drops the old estimate after a sharp decrease in message size. A transport
 header may have any byte length. On receive, an in-place `view` needs a suitably
 aligned wire address. A verified load can consume an unaligned byte range.
 
