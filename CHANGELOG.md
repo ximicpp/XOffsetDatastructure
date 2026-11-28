@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Composed compact saves locate members of a fixed array from the registered record layout.
+  Replacing scalars, fixed records or whole inline rows reuses the ordinary compact traversal
+  and copies the replacement fields to their validated wire positions.
+
 - Compact snapshots and composed messages can write directly into a caller's packet slot
   (`std::span<char>`). A short slot returns the exact size before writing. Compact saves also
   avoid copying trailing container heads twice and reuse initialized short messages on C++23.

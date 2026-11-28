@@ -51,6 +51,11 @@ are supported. Keep the packet separate from the draft and from every assignment
 overlap with input bytes is reported as `XErrc::invalid_state`. Bytes after a successful wire
 remain available for the next message.
 
+For a loadout with fixed skill slots, a single save can project a reward into a slot and update
+the tick in the outgoing packet. Inline array elements and entire rows are valid assignment targets.
+Every source is read from the original state, including a neighboring slot in the same loadout.
+To replace a row and adjust one entry in it, adjust the donor row before saving.
+
 ## Receiving directly into a reused slot
 
 `reload_verified(wire)` needs one contiguous wire first, and the library then copies the payload into the

@@ -1030,32 +1030,26 @@ namespace detail {
         }
     };
 
-    // Entry check: the number of targets the walk below will find.
-    template <class U, class Set>
-    std::size_t compose_count(const U& draft, const Set& set) noexcept;
-    template <class U, std::size_t N, class Set>
-    std::size_t compose_count_member_at(const U& draft, const Set& set) noexcept {
-        using member = schema::member_t<U, N>;
-        return compose_count(member::get(draft), set);
-    }
-    template <class U, class Set>
-    std::size_t compose_count(const U& draft, const Set& set) noexcept {
+    // Offsets come from the same registered layout used to write the wire.
+    // An inline array repeats its element layout. Check the one containing
+    // the target; dynamic container elements are outside this layout.
+    template<class U, class M>
+    constexpr bool compact_member_at_offset(std::size_t offset) noexcept {
         using C = std::remove_cv_t<U>;
-        if constexpr (Set::template targets<C>())
-            if (set.find(&draft)) return 1;
-        std::size_t found = 0;
-        if constexpr (Set::template descend<C>()) {
-            if (set.meets(&draft, sizeof(C))) {
-                if constexpr (std::is_array_v<C>) {
-                    for (std::size_t i = 0; i < std::extent_v<C>; ++i) found += compose_count(draft[i], set);
-                } else {
-                    static_for<schema::member_count_v<C>>([&](auto index) {
-                        found += compose_count_member_at<C, decltype(index)::value>(draft, set);
-                    });
-                }
-            }
+        if constexpr (std::is_same_v<C, std::remove_cv_t<M>>) {
+            return offset == 0;
+        } else if constexpr (!compose_descend<C, M>()) {
+            return false;
+        } else if constexpr (std::is_array_v<C>) {
+            using E = std::remove_extent_t<C>;
+            return offset < sizeof(C) && compact_member_at_offset<E, M>(offset % sizeof(E));
+        } else {
+            return [&]<std::size_t... I>(std::index_sequence<I...>) {
+                return ((offset - schema::member_t<C, I>::offset < sizeof(typename schema::member_t<C, I>::type) &&
+                         compact_member_at_offset<typename schema::member_t<C, I>::type, M>(
+                             offset - schema::member_t<C, I>::offset)) || ...);
+            }(std::make_index_sequence<schema::member_count_v<C>>{});
         }
-        return found;
     }
 
     template <class C>
@@ -1110,12 +1104,16 @@ namespace detail {
         else compact_value(draft, w);
     }
 
-    template <class T, class Set>
-    std::size_t measure_composed(const T& root, std::size_t limit, std::uint32_t slack_div, const Set& set) noexcept {
-        if (limit < compact_root_end<T>()) return 0;
-        CompactMeasure w{compact_root_end<T>(), limit, slack_div};
-        compose_value(root, sizeof(XBufferCore::arena_header), w, set);
-        return w.overflow ? 0 : w.cursor;
+    template <class T, class... M>
+    std::size_t measure_composed(const T& root, std::size_t limit, std::uint32_t slack_div, const ComposeSet<M...>& set) noexcept {
+        if constexpr ((!compact_has_heads<M>() && ...)) {
+            return measure_compact(root, limit, slack_div);
+        } else {
+            if (limit < compact_root_end<T>()) return 0;
+            CompactMeasure w{compact_root_end<T>(), limit, slack_div};
+            compose_value(root, sizeof(XBufferCore::arena_header), w, set);
+            return w.overflow ? 0 : w.cursor;
+        }
     }
 
     // Payload end limit of a compact wire written into `capacity` bytes.
@@ -1150,9 +1148,9 @@ namespace detail {
     // into `out`, which holds at least `limit` bytes (sizeof(XWireHeader) is 40)
     // bytes; returns the bytes written, or 0 if the payload would end past
     // `limit`. No allocation.
-    template <bool Plain, class T, class Set>
+    template <bool Plain, class T, class... M>
     std::size_t write_compact_wire(char* out, std::size_t limit, const T& root, std::uint32_t slack_div,
-                                    const Set& set) noexcept {
+                                    const ComposeSet<M...>& set) noexcept {
         constexpr std::size_t root_bytes = compact_root_end<T>() - XWIRE_PAYLOAD_BEGIN;
         if (limit < compact_root_end<T>()) return 0;
         char* payload = out + sizeof(XWireHeader);
@@ -1160,8 +1158,22 @@ namespace detail {
         constexpr auto prefix = compact_root_copy_bytes<T>();
         if constexpr (prefix != 0) std::memcpy(payload, static_cast<const void*>(&root), prefix);
         if (root_bytes != sizeof(T)) std::memset(payload + sizeof(T), 0, root_bytes - sizeof(T));
-        compose_value(root, 0, w, set);
-        if (w.overflow) return 0;
+        if constexpr (sizeof...(M) != 0 && (!compact_has_heads<M>() && ...)) {
+            // Fixed fields do not change block placement. Each target has
+            // already been checked against the root's registered layout.
+            direct_value(root, 0, w);
+            if (w.overflow) return 0;
+            const auto begin = reinterpret_cast<std::uintptr_t>(&root);
+            auto patch = [&]<class Field>(const XAssign<Field>& assignment) {
+                char* dst = payload + (reinterpret_cast<std::uintptr_t>(assignment.target) - begin);
+                std::memcpy(dst, assignment.source, sizeof(Field));
+                zero_padding_bytes<Field>(dst);
+            };
+            std::apply([&](const auto&... a) { (patch(a), ...); }, set.items);
+        } else {
+            compose_value(root, 0, w, set);
+            if (w.overflow) return 0;
+        }
         write_compact_wire_header<T>(out, XWIRE_PAYLOAD_BEGIN + w.cursor);
         return sizeof(XWireHeader) + w.cursor;
     }
@@ -1564,7 +1576,7 @@ namespace detail {
     }
 
     template<class T, class... M>
-    vstatus check_compact_targets_v(const T& root, const ComposeSet<M...>& set, const XAssign<M>&... assigns) {
+    XOFFSET_DETAIL_INLINE vstatus check_compact_targets_v(const T& root, const XAssign<M>&... assigns) {
         const auto begin = reinterpret_cast<std::uintptr_t>(&root);
         const std::pair<const char*, std::size_t> ranges[] = {
             {reinterpret_cast<const char*>(assigns.target), sizeof(M)}...};
@@ -1577,7 +1589,7 @@ namespace detail {
                 if (verified_paths_intersect(p, n, ranges[j].first, ranges[j].second))
                     XOFFSET_VFAIL(XException, XErrc::invalid_argument, "save_compact_into: assignment targets overlap");
         }
-        if (compose_count(root, set) != sizeof...(M))
+        if (!(compact_member_at_offset<T, M>(reinterpret_cast<std::uintptr_t>(assigns.target) - begin) && ...))
             XOFFSET_VFAIL(XException, XErrc::invalid_argument,
                           "save_compact_into: assignment target is not a member subobject of the root "
                           "(an element of a container cannot be a target)");
@@ -1622,10 +1634,10 @@ namespace detail {
                 XOFFSET_VFAIL(XException, XErrc::invalid_payload_header, "verified paths: payload used_end out of range");
             const T* root = find_root<T>(source);
             const ComposeSet<M...> set{std::tuple<const XAssign<M>&...>(assigns...)};
-            XOFFSET_VTRY(check_compact_targets_v(*root, set, assigns...));
+            XOFFSET_VTRY(check_compact_targets_v(*root, assigns...));
 
             constexpr std::size_t kMaxLimit = XBufferCore::MAX_PAYLOAD;
-            auto write = [&](const T& from) {
+            auto write = [&](const T& from) XOFFSET_DETAIL_LAMBDA_INLINE {
                 return write_reserved_compact(out, from, options.slack_div, set);
             };
             // Fast path: a reused output usually has room. Writing allocates
@@ -1695,7 +1707,7 @@ namespace detail {
         const auto slack = options.slack_div;
         const detail::ComposeSet<M...> set{std::tuple<const XAssign<M>&...>(assigns...)};
         if constexpr (sizeof...(M) != 0) {
-            XOFFSET_VTRY(detail::check_compact_targets_v(root, set, assigns...));
+            XOFFSET_VTRY(detail::check_compact_targets_v(root, assigns...));
             const auto overlaps = [&](const void* p, std::size_t bytes) {
                 return detail::verified_paths_intersect(out.data(), out.size(), p, bytes);
             };

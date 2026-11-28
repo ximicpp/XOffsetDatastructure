@@ -29,11 +29,20 @@ struct Root {
     Named other;
     xo::XVector<Named> list;
 };
+struct Loadout {
+    std::uint64_t tick{};
+    Pod skills[3][7];
+    xo::XVector<std::uint32_t> reserves;
+    xo::XString guild;
+    Named party;
+};
 } // namespace cmp
 XOFFSET_RECORD_DERIVED(cmp::Pod, (), tag, value)
 XOFFSET_RECORD_DERIVED(cmp::Named, (), id, name, ids)
 XOFFSET_RECORD_DERIVED(cmp::Root, (), version, pod, pods, named, other, list)
 XOFFSET_REGISTER_SCHEMA_NAME(cmp::Root, "test.save_composed.root")
+XOFFSET_RECORD(cmp::Loadout, tick, skills, reserves, guild, party)
+XOFFSET_REGISTER_SCHEMA_NAME(cmp::Loadout, "test.save_composed.loadout")
 static_assert(xo::has_implicit_padding_v<cmp::Pod> && xo::has_implicit_padding_v<cmp::Named>);
 
 namespace {
@@ -236,6 +245,87 @@ void padded_targets() {
     need(draft.copy_bytes() == draft_before, "padded targets: draft changed");
 }
 
+// Project several fixed fields from the current game tick into a save.
+void inline_loadout() {
+    using Loadout = xo::TypedXBuffer<cmp::Loadout>;
+    auto draft = Loadout::create(8192);
+    auto& live = draft.plain_root();
+    live.tick = 137;
+    live.guild = "a guild stored outside the root";
+    for (unsigned i = 0; i != 18; ++i) live.reserves.push_back(i * 13u);
+    for (unsigned i = 0; i != 3; ++i)
+        for (unsigned j = 0; j != 7; ++j)
+            live.skills[i][j] = cmp::Pod{std::uint8_t(i + 2), 901u * i + 7u * j};
+
+    cmp::Pod reward[7];
+    // Give the donor records nonzero padding; every assigned record must
+    // have canonical padding in the resulting wire.
+    std::memset(static_cast<void*>(reward), 0x65, sizeof(reward));
+    for (unsigned j = 0; j != 7; ++j) {
+        reward[j].tag = std::uint8_t(90 + j);
+        reward[j].value = 814u + j;
+    }
+    auto donor = Loadout::create(8192);
+    auto& away = donor.plain_root();
+    live.party.id = 13;
+    live.party.name = "home";
+    live.party.ids.push_back(13);
+    away.party.id = 24;
+    away.party.name = "visiting party with an external name";
+    for (unsigned i = 0; i != 24; ++i) away.party.ids.push_back(41 + i);
+    const auto donor_before = donor.copy_bytes();
+    const auto before = draft.copy_bytes();
+    for (unsigned row = 0; row != 3; ++row) {
+        const unsigned other = (row + 1) % 3;
+        for (unsigned col = 0; col != 7; ++col) {
+            auto model = draft.clone();
+            auto& expected = model.plain_root();
+            // Assignments read their sources as they were on entry. One
+            // source below lies in the row the same call will replace.
+            expected.skills[other][col].value = live.skills[row][col].value;
+            expected.tick = live.skills[other][col].value;
+            for (unsigned j = 0; j != 7; ++j) {
+                expected.skills[row][j] = reward[j];
+                xo::detail::zero_implicit_padding(&expected.skills[row][j]);
+            }
+            for (const auto opts : {kTight, xo::XCompactOptions{}, xo::XCompactOptions{.slack_div = 1}}) {
+                const auto want = model.save_compact(opts);
+                const auto save = [&](auto& out) {
+                    return draft.save_compact_into(out, opts, xo::xassign(live.skills[row], reward),
+                        xo::xassign(live.skills[other][col].value, live.skills[row][col].value),
+                        xo::xassign(live.tick, live.skills[other][col].value));
+                };
+                outputs_agree(want, save, "multidimensional row and scalar");
+                auto restored = Loadout::try_load_verified(want);
+                need(restored && restored->plain_root().skills[row][col].value == reward[col].value,
+                     "multidimensional row readback");
+            }
+        }
+    }
+    auto model = draft.clone();
+    auto& expected = model.plain_root();
+    for (unsigned j = 0; j != 7; ++j) {
+        expected.skills[1][j].tag = reward[j].tag;
+        expected.skills[1][j].value = reward[j].value;
+    }
+    expected.party = away.party;
+    expected.guild = away.party.name;
+    for (const auto opts : {kTight, xo::XCompactOptions{}}) {
+        const auto want = model.save_compact(opts);
+        outputs_agree(want, [&](auto& out) {
+            return draft.save_compact_into(out, opts, xo::xassign(live.skills[1], reward),
+                xo::xassign(live.party, away.party), xo::xassign(live.guild, away.party.name));
+        }, "fixed row with separate dynamic assignments");
+    }
+    need(donor.copy_bytes() == donor_before, "party donor changed");
+    std::string original("packet prefix");
+    auto invalid = draft.try_save_compact_into(std::span<char>(original), {},
+        xo::xassign(live.skills[1], reward), xo::xassign(live.skills[1][2], reward[5]));
+    need(!invalid && invalid.code() == xo::XErrc::invalid_argument && original == "packet prefix",
+         "overlapping row and element were accepted");
+    need(draft.copy_bytes() == before, "loadout draft changed");
+}
+
 // Heap strings are copied in 8-byte words: the source block of a string
 // with capacity c holds block_bytes_of(c + 1) bytes, a multiple of 8 and at
 // least the c + 1 rounded up to 8 that the copy reads. Every length 11..80
@@ -268,6 +358,7 @@ void heap_string_words() {
 
 int main(int argc, char** argv) {
     padded_targets();
+    inline_loadout();
     heap_string_words();
     const std::size_t cases = argc > 1 ? std::stoul(argv[1]) : 300;
     std::mt19937_64 rng(argc > 2 ? std::stoull(argv[2]) : 20261024);
