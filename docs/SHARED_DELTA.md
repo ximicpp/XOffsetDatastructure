@@ -49,7 +49,7 @@ units.publish(pub, changed_units, src);
 xs::XSyncMessage<Conn> m(pub, conns[c], colds[c], out, head);   // a key message: (..., head, stream)
 units.leaves(m, left_index, left_slot);
 marches.leaves(m, left_march_slot);
-units.changes(m, src, kept_index, kept_slot);
+units.changes(m, kept_index, kept_slot);
 marches.changes(m, src, kept_march, kept_march_slot);
 tiles.changes(m, src, tiles_in_view);
 units.enters(m, src, new_index, [&](std::size_t r, std::uint32_t slot) { held_slot[r] = slot; });
@@ -68,6 +68,14 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
   different shards, across large gaps, or with different lifetimes.
   `XSyncDense` uses a fixed array index. Keyed tables have enters, leaves
   and slots. Fixed tables send changes and enter on key messages.
+- **Dirty-table dispatch.** After `publish`, `changes(m, indices, slots)` copies the captured
+  bodies. It needs no access to the game world. The overload that takes `src` also uses the
+  captured bodies. A tick with no published change writes only the other parts of the message.
+- **Interrupted publication.** A dirty table keeps the indices it accepted and their sampled
+  masks. If reading the source or encoding a body throws, call `publish` again on that table
+  and publisher with the same tick's source. The pending indices finish before an empty,
+  repeated or new range. Until then, starting a message or advancing the tick reports
+  `invalid_state`. Dirty-table storage includes a reusable vector of 32-bit indices.
 - **Connections.** `XSyncConn<XSyncFreeSlots<K, Hot>...>`: the hot part
   (the version, a stack of up to `Hot` free slots per keyed table, slots
   below 256), aligned to its size. `Conn::cold_type`: the stream, the
@@ -102,8 +110,8 @@ checks each of them and every slot; release builds check the first):
 Errors (sending or publishing before the first tick, a tick that does not
 grow, publishing after a message, or a broken contract in a checks build) throw `XException(invalid_state)`; a section of
 more than 2^24 - 1 ops throws `std::length_error`. Without
-exceptions they terminate. After an error the connection's state is not
-defined: close it (or send it a key message).
+exceptions they terminate. An error while constructing a message requires closing the connection
+or sending it a new key message. A source error during publication follows the retry procedure above.
 
 ### Sparse entity IDs
 

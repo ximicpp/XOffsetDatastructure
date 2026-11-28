@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -79,6 +80,125 @@ void expect_throw(const char* what, const std::function<void(Setup&)>& f) {
     expect_invalid(what, [&] { f(s); });
 }
 
+struct InterruptedSource {
+    World* w;
+    bool consume, fail_in_dirty;
+    int* remaining;
+
+    void interrupt(std::uint32_t id, bool reading_mask) const {
+        if (id == 1 && reading_mask == fail_in_dirty && *remaining > 0) {
+            --*remaining;
+            throw std::runtime_error("world chunk unavailable");
+        }
+    }
+    std::uint64_t dirty(std::uint32_t i) const {
+        interrupt(i, true);
+        const auto mask = w->bits[i];
+        if (consume) w->bits[i] = 0;
+        return mask;
+    }
+    Unit& image(std::uint32_t i) const { return w->img[i]; }
+    void load(std::uint32_t i, Unit& r, std::uint64_t mask) const {
+        if (mask & 1) r.hp = w->now[i].hp;
+        interrupt(i, false);  // the first field may already have been copied
+        if (mask & 2) r.x = w->now[i].x;
+    }
+};
+
+void interrupted_publication(bool consume, bool fail_in_dirty) {
+    Setup s;
+    s.next();
+    const std::string previous(s.out.view());
+    const auto version = s.a.version;
+    const std::int32_t ids[] = {0, 1, 2};
+    for (auto id : ids) { s.w.now[id] = {10 + id, 20 + id}; s.w.bits[id] = 3; }
+    int remaining = 2;
+    InterruptedSource src{&s.w, consume, fail_in_dirty, &remaining};
+    auto changed = s.v({0, 1});
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        try {
+            s.units.publish(s.pub, changed, src);
+            std::fputs("FAIL publication did not report the source error\n", stderr);
+            ++failures;
+            return;
+        } catch (const std::runtime_error& e) {
+            if (std::string_view(e.what()) != "world chunk unavailable") throw;
+        }
+        changed.clear();  // the game drained its queue after the first attempt
+        expect_invalid("incomplete delta", [&] { Msg msg(s.pub, s.a, s.ac, s.out, Root{}); });
+        expect_invalid("incomplete key", [&] { Msg key(s.pub, s.a, s.ac, s.out, Root{}, 90); });
+        expect_invalid("next tick before retry", [&] { s.pub.begin_tick(s.tick + 1); });
+        Table other;
+        other.resize(8);
+        expect_invalid("another table completed the retry", [&] { other.publish(s.pub, changed, src); });
+        expect_invalid("resizing interrupted table", [&] { s.units.resize(8); });
+        xs::XSyncPublisher other_pub;
+        other_pub.begin_tick(s.tick);
+        expect_invalid("retry on another publisher", [&] { s.units.publish(other_pub, changed, src); });
+        if (s.pub.dispatching() || s.ac.stream != 1 || s.a.version != version || s.out.view() != previous) {
+            std::fputs("FAIL partial publication changed the connection\n", stderr);
+            ++failures;
+        }
+    }
+
+    // The original two ids complete before the new one is captured. Replaying
+    // the original batch also leaves already-encoded masks consumed.
+    Table recovered = std::move(s.units);
+    xs::XSyncPublisher pub = std::move(s.pub);
+    recovered.publish(pub, s.v({2}), src);
+    recovered.publish(pub, s.v({0, 1}), src);
+    xs::XSyncOut expected;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            pub.begin_tick(++s.tick);
+            for (auto id : ids) { ++s.w.now[id].hp; ++s.w.now[id].x; s.w.bits[id] = 3; }
+            recovered.publish(pub, ids, src);
+        }
+        const Root root{std::int64_t(s.tick)};
+        xs::XSyncWriter ref(expected, root, s.a.version + 1);
+        ref.begin(1, xs::change);
+        for (auto id : ids) ref.change(std::uint32_t(id), s.w.now[id], 3);
+        ref.end();
+        ref.finish();
+        Msg delta(pub, s.a, s.ac, s.out, root);
+        recovered.changes(delta, ids, ids);
+        delta.finish();
+        if (s.out.view() != expected.view()) { std::fputs("FAIL incomplete retry frame\n", stderr); ++failures; }
+        recovered.verify_delivered(pub);
+    }
+}
+
+void interrupted_input() {
+    struct Id {
+        std::uint32_t value;
+        bool unavailable;
+        explicit operator std::uint32_t() const {
+            if (unavailable) throw std::runtime_error("index queue unavailable");
+            return value;
+        }
+    };
+    Setup s;
+    s.next();
+    Id ids[] = {{0, false}, {1, true}};
+    s.w.now[0].hp = 17; s.w.bits[0] = 1;
+    try {
+        s.units.publish(s.pub, ids, s.w);
+        std::fputs("FAIL expected interrupted index range\n", stderr); ++failures;
+    } catch (const std::runtime_error& e) {
+        if (std::string_view(e.what()) != "index queue unavailable") throw;
+    }
+    if (s.w.img[0].hp != 0 || s.pub.bodies().size() != 0) {
+        std::fputs("FAIL incomplete input consumed world state\n", stderr); ++failures;
+    }
+    ids[1].unavailable = false;
+    s.units.publish(s.pub, ids, s.w);
+    Msg delta(s.pub, s.a, s.ac, s.out, Root{});
+    s.units.changes(delta, s.v({0, 1}), s.v({0, 1}));
+    delta.finish();
+    s.units.verify_delivered(s.pub);
+    if (s.w.img[0].hp != 17) { std::fputs("FAIL retried input omitted a change\n", stderr); ++failures; }
+}
+
 void before_first_tick() {
     Setup s;
     xs::XSyncPublisher fresh;
@@ -101,6 +221,9 @@ void before_first_tick() {
 
 int main() {
     before_first_tick();
+    interrupted_input();
+    for (bool consume : {false, true})
+        for (bool fail_in_dirty : {false, true}) interrupted_publication(consume, fail_in_dirty);
     expect_throw("a tick that does not grow", [](Setup& s) { s.pub.begin_tick(s.tick); });
     expect_throw("tick 0xFFFFFFFF", [](Setup& s) { s.pub.begin_tick(0xFFFFFFFFu); });
     expect_throw("publish after the first message", [](Setup& s) {

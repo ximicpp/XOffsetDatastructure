@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta dirty tables dispatch captured changes without reading the game world. Empty
+  and sparse views reserve output as bodies are written. An interrupted publication retains
+  the batch and can be retried before sending frames or advancing the tick.
+
 - The game-server demo checkpoints a player and city together, retains unconfirmed saves across
   Redis outages and waits for acknowledged storage at both ends of a migration. Its load test
   verifies the full player and city against their replicas.

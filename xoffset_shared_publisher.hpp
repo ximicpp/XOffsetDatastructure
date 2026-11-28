@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <type_traits>
@@ -120,15 +121,17 @@ namespace XOffsetDatastructure::xsync {
     public:
         /// Starts a tick: the store empties and tables may publish again.
         void begin_tick(std::uint32_t tick) {
-            if (tick == kSyncNever || (last_ != kSyncNever && tick <= last_)) [[unlikely]]
+            if (phase_ == Phase::publishing || phase_ == Phase::interrupted) [[unlikely]]
+                sd_detail::sync_fail("xsync: finish the interrupted publication before starting a tick");
+            if (tick == kSyncNever || (tick_ != kSyncNever && tick <= tick_)) [[unlikely]]
                 sd_detail::sync_fail("xsync: begin_tick needs a tick past the last one (and not 0xFFFFFFFF)");
-            tick_ = last_ = tick;
+            tick_ = tick;
             bodies_.clear();
-            dispatching_ = false;
+            phase_ = Phase::ready;
         }
         std::uint32_t tick() const noexcept { return tick_; }
         /// Whether a message of this tick has been started (no publish after that).
-        bool dispatching() const noexcept { return dispatching_; }
+        bool dispatching() const noexcept { return phase_ == Phase::dispatching; }
         const XSyncOut& bodies() const noexcept { return bodies_; }
         std::size_t bytes() const noexcept { return bodies_.capacity(); }
         void reserve(std::size_t n) { bodies_.reserve(n); }
@@ -137,12 +140,43 @@ namespace XOffsetDatastructure::xsync {
         template <class> friend class XSyncMessage;
         template <unsigned, class, std::size_t, std::size_t> friend class XSyncDirtyTable;
         template <unsigned, class, class, bool, std::size_t> friend class XSyncImageTable;
-        XOFFSET_DETAIL_INLINE void require_tick() const {
-            if (tick_ == kSyncNever) [[unlikely]] sd_detail::sync_fail("xsync: call begin_tick before publishing");
+        enum class Phase : std::uint8_t { no_tick, publishing, interrupted, ready, dispatching };
+        XOFFSET_DETAIL_INLINE void require_message() const {
+            if (phase_ < Phase::ready) [[unlikely]] {
+                if (phase_ == Phase::no_tick) sd_detail::sync_fail("xsync: call begin_tick before publishing");
+                sd_detail::sync_fail("xsync: finish publishing before starting a message");
+            }
         }
+        // A source read or body allocation can throw halfway through publish.
+        // The same table may retry. An incomplete snapshot cannot be dispatched.
+        class Publication {
+        public:
+            Publication(XSyncPublisher& pub, std::vector<std::uint32_t>& batch) : pub_(pub), batch_(batch) {
+                if (pub.phase_ == Phase::no_tick) [[unlikely]] sd_detail::sync_fail("xsync: call begin_tick before publishing");
+                if (pub.phase_ == Phase::dispatching) [[unlikely]] sd_detail::sync_fail("xsync: publish after the tick's first message");
+                // A retained nonempty batch keeps its allocation, including
+                // when the caller moves the table between attempts.
+                const auto* retained = batch.empty() ? nullptr : batch.data();
+                if (pub.phase_ == Phase::publishing || pub.pending_batch_ != retained) [[unlikely]]
+                    sd_detail::sync_fail("xsync: finish the current table's publication first");
+                pub.phase_ = Phase::publishing;
+            }
+            Publication(const Publication&) = delete;
+            ~Publication() {
+                if (pub_.pending_batch_) pub_.phase_ = Phase::interrupted;
+                else {
+                    batch_.clear();  // staging may have thrown before any source masks were read
+                    pub_.phase_ = Phase::ready;
+                }
+            }
+        private:
+            XSyncPublisher& pub_;
+            std::vector<std::uint32_t>& batch_;
+        };
         XSyncOut bodies_;
-        std::uint32_t tick_ = kSyncNever, last_ = kSyncNever;
-        bool dispatching_ = false;
+        const std::uint32_t* pending_batch_ = nullptr;
+        std::uint32_t tick_ = kSyncNever;
+        Phase phase_ = Phase::no_tick;
     };
 
     // ---- connections ---------------------------------------------------------------
@@ -249,7 +283,7 @@ namespace XOffsetDatastructure::xsync {
         template <class Root>
         XOFFSET_DETAIL_INLINE XSyncMessage(XSyncPublisher& pub, Conn& conn, cold_type& cold, XSyncOut& out, const Root& root)
             : pub_(&pub), conn_(&conn), cold_(&cold), out_(&out) {
-            pub.require_tick();
+            pub.require_message();
             Conn::prefetch(&conn);
             start(root, 0, nullptr);
         }
@@ -258,7 +292,7 @@ namespace XOffsetDatastructure::xsync {
         template <class Root>
         XSyncMessage(XSyncPublisher& pub, Conn& conn, cold_type& cold, XSyncOut& out, const Root& root, std::uint64_t stream)
             : pub_(&pub), conn_(&conn), cold_(&cold), out_(&out) {
-            pub.require_tick();
+            pub.require_message();
             conn = Conn{};
             if constexpr (Conn::keyed != 0) {
                 for (auto& v : cold.spill) v.clear();
@@ -300,7 +334,7 @@ namespace XOffsetDatastructure::xsync {
         template <class Root>
         XOFFSET_DETAIL_INLINE void start(const Root& root, std::uint8_t flags, const std::uint64_t* stream) {
             static_assert(XRecordBody<Root>::container_count == 0, "xsync: the root record (table 0) has no containers");
-            pub_->dispatching_ = true;
+            pub_->phase_ = XSyncPublisher::Phase::dispatching;
             XSyncOut& o = *out_;
             o.clear();
             constexpr std::size_t need = kSyncHead + 8 + XRecordBody<Root>::whole_body::fixed + kSyncSlack;
@@ -440,11 +474,11 @@ namespace XOffsetDatastructure::xsync {
     ///   void load(std::uint32_t i, T& image, std::uint64_t mask);   copies the members in mask in
     ///   (optional) T* images();                            the images as one array (publish prefetches them)
     ///
-    /// ChangeOp / EnterOp: op bytes (id and body) a section reserves per op;
-    /// a longer body takes a slow path.
+    /// ChangeOp tunes the inline change-body copy. EnterOp is the room an
+    /// enter section reserves per op before it falls back to growth.
     ///
     /// State per entity and tick: the first use (publish, for entities held;
-    /// else the tick's first changes() or enters()) takes the dirty bits.
+    /// else the tick's first enter) takes the dirty bits.
     /// Bits of earlier ticks that no first use took mean nobody held the
     /// entity then: the image catches up and no body is written. Otherwise
     /// the members in this tick's bits are loaded and their change body is
@@ -472,9 +506,15 @@ namespace XOffsetDatastructure::xsync {
         static constexpr unsigned table = K;
 
         /// n entries, all new (nobody holds anything).
-        void resize(std::size_t n) { e_.assign(n, Entry{}); }
+        void resize(std::size_t n) {
+            if (!pending_.empty()) sd_detail::sync_fail("xsync: finish publishing before resizing the dirty table");
+            e_.assign(n, Entry{});
+            change_tick_ = kSyncNever;
+        }
         std::size_t size() const noexcept { return e_.size(); }
-        std::size_t bytes() const noexcept { return e_.capacity() * sizeof(Entry); }
+        std::size_t bytes() const noexcept {
+            return e_.capacity() * sizeof(Entry) + pending_.capacity() * sizeof(std::uint32_t);
+        }
         std::int32_t holders(std::uint32_t i) const noexcept { return e_[i].hold; }
 
         /// Once per tick, before its first message (contract 1): the dirty
@@ -482,34 +522,25 @@ namespace XOffsetDatastructure::xsync {
         /// some connection holds is loaded and encoded (once, for all of them).
         /// Three passes, so the misses of different entities overlap.
         template <class Range, class Src> void publish(XSyncPublisher& pub, const Range& changed, Src&& src) {
-            pub.require_tick();
-            if (pub.dispatching_) [[unlikely]] sd_detail::sync_fail("xsync: publish after the tick's first message");
-            const std::uint32_t tick = pub.tick_;
+            XSyncPublisher::Publication publication(pub, pending_);
 #if XOFFSET_SYNC_CHECKS
-            seen_tick_ = tick;
+            seen_tick_ = pub.tick_;
 #endif
-            Entry* const es = e_.data();
-            for (const auto i : changed) XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&es[std::size_t(i)], 0);
-            const T* images = nullptr;
-            if constexpr (requires { src.images(); }) images = src.images();
-            const auto image_at = [&](std::uint32_t i) -> const T* {
-                if constexpr (requires { src.images(); }) return images + i;
-                else return &src.image(i);
-            };
-            for (const auto i : changed) {
-                Entry& e = es[std::size_t(i)];
-                if (e.ptick != tick) { e.old |= e.now; e.now = 0; e.ptick = tick; }
-                e.now |= src.dirty(std::uint32_t(i));
-                if (e.hold > 0) {
-                    const char* const r = reinterpret_cast<const char*>(image_at(std::uint32_t(i)));
-                    [r]<std::size_t... O>(std::index_sequence<O...>) XOFFSET_DETAIL_LAMBDA_INLINE {
-                        (XOFFSET_DETAIL_PREFETCH_WITH_MSVC(r + O * 64, 0), ...);
-                    }(std::make_index_sequence<(sizeof(T) + 63) / 64>{});
-                }
+            if (pub.pending_batch_) [[unlikely]] publish_pending(pub, src);
+            // Take a stable copy before sampling the source. A caller can drain
+            // its change queue, and a retry can supply an empty or a new range.
+            if constexpr (requires {
+                pending_.assign(std::begin(changed), std::end(changed));
+                std::declval<std::uint32_t&>() = *std::begin(changed);
+            }) {
+                pending_.assign(std::begin(changed), std::end(changed));
+            } else {
+                pending_.clear();
+                for (const auto i : changed) pending_.push_back(std::uint32_t(i));
             }
-            for (const auto i : changed) {
-                Entry& e = es[std::size_t(i)];
-                if (e.hold > 0 && e.rtick != tick) fill<sd_detail::src_arg<Src>>(e, std::uint32_t(i), pub, src);
+            if (!pending_.empty()) {
+                pub.pending_batch_ = pending_.data();
+                publish_pending(pub, src);
             }
         }
 
@@ -560,77 +591,61 @@ namespace XOffsetDatastructure::xsync {
             }
         }
 
-        /// A change section: for each index the client holds (at slot), its
-        /// change body of this tick, if it has one.
-        template <class Msg, class Src>
-        XOFFSET_DETAIL_INLINE void changes(Msg& m, Src&& src, std::span<const std::int32_t> index, std::span<const std::int32_t> slot) {
+        /// Copy this tick's published bodies for the entities the connection
+        /// keeps. Their images and dirty masks were captured before dispatch.
+        template <class Msg>
+        XOFFSET_DETAIL_INLINE void changes(Msg& m, std::span<const std::int32_t> index, std::span<const std::int32_t> slot) {
             const std::size_t n = index.size();
             if (!n) return;
             Msg::count(n);
-            const std::int32_t* const ix = index.data();
-            const std::int32_t* const sl = slot.data();
+            const std::uint32_t tick = m.pub_->tick_;
             Entry* const es = e_.data();
-            // The whole list is in hand: its entries are fetched first, so their misses overlap.
-            {
-                std::size_t r = 0;
-                XOFFSET_DETAIL_NOVECTOR
-                do { XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&es[std::size_t(ix[r])], 0); } while (++r < n);
-            }
 #if XOFFSET_SYNC_CHECKS
             m.check_tick();
             if (slot.size() != n) sd_detail::sync_fail("xsync: changes() takes a slot per index");
-            for (std::size_t r = 0; r < n; ++r)
-                m.template check_slot<Msg::conn_type::template index<K>>(std::uint32_t(sl[r]), std::uint32_t(ix[r]) + 1);
+            seen_tick_ = tick;
+            for (std::size_t r = 0; r < n; ++r) {
+                const auto id = std::uint32_t(index[r]);
+                m.template check_slot<Msg::conn_type::template index<K>>(std::uint32_t(slot[r]), std::uint64_t(id) + 1);
+                const Entry& e = es[id];
+                if (e.rtick != tick && e.tick != kSyncNever && e.tick != tick) check_sent(e);
+            }
 #endif
-            m.room(4 + n * kChangeRoom);
-            char* q = m.q_;
-            char* sec = q;
-            q += 4;
-            const std::uint32_t tick = m.pub_->tick_;
-            const char* bodies = m.pub_->bodies_.data();
-            std::uint32_t k = 0;
-            std::size_t r = 0;
-            do {
-                Entry& e = es[std::size_t(ix[r])];
-                if (e.rtick != tick) [[unlikely]] {
-                    fill<sd_detail::src_arg<Src>>(e, std::uint32_t(ix[r]), *m.pub_, src);
-                    bodies = m.pub_->bodies_.data();
+            if (change_tick_ != tick) return;
+            for (const auto id : index) XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&es[std::size_t(id)], 0);
+            m.room(4);
+            char* sec = m.q_;
+            char* q = sec + 4;
+            const char* const bodies = m.bodies();
+            std::uint32_t count = 0;
+            for (std::size_t r = 0; r < n; ++r) {
+                Entry& e = es[std::size_t(index[r])];
+                if (e.tick != tick) continue;
+                const std::size_t len = e.len;
+                m.room(q, sec, len + kSyncSlack);
+                const char* const src = bodies + e.off;
+                if constexpr (ChangeOp >= 64) {
+                    if (len <= 64) sd_detail::copy_body(q, src, len);
+                    else if (len <= 256) sd_detail::copy_mid(q, src, len);
+                    else std::memcpy(q, src, len);
+                } else {
+                    sd_detail::copy_body(q, src, len);
                 }
-                if (e.tick == tick) {
-                    const std::uint32_t len = e.len;
-                    if constexpr (ChangeOp >= 64) {
-                        const char* const s = bodies + e.off;
-                        if (len <= 32) {
-                            std::memcpy(q, s, 16);
-                            std::memcpy(q + 16, s + 16, 16);
-                        } else if (len <= 64) {
-                            std::memcpy(q, s, 32);
-                            std::memcpy(q + len - 32, s + len - 32, 32);
-                        } else if (len > ChangeOp) [[unlikely]] {
-                            m.room(q, sec, (n - r) * kChangeRoom + len);
-                            std::memcpy(q, s, len);
-                        } else if (ChangeOp <= 256 || len <= 256) {
-                            // Inline, not a memcpy call: around a call this loop
-                            // spills and reloads its caller-saved registers on
-                            // every op (GCC, combat bodies of 96-160 bytes).
-                            sd_detail::copy_mid(q, s, len);
-                        } else {
-                            std::memcpy(q, s, len);
-                        }
-                    } else {
-                        if (len > ChangeOp) [[unlikely]] m.room(q, sec, (n - r) * kChangeRoom + len);
-                        sd_detail::copy_body(q, bodies + e.off, len);
-                    }
-                    sd_detail::store<std::uint32_t>(q, std::uint32_t(sl[r]));
-                    q += len;
-                    ++k;
+                sd_detail::store<std::uint32_t>(q, std::uint32_t(slot[r]));
+                q += len;
+                ++count;
 #if XOFFSET_SYNC_CHECKS
-                    ++e.sent;
+                ++e.sent;
 #endif
-                }
-            } while (++r < n);
-            sd_detail::store<std::uint32_t>(sec, sd_detail::section(k, K, XSyncKind::change));
-            m.q_ = k ? q : sec;
+            }
+            sd_detail::store<std::uint32_t>(sec, sd_detail::section(count, K, XSyncKind::change));
+            m.q_ = count ? q : sec;
+        }
+
+        /// Source-taking form retained for existing senders.
+        template <class Msg, class Src>
+        XOFFSET_DETAIL_INLINE void changes(Msg& m, Src&&, std::span<const std::int32_t> index, std::span<const std::int32_t> slot) {
+            changes(m, index, slot);
         }
 
         /// An enter section: each entity at index enters the client's view
@@ -710,7 +725,6 @@ namespace XOffsetDatastructure::xsync {
 #endif
 
     private:
-        static constexpr std::size_t kChangeRoom = ChangeOp + kSyncSlack;
         static constexpr std::size_t kEnterRoom = EnterOp + kSyncSlack;
 
 #if XOFFSET_SYNC_CHECKS
@@ -722,6 +736,38 @@ namespace XOffsetDatastructure::xsync {
         std::uint32_t seen_tick_ = kSyncNever;
 #endif
 
+        // Entries that completed on an earlier attempt keep their body. The
+        // remaining entries keep their dirty bits and retry from the same tick.
+        template <class Src> void publish_pending(XSyncPublisher& pub, Src& src) {
+            const std::uint32_t tick = pub.tick_;
+            Entry* const es = e_.data();
+            for (const auto i : pending_) XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&es[std::size_t(i)], 0);
+            const T* images = nullptr;
+            if constexpr (requires { src.images(); }) images = src.images();
+            const auto image_at = [&](std::uint32_t i) -> const T* {
+                if constexpr (requires { src.images(); }) return images + i;
+                else return &src.image(i);
+            };
+            for (const auto i : pending_) {
+                Entry& e = es[std::size_t(i)];
+                if (e.rtick == tick) continue;  // a prior attempt already captured this entity
+                if (e.ptick != tick) { e.old |= e.now; e.now = 0; e.ptick = tick; }
+                e.now |= src.dirty(std::uint32_t(i));
+                if (e.hold > 0) {
+                    const char* const r = reinterpret_cast<const char*>(image_at(std::uint32_t(i)));
+                    [r]<std::size_t... O>(std::index_sequence<O...>) XOFFSET_DETAIL_LAMBDA_INLINE {
+                        (XOFFSET_DETAIL_PREFETCH_WITH_MSVC(r + O * 64, 0), ...);
+                    }(std::make_index_sequence<(sizeof(T) + 63) / 64>{});
+                }
+            }
+            for (const auto i : pending_) {
+                Entry& e = es[std::size_t(i)];
+                if (e.hold > 0 && e.rtick != tick) fill<sd_detail::src_arg<Src>>(e, std::uint32_t(i), pub, src);
+            }
+            pending_.clear();
+            pub.pending_batch_ = nullptr;
+        }
+
         // The tick's first use of entity i.
         template <class Src> XOFFSET_DETAIL_NOINLINE void fill(Entry& e, std::uint32_t i, XSyncPublisher& pub, Src src) {
             const std::uint32_t tick = pub.tick_;
@@ -729,21 +775,25 @@ namespace XOffsetDatastructure::xsync {
             seen_tick_ = tick;
             if (e.tick != kSyncNever && e.tick != tick) check_sent(e);
 #endif
-            e.rtick = tick;
             const std::uint64_t now = e.ptick == tick ? e.now : 0;
             const std::uint64_t old = e.old | (e.ptick == tick ? 0 : e.now);
             const std::uint64_t m = now | old;
-            e.now = e.old = 0;
-            if (!m) return;
-            T& img = src.image(i);
-            if (old) { src.load(i, img, m); return; }   // nobody held it: the image catches up, nothing is sent
-            src.load(i, img, now);
-            e.off = std::uint32_t(pub.bodies_.size());
-            e.len = std::uint32_t(put_change_op(pub.bodies_, i, img, now));
-            e.tick = tick;
+            if (m) {
+                T& img = src.image(i);
+                src.load(i, img, m);
+                if (!old) {  // earlier unheld changes only need to catch the image up
+                    const auto off = std::uint32_t(pub.bodies_.size());
+                    const auto len = std::uint32_t(put_change_op(pub.bodies_, i, img, now));
+                    e.off = off; e.len = len; e.tick = tick;
+                    change_tick_ = tick;
 #if XOFFSET_SYNC_CHECKS
-            e.h0 = std::uint32_t(e.hold); e.left = 0; e.sent = 0;
+                    e.h0 = std::uint32_t(e.hold); e.left = 0; e.sent = 0;
 #endif
+                }
+            }
+            // Keep the pending mask until both the source and the encoder succeeded.
+            e.now = e.old = 0;
+            e.rtick = tick;
         }
         // The first use if not yet, then the enter body of this tick.
         template <class Src> XOFFSET_DETAIL_NOINLINE void key(Entry& e, std::uint32_t i, XSyncPublisher& pub, Src src) {
@@ -754,6 +804,8 @@ namespace XOffsetDatastructure::xsync {
         }
 
         std::vector<Entry> e_;
+        std::vector<std::uint32_t> pending_;
+        std::uint32_t change_tick_ = kSyncNever;
     };
 
     // ---- image tables ------------------------------------------------------------------

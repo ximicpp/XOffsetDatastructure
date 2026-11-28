@@ -337,7 +337,7 @@ template <class Conn> struct Server {
             Msg m(pub, l.hot, l.cold, out, Root{std::int64_t(tick), std::uint32_t(step)});
             units.leaves(m, uleft_i, uleft_s);
             ring.leaves(m, mleft);
-            units.changes(m, us, uch_i, uch_s);
+            units.changes(m, uch_i, uch_s);
             ring.changes(m, ms, mch_r, mch_s);
             cell.changes(m, CellSrc{this}, changed_cells);
             units.enters(m, us, uen, [&](std::size_t r, std::uint32_t s) { l.units[uen[r]] = std::int32_t(s); });
@@ -597,6 +597,57 @@ void sparse_images() {
 }
 
 // Two map subscriptions share the same tile images and keep independent streams.
+void published_dirty_bodies() {
+    using Conn = xs::XSyncConn<xs::XSyncFreeSlots<kUnit, 8>>;
+    using Msg = xs::XSyncMessage<Conn>;
+    Server<Conn> s(7, 128, 128, 1, 1);
+    auto& link = s.links.front();
+    typename Server<Conn>::UnitSrc src{&s};
+    std::vector<std::int32_t> ids;
+    for (int i = 0; i < 128; ++i) ids.push_back(i);
+    xs::XSyncOut out, expected;
+    s.pub.begin_tick(1);
+    {
+        Msg key(s.pub, link.hot, link.cold, s.out, Root{1, 0}, 9);
+        s.units.enters(key, src, ids, [](std::size_t i, std::uint32_t slot) {
+            if (i != slot) fail("initial dirty-table slot", 1);
+        });
+        key.finish();
+    }
+    s.pub.begin_tick(2);
+    const Root quiet{2, 0};
+    Msg idle(s.pub, link.hot, link.cold, out, quiet);
+    const auto root_capacity = out.capacity();
+    s.units.changes(idle, ids, ids);
+    idle.finish();
+    xs::XSyncWriter heartbeat(expected, quiet, 2);
+    heartbeat.finish();
+    if (out.capacity() != root_capacity || out.view() != expected.view())
+        fail("idle dirty view grew its output or emitted a section", 2);
+
+    s.pub.begin_tick(3);
+    const Root changed{3, 0};
+    const std::int32_t dirty[] = {3, 27, 91};
+    for (auto id : dirty) {
+        s.wu(id).name = std::string(std::size_t(id) * 20, 'a');
+        s.dirty[id] = 1u << bName;
+    }
+    s.units.publish(s.pub, dirty, src);
+    const auto stored = s.pub.bodies().size();
+    xs::XSyncWriter ref(expected, changed, 3);
+    ref.begin(kUnit, xs::change);
+    for (auto id : dirty) ref.change(std::uint32_t(id), s.wu(id), s.dirty[id]);
+    ref.end();
+    ref.finish();
+    for (auto id : dirty) s.wu(id).name = std::string_view("later game state");
+    Msg delta(s.pub, link.hot, link.cold, out, changed);
+    s.units.changes(delta, ids, ids);
+    delta.finish();
+    if (out.view() != expected.view() || s.pub.bodies().size() != stored ||
+        out.capacity() > 2 * (out.size() + xs::kSyncSlack))
+        fail("sparse dirty view did not grow and copy its published bodies correctly", 3);
+}
+
 void fixed_subscriptions() {
     using Conn = xs::XSyncConn<>;
     using Msg = xs::XSyncMessage<Conn>;
@@ -703,6 +754,7 @@ int main() {
     ring();
     sparse_images();
     fixed_subscriptions();
+    published_dirty_bodies();
     fixed_images<xs::XSyncSparse>(-1);
     fixed_images<xs::XSyncRing<&Mob::id>>(3);
     {   // hot stacks large enough
