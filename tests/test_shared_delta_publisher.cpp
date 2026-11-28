@@ -91,7 +91,7 @@ xo::XBuffer make_units(std::size_t n) {
     return b;
 }
 
-using UnitTable = xs::XSyncDirtyTable<kUnit, Unit, 96, 160>;
+using UnitTable = xs::XSyncTrackedDirtyTable<kUnit, Unit, 96, 160>;
 using MobTable = xs::XSyncImageTable<kMob, Mob, xs::XSyncRing<&Mob::id>, true, 64>;
 using CellTable = xs::XSyncImageTable<kCell, Cell, xs::XSyncDense, false>;
 static_assert(UnitTable::entry_size == (XOFFSET_SYNC_CHECKS ? 64 : 56));
@@ -308,7 +308,7 @@ template <class Conn> struct Server {
         const UnitSrc us{this};
         const MobSrc ms{this};
         if (l.key) {
-            for (const auto& e : l.units) units.release(std::uint32_t(e.first));   // contract 3
+            for (const auto& [id, slot] : l.units) units.release(pub, l.cold, std::uint32_t(id), std::uint32_t(slot));   // contract 3
             l.units.clear(); l.mobs.clear();
             Msg m(pub, l.hot, l.cold, out, Root{std::int64_t(tick), std::uint32_t(step)}, 0xabc00 + std::uint64_t(&l - links.data()));
             for (std::int32_t i = l.ua; i < l.ua + uw; ++i) uen.push_back(i);
@@ -324,7 +324,11 @@ template <class Conn> struct Server {
         } else {
             for (auto it = l.units.begin(); it != l.units.end();) {
                 if (!in_view(l, it->first)) { uleft_i.push_back(it->first); uleft_s.push_back(it->second); it = l.units.erase(it); }
-                else { uch_i.push_back(it->first); uch_s.push_back(it->second); ++it; }
+                else ++it;
+            }
+            for (auto id : units.published_changes(pub)) {
+                const auto it = l.units.find(std::int32_t(id));
+                if (it != l.units.end()) { uch_i.push_back(it->first); uch_s.push_back(it->second); }
             }
             for (std::int32_t i = l.ua; i < l.ua + uw; ++i) if (!l.units.count(i)) uen.push_back(i);
             for (auto it = l.mobs.begin(); it != l.mobs.end();) {
@@ -362,7 +366,7 @@ template <class Conn> struct Server {
             for (auto& l : links) {
                 const long step = long(t) * 1000 + long(&l - links.data());
                 if (!l.key && pick(40) == 0) {   // skipped: a disconnect (contract 2), a key message next tick
-                    for (const auto& e : l.units) units.release(std::uint32_t(e.first));
+                    for (const auto& [id, slot] : l.units) units.release(pub, l.cold, std::uint32_t(id), std::uint32_t(slot));
                     l.units.clear(); l.mobs.clear();
                     l.key = true;
                     continue;

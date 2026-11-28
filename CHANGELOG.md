@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta senders can route sparse changes through an interest manager with
+  `XSyncTrackedDirtyTable::published_changes`. Slot-aware release keeps delivery checks
+  accurate when clients disconnect or re-key before or after receiving a change.
+
 - Shared-delta dirty tables dispatch captured changes without reading the game world. Empty
   and sparse views reserve output as bodies are written. An interrupted publication retains
   the batch and can be retried before sending frames or advancing the tick.

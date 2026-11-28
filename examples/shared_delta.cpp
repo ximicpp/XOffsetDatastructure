@@ -64,7 +64,7 @@ static XBuffer make_view() {
 // per connection: the version and the client's free slots (a hot part of a
 // cache line or two, and a cold part for the stream and the rest).
 using Conn = xs::XSyncConn<xs::XSyncFreeSlots<kUnit, 16>>;   // up to 16 free slots in the hot part
-using Units = xs::XSyncDirtyTable<kUnit, Unit>;
+using Units = xs::XSyncTrackedDirtyTable<kUnit, Unit>;
 using Message = xs::XSyncMessage<Conn>;
 
 struct ClientState {
@@ -138,17 +138,20 @@ struct Server {
         if (key) {
             // A key message: the connection starts over, so it releases every
             // unit it held (contract 3) and every unit in range enters.
-            for (const auto& held : c.held) units.release(std::uint32_t(held.first));
+            for (const auto& [id, slot] : c.held) units.release(pub, c.cold, std::uint32_t(id), std::uint32_t(slot));
             c.held.clear();
         }
         std::vector<std::int32_t> stay, stay_slot, gone, gone_slot, enter;
         for (const auto& [i, slot] : c.held) {
             const Unit& u = w().units[std::size_t(i)];
             const bool in = u.x >= c.x0 && u.x < c.x1;
-            (in ? stay : gone).push_back(i);
-            (in ? stay_slot : gone_slot).push_back(slot);
+            if (!in) { gone.push_back(i); gone_slot.push_back(slot); }
         }
         for (const std::int32_t i : gone) c.held.erase(i);
+        for (auto id : units.published_changes(pub)) {
+            auto it = c.held.find(std::int32_t(id));
+            if (it != c.held.end()) { stay.push_back(it->first); stay_slot.push_back(it->second); }
+        }
         for (std::size_t i = 0; i < w().units.size(); ++i) {
             const Unit& u = w().units[i];
             if (u.x >= c.x0 && u.x < c.x1 && !c.held.count(std::int32_t(i))) enter.push_back(std::int32_t(i));
@@ -157,7 +160,7 @@ struct Server {
         if (key) m.emplace(pub, c.conn, c.cold, msg, w().head, c.stream);
         else m.emplace(pub, c.conn, c.cold, msg, w().head);
         units.leaves(*m, gone, gone_slot);
-        units.changes(*m, Src{this}, stay, stay_slot);
+        units.changes(*m, stay, stay_slot);
         units.enters(*m, Src{this}, enter, [&](std::size_t r, std::uint32_t slot) { c.held[enter[r]] = std::int32_t(slot); });
         m->finish();
         c.need_key = false;

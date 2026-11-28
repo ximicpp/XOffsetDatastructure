@@ -40,15 +40,17 @@ struct World {
     void load(std::uint32_t i, Unit& r, std::uint64_t m) { if (m & 1) r.hp = now[i].hp; if (m & 2) r.x = now[i].x; }
 };
 
-struct Setup {
+using TrackedTable = xs::XSyncTrackedDirtyTable<1, Unit, 64, 64>;
+
+template <class DirtyTable> struct SetupFor {
     xs::XSyncPublisher pub;
-    Table units;
+    DirtyTable units;
     World w;
     Conn a{}, b{};
     Conn::cold_type ac, bc;
     xs::XSyncOut out;
     std::uint32_t tick = 1;
-    Setup() {
+    SetupFor() {
         units.resize(8);
         pub.begin_tick(tick);
         std::vector<std::int32_t> all{0, 1, 2, 3};
@@ -59,6 +61,8 @@ struct Setup {
     void next() { pub.begin_tick(++tick); }
     std::vector<std::int32_t> v(std::initializer_list<std::int32_t> x) { return x; }
 };
+
+using Setup = SetupFor<Table>;
 
 void expect_invalid(const char* what, const std::function<void()>& f) {
     try {
@@ -105,8 +109,8 @@ struct InterruptedSource {
     }
 };
 
-void interrupted_publication(bool consume, bool fail_in_dirty) {
-    Setup s;
+template <class DirtyTable> void interrupted_publication(bool consume, bool fail_in_dirty) {
+    SetupFor<DirtyTable> s;
     s.next();
     const std::string previous(s.out.view());
     const auto version = s.a.version;
@@ -124,6 +128,8 @@ void interrupted_publication(bool consume, bool fail_in_dirty) {
         } catch (const std::runtime_error& e) {
             if (std::string_view(e.what()) != "world chunk unavailable") throw;
         }
+        if constexpr (requires { s.units.published_changes(s.pub); })
+            expect_invalid("partial published IDs", [&] { (void)s.units.published_changes(s.pub); });
         changed.clear();  // the game drained its queue after the first attempt
         expect_invalid("incomplete delta", [&] { Msg msg(s.pub, s.a, s.ac, s.out, Root{}); });
         expect_invalid("incomplete key", [&] { Msg key(s.pub, s.a, s.ac, s.out, Root{}, 90); });
@@ -134,6 +140,8 @@ void interrupted_publication(bool consume, bool fail_in_dirty) {
         expect_invalid("resizing interrupted table", [&] { s.units.resize(8); });
         xs::XSyncPublisher other_pub;
         other_pub.begin_tick(s.tick);
+        if constexpr (requires { s.units.published_changes(other_pub); })
+            expect_invalid("partial published IDs with another publisher", [&] { (void)s.units.published_changes(other_pub); });
         expect_invalid("retry on another publisher", [&] { s.units.publish(other_pub, changed, src); });
         if (s.pub.dispatching() || s.ac.stream != 1 || s.a.version != version || s.out.view() != previous) {
             std::fputs("FAIL partial publication changed the connection\n", stderr);
@@ -143,7 +151,7 @@ void interrupted_publication(bool consume, bool fail_in_dirty) {
 
     // The original two ids complete before the new one is captured. Replaying
     // the original batch also leaves already-encoded masks consumed.
-    Table recovered = std::move(s.units);
+    DirtyTable recovered = std::move(s.units);
     xs::XSyncPublisher pub = std::move(s.pub);
     recovered.publish(pub, s.v({2}), src);
     recovered.publish(pub, s.v({0, 1}), src);
@@ -153,6 +161,10 @@ void interrupted_publication(bool consume, bool fail_in_dirty) {
             pub.begin_tick(++s.tick);
             for (auto id : ids) { ++s.w.now[id].hp; ++s.w.now[id].x; s.w.bits[id] = 3; }
             recovered.publish(pub, ids, src);
+        }
+        if constexpr (requires { recovered.published_changes(pub); }) {
+            auto found = recovered.published_changes(pub);
+            if (!std::equal(found.begin(), found.end(), std::begin(ids), std::end(ids))) ++failures;
         }
         const Root root{std::int64_t(s.tick)};
         xs::XSyncWriter ref(expected, root, s.a.version + 1);
@@ -199,6 +211,94 @@ void interrupted_input() {
     if (s.w.img[0].hp != 17) { std::fputs("FAIL retried input omitted a change\n", stderr); ++failures; }
 }
 
+void subscription_departures() {
+    auto enter_b = [](Setup& s) {
+        Msg m(s.pub, s.b, s.bc, s.out, Root{}, 2);
+        s.units.enters(m, s.w, s.v({1}), [](auto, auto) {});
+        m.finish();
+    };
+    auto publish = [](Setup& s) {
+        s.next();
+        s.w.now[1].hp = 7; s.w.bits[1] = 1;
+        s.units.publish(s.pub, s.v({1}), s.w);
+    };
+    auto send = [](Setup& s, Conn& c, Conn::cold_type& cold, std::int32_t slot) {
+        Msg m(s.pub, c, cold, s.out, Root{});
+        s.units.changes(m, s.v({1}), s.v({slot}));
+        m.finish();
+    };
+    for (bool identified : {false, true}) {
+        Setup s;
+        publish(s);
+        enter_b(s);  // the new slot received a whole image in this tick
+        if (identified) s.units.release(s.pub, s.bc, 1, 0);
+        else s.units.release(1);
+        send(s, s.a, s.ac, 1);
+        if (identified) s.units.release(s.pub, s.ac, 1, 1);
+        else s.units.release(1);
+        s.units.verify_delivered(s.pub);
+        if (s.units.holders(1) != 0) ++failures;
+    }
+    for (bool leave_on_wire : {false, true}) {
+        Setup s;
+        enter_b(s);
+        publish(s);
+        send(s, s.a, s.ac, 1);
+        s.ac.serial = UINT32_MAX;  // wrap the message mark without forgetting this slot's receipt
+        send(s, s.a, s.ac, 1);
+        if (leave_on_wire) {
+            Msg m(s.pub, s.a, s.ac, s.out, Root{});
+            s.units.leaves(m, s.v({1}), s.v({1}));
+            m.finish();
+        } else {
+            expect_invalid("release of another entity's slot", [&] { s.units.release(s.pub, s.ac, 1, 0); });
+            s.units.release(s.pub, s.ac, 1, 1);
+            expect_invalid("double release with a live peer", [&] { s.units.release(s.pub, s.ac, 1, 1); });
+        }
+        expect_invalid("another holder still needs the change", [&] { s.units.verify_delivered(s.pub); });
+        send(s, s.b, s.bc, 0);
+        s.units.verify_delivered(s.pub);
+        if (s.units.holders(1) != 1) ++failures;
+    }
+    {
+        Setup s;
+        enter_b(s);
+        publish(s);
+        s.units.release(s.pub, s.ac, 1, 1); // this holder left before receiving the change
+        send(s, s.b, s.bc, 0);
+        s.units.verify_delivered(s.pub);
+    }
+    {
+        Setup s;
+        publish(s);
+        s.next();
+        expect_invalid("late release after missing a prior tick", [&] { s.units.release(s.pub, s.ac, 1, 1); });
+        if (s.units.holders(1) != 1) ++failures;
+    }
+}
+
+void tracked_batches() {
+    SetupFor<TrackedTable> s;
+    xs::XSyncPublisher fresh;
+    expect_invalid("published IDs before first tick", [&] { (void)s.units.published_changes(fresh); });
+    s.next();
+    s.w.bits[0] = s.w.bits[2] = s.w.bits[4] = 1;
+    s.units.publish(s.pub, s.v({4, 1, 2, 2}), s.w); // 4 is unheld, 1 has no dirty bits
+    s.units.publish(s.pub, s.v({0, 2}), s.w);
+    const auto changed = s.units.published_changes(s.pub);
+    if (changed.size() != 2 || changed[0] != 2 || changed[1] != 0) ++failures;
+    Msg m(s.pub, s.a, s.ac, s.out, Root{});
+    s.units.changes(m, s.v({2, 0}), s.v({2, 0}));
+    m.finish();
+    s.units.verify_delivered(s.pub);
+    s.next();
+    if (!s.units.published_changes(s.pub).empty()) ++failures;
+    s.units.publish(s.pub, s.v({}), s.w);
+    if (!s.units.published_changes(s.pub).empty()) ++failures;
+    s.units.resize(8);
+    if (!s.units.published_changes(s.pub).empty()) ++failures;
+}
+
 void before_first_tick() {
     Setup s;
     xs::XSyncPublisher fresh;
@@ -221,9 +321,14 @@ void before_first_tick() {
 
 int main() {
     before_first_tick();
+    subscription_departures();
+    tracked_batches();
     interrupted_input();
     for (bool consume : {false, true})
-        for (bool fail_in_dirty : {false, true}) interrupted_publication(consume, fail_in_dirty);
+        for (bool fail_in_dirty : {false, true}) {
+            interrupted_publication<Table>(consume, fail_in_dirty);
+            interrupted_publication<TrackedTable>(consume, fail_in_dirty);
+        }
     expect_throw("a tick that does not grow", [](Setup& s) { s.pub.begin_tick(s.tick); });
     expect_throw("tick 0xFFFFFFFF", [](Setup& s) { s.pub.begin_tick(0xFFFFFFFFu); });
     expect_throw("publish after the first message", [](Setup& s) {

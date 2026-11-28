@@ -32,6 +32,7 @@ namespace XOffsetDatastructure::xsync {
 
     template <class Conn> class XSyncMessage;
     template <unsigned K, class T, std::size_t ChangeOp, std::size_t EnterOp> class XSyncDirtyTable;
+    template <unsigned K, class T, std::size_t ChangeOp, std::size_t EnterOp> class XSyncTrackedDirtyTable;
     template <unsigned K, class T, class Index, bool Keyed, std::size_t Align> class XSyncImageTable;
 
     namespace sd_detail {
@@ -140,6 +141,7 @@ namespace XOffsetDatastructure::xsync {
         template <class> friend class XSyncMessage;
         template <unsigned, class, std::size_t, std::size_t> friend class XSyncDirtyTable;
         template <unsigned, class, class, bool, std::size_t> friend class XSyncImageTable;
+        template <unsigned, class, std::size_t, std::size_t> friend class XSyncTrackedDirtyTable;
         enum class Phase : std::uint8_t { no_tick, publishing, interrupted, ready, dispatching };
         XOFFSET_DETAIL_INLINE void require_message() const {
             if (phase_ < Phase::ready) [[unlikely]] {
@@ -252,7 +254,11 @@ namespace XOffsetDatastructure::xsync {
         std::array<std::vector<std::int32_t>, sizeof...(F)> spill;
 #if XOFFSET_SYNC_CHECKS
         std::array<std::vector<std::uint64_t>, sizeof...(F)> owner;   // slot -> entry + 1, 0 when free
-        std::array<std::vector<std::uint32_t>, sizeof...(F)> mark;    // slot -> the last message naming it
+        struct SlotMark {
+            std::uint32_t message = 0;           // the last message naming this slot
+            std::uint32_t covered = kSyncNever;  // the tick of its enter or last delivered change
+        };
+        std::array<std::vector<SlotMark>, sizeof...(F)> mark;
         std::uint32_t serial = 0;
 #endif
         std::size_t bytes() const noexcept {
@@ -347,7 +353,13 @@ namespace XOffsetDatastructure::xsync {
             end_ = b + o.capacity();
 #if XOFFSET_SYNC_CHECKS
             tick_ = pub_->tick_;
-            if constexpr (Conn::keyed != 0) serial_ = ++cold_->serial;
+            if constexpr (Conn::keyed != 0) {
+                if (++cold_->serial == 0) [[unlikely]] {
+                    for (auto& table : cold_->mark) for (auto& slot : table) slot.message = 0;
+                    cold_->serial = 1;
+                }
+                serial_ = cold_->serial;
+            }
 #endif
         }
         // Room for n more bytes at q_.
@@ -433,17 +445,21 @@ namespace XOffsetDatastructure::xsync {
             auto& mk = cold_->mark[J];
             if (s >= own.size() || own[s] == 0) sd_detail::sync_fail("xsync: a slot the connection does not hold");
             if (want && own[s] != want) sd_detail::sync_fail("xsync: a slot held by another entry (the slot enters() gave is not the one passed)");
-            if (mk[s] == serial_) sd_detail::sync_fail("xsync: a slot twice in one message");
-            mk[s] = serial_;
+            if (mk[s].message == serial_) sd_detail::sync_fail("xsync: a slot twice in one message");
+            mk[s].message = serial_;
         }
         template <std::size_t J> void check_take(std::uint32_t s, std::uint32_t entry) {
             auto& own = cold_->owner[J];
             auto& mk = cold_->mark[J];
-            if (s >= own.size()) { own.resize(std::size_t(s) + 1, 0); mk.resize(std::size_t(s) + 1, 0); }
+            if (s >= own.size()) {
+                const auto size = std::size_t(s) + 1;
+                mk.resize(size);
+                own.resize(size, 0);
+            }
             if (own[s] != 0) sd_detail::sync_fail("xsync: a slot given out twice (a slot left twice?)");
-            if (mk[s] == serial_) sd_detail::sync_fail("xsync: a slot left and entered in one message");
+            if (mk[s].message == serial_) sd_detail::sync_fail("xsync: a slot left and entered in one message");
             own[s] = std::uint64_t(entry) + 1;
-            mk[s] = serial_;
+            mk[s] = {serial_, tick_};
         }
 #endif
 
@@ -461,6 +477,22 @@ namespace XOffsetDatastructure::xsync {
     };
 
     // ---- dirty table -----------------------------------------------------------------
+
+    namespace sd_detail {
+        struct PublishedIndices {
+            std::vector<std::uint32_t> ids;
+            std::uint32_t tick = kSyncNever;
+
+            // Reserve before consuming dirty flags. Each distinct held entity can
+            // append at most once, including across retries and multiple batches.
+            void prepare(std::uint32_t next, std::size_t batch, std::size_t entities) {
+                if (tick != next) { ids.clear(); tick = next; }
+                const auto needed = ids.size() + std::min(batch, entities - ids.size());
+                if (needed > ids.capacity())
+                    ids.reserve(std::max(needed, std::min(entities, ids.capacity() * 2)));
+            }
+        };
+    }
 
     /// Entities with enters and leaves whose changes the application marks
     /// member by member (a dirty bit per member of T, declaration order). The
@@ -485,6 +517,7 @@ namespace XOffsetDatastructure::xsync {
     /// written once for every holder.
     template <unsigned K, class T, std::size_t ChangeOp = 256, std::size_t EnterOp = 1024>
     class XSyncDirtyTable {
+        template <unsigned, class, std::size_t, std::size_t> friend class XSyncTrackedDirtyTable;
         static_assert(K >= 1 && K < kSyncTables, "xsync: tables 1 to 63");
         static_assert(XRecordBody<T>::mask_bits <= 64, "xsync: a dirty bit per member, at most 64");
 
@@ -499,7 +532,9 @@ namespace XOffsetDatastructure::xsync {
             std::uint64_t now = 0, old = 0;          // bits of tick ptick; bits of earlier ticks no first use took
             std::uint32_t ptick = kSyncNever;        // the tick of now
 #if XOFFSET_SYNC_CHECKS
-            std::uint32_t h0 = 0, left = 0, sent = 0;   // at the change body's tick: holders then, leaves, change ops
+            // h0 excludes identified departures before delivery. A slot is counted once in sent.
+            // left is the number of releases for which the caller supplied only the entity ID.
+            std::uint32_t h0 = 0, left = 0, sent = 0;
 #endif
         };
         static constexpr std::size_t entry_size = sizeof(Entry);
@@ -522,26 +557,7 @@ namespace XOffsetDatastructure::xsync {
         /// some connection holds is loaded and encoded (once, for all of them).
         /// Three passes, so the misses of different entities overlap.
         template <class Range, class Src> void publish(XSyncPublisher& pub, const Range& changed, Src&& src) {
-            XSyncPublisher::Publication publication(pub, pending_);
-#if XOFFSET_SYNC_CHECKS
-            seen_tick_ = pub.tick_;
-#endif
-            if (pub.pending_batch_) [[unlikely]] publish_pending(pub, src);
-            // Take a stable copy before sampling the source. A caller can drain
-            // its change queue, and a retry can supply an empty or a new range.
-            if constexpr (requires {
-                pending_.assign(std::begin(changed), std::end(changed));
-                std::declval<std::uint32_t&>() = *std::begin(changed);
-            }) {
-                pending_.assign(std::begin(changed), std::end(changed));
-            } else {
-                pending_.clear();
-                for (const auto i : changed) pending_.push_back(std::uint32_t(i));
-            }
-            if (!pending_.empty()) {
-                pub.pending_batch_ = pending_.data();
-                publish_pending(pub, src);
-            }
+            publish_batch(pub, changed, src, nullptr);
         }
 
         /// A leave section: the slots the client keeps the entities at index
@@ -562,7 +578,6 @@ namespace XOffsetDatastructure::xsync {
                 Entry& e = e_[std::size_t(index[i])];
                 m.template check_slot<J>(std::uint32_t(slot[i]), std::uint32_t(index[i]) + 1);
                 if (e.hold <= 0) sd_detail::sync_fail("xsync: leave of an entity nobody holds");
-                if (e.tick == m.pub_->tick_) ++e.left;
             }
 #endif
             const std::int32_t* const ix = index.data();
@@ -587,7 +602,15 @@ namespace XOffsetDatastructure::xsync {
             {
                 std::size_t i = 0;
                 XOFFSET_DETAIL_NOVECTOR
-                do { --es[std::size_t(ix[i])].hold; } while (++i < n);
+                do {
+                    Entry& e = es[std::size_t(ix[i])];
+#if XOFFSET_SYNC_CHECKS
+                    auto& covered = m.cold_->mark[J][std::uint32_t(s[i])].covered;
+                    account_departure(e, m.pub_->tick_, covered);
+                    covered = m.pub_->tick_;
+#endif
+                    --e.hold;
+                } while (++i < n);
             }
         }
 
@@ -635,7 +658,9 @@ namespace XOffsetDatastructure::xsync {
                 q += len;
                 ++count;
 #if XOFFSET_SYNC_CHECKS
-                ++e.sent;
+                constexpr auto J = Msg::conn_type::template index<K>;
+                auto& covered = m.cold_->mark[J][std::uint32_t(slot[r])].covered;
+                if (covered != tick) { ++e.sent; covered = tick; }
 #endif
             }
             sd_detail::store<std::uint32_t>(sec, sd_detail::section(count, K, XSyncKind::change));
@@ -706,12 +731,30 @@ namespace XOffsetDatastructure::xsync {
             m.q_ = q;
         }
 
-        /// One holder fewer, no message: a connection that closes, or that
-        /// gets a key message, releases every entity it held (contract 3).
+        /// Drop one slot when its connection closes or starts a new stream.
+        /// In checks builds the slot identifies which holder received the last change.
+        template <class... F>
+        void release([[maybe_unused]] const XSyncPublisher& pub, [[maybe_unused]] XSyncConnCold<F...>& cold,
+                     std::uint32_t i, [[maybe_unused]] std::uint32_t slot) {
+            static_assert(XSyncConn<F...>::template index<K> < sizeof...(F), "xsync: the connection has no slots for this table");
+#if XOFFSET_SYNC_CHECKS
+            constexpr auto J = XSyncConn<F...>::template index<K>;
+            auto& owner = cold.owner[J];
+            if (slot >= owner.size() || owner[slot] != std::uint64_t(i) + 1)
+                sd_detail::sync_fail("xsync: the released slot does not hold this entity");
+            if (i >= e_.size() || e_[i].hold <= 0) sd_detail::sync_fail("xsync: release of an entity nobody holds");
+            account_departure(e_[i], pub.tick(), cold.mark[J][slot].covered);
+            owner[slot] = 0;
+#endif
+            --e_[i].hold;
+        }
+
+        /// Release by entity only. With several holders the caller's slot is unknown.
         void release(std::uint32_t i) {
 #if XOFFSET_SYNC_CHECKS
-            if (e_[i].hold <= 0) sd_detail::sync_fail("xsync: release of an entity nobody holds");
-            if (e_[i].tick == last_tick_seen()) ++e_[i].left;
+            if (i >= e_.size() || e_[i].hold <= 0) sd_detail::sync_fail("xsync: release of an entity nobody holds");
+            Entry& e = e_[i];
+            if (e.tick != kSyncNever && e.tick == seen_tick_ && e.left < e.h0) ++e.left;
 #endif
             --e_[i].hold;
         }
@@ -728,19 +771,49 @@ namespace XOffsetDatastructure::xsync {
         static constexpr std::size_t kEnterRoom = EnterOp + kSyncSlack;
 
 #if XOFFSET_SYNC_CHECKS
+        static void account_departure(Entry& e, std::uint32_t tick, std::uint32_t covered) {
+            if (e.tick == kSyncNever || covered >= e.tick) return;
+            if (e.tick != tick || !e.h0)
+                sd_detail::sync_fail("xsync: a departing connection missed an earlier change body (contract 2)");
+            --e.h0;
+        }
         static void check_sent(const Entry& e) {
-            if (e.sent + e.left != e.h0)
+            if (e.sent > e.h0 || e.h0 - e.sent > e.left)
                 sd_detail::sync_fail("xsync: a connection holding an entity missed its change body (contract 2)");
         }
-        std::uint32_t last_tick_seen() const noexcept { return seen_tick_; }
         std::uint32_t seen_tick_ = kSyncNever;
 #endif
 
+        template <class Range, class Src, class Capture>
+        void publish_batch(XSyncPublisher& pub, const Range& changed, Src& src, Capture capture) {
+            XSyncPublisher::Publication publication(pub, pending_);
+#if XOFFSET_SYNC_CHECKS
+            seen_tick_ = pub.tick_;
+#endif
+            if (pub.pending_batch_) [[unlikely]] publish_pending(pub, src, capture);
+            // Take a stable copy before sampling the source. A caller can drain
+            // its change queue, and a retry can supply an empty or a new range.
+            if constexpr (requires {
+                pending_.assign(std::begin(changed), std::end(changed));
+                std::declval<std::uint32_t&>() = *std::begin(changed);
+            }) {
+                pending_.assign(std::begin(changed), std::end(changed));
+            } else {
+                pending_.clear();
+                for (const auto i : changed) pending_.push_back(std::uint32_t(i));
+            }
+            if (!pending_.empty()) {
+                pub.pending_batch_ = pending_.data();
+                publish_pending(pub, src, capture);
+            }
+        }
+
         // Entries that completed on an earlier attempt keep their body. The
         // remaining entries keep their dirty bits and retry from the same tick.
-        template <class Src> void publish_pending(XSyncPublisher& pub, Src& src) {
+        template <class Src, class Capture> void publish_pending(XSyncPublisher& pub, Src& src, Capture capture) {
             const std::uint32_t tick = pub.tick_;
             Entry* const es = e_.data();
+            if constexpr (!std::is_same_v<Capture, std::nullptr_t>) capture->prepare(tick, pending_.size(), e_.size());
             for (const auto i : pending_) XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&es[std::size_t(i)], 0);
             const T* images = nullptr;
             if constexpr (requires { src.images(); }) images = src.images();
@@ -762,7 +835,12 @@ namespace XOffsetDatastructure::xsync {
             }
             for (const auto i : pending_) {
                 Entry& e = es[std::size_t(i)];
-                if (e.hold > 0 && e.rtick != tick) fill<sd_detail::src_arg<Src>>(e, std::uint32_t(i), pub, src);
+                if (e.hold > 0 && e.rtick != tick) {
+                    fill<sd_detail::src_arg<Src>>(e, i, pub, src);
+                    if constexpr (!std::is_same_v<Capture, std::nullptr_t>) {
+                        if (e.tick == tick) capture->ids.push_back(i);
+                    }
+                }
             }
             pending_.clear();
             pub.pending_batch_ = nullptr;
@@ -806,6 +884,41 @@ namespace XOffsetDatastructure::xsync {
         std::vector<Entry> e_;
         std::vector<std::uint32_t> pending_;
         std::uint32_t change_tick_ = kSyncNever;
+    };
+
+    /// A dirty table that exposes the published entities for interest-based routing.
+    template <unsigned K, class T, std::size_t ChangeOp = 256, std::size_t EnterOp = 1024>
+    class XSyncTrackedDirtyTable : private XSyncDirtyTable<K, T, ChangeOp, EnterOp> {
+        using Base = XSyncDirtyTable<K, T, ChangeOp, EnterOp>;
+        sd_detail::PublishedIndices published_;
+    public:
+        using Entry = typename Base::Entry;
+        using Base::entry_size, Base::table, Base::size, Base::holders;
+        using Base::changes, Base::enters, Base::leaves, Base::release;
+#if XOFFSET_SYNC_CHECKS
+        using Base::verify_delivered;
+#endif
+        void resize(std::size_t n) {
+            Base::resize(n);
+            published_.ids.clear();
+            published_.tick = kSyncNever;
+        }
+        std::size_t bytes() const noexcept {
+            return Base::bytes() + published_.ids.capacity() * sizeof(std::uint32_t);
+        }
+        template <class Range, class Src> void publish(XSyncPublisher& pub, const Range& changed, Src&& src) {
+            this->publish_batch(pub, changed, src, &published_);
+        }
+
+        /// Distinct held entities with an encoded change for this tick, in publication order.
+        /// Read after publish, before the next publish, resize or tick. An interrupted
+        /// publication must be resumed before the list can be observed.
+        std::span<const std::uint32_t> published_changes(const XSyncPublisher& pub) const {
+            pub.require_message();
+            if (!this->pending_.empty()) sd_detail::sync_fail("xsync: finish the table's publication before reading its changes");
+            if (published_.tick != pub.tick()) return {};
+            return published_.ids;
+        }
     };
 
     // ---- image tables ------------------------------------------------------------------

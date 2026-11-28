@@ -71,6 +71,13 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
 - **Dirty-table dispatch.** After `publish`, `changes(m, indices, slots)` copies the captured
   bodies. It needs no access to the game world. The overload that takes `src` also uses the
   captured bodies. A tick with no published change writes only the other parts of the message.
+- **Routing to subscribers.** `XSyncTrackedDirtyTable<K, T>` also exposes
+  `published_changes(pub)`, a span of the distinct held entity indices that produced change
+  bodies this tick. Read it after all publications and retries. A further publish, resize
+  or tick ends the span's lifetime. The list preserves publication order across batches.
+  An interest manager can visit each changed entity's subscribers and queue their slots,
+  then call `changes` with just the affected entities for each connection. Keep per-view
+  order when byte-for-byte replay matters. The table reuses a vector of 32-bit indices.
 - **Interrupted publication.** A dirty table keeps the indices it accepted and their sampled
   masks. If reading the source or encoding a body throws, call `publish` again on that table
   and publisher with the same tick's source. The pending indices finish before an empty,
@@ -101,9 +108,12 @@ checks each of them and every slot; release builds check the first):
 1. Call `begin_tick` before publishing changes or starting a message. Call
    `publish` for the tick before its first message.
 2. Every connection that holds an entity gets every change body of it:
-   pass every held entity that stays to `changes`.
+   pass the affected entities that stay in its view to `changes`. Passing the full retained view is also valid.
 3. A connection that closes or gets a key message releases the entities it
-   held (`units.release(i)`; image tables need nothing).
+   held. Call `units.release(pub, cold, i, slot)` before resetting its connection state.
+   Checks builds use the slot to distinguish an already delivered change from a departure
+   before delivery. The one-argument `release(i)` also drops a holder. With multiple holders
+   that form can only bound the number of outstanding deliveries. Image tables need no release.
 4. Store the slot `enters` reports with the entity's holder record; pass it
    back to `changes` and `leaves`.
 
