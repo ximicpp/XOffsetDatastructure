@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -202,7 +203,7 @@ namespace XOffsetDatastructure::xsync {
         std::uint64_t stream = 0;
         std::array<std::vector<std::int32_t>, sizeof...(F)> spill;
 #if XOFFSET_SYNC_CHECKS
-        std::array<std::vector<std::uint32_t>, sizeof...(F)> owner;   // slot -> entry + 1, 0 when free
+        std::array<std::vector<std::uint64_t>, sizeof...(F)> owner;   // slot -> entry + 1, 0 when free
         std::array<std::vector<std::uint32_t>, sizeof...(F)> mark;    // slot -> the last message naming it
         std::uint32_t serial = 0;
 #endif
@@ -367,7 +368,7 @@ namespace XOffsetDatastructure::xsync {
         }
         // Slot s of stack J named in this message: not twice, and held by
         // entry + 1 (want 0: any holder).
-        template <std::size_t J> void check_slot(std::uint32_t s, std::uint32_t want) {
+        template <std::size_t J> void check_slot(std::uint32_t s, std::uint64_t want) {
             auto& own = cold_->owner[J];
             auto& mk = cold_->mark[J];
             if (s >= own.size() || own[s] == 0) sd_detail::sync_fail("xsync: a slot the connection does not hold");
@@ -381,7 +382,7 @@ namespace XOffsetDatastructure::xsync {
             if (s >= own.size()) { own.resize(std::size_t(s) + 1, 0); mk.resize(std::size_t(s) + 1, 0); }
             if (own[s] != 0) sd_detail::sync_fail("xsync: a slot given out twice (a slot left twice?)");
             if (mk[s] == serial_) sd_detail::sync_fail("xsync: a slot left and entered in one message");
-            own[s] = entry + 1;
+            own[s] = std::uint64_t(entry) + 1;
             mk[s] = serial_;
         }
 #endif
@@ -738,8 +739,12 @@ namespace XOffsetDatastructure::xsync {
     /// wants, the ring doubles; a holder whose id is below Src::min_live()
     /// has left the world and its place is reused.
     template <auto Id> struct XSyncRing {};
+    /// Images indexed by the full 32-bit id, using a slot for each live id.
+    /// The application erases an id once its entity is gone.
+    struct XSyncSparse {};
 
     namespace sd_detail {
+        struct NoSparseIndex {};
         template <class Index> struct ring_id { static constexpr bool ring = false; };
         template <auto Id> struct ring_id<XSyncRing<Id>> {
             static constexpr bool ring = true;
@@ -756,21 +761,23 @@ namespace XOffsetDatastructure::xsync {
     ///
     /// Keyed (enters and leaves, slots from the connection) or not (a fixed
     /// table: changes, and enters in key messages; ops carry the id).
-    /// Index: XSyncDense (ids 0 to size - 1, the ref is the id) or
-    /// XSyncRing<&T::id> (the ref is the application's handle, Src::id(ref)
-    /// gives the id). Align: the entry's alignment (64: one line each).
+    /// Index is XSyncDense (the ref is the id), XSyncRing<&T::id> (growing,
+    /// nearby ids), or XSyncSparse (arbitrary 32-bit ids). Align is the
+    /// entry's alignment (64 fits one cache line).
     ///
-    /// Src:
-    ///   void load(std::uint32_t ref, T& record);   the record now
-    ///   std::uint32_t id(std::uint32_t ref);       ring only
-    ///   auto min_live();                           ring only: the lowest id in the world (asked at most once a tick)
+    /// Src provides load(ref, record). For ring and sparse indexes, id(ref)
+    /// maps an application handle to a uint32_t id. Only the ring also asks
+    /// for min_live(), the lowest id in the world, at most once per tick.
     template <unsigned K, class T, class Index, bool Keyed, std::size_t Align = alignof(T)>
     class XSyncImageTable {
         static_assert(K >= 1 && K < kSyncTables, "xsync: tables 1 to 63");
         static_assert(XRecordBody<T>::plain, "xsync: an image table holds records without containers");
         using RI = sd_detail::ring_id<Index>;
         static constexpr bool kRing = RI::ring;
-        static_assert(kRing || std::is_same_v<Index, XSyncDense>, "xsync: Index is XSyncDense or XSyncRing<&T::id>");
+        static constexpr bool kSparse = std::is_same_v<Index, XSyncSparse>;
+        static_assert(kRing || kSparse || std::is_same_v<Index, XSyncDense>,
+                      "xsync: Index is XSyncDense, XSyncRing<&T::id> or XSyncSparse");
+        static constexpr std::size_t kMaxSparseImages = std::numeric_limits<std::int32_t>::max();
 
     public:
         struct alignas(Align) Entry : sd_detail::EntryHead {
@@ -779,18 +786,40 @@ namespace XOffsetDatastructure::xsync {
         static constexpr std::size_t entry_size = sizeof(Entry);
         static constexpr unsigned table = K;
 
-        /// Dense: n entries. Ring: at least n places (a power of two).
+        /// Start over with room for n entries (rounded up for a ring).
         void resize(std::size_t n) {
-            if constexpr (kRing) n = std::bit_ceil(std::max<std::size_t>(n, 1));
-            e_.assign(n, Entry{});
-            ml_tick_ = kSyncNever;
+            if constexpr (kSparse) {
+                if (n > kMaxSparseImages) XOFFSET_THROW(std::length_error("xsync: too many sparse images"));
+                XSyncSlots slots;
+                slots.reserve(n);
+                e_.assign(n, Entry{});
+                sparse_ = std::move(slots);
+            } else {
+                if constexpr (kRing) n = std::bit_ceil(std::max<std::size_t>(n, 1));
+                e_.assign(n, Entry{});
+                ml_tick_ = kSyncNever;
+            }
         }
         std::size_t capacity() const noexcept { return e_.size(); }
-        std::size_t bytes() const noexcept { return e_.capacity() * sizeof(Entry); }
-        /// The entry of id fetched now (an entity the tick will use).
+        std::size_t bytes() const noexcept {
+            const std::size_t images = e_.capacity() * sizeof(Entry);
+            if constexpr (kSparse) return images + sparse_.capacity_bytes();
+            else return images;
+        }
+        /// The entity's first lookup is fetched now.
         void prefetch(std::uint32_t id) const noexcept {
-            if constexpr (kRing) XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&e_[id & (e_.size() - 1)], 1);
+            if constexpr (kSparse) sparse_.prefetch(id);
+            else if constexpr (kRing) XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&e_[id & (e_.size() - 1)], 1);
             else XOFFSET_DETAIL_PREFETCH_WITH_MSVC(&e_[id], 1);
+        }
+        /// Forget an entity once every connection has dropped it. The next
+        /// use of its id starts with a fresh image and reuses a vacant slot.
+        bool erase(std::uint32_t id) requires kSparse {
+            const std::int64_t slot = sparse_.find(id);
+            if (slot < 0) return false;
+            sparse_.leave(id, slot);
+            e_[std::size_t(slot)] = Entry{};
+            return true;
         }
 
         /// A leave section (keyed tables): the slots that leave.
@@ -827,7 +856,8 @@ namespace XOffsetDatastructure::xsync {
             m.check_tick();
             if (slot.size() != n) sd_detail::sync_fail("xsync: changes() takes a slot per ref");
             for (std::size_t r = 0; r < n; ++r)
-                m.template check_slot<Msg::conn_type::template index<K>>(std::uint32_t(slot[r]), id_of(src, std::uint32_t(ref[r])) + 1);
+                m.template check_slot<Msg::conn_type::template index<K>>(std::uint32_t(slot[r]),
+                    std::uint64_t(id_of(src, std::uint32_t(ref[r]))) + 1);
 #endif
             const std::int32_t* const rf = ref.data();
             const std::int32_t* const sl = slot.data();
@@ -937,7 +967,7 @@ namespace XOffsetDatastructure::xsync {
             for (std::size_t r = 0; r < n; ++r) {
                 const std::uint32_t i = std::uint32_t(ids[r]);
                 const Entry* e = find(es, mk, i, tick, *m.pub_, src);
-                sd_detail::store<std::uint32_t>(q, i);
+                sd_detail::store<std::uint32_t>(q, id_of(src, i));
                 q = XRecordBody<T>::put_whole(q + 4, e->image);
             }
             m.q_ = q;
@@ -950,7 +980,7 @@ namespace XOffsetDatastructure::xsync {
         static constexpr std::size_t kEnterRoom = 4 + XRecordBody<T>::whole_body::fixed + kSyncSlack;
 
         template <class Src> static std::uint32_t id_of(Src& src, std::uint32_t ref) {
-            if constexpr (kRing) return std::uint32_t(src.id(ref));
+            if constexpr (kRing || kSparse) return std::uint32_t(src.id(ref));
             else return ref;
         }
         // The entry of ref, used this tick: the hot test inline, the rest not.
@@ -965,6 +995,16 @@ namespace XOffsetDatastructure::xsync {
                     mk = e_.size() - 1;
                 }
                 return e;
+            } else if constexpr (kSparse) {
+                const std::uint32_t id = id_of(src, ref);
+                const std::int64_t slot = sparse_.find(id);
+                if (slot >= 0) [[likely]] {
+                    Entry* e = &es[std::size_t(slot)];
+                    if (e->tick == tick) [[likely]] return e;
+                }
+                Entry& e = fill_sparse<sd_detail::src_arg<Src&>>(ref, id, slot, pub, src);
+                es = e_.data();
+                return &e;
             } else {
                 Entry* e = &es[ref];
                 if (e->tick != tick) [[unlikely]] fill<sd_detail::src_arg<Src&>>(ref, ref, pub, src);
@@ -982,21 +1022,38 @@ namespace XOffsetDatastructure::xsync {
                     else *e = Entry{};
                 }
             } else e = &e_[id];
-            if (e->tick != pub.tick_) {
-                XOFFSET_INDETERMINATE T img;
-                src.load(ref, img);
-                XSyncOut& b = pub.bodies_;
-                e->off = std::uint32_t(b.size());
-                if (e->tick == kSyncNever) {
-                    e->image = img;
-                    e->len = 0;
-                    (void)b.tail(kChangeOp + kSyncSlack);   // changes() reads kChangeOp bytes at off
-                } else {
-                    e->len = std::uint32_t(put_diff_op(b, id, img, e->image));
-                }
-                e->tick = pub.tick_;
-            }
+            if (e->tick != pub.tick_) update_image(*e, ref, id, pub, src);
             return *e;
+        }
+
+        template <class Src> XOFFSET_DETAIL_NOINLINE Entry& fill_sparse(
+            std::uint32_t ref, std::uint32_t id, std::int64_t slot, XSyncPublisher& pub, Src src) requires kSparse {
+            if (slot < 0) {
+                slot = sparse_.enter(id, [&](std::int64_t next) {
+                    const std::size_t i = std::size_t(next);
+                    if (i >= kMaxSparseImages) XOFFSET_THROW(std::length_error("xsync: too many sparse images"));
+                    if (i >= e_.size()) e_.resize(i + 1);
+                });
+            }
+            Entry& e = e_[std::size_t(slot)];
+            update_image(e, ref, id, pub, src);
+            return e;
+        }
+
+        template <class Src> XOFFSET_DETAIL_INLINE static void update_image(
+            Entry& e, std::uint32_t ref, std::uint32_t id, XSyncPublisher& pub, Src& src) {
+            XOFFSET_INDETERMINATE T img;
+            src.load(ref, img);
+            XSyncOut& b = pub.bodies_;
+            e.off = std::uint32_t(b.size());
+            if (e.tick == kSyncNever) {
+                (void)b.tail(kChangeOp + kSyncSlack);   // changes() reads kChangeOp bytes at off
+                e.image = img;
+                e.len = 0;
+            } else {
+                e.len = std::uint32_t(put_diff_op(b, id, img, e.image));
+            }
+            e.tick = pub.tick_;
         }
         template <class Src> auto min_live(XSyncPublisher& pub, Src& src) {
             if (ml_tick_ != pub.tick_) { ml_tick_ = pub.tick_; ml_ = decltype(ml_)(src.min_live()); }
@@ -1023,6 +1080,12 @@ namespace XOffsetDatastructure::xsync {
         std::vector<Entry> e_;
         std::uint32_t ml_tick_ = kSyncNever;
         std::conditional_t<kRing, std::int64_t, std::uint32_t> ml_ = 0;
+#if defined(_MSC_VER) && !defined(__clang__)
+        [[msvc::no_unique_address]]
+#else
+        [[no_unique_address]]
+#endif
+        std::conditional_t<kSparse, XSyncSlots, sd_detail::NoSparseIndex> sparse_;
     };
 
 } // namespace XOffsetDatastructure::xsync

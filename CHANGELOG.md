@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta publishers can use `XSyncSparse` for sharded 32-bit entity IDs. Storage follows the
+  peak number of images and reuses space when entities despawn. Fixed image tables use the same ID
+  in key and change messages.
+
 - The game-server demo starts an isolated Redis instance and stops if the port belongs to another process.
 
 - Source archives include the game-server demo, its architecture guide and its executable runner.

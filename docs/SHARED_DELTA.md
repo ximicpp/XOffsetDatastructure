@@ -64,9 +64,10 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
   application's (`Src::image(i)`, `Src::load(i, image, mask)`).
   `XSyncImageTable<K, T, Index, Keyed>`: plain records diffed against an
   image the table keeps; `XSyncRing<&T::id>` finds entries by the record's
-  id (a ring that doubles when a live id needs a taken place),
-  `XSyncDense` by a fixed id. Keyed tables have enters, leaves and slots;
-  fixed ones only changes (and enters on key messages).
+  id for nearby, growing IDs. Use `XSyncSparse` for 32-bit IDs from
+  different shards, across large gaps, or with different lifetimes.
+  `XSyncDense` uses a fixed array index. Keyed tables have enters, leaves
+  and slots. Fixed tables send changes and enter on key messages.
 - **Connections.** `XSyncConn<XSyncFreeSlots<K, Hot>...>`: the hot part
   (the version, a stack of up to `Hot` free slots per keyed table, slots
   below 256), aligned to its size. `Conn::cold_type`: the stream, the
@@ -98,6 +99,20 @@ broken in a checks build) throw `XException(invalid_state)`; a section of
 more than 2^24 - 1 ops throws `std::length_error`. Without
 exceptions they terminate. After an error the connection's state is not
 defined: close it (or send it a key message).
+
+### Sparse entity IDs
+
+Use `XSyncImageTable<K, Record, XSyncSparse, Keyed>` with plain records.
+`Src::id(ref)` supplies the entity's 32-bit ID and `Src::load(ref, record)`
+loads its state. Fixed tables send this ID in both key and change messages.
+Keyed tables still send the client slot assigned by `enters`.
+
+Call `erase(id)` once the last connection has dropped a despawned entity.
+It returns whether the table held that ID. A later use of the same ID starts
+with a fresh image. Erasing makes the slot available for reuse, and the
+table retains memory up to its peak number of stored images. `resize(n)`
+clears the table and prepares space for n images. The ID range imposes no
+allocation cost.
 
 ### Sender by hand
 
