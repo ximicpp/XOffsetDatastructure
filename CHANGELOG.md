@@ -15,6 +15,21 @@ of this file and in the pull requests.
   type without containers can be taken from `XSpare` bytes in a family (zero bytes read absent), and
   lineage conversion and the freeze tool handle it. No existing signature, hash, layout or code path
   changes. `docs/USER_GUIDE.md` section 2.4.
+- Three more header warnings are gone. GCC 13 at `-O3` reported `-Wstringop-overflow` in the shared
+  publisher's `XSyncMessage::give` (the hot-stack bound was checked in 32 bits, where `n + k` could
+  wrap; it is now checked in `size_t`). Clang (the P2996 toolchain) reported `-Wnontrivial-memcall` when
+  `stable_erase_if` moved a record that is not trivially copyable (an `XString` member, for example);
+  the deliberate raw copy now goes through `void*`. The C++17 OS layer (`XOffset::storage`) used the
+  C++20 attributes `[[likely]]`/`[[unlikely]]` (MSVC C5051, Clang `-Wpedantic`); it now spells them
+  through `XOFFSET_DETAIL_LIKELY`/`XOFFSET_DETAIL_UNLIKELY`, which are empty before C++20.
+  `test_public_headers_warnings` now also calls `stable_erase_if` on such a record and runs the shared
+  publisher with `apply_sync`; new test `test_storage_headers_warnings` builds the storage headers as
+  C++17 with `-Wall -Wextra -Wpedantic` (MSVC `/W3`), warnings as errors; GCC builds
+  `test_shared_delta_publisher` with warnings as errors (the only context that reproduced the GCC 13
+  warning). No change to the wire format. The generated code changes only where the bound is checked
+  (two instructions fewer in each `give`; the publisher's D3 send stages measure +0.06% to +0.19% Ir from
+  register allocation around it) and, with Clang, in how `stable_erase_if` splits that inline copy
+  (same instruction count); the Ir gate's stages are unchanged.
 - Hardened builds (`XOFFSET_PIN_QUARANTINE`, set by `XOFFSET_HARDENED`) refuse to save, send or clone
   inside a pin scope: `save`, `save_verified`, `save_verified_into`, `save_delta`, `save_delta_into`
   (string and span), `clone`, `clone_into` and their `try_*` forms, on `XBuffer` and `TypedXBuffer<T>`,
