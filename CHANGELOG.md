@@ -20,7 +20,8 @@ of this file and in the pull requests.
   once. `gs_bot` reports connections the servers closed, saves with `vip_level` set and the farm
   upgrade price per segment. New required fault scenarios `migrate-under-load`, `migrate-kill`
   (target or source killed with 200 migrations in flight), `drain`, `rolling-upgrade` and
-  `config-reload`; `start_redis` refuses a port where a Redis already answers. No library change.
+  `config-reload`; `start_redis` refuses a port where a Redis already answers. The `gameserver` step
+  of `tools/local_validate.sh` also builds `gs_logic_v1`. No library change.
 - `demo/gameserver`: storage and ownership. Redis holds one owner record per entity
   (`gs:owner:<kind>:<id>`, a token `<node>:<incarnation>:<claim>`; every logic node takes a new
   incarnation from `gs:incarnation` at start), and every access is a Lua script that checks it in the
