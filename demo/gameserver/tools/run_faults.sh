@@ -649,6 +649,9 @@ sc_fencing() {
     if (( exited )); then
         wait "${PID[node1]}" 2>/dev/null
         rc=$?
+    else   # still serving: the check below fails; do not leave it holding the port
+        kill -9 "${PID[node1]}" 2>/dev/null
+        wait "${PID[node1]}" 2>/dev/null
     fi
     KILLED[node1]=1
     check "the old node 1 exits with 3 (superseded)" "$([[ $rc == 3 ]] && echo 1 || echo 0)" \
