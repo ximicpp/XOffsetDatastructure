@@ -980,8 +980,8 @@ void Runner::write_report() {
                 "deltas (us) p50 %llu max %llu\n",
                 migrations_done_, migration_requests_failed_, ull(migrate_.count()), ull(migrate_.percentile(0.5)),
                 ull(migrate_.max()));
-    std::printf("errors %llu, delta apply failures %llu (resyncs %llu), login failures %llu\n", ull(s.errors),
-                ull(s.apply_failures), ull(s.resyncs),
+    std::printf("errors %llu, delta apply failures %llu (digest mismatches %llu, resyncs %llu), login failures %llu\n",
+                ull(s.errors), ull(s.apply_failures), ull(s.digest_mismatches), ull(s.resyncs),
                 ull(s.login_failures[std::size_t(LoginFail::unavailable)] + s.login_failures[std::size_t(LoginFail::full)] +
                     s.login_failures[std::size_t(LoginFail::storage_unavailable)]));
     std::printf("saves checked against replicas (player and city, every field): %llu of %llu match, %llu missing; "
@@ -1008,7 +1008,7 @@ void Runner::write_report() {
                  "\"small_deltas\":%llu,\"small_delta_avg_bytes\":%.1f,\"key_deltas\":%llu,\"key_delta_avg_bytes\":%.1f,"
                  "\"up_bytes_per_command\":%.1f,\"down_bytes_per_command\":%.1f,"
                  "\"resumes\":%u,\"resume_p50_us\":%llu,\"migrations\":%u,\"migrations_completed\":%llu,"
-                 "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"verified\":%llu,\"verify_checked\":%llu,"
+                 "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"digest_mismatches\":%llu,\"verified\":%llu,\"verify_checked\":%llu,"
                  "\"verify_missing\":%llu,\"logged_in\":%llu,\"login_all_s\":%.2f,\"target\":%.0f,"
                  "\"relogins_seen\":%llu,\"rollback_logins\":%llu,\"rolled_back_bots\":%llu,\"switched\":%u,"
                  "\"kicked\":%llu,\"slow_started\":%u,\"slow_closed\":%u,\"drops\":%llu,\"vip_set\":%llu,"
@@ -1021,7 +1021,7 @@ void Runner::write_report() {
                  ull(s.resent_same_seq), ull(s.rolled_back), ull(s.stale_refused), ull(s.small_deltas), small_avg, ull(s.key_deltas), key_avg,
                  up_per, down_per, reconnects_done_, ull(reconnect_.percentile(0.5)), migrations_done_,
                  ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(s.errors), ull(s.apply_failures),
-                 ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_), login_all_s_, target_,
+                 ull(s.digest_mismatches), ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_), login_all_s_, target_,
                  ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots), switched_, ull(s.kicked),
                  slow_.started.load(), slow_.closed.load(), ull(s.drops), ull(vip_set_), ull(vip_seen_), ull(v1_bots_),
                  ull(v1_checked_), ull(v1_verified_));
@@ -1146,6 +1146,7 @@ int Runner::run() {
     if (s.errors) why.push_back("errors");
     if (s.timeouts) why.push_back("timeouts");
     if (s.unresolved) why.push_back("commands without an answer");
+    if (s.digest_mismatches) why.push_back("deltas that failed their digest (a change the server did not touch)");
     if (s.completed == 0 || double(s.completed) < opt_.min_completion * target_) why.push_back("completion below the minimum");
     if (verified_ != verify_checked_) why.push_back("saves differ from the replicas");
     if (migrate_.count() != migrations_done_) why.push_back("migrations not completed");

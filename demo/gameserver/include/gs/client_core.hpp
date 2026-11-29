@@ -78,6 +78,10 @@ struct CommandDone {
 // Protocol counters; any number of sessions may add to one.
 struct ClientCounters {
     std::uint64_t sent = 0, timeouts = 0, unresolved = 0, errors = 0, apply_failures = 0;
+    // Deltas whose result differed from the server's digest (a server that
+    // sends digests: a change its rules did not touch, or a replica changed
+    // here). Among apply_failures.
+    std::uint64_t digest_mismatches = 0;
     std::uint64_t handled_on_resume = 0;  // in flight at a reconnect, below last_seq: it ran
     std::uint64_t resent_same_seq = 0;    // in flight at a reconnect, above last_seq: sent again
     std::uint64_t rolled_back = 0;        // in flight when the state went back: not applied
@@ -450,6 +454,7 @@ inline bool ClientSession::on_frame(std::uint8_t type, std::string_view body, st
             const XStatus s = is_player ? apply_player(delta_) : rx_.apply_delta(*city_, delta_, city_cursor_);
             if (!s) {  // out of step: ask for key deltas, keep the connection
                 ++counters_->apply_failures;
+                if (s.code() == XErrc::digest_mismatch) ++counters_->digest_mismatches;
                 resync();
                 return true;
             }

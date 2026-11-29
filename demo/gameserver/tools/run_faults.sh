@@ -97,6 +97,27 @@
 #                  /EHs-c-) to run under wine; without it the native
 #                  gs_client_noexc runs
 #
+# Run by name only (not in `all`):
+#
+#   perf           same-machine A/B: 2,000 bots x 10 cmd/s (a fixed 20,000
+#                  commands a second) for 20 s, no fault. Reports the logic
+#                  nodes' CPU per command (process_cpu_seconds_total over
+#                  gs_node_commands_total, both nodes, from 3 s into the
+#                  measurement to 3 s before its end), the gateway's CPU
+#                  over the same commands, p50, p99 and the nodes' RSS;
+#                  writes them to perf.tsv. Old and new
+#                  binaries take turns (tools/perf_ab.sh)
+#   soak           30 minutes (GS_SOAK_SECONDS) of 1,000 bots x 5 cmd/s with
+#                  session resumes all along; from minute 6 to 27 a fault
+#                  every 90 to 150 s, the four kinds in a random order
+#                  (GS_SOAK_SEED), then again: a logic node killed, a logic
+#                  node stopped (SIGTERM), each started again, Redis killed
+#                  and started again, or 100 players migrated and
+#                  rebalanced back. Every command answered, the saves equal the
+#                  replicas, and each server's RSS grows less than 5% from
+#                  minute 5 to minute 30 (medians of three samples 10 s
+#                  apart; Redis is reported)
+#
 # The default topology: 1 Redis (AOF, fsync every second, so a Redis
 # restart tests the nodes and not Redis's own losses), 2 logic nodes with 2
 # shards each, 1 gateway (100 commands per second per session), 200 bots x
@@ -107,7 +128,9 @@
 # Env: REDIS_SERVER and REDIS_CLI (default: from PATH), GS_FAULTS_PORT (base
 # port, default 17000; uses the 60 ports above it), OUT_DIR (logs, reports
 # and summary.tsv; default a new temporary directory), V1_SHARE (the bots of
-# the previous release, 0 to 1), GS_CLIENT_EXE and WINE (windows-client).
+# the previous release, 0 to 1), GS_CLIENT_EXE and WINE (windows-client),
+# GS_NODE_ARGS (more arguments for every logic node, such as --baseline
+# touches or --delta-digest on).
 # Needs bash 5, curl and python3.
 set -uo pipefail
 
@@ -129,6 +152,7 @@ ALL_SCENARIOS="baseline node-kill gateway-kill multi-gateway slow-client overloa
 redis-down-shutdown fencing capacity login-storm migrate-under-load migrate-kill drain rolling-upgrade config-reload
 windows-client"
 ALL_SCENARIOS=$(echo $ALL_SCENARIOS)
+BY_NAME_SCENARIOS="perf soak"
 REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ')
 
 scenarios=()
@@ -136,7 +160,8 @@ for a in "$@"; do
     case $a in
         all) scenarios+=($ALL_SCENARIOS) ;;
         required) scenarios+=($REQUIRED) ;;
-        *) [[ " $ALL_SCENARIOS " == *" $a "* ]] || { echo "unknown scenario: $a ($ALL_SCENARIOS)" >&2; exit 2; }
+        *) [[ " $ALL_SCENARIOS $BY_NAME_SCENARIOS " == *" $a "* ]] ||
+               { echo "unknown scenario: $a ($ALL_SCENARIOS $BY_NAME_SCENARIOS)" >&2; exit 2; }
            scenarios+=("$a") ;;
     esac
 done
@@ -185,7 +210,7 @@ node_list() {
 start_node() {
     local i=$1
     "$BIN/${NODE_BIN_BY[$i]:-gs_logic}" --node "$i" --nodes "$(node_list)" --shards "$SHARDS" --redis "127.0.0.1:$RP" \
-        --admin-port "$(node_admin "$i")" --spill-file "$SC_DIR/node$i.spill" "${NODE_ARGS[@]}" \
+        --admin-port "$(node_admin "$i")" --spill-file "$SC_DIR/node$i.spill" "${NODE_ARGS[@]}" ${GS_NODE_ARGS:-} \
         >>"$SC_DIR/logic$i.log" 2>&1 &
     PID[node$i]=$!
     unset "KILLED[node$i]"
@@ -421,7 +446,7 @@ nodes_sum() {   # NAME [FILTER]: a metric summed over the logic nodes
     for ((i = 0; i < NODES; i++)); do
         v=$(metric "$(node_admin "$i")" "$1" "${2:-}")
         [[ $v == NA ]] && { echo NA; return; }
-        t=$(awk -v a="$t" -v b="$v" 'BEGIN { print a + b }')
+        t=$(awk -v a="$t" -v b="$v" 'BEGIN { printf "%.15g\n", a + b }')
     done
     echo "$t"
 }
@@ -1083,6 +1108,138 @@ sc_windows_client() {
     check "the client's replicas equal the player's save in Redis, field by field" "$same" "$(head -n 1 "$SC_DIR/check.out")"
     wait_bots
     check_bots
+}
+
+# Same-machine A/B (report-only): the logic nodes' and the gateway's CPU per
+# command at a fixed load. The cloud test machine has 4 cores that the bots share with the
+# servers: compare old and new binaries run in turns, not absolute values.
+sc_perf() {
+    start_cluster || return 1
+    start_bots bots 1 --bots 2000 --seconds 20 --rate 10 --hostile 0
+    wait_measuring bots || return 1
+    sleep 3
+    local cpu0 cmd0 cpu1 cmd1 gw0 gw1 i rss=0 v
+    cpu0=$(nodes_sum process_cpu_seconds_total)
+    gw0=$(metric "$(gw_admin 1)" process_cpu_seconds_total)
+    cmd0=$(nodes_sum gs_node_commands_total)
+    sleep 14
+    cpu1=$(nodes_sum process_cpu_seconds_total)
+    gw1=$(metric "$(gw_admin 1)" process_cpu_seconds_total)
+    cmd1=$(nodes_sum gs_node_commands_total)
+    for ((i = 0; i < NODES; i++)); do
+        v=$(metric "$(node_admin "$i")" process_resident_memory_bytes)
+        [[ $v != NA ]] && rss=$((rss + ${v%.*}))
+    done
+    wait_bots
+    check_bots
+    local us gw p50 p99 tput
+    per_command() {
+        awk -v a="$1" -v b="$2" -v c="$cmd0" -v d="$cmd1" \
+            'BEGIN { if (a == "NA" || b == "NA" || c == "NA" || d == "NA" || d - c <= 0) print "NA"; else printf "%.3f", (b - a) * 1e6 / (d - c) }'
+    }
+    us=$(per_command "$cpu0" "$cpu1")
+    gw=$(per_command "$gw0" "$gw1")
+    p50=$(json "$SC_DIR/bots.json" latency_us.p50)
+    p99=$(json "$SC_DIR/bots.json" latency_us.p99)
+    tput=$(json "$SC_DIR/bots.json" throughput)
+    printf 'cpu_us_per_command\tgateway_cpu_us_per_command\tp50_us\tp99_us\tcmd_per_s\tnode_rss_mib\n%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$us" "$gw" "$p50" "$p99" "$tput" "$((rss / 1048576))" > "$SC_DIR/perf.tsv"
+    note "node CPU $us us/command ($(awk -v a="$cpu0" -v b="$cpu1" 'BEGIN { printf "%.2f", b - a }') s over $((${cmd1%.*} - ${cmd0%.*})) commands), gateway CPU $gw us/command, p50 $p50 us, p99 $p99 us, $tput cmd/s, nodes RSS $((rss / 1048576)) MiB"
+}
+
+# Soak (report-only, run by name): faults at random among steady load, and
+# the servers' RSS from minute 5 to the end.
+sc_soak() {
+    local total=${GS_SOAK_SECONDS:-1800}
+    start_cluster || return 1
+    start_bots bots 1 --bots 1000 --seconds "$total" --rate 5 --reconnects $((total / 2)) --hostile 0 \
+        --verify 200 --min-completion 0.9 --login-timeout-s 60
+    wait_measuring bots || return 1
+    local t0
+    t0=$(now_ms)
+    elapsed() { echo $(( ($(now_ms) - t0) / 1000 )); }
+    # RSS every 10 s: seconds, role, bytes.
+    (
+        while :; do
+            local t i
+            t=$(( ($(now_ms) - t0) / 1000 ))
+            for i in 0 1; do echo "$t node$i $(metric "$(node_admin $i)" process_resident_memory_bytes)"; done
+            echo "$t gw1 $(metric "$(gw_admin 1)" process_resident_memory_bytes)"
+            echo "$t redis $("$REDIS_CLI" -p "$RP" info memory 2>/dev/null | tr -d '\r' | awk -F: '/^used_memory_rss:/ {print $2}')"
+            sleep 10
+        done
+    ) > "$SC_DIR/rss.tsv" 2>/dev/null &
+    local sampler=$!
+    RANDOM=${GS_SOAK_SEED:-7}
+    local next=$((total / 5 + RANDOM % 60)) last=$((total * 9 / 10)) kind n events="" i j t
+    local -a counts=(0 0 0 0) deck=()
+    while (( next < last )); do
+        while (( $(elapsed) < next )); do sleep 1; done
+        # The four kinds in a random order, then again: every kind comes up.
+        if (( ${#deck[@]} == 0 )); then
+            deck=(0 1 2 3)
+            for ((i = 3; i > 0; i--)); do
+                j=$((RANDOM % (i + 1)))
+                t=${deck[i]}; deck[i]=${deck[j]}; deck[j]=$t
+            done
+        fi
+        kind=${deck[0]}
+        deck=("${deck[@]:1}")
+        n=$((RANDOM % 2))
+        counts[$kind]=$((counts[$kind] + 1))
+        case $kind in
+            0) log "$SC: $(elapsed) s: kill -9 node $n"
+               kill9 "node$n"
+               sleep 1
+               start_node "$n" ;;
+            1) log "$SC: $(elapsed) s: SIGTERM node $n, start it again"
+               stop_node "$n"
+               start_node "$n" ;;
+            2) log "$SC: $(elapsed) s: kill -9 redis"
+               kill9 redis
+               sleep 1
+               start_redis ;;
+            3) log "$SC: $(elapsed) s: 100 players from node $n to node $((1 - n)), then back"
+               admin_post "$(node_admin "$n")" "/migrate?to=$((1 - n))&count=100"
+               sleep 5
+               admin_post "$(node_admin "$((1 - n))")" /rebalance ;;
+        esac
+        wait_until 30 mesh_up || log "$SC: links not back 30 s after the fault"
+        events+="${events:+ }$kind"
+        next=$((next + 90 + RANDOM % 60))
+    done
+    # Every player at home before the last samples.
+    admin_post "$(node_admin 0)" /rebalance
+    admin_post "$(node_admin 1)" /rebalance
+    wait_bots
+    kill "$sampler" 2>/dev/null
+    wait "$sampler" 2>/dev/null
+    check_bots
+    note "faults: ${counts[0]} node kills, ${counts[1]} node restarts (SIGTERM), ${counts[2]} redis kills, ${counts[3]} migration rounds; $(json "$SC_DIR/bots.json" resumes) session resumes"
+    local role growth
+    for role in node0 node1 gw1 redis; do
+        growth=$(python3 -c 'import statistics, sys
+role, ref, end = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+pts = []
+for line in open(sys.argv[1]):
+    f = line.split()
+    if len(f) == 3 and f[1] == role and f[2] not in ("NA", ""):
+        pts.append((int(f[0]), float(f[2])))
+a = [v for t, v in pts if abs(t - ref) <= 15]
+b = [v for t, v in pts if t >= end - 30 and t <= end]
+if not a or not b:
+    print("NA NA NA")
+else:
+    x, y = statistics.median(a), statistics.median(b)
+    print("%.2f %.1f %.1f" % (100 * (y / x - 1), x / 1048576, y / 1048576))' "$SC_DIR/rss.tsv" "$role" $((total / 6)) "$total")
+        read -r pct from to <<< "$growth"
+        if [[ $role == redis ]]; then
+            note "redis RSS $from -> $to MiB ($pct%) from minute 5 to the end"
+        else
+            check "$role RSS grows less than 5% from minute 5 to the end" \
+                "$([[ $pct != NA ]] && lt "$pct" 5 && echo 1 || echo 0)" "$from -> $to MiB, $pct%"
+        fi
+    done
 }
 
 # ---------------------------------------------------------------- driver

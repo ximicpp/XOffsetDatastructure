@@ -1,7 +1,8 @@
 // Unit tests of the game server demo's building blocks: frame splitting (both
 // framings), RESP parsing, the metrics text format, admin requests, SHA-256,
 // HMAC and the login tickets, the player profiles, the reconnect backoff,
-// non-blocking connects, the buffer limits, the storage layer's owner
+// non-blocking connects, a connection moving between loops and frames
+// written in place, the buffer limits, the storage layer's owner
 // tokens, script replies, spill file and backlog, the migration frames and
 // the rule that settles a migration with no answer, the configuration table
 // file, and the two releases of Player sharing saves. CTest gameserver_unit
@@ -18,10 +19,13 @@
 #include "xoffset_receiver.hpp"
 
 #include <arpa/inet.h>
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -427,6 +431,91 @@ void test_async_connect() {
     CHECK(refused);
 }
 
+// A connection moves from one loop to another (a logic node's IO thread
+// hands a gateway link to a shard): the socket stays open, the input after
+// the frame that moved it comes along, and the new loop serves it. A frame
+// written in place (begin_frame / end_frame) is framed like send(); one
+// cancelled leaves nothing.
+void test_handoff_and_in_place_frames() {
+    gs::Loop a, b;
+    const int lfd = gs::listen_tcp(0);
+    CHECK(lfd >= 0);
+    if (lfd < 0) return;
+    const std::uint16_t port = local_port(lfd);
+    std::string unread_got;
+    std::vector<std::uint8_t> on_b;
+    bool closed_on_a = false;
+    a.listen(lfd, gs::Framing::server, 1 << 16, [](gs::Conn&) {});
+    a.on_close([&](gs::Conn&) { closed_on_a = true; });
+    a.on_frame([&](gs::Conn& c, std::uint8_t t, std::string_view) {
+        if (t != 1) return;
+        a.release(c, [&](int fd, std::string unread) {
+            unread_got = std::move(unread);
+            b.post([&b, fd] {
+                gs::Conn& c2 = b.adopt(fd, gs::Framing::server, 1 << 16);
+                b.send(c2, 3, "ack");
+                const std::size_t gone = b.begin_frame(c2, 50);
+                CHECK(gone != gs::Loop::npos);
+                b.cancel_frame(c2);
+                const std::size_t at = b.begin_frame(c2, 100);
+                CHECK(at != gs::Loop::npos && at % 8 == 0);
+                if (at != gs::Loop::npos) {
+                    std::memcpy(c2.out.data() + at, "inplace", 7);
+                    b.end_frame(c2, 5, 7);
+                }
+            });
+            a.stop();
+        });
+    });
+    b.on_frame([&](gs::Conn&, std::uint8_t t, std::string_view body) {
+        on_b.push_back(t);
+        if (t == 4 && body == "after") b.stop();
+    });
+    std::thread tb([&] { b.run(5, [] {}); });
+
+    const int cfd = gs::connect_tcp("127.0.0.1", port);
+    CHECK(cfd >= 0);
+    if (cfd < 0) {
+        b.post([&b] { b.stop(); });
+        tb.join();
+        return;
+    }
+    std::string first;
+    gs::append_server_frame(first, 1, {}, "hello");
+    gs::append_server_frame(first, 2, {}, "early");  // in the same write: unread when the link moves
+    CHECK(::send(cfd, first.data(), first.size(), 0) == ssize_t(first.size()));
+    int ticks = 0;
+    a.run(5, [&] {
+        if (++ticks > 400) a.stop();
+    });
+    // What the client gets from b: the ack, then the frame written in place.
+    std::string in;
+    char buf[256];
+    while (in.size() < 32) {
+        const ssize_t n = ::recv(cfd, buf, sizeof buf, 0);
+        if (n > 0) in.append(buf, std::size_t(n));
+        else if (n == 0 || (errno != EAGAIN && errno != EINTR)) break;
+    }
+    std::vector<Got> got;
+    bool bad = false;
+    gs::split_server_frames(in, 1024, bad, [&](std::uint8_t t, std::string_view body) {
+        got.push_back(Got{t, std::string(body)});
+        return true;
+    });
+    CHECK(!bad && got.size() == 2);
+    if (got.size() == 2) CHECK(got[0].type == 3 && got[0].body == "ack" && got[1].type == 5 && got[1].body == "inplace");
+    std::string after;
+    gs::append_server_frame(after, 4, {}, "after");
+    CHECK(::send(cfd, after.data(), after.size(), 0) == ssize_t(after.size()));
+    tb.join();
+    ::close(cfd);
+    std::string early;
+    gs::append_server_frame(early, 2, {}, "early");
+    CHECK(unread_got == early);
+    CHECK(!closed_on_a);
+    CHECK((on_b == std::vector<std::uint8_t>{4}));
+}
+
 void test_limits() {
     // A player or city buffer at its limit still fits the slot class below
     // the next one (the slot header comes off the slot size), so it stays in
@@ -666,6 +755,7 @@ int main() {
     test_profiles();
     test_backoff();
     test_async_connect();
+    test_handoff_and_in_place_frames();
     test_limits();
     test_store();
     test_migrate();
