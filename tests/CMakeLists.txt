@@ -481,16 +481,22 @@ if(NOT XOFFSET_HARDENED)
     endforeach()
 endif()
 # Warning guard: one translation unit with every public header, a field list,
-# a schema pin and a family, built with -Wall -Wextra -Werror on GCC and Clang
-# (Apple clang included) and /W3 /WX on MSVC, so a header that makes user code
-# warn fails here. clang-cl builds it at its default warning level.
+# a schema pin and a family, built with -Wall -Wextra on GCC and Clang (Apple
+# clang included) and /W3 on MSVC, so a header that makes user code warn fails
+# here. Warnings are errors through COMPILE_WARNING_AS_ERROR (CMake 3.24+), not
+# -Werror or /WX: tests/ ships in the release archive, and a warning a future
+# compiler adds must not break a user's test build for good;
+# `cmake --compile-no-warning-as-error` turns it off. Older CMake ignores the
+# property and the test only shows the warnings. clang-cl builds it at its
+# default warning level.
 add_xoffset_test(test_public_headers_warnings basic)
 if(TARGET test_public_headers_warnings)
     if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        target_compile_options(test_public_headers_warnings PRIVATE /W3 /WX)
+        target_compile_options(test_public_headers_warnings PRIVATE /W3)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
-        target_compile_options(test_public_headers_warnings PRIVATE -Wall -Wextra -Werror)
+        target_compile_options(test_public_headers_warnings PRIVATE -Wall -Wextra)
     endif()
+    set_target_properties(test_public_headers_warnings PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 endif()
 # A failure without a caller to return it to goes to the fatal handler.
 add_test(NAME test_no_exceptions_fatal COMMAND test_no_exceptions --fatal)
