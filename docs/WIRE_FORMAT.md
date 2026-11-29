@@ -90,6 +90,25 @@ A head outside every image (a stack temporary) holds empty and inline values;
 an operation on it that needs a block throws. A head constructed in place in an
 image is bound by its address, so a move into it takes the source block.
 
+**Optional values.** `XOptional<T>` is `alignof(T)` state bytes followed by T's
+bytes, with no padding: `sizeof` is `alignof(T) + sizeof(T)`, the alignment
+`alignof(T)`. State byte 0 is 1 when the value is present; any other value
+reads as absent, so no tier checks it. A writer leaves the other state bytes 0.
+T's bytes are walked and checked as a `T` whatever the state: an absent
+optional holds a valid T (zero bytes, or `T{}` after `reset()`), and a string
+or container in it owns its block as anywhere else. Zero bytes are an absent
+optional, so a field of a later version can be one taken from spare bytes.
+
+**One-of values.** `XVariant<Ts...>` is S bytes of storage, one index byte at
+offset S, then zero bytes up to a multiple of A: S is the largest `sizeof` and A
+the largest `alignof` of the alternatives and of the `XVariantSpare<N, A>`
+reserves (A at most 8). Index 0 is empty and i + 1 the i-th alternative
+(reserves take no index). The value lies at offset 0; a writer leaves the rest
+of the storage 0. An alternative is a type every byte pattern of which is valid
+and that owns no block (no `bool` or container at any depth), so no tier checks
+the index or the storage, and an index above the alternatives this program knows
+(one a later version appended) is opaque bytes. Zero bytes are an empty variant.
+
 ## 3. Wire
 
 ```

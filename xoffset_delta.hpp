@@ -4324,6 +4324,7 @@ namespace XOffsetDatastructure {
         static_assert(!has_implicit_padding_v<T>,
             "XOFFSET_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
+        refuse_pinned_emit("save_delta<T>()", &out);
         // The short path first: its token holds only for this content and a
         // root of T that passed the general path's checks when the baseline
         // paired, and a recorded failure drops it (the general path then
@@ -4387,6 +4388,7 @@ namespace XOffsetDatastructure {
 #endif
         XDeltaStats stats{};
         return detail::try_v_into(stats, [&]() -> detail::vstatus {
+            XOFFSET_VTRY(refuse_pinned_emit_v("save_delta<T>()", &out));
             if (!options.digest && !options.whole_blocks) [[likely]] {
                 if (detail::DeltaAccess::publish_touches<T>(*this, baseline, out, stats)) [[likely]]
                     return detail::vok();
@@ -4400,6 +4402,7 @@ namespace XOffsetDatastructure {
                                                                XDeltaOptions options) {
         // (A recorded failure drops the touch log's token: the short path
         // does not apply then, and the general one refuses.)
+        refuse_pinned_emit("save_delta<T>()");
         std::size_t n = 0;
         if (!options.digest && !options.whole_blocks &&
             detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
@@ -4417,6 +4420,7 @@ namespace XOffsetDatastructure {
 #endif
         std::size_t n = 0;
         return detail::try_v_into(n, [&]() -> detail::vstatus {
+            XOFFSET_VTRY(refuse_pinned_emit_v("save_delta<T>()"));
             if (!options.digest && !options.whole_blocks &&
                 detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
                 return detail::vok();

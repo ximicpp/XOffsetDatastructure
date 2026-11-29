@@ -971,6 +971,288 @@ namespace XOffsetDatastructure {
         std::uint8_t bytes[N]{};
     };
 
+    // The state byte of an XOptional. A library enum on purpose: no user
+    // value converts to it, so XOptional<int>{5} and brace elision into an
+    // enclosing record (Unit{1, 100}) do not compile.
+    enum class XOptionalState : std::uint8_t { absent = 0, present = 1 };
+
+    // An optional value of T in place: { head_[alignof(T)], value_ },
+    // sizeof(T) + alignof(T) bytes, alignment alignof(T), no implicit
+    // padding (docs/WIRE_FORMAT.md). head_[0] is the state; every value other
+    // than `present` reads as absent, so the byte needs no validation; the
+    // other head bytes are 0. value_ always holds a valid T: T{} when absent
+    // (all-zero bytes from XSpare or a fresh object, T{} after reset()), and
+    // every walk of the library (validation, delta, compaction, relocation)
+    // walks it whatever the state. All-zero bytes are an absent optional, so
+    // a later version may take an XOptional of a plain type from XSpare bytes.
+    // An aggregate with a library field list: it uses only sizeof and alignof
+    // of T, so a record holding XOptional<T> may be listed after it.
+    // Writes go through emplace() or assignment; writing through operator*
+    // or operator-> does not change the state.
+    template <class T>
+    struct XOptional {
+        static_assert(!std::is_array_v<T>,
+            "XOptional<T>: T is a built-in array; use std::array<E, N>");
+        static_assert(!std::is_reference_v<T>, "XOptional<T>: T cannot be a reference");
+        static_assert(!std::is_const_v<T> && !std::is_volatile_v<T>,
+            "XOptional<T>: T cannot be const or volatile");
+        static_assert(!std::is_same_v<T, XSpare<sizeof(T)>>,
+            "XOptional<T>: T cannot be XSpare (spare bytes are never a value)");
+
+        using value_type = T;
+        XOptionalState head_[alignof(T)]{};   // head_[0] is the state; the other bytes are 0
+        T value_{};
+
+        constexpr bool has_value() const noexcept { return head_[0] == XOptionalState::present; }
+        constexpr explicit operator bool() const noexcept { return has_value(); }
+        // The value; T{} when absent (there is no throwing accessor).
+        constexpr const T& operator*() const noexcept { return value_; }
+        constexpr T& operator*() noexcept { return value_; }
+        constexpr const T* operator->() const noexcept { return &value_; }
+        constexpr T* operator->() noexcept { return &value_; }
+        constexpr T value_or(const T& fallback) const noexcept
+            requires std::is_trivially_copyable_v<T> {
+            return has_value() ? value_ : fallback;
+        }
+        // value_ becomes a fresh T{}; present.
+        T& emplace() {
+            clear_value();
+            head_[0] = XOptionalState::present;
+            return value_;
+        }
+        // value_ = u; present.
+        template <class U>
+            requires std::is_assignable_v<T&, U&&>
+        T& emplace(U&& u) {
+            value_ = std::forward<U>(u);
+            head_[0] = XOptionalState::present;
+            return value_;
+        }
+        template <class U>
+            requires(!std::is_same_v<std::remove_cvref_t<U>, XOptional> && std::is_assignable_v<T&, U &&>)
+        XOptional& operator=(U&& u) {
+            emplace(std::forward<U>(u));
+            return *this;
+        }
+        // value_ becomes a fresh T{} (a container frees its block); absent.
+        void reset() {
+            clear_value();
+            head_[0] = XOptionalState::absent;
+        }
+        static constexpr XOptional of(const T& v) noexcept
+            requires std::is_trivially_copyable_v<T> {
+            XOptional o;
+            o.head_[0] = XOptionalState::present;
+            o.value_ = v;
+            return o;
+        }
+
+    private:
+        void clear_value() {
+            if constexpr (std::is_trivially_copyable_v<T>) {
+                value_ = T{};
+            } else {
+                std::destroy_at(&value_);
+                ::new (static_cast<void*>(&value_)) T{};
+            }
+        }
+    };
+
+    // Room an XVariant reserves for alternatives of later versions: a tag in
+    // the alternative list that counts toward the storage size and alignment
+    // and takes no index (docs/SCHEMA_EVOLUTION.md).
+    template <std::size_t N, std::size_t A = (N >= 8 ? 8 : N >= 4 ? 4 : N >= 2 ? 2 : 1)>
+    struct XVariantSpare {
+        static_assert(N > 0, "XVariantSpare<N, A>: reserve at least one byte");
+        static_assert(A == 1 || A == 2 || A == 4 || A == 8, "XVariantSpare<N, A>: A is 1, 2, 4 or 8");
+    };
+
+    namespace detail {
+        // Defined in xoffset_wire.hpp; XVariant's members check its scope
+        // rule with them when they are instantiated.
+        template <typename T> struct is_wire_admitted_impl;
+        template <typename T> struct wire_value_needs_validation;
+    } // namespace detail
+
+    namespace variant_detail {
+        template <class... Ts> struct list {};
+        template <class T> struct is_reserve : std::false_type {};
+        template <std::size_t N, std::size_t A> struct is_reserve<XVariantSpare<N, A>> : std::true_type {};
+        template <class T> struct storage_of {
+            static constexpr std::size_t size = sizeof(T), align = alignof(T);
+        };
+        template <std::size_t N, std::size_t A> struct storage_of<XVariantSpare<N, A>> {
+            static constexpr std::size_t size = N, align = A;
+        };
+        template <class... Ts>
+        inline constexpr std::size_t storage_size = (std::max)({std::size_t(1), storage_of<Ts>::size...});
+        template <class... Ts>
+        inline constexpr std::size_t storage_align = (std::max)({std::size_t(1), storage_of<Ts>::align...});
+        template <class... Ts>
+        inline constexpr std::size_t total_size =
+            (storage_size<Ts...> + 1 + storage_align<Ts...> - 1) / storage_align<Ts...> * storage_align<Ts...>;
+        template <class... Ts>
+        inline constexpr std::size_t count = (std::size_t(0) + ... + (is_reserve<Ts>::value ? 0 : 1));
+        // The 1-based index of T among the alternatives (reserves not
+        // counted); 0 when T is not one.
+        template <class T, class... Ts>
+        consteval std::size_t index_of() {
+            std::size_t at = 0, found = 0;
+            ((is_reserve<Ts>::value ? void() : (++at, std::is_same_v<T, Ts> && found == 0 ? void(found = at) : void())), ...);
+            return found;
+        }
+        // How many alternatives are T.
+        template <class T, class... Ts>
+        inline constexpr std::size_t times = (std::size_t(0) + ... + (std::is_same_v<T, Ts> && !is_reserve<Ts>::value ? 1 : 0));
+        template <class T>
+        inline constexpr bool object_alternative =
+            is_reserve<T>::value ||
+            (std::is_object_v<T> && !std::is_array_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>);
+        template <class T>
+        inline constexpr bool copyable_alternative = is_reserve<T>::value || std::is_trivially_copyable_v<T>;
+        template <class T>
+        inline constexpr bool aligned_alternative = is_reserve<T>::value || alignof(T) <= 8;
+        // The scope rule: an admitted wire type every byte pattern of which is
+        // valid and that owns no block.
+        template <class T>
+        inline constexpr bool in_scope =
+            detail::is_wire_admitted_impl<T>::value && !detail::wire_value_needs_validation<T>::value;
+    } // namespace variant_detail
+
+    // One of several alternatives in place (docs/WIRE_FORMAT.md):
+    //   bytes_[0, storage_size)   the value of the alternative held; unused bytes are 0
+    //   bytes_[storage_size]      the index: 0 empty, i + 1 the i-th alternative
+    //                             (XVariantSpare entries are not counted)
+    //   the rest                  0
+    // storage_size is the largest sizeof of the alternatives and reserves,
+    // the alignment the largest alignof (at most 8), the size storage_size + 1
+    // rounded up to it. An alternative is an admitted wire type every byte
+    // pattern of which is valid and that owns no block: scalars (not bool),
+    // enums, std::array, records of those, XOptional of such a type and a
+    // nested XVariant; no XString, XVector, XSet, XMap or bool at any depth.
+    // So every byte pattern of an XVariant is valid and it owns no block:
+    // nothing validates the index or the unused bytes, and no walk of the
+    // library needs to know which alternative is held. An index above
+    // alternative_count (an alternative a later version appended) is
+    // accepted as opaque bytes: unknown() is true, holds, get_if and visit
+    // miss, and a relay sends the bytes on unchanged. An aggregate with a
+    // library field list (field bytes_); XVariant<...>{7} does not compile.
+    template <class... Ts>
+    struct alignas(variant_detail::storage_align<Ts...>) XVariant {
+        static_assert(variant_detail::count<Ts...> >= 1 && variant_detail::count<Ts...> <= 255,
+            "XVariant: 1 to 255 alternatives");
+        static_assert(((variant_detail::times<Ts, Ts...> <= 1) && ...),
+            "XVariant: an alternative is listed twice");
+        static_assert((variant_detail::object_alternative<Ts> && ...),
+            "XVariant: an alternative is an object type that is not a built-in array (use "
+            "std::array<E, N>), a reference, const or volatile");
+        static_assert((variant_detail::copyable_alternative<Ts> && ...),
+            "XVariant: an alternative must be a type every byte pattern of which is valid and that "
+            "owns no block (no XString, XVector, XSet, XMap or bool at any depth); use a record of "
+            "XOptional fields for values with containers");
+        static_assert((variant_detail::aligned_alternative<Ts> && ...),
+            "XVariant: an alternative has an alignment of at most 8");
+
+        using alternatives = variant_detail::list<Ts...>;   // reserves included, in declared order
+        static constexpr std::size_t storage_size = variant_detail::storage_size<Ts...>;
+        static constexpr std::size_t alternative_count = variant_detail::count<Ts...>;
+        // The index of T (1-based), 0 when T is not an alternative.
+        template <class T>
+        static constexpr std::uint8_t index_of = static_cast<std::uint8_t>(variant_detail::index_of<T, Ts...>());
+
+        std::byte bytes_[variant_detail::total_size<Ts...>]{};
+
+        constexpr std::uint8_t index() const noexcept { return std::to_integer<std::uint8_t>(bytes_[storage_size]); }
+        constexpr bool empty() const noexcept { return index() == 0; }
+        // An index this program does not know (a later version's alternative).
+        constexpr bool unknown() const noexcept { return index() > alternative_count; }
+
+        template <class T>
+        bool holds() const noexcept {
+            check_alternative<T>();
+            return index() == index_of<T>;
+        }
+        // The alternative T, or null when it is not held.
+        template <class T>
+        T* get_if() noexcept {
+            check_alternative<T>();
+            return index() == index_of<T> ? std::launder(reinterpret_cast<T*>(bytes_)) : nullptr;
+        }
+        template <class T>
+        const T* get_if() const noexcept {
+            check_alternative<T>();
+            return index() == index_of<T> ? std::launder(reinterpret_cast<const T*>(bytes_)) : nullptr;
+        }
+        // Holds T{args...}: the value at the start of the storage, the rest of
+        // the bytes 0, the index of T. The arguments may refer to the value
+        // held now (it is built aside first).
+        template <class T, class... A>
+        T& emplace(A&&... args) noexcept(noexcept(T{std::forward<A>(args)...})) {
+            check_alternative<T>();
+            alignas(T) std::byte value[sizeof(T)]{};
+            ::new (static_cast<void*>(value)) T{std::forward<A>(args)...};
+            std::memcpy(bytes_, value, sizeof(T));
+            std::memset(bytes_ + sizeof(T), 0, sizeof(bytes_) - sizeof(T));
+            bytes_[storage_size] = std::byte{index_of<T>};
+            return *std::launder(reinterpret_cast<T*>(bytes_));
+        }
+        template <class T>
+            requires(variant_detail::index_of<std::remove_cvref_t<T>, Ts...>() != 0)
+        XVariant& operator=(const T& value) noexcept {
+            emplace<std::remove_cvref_t<T>>(value);
+            return *this;
+        }
+        // Empty: every byte 0.
+        void reset() noexcept { std::memset(bytes_, 0, sizeof(bytes_)); }
+
+        // f(alternative&) for the alternative held, then true; false when
+        // empty or unknown. (A helper per alternative, not a lambda with if
+        // constexpr inside a fold: MSVC rejects that shape.)
+        template <class F>
+        bool visit(F&& f) {
+            const std::uint8_t at = index();
+            return (visit_one<Ts>(f, at) || ...);
+        }
+        template <class F>
+        bool visit(F&& f) const {
+            const std::uint8_t at = index();
+            return (visit_one_const<Ts>(f, at) || ...);
+        }
+
+    private:
+        template <class T>
+        static constexpr void check_alternative() noexcept {
+            static_assert(index_of<T> != 0, "XVariant: T is not an alternative of this XVariant");
+            static_assert(variant_detail::in_scope<T>,
+                "XVariant: an alternative must be a type every byte pattern of which is valid and "
+                "that owns no block (no XString, XVector, XSet, XMap or bool at any depth); use "
+                "std::uint8_t or an enum instead of bool, and a record of XOptional fields for "
+                "values with containers");
+        }
+        template <class T, class F>
+        bool visit_one(F& f, std::uint8_t at) {
+            if constexpr (variant_detail::is_reserve<T>::value) {
+                return false;
+            } else {
+                check_alternative<T>();
+                if (at != index_of<T>) return false;
+                f(*std::launder(reinterpret_cast<T*>(bytes_)));
+                return true;
+            }
+        }
+        template <class T, class F>
+        bool visit_one_const(F& f, std::uint8_t at) const {
+            if constexpr (variant_detail::is_reserve<T>::value) {
+                return false;
+            } else {
+                check_alternative<T>();
+                if (at != index_of<T>) return false;
+                f(*std::launder(reinterpret_cast<const T*>(bytes_)));
+                return true;
+            }
+        }
+    };
+
     // V2.1: a container head is {data_delta, size_, capacity_}, 12 bytes,
     // 4-aligned. It belongs to the payload it lies in: the owner is found from
     // the head's address (detail::OwnerMap), never stored in the head.
@@ -3628,6 +3910,30 @@ namespace XOffsetDatastructure::schema {
     template <std::size_t N> struct description<XSpare<N>>
         : describe_detail::record<XSpare<N>, true, describe_detail::bases<>,
               typename describe_detail::spare_fields<N>::field_bytes> {};
+
+    namespace describe_detail {
+        template <class T>
+        struct optional_fields {
+            using C = XOptional<T>;
+            XOFFSET_SCHEMA_DETAIL_NAMED_FIELD(C, head_)
+            XOFFSET_SCHEMA_DETAIL_NAMED_FIELD(C, value_)
+        };
+    } // namespace describe_detail
+    template <class T> struct description<XOptional<T>>
+        : describe_detail::record<XOptional<T>, true, describe_detail::bases<>,
+              typename describe_detail::optional_fields<T>::field_head_,
+              typename describe_detail::optional_fields<T>::field_value_> {};
+
+    namespace describe_detail {
+        template <class... Ts>
+        struct variant_fields {
+            using C = XVariant<Ts...>;
+            XOFFSET_SCHEMA_DETAIL_NAMED_FIELD(C, bytes_)
+        };
+    } // namespace describe_detail
+    template <class... Ts> struct description<XVariant<Ts...>>
+        : describe_detail::record<XVariant<Ts...>, true, describe_detail::bases<>,
+              typename describe_detail::variant_fields<Ts...>::field_bytes_> {};
 
     // std::array<E, N>: its one member, under the standard library's name.
 #if defined(_LIBCPP_VERSION)

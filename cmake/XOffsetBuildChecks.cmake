@@ -131,6 +131,7 @@ function(xoffset_compile_check check_name source_file result_variable output_var
         "${PROJECT_SOURCE_DIR}/xoffset_error.hpp"
         "${PROJECT_SOURCE_DIR}/xoffset_slot_storage.hpp"
         "${PROJECT_SOURCE_DIR}/xoffset_config.hpp"
+        "${PROJECT_SOURCE_DIR}/xoffset_version.hpp"
         "${PROJECT_SOURCE_DIR}/xoffset_arena.hpp"
         "${PROJECT_SOURCE_DIR}/xoffset_containers.hpp"
         "${PROJECT_SOURCE_DIR}/xoffset_wire.hpp"

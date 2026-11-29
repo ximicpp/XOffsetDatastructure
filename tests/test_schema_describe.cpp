@@ -149,6 +149,12 @@ static_assert(same_as_reflection<xo::XKeyValue<xo::XString, sd::Vec3>>());
 static_assert(same_as_reflection<std::array<std::int32_t, 3>>());
 static_assert(same_as_reflection<std::array<sd::Vec3, 2>>());
 static_assert(same_as_reflection<std::array<std::int32_t, 0>>());
+static_assert(same_as_reflection<xo::XSpare<8>>());
+static_assert(same_as_reflection<xo::XOptional<std::int64_t>>());
+static_assert(same_as_reflection<xo::XOptional<xo::XString>>());
+static_assert(same_as_reflection<xo::XOptional<sd::Vec3>>());
+static_assert(same_as_reflection<xo::XVariant<std::int64_t, sd::Vec3>>());
+static_assert(same_as_reflection<xo::XVariant<std::uint8_t, xo::XVariantSpare<12>>>());
 #endif
 
 namespace {
