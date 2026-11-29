@@ -133,6 +133,7 @@ set(REFLECTION_TESTS
     test_slot_storage
     test_relocating_storage
     test_proxy_scopes
+    test_pin_scope_emit
     test_retire_discard
     test_proxy_fuzz
     test_ordinary_records
@@ -420,6 +421,7 @@ set(NO_EXCEPTIONS_TESTS
     test_shared_delta_publisher
     test_relocating_storage
     test_proxy_scopes
+    test_pin_scope_emit
     test_retire_discard
     test_proxy_fuzz
     test_dump
@@ -449,6 +451,7 @@ set(HARDENED_TESTS
     test_subtree_copy
     test_assign_range
     test_proxy_scopes
+    test_pin_scope_emit
     test_runtime_regressions
     test_resize_growth
     test_string_append
@@ -479,6 +482,18 @@ if(NOT XOFFSET_HARDENED)
         add_test(NAME ${test_name}_hardened COMMAND ${test_name}_hardened)
         set_tests_properties(${test_name}_hardened PROPERTIES LABELS "reflection;hardened")
     endforeach()
+endif()
+# The try_* entries' refusal inside a pin scope with the pin quarantine and
+# without exceptions (a build configured with XOFFSET_HARDENED=ON has it as
+# test_pin_scope_emit_noexc already).
+if(NOT XOFFSET_HARDENED AND TARGET test_pin_scope_emit_hardened)
+    add_executable(test_pin_scope_emit_hardened_noexc test_pin_scope_emit.cpp)
+    configure_xoffset_target(test_pin_scope_emit_hardened_noexc)
+    xoffset_enable_test_assertions(test_pin_scope_emit_hardened_noexc)
+    xoffset_disable_exceptions(test_pin_scope_emit_hardened_noexc)
+    target_compile_definitions(test_pin_scope_emit_hardened_noexc PRIVATE XOFFSET_HARDENED=1)
+    add_test(NAME test_pin_scope_emit_hardened_noexc COMMAND test_pin_scope_emit_hardened_noexc)
+    set_tests_properties(test_pin_scope_emit_hardened_noexc PROPERTIES LABELS "reflection;hardened;no-exceptions")
 endif()
 # xoffset_version.hpp against the version CMake read from XOFFSET_VERSION.
 add_xoffset_test(test_version basic)
