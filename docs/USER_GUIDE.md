@@ -540,8 +540,9 @@ world.edit([&](View& w) {                  // pinned scope: plain references, as
   `std::vector`): after growth or erasure, earlier references must not be used, and reclaimed blocks
   may be reused by another container right away. When compiled with `XOFFSET_PIN_QUARANTINE=1`
   (the default with `XOFFSET_HARDENED=1`), reclaimed blocks are reused only after the scope ends, so
-  invalidated references still read the old content; in those builds save and send after the scope
-  returns, not inside it (section 3.6). f must not return a pointer, reference, `string_view` or
+  invalidated references still read the old content; in those builds the save, delta and clone calls
+  refuse inside any pin scope with `borrowed`: save, send and clone after the scope returns
+  (section 3.6). f must not return a pointer, reference, `string_view` or
   `span` (checked at compile time). Use it on hot paths and to hand data to existing code that takes
   `T&`.
 - `plain_root()` is the old `root()`: an unprotected plain reference that dangles when the buffer
@@ -566,10 +567,19 @@ touch log.
   behind them (slot storage, the owner lookup, the control-block pool) lock internally. One
   `XBufferPool` and one `XReceiver` can be shared by several threads, each loading into its own
   buffer.
-- With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, do not save or send inside an `edit()`
-  scope (`save_verified`, `save_compact`, `save_delta_into`): blocks freed inside the scope rejoin the
-  free directory only when it ends, and the receiver rejects that wire or delta. Save after the scope
-  returns. Default builds are not affected.
+- With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, save, send and clone outside pin scopes.
+  Blocks freed inside a scope rejoin the free directory only when it ends, so an image, delta or clone
+  made inside one would not be exactly covered by live blocks and holes, and full-tier receivers would
+  reject it. These builds therefore refuse `save`, `save_verified`, `save_verified_into`,
+  `save_delta`, `save_delta_into` (both overloads), `clone`, `clone_into` and their `try_*` forms
+  inside any `edit()`, `read()` or `build()` scope, whether or not a block was freed, on `XBuffer`
+  and `TypedXBuffer<T>` alike: the call throws `XException` with `XErrc::borrowed` (without
+  exceptions the fatal handler runs; the `try_*` forms return the error), the buffer is not changed,
+  no failure is recorded on it and an output string is left empty. An exception that leaves `f`
+  is recorded by `edit()` / `build()` like any failure inside the scope (section 3.5), so catch it
+  there or, better, save after the scope returns; a delta stream simply continues with the next
+  call. `save_compact` writes a new layout and works inside a scope. Default builds are not
+  affected.
 
 Several threads reading one buffer at the same time is not supported in 2.0.0-preview.6.
 
@@ -886,11 +896,11 @@ if (world.relayout_advised()) (void)world.relayout();   // TypedXBuffer<World>
 | --- | --- |
 | Memory allocated by hand (for example `XBuffer::allocator<T>()`, `arena()->allocate_aligned`) that is not reachable from the root must be freed before `save_verified` | The saved wire fails validation on load (the tiling check fails) |
 | One buffer, with its proxies, handles, baselines and scopes, is used by one thread at a time, reads included (section 3.6) | Data race, undefined behavior: a buffer can stay pinned for good (later growth fails with `borrowed`), and a proxy can outlive its buffer |
-| With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, nothing is saved or sent inside an `edit()` scope (section 3.6) | The receiver rejects the wire or delta |
+| With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, nothing is saved, sent or cloned inside a pin scope (`edit`, `read`, `build`; section 3.6); `save_compact` is allowed | The call is refused with `borrowed` (the buffer is unchanged, nothing is recorded on it) |
 | Never move-assign a container into a container in its own subtree (or the other way round, section 3.3) | Undefined behavior in Release builds |
 | The buffer object outlives its `XHandle`s and borrowed spans | Dangling access |
-| All translation units in one executable use the same header version, compile options and toolchain | Inconsistent layout or schema identity |
-| All translation units of one executable or shared library set the `XOFFSET_` hardening switches, `XOFFSET_CHECK_UPLINK`, `XOFFSET_USE_PMR`, `XOFFSET_NO_EXCEPTIONS`, `XOFFSET_THREAD_CACHES` and the storage sizes (`XOFFSET_SLOT_MAX_BYTES` and the others in `xoffset_config.hpp`) the same way (the CMake option `XOFFSET_HARDENED` does this for every target that links XOffset) | The program does not link: a duplicate symbol `XOFFSET_CONFIG_MISMATCH__...` (GCC, Clang on Linux and Android; with LTO the assembler reports it already defined) or `LNK2038` (MSVC, clang-cl, which compare the macro text). On Apple it aborts before `main` with "XOffset configuration mismatch". The `NDEBUG`-dependent checks are exempt, so debug and release units may link together; `-DXOFFSET_NO_CONFIG_CHECK=1` turns the check off |
+| All translation units in one executable use the same header version, compile options and toolchain | Inconsistent layout or schema identity; two XOffset versions in one linked image are refused by the configuration check (next row) |
+| All translation units of one executable or shared library set the `XOFFSET_` hardening switches, `XOFFSET_CHECK_UPLINK`, `XOFFSET_USE_PMR`, `XOFFSET_NO_EXCEPTIONS`, `XOFFSET_THREAD_CACHES` and the storage sizes (`XOFFSET_SLOT_MAX_BYTES` and the others in `xoffset_config.hpp`) the same way (the CMake option `XOFFSET_HARDENED` does this for every target that links XOffset), and include the same XOffset version (`xoffset_version.hpp`: major, minor, patch and prerelease) | The program does not link: a duplicate symbol `XOFFSET_CONFIG_MISMATCH__...` (GCC, Clang on Linux and Android; with LTO the assembler reports it already defined) or `LNK2038` (MSVC, clang-cl, which compare the macro text; a version mismatch names `XOFFSET_VERSION`). On Apple it aborts before `main` with "XOffset configuration mismatch" (the message also names different XOffset versions). The `NDEBUG`-dependent checks are exempt, so debug and release units may link together; `-DXOFFSET_NO_CONFIG_CHECK=1` turns the check off |
 | Before receiving untrusted input, limit the wire length, `maximum_capacity` and the number of concurrent buffers | Even a single valid wire can use a lot of memory |
 | 64-bit little-endian platforms only, with 8-bit bytes and IEEE 754 `float` and `double` (32-bit Android builds are not supported) | `static_assert` at compile time on other platforms (section 2.3) |
 | On Apple deployment targets below macOS 14 / iOS 17 (tvOS 17, watchOS 10), `XOFFSET_USE_PMR` automatically defaults to `0` (header-only `XMemoryResource` without `<memory_resource>`); forcing `-DXOFFSET_USE_PMR=1` on those older targets requires `std::pmr` symbols absent from the older system libc++ | `#error` at compile time if `-DXOFFSET_USE_PMR=1` is forced on older Apple deployment targets |
@@ -1023,7 +1033,8 @@ release of XOffset V2), incompatible wire or
 API changes come only in a new major version, and every release of one major version reads the wires
 of every other release of it
 ([RELEASING.md section 1.1](RELEASING.md#11-compatibility-policy)). ABI stability (mixing versions in
-one executable) is never promised. K0–K9 are the core guarantees; later versions must not regress
+one executable) is never promised: a program whose translation units include two XOffset versions is
+refused by the configuration check (section 5). K0–K9 are the core guarantees; later versions must not regress
 them, and CHANGELOG names any renamed interface with its replacement. The
 tests behind each are in [STABILITY_TESTS.md](STABILITY_TESTS.md).
 
@@ -1039,6 +1050,23 @@ tests behind each are in [STABILITY_TESTS.md](STABILITY_TESTS.md).
 | K7 | The same object representation on every verified compiler and platform | `XOFFSET_PIN_SCHEMA`; library signature baselines in `tools/sigs/`; the cross-compiler wire corpus |
 | K8 | Clients (Windows, iOS, Android) build as C++20 with their native compilers and use the same library and wire as servers ([CLIENT_TARGETS.md](CLIENT_TARGETS.md)) | Field-list backend; `tools/native_targets.sh` |
 | K9 | Native delta sync: whole-state deltas (format 2.0) and shared viewport deltas (XS 2.0), checked at the link's tier and fuzzed before release | `apply_delta`, `apply_sync` ([DELTA_SYNC.md](DELTA_SYNC.md), [SHARED_DELTA.md](SHARED_DELTA.md)) |
+
+**Version macros** (`xoffset_version.hpp`, included by every library header; no CMake needed): the
+version of the headers a translation unit sees, for code that has to work with more than one release.
+
+| Macro | Value |
+| --- | --- |
+| `XOFFSET_VERSION_MAJOR`, `XOFFSET_VERSION_MINOR`, `XOFFSET_VERSION_PATCH` | Integers, usable in `#if` |
+| `XOFFSET_VERSION_PRERELEASE` | String literal: the prerelease (for example `"rc.1"`), `""` for a stable release |
+| `XOFFSET_VERSION_STRING` | String literal: the content of the `XOFFSET_VERSION` file (for example `"2.1.0-rc.1"`) |
+| `XOFFSET_VERSION_AT_LEAST(major, minor, patch)` | `1` when the headers are at least that version; compares major, minor and patch only, so a prerelease of X.Y.Z answers like X.Y.Z |
+
+```cpp
+#include "xoffsetdatastructure.hpp"
+#if XOFFSET_VERSION_AT_LEAST(2, 1, 0)
+// use an interface added in 2.1.0
+#endif
+```
 
 The unit that moves is the whole region (container heads cannot be copied on their own). A buffer moves
 only at explicit points (output, receive, reload, `XCompactor`); `XHandle` follows it by epoch.

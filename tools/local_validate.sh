@@ -25,9 +25,10 @@
 #             interface (xoffset_schema.hpp), so the field-list builds see the same code;
 #             no tracked text file has CJK characters (tools/check_no_cjk.py); and the
 #             tracked files pass the release packaging closure (tools/prepare_release.py
-#             check-closure, no submodules needed): every REQUIRED_FILES entry exists, every
-#             literal local include and CMake input ships, every relative link of a shipped
-#             Markdown file resolves inside the archive
+#             check-closure, no submodules needed): every REQUIRED_FILES entry exists,
+#             xoffset_version.hpp agrees with XOFFSET_VERSION, every literal local include and
+#             CMake input ships, every relative link of a shipped Markdown file resolves inside
+#             the archive
 #   gcc       GCC 16 Release: build + full CTest
 #   asan      GCC 16 Debug, -fsanitize=address,undefined -fno-sanitize-recover=undefined
 #             (no exclusions): build + full CTest
