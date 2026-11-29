@@ -153,7 +153,7 @@ redis-down-shutdown fencing capacity login-storm migrate-under-load migrate-kill
 windows-client"
 ALL_SCENARIOS=$(echo $ALL_SCENARIOS)
 BY_NAME_SCENARIOS="perf soak"
-REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ')
+REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ' -)
 
 scenarios=()
 for a in "$@"; do
@@ -432,7 +432,7 @@ end
 local out = {dead, none}
 for i = 0, nodes - 1 do out[#out + 1] = live[i] end
 return out'
-owners() { "$REDIS_CLI" -p "$RP" EVAL "$OWNERS_LUA" 0 "$1" "$2" "$NODES" 2>/dev/null | paste -sd ' '; }
+owners() { "$REDIS_CLI" -p "$RP" EVAL "$OWNERS_LUA" 0 "$1" "$2" "$NODES" 2>/dev/null | paste -sd ' ' -; }
 
 # ---------------------------------------------------------------- scenarios
 
