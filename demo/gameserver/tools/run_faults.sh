@@ -31,7 +31,8 @@
 #                  --max-connections
 #   slow-client    20 clients ask for key deltas 200 times a second and never
 #                  read: the gateway closes all 20, its RSS grows < 20 MiB,
-#                  the other bots' p99 stays under twice the p99 before
+#                  the other bots' p99 while they send stays under twice
+#                  normal (the median of the 4-second windows without them)
 #   overload       1,000 bots at 10 cmd/s, then 200 cmd/s for 10 s, then 10
 #                  again: the excess gets rate_limited or busy, RSS stays
 #                  bounded, p99 is back under twice normal 5 s after the drop
@@ -428,7 +429,9 @@ sc_multi_gateway() {
 sc_slow_client() {
     NODE_ARGS=(--new-player-profile slg)   # 5 KB key deltas: the unread output piles up fast
     start_cluster || return 1
-    start_bots bots 1 --bots 200 --schedule 10:4,10:8 --hostile 0 --slow 20 --slow-rate 200 --slow-at-ms 4000
+    # Six 4-second windows; the slow clients start at second 8 (window 2).
+    start_bots bots 1 --bots 200 --schedule 10:4,10:4,10:4,10:4,10:4,10:4 --hostile 0 \
+        --slow 20 --slow-rate 200 --slow-at-ms 8000
     wait_measuring bots || return 1
     sleep 3
     local rss0 peak=0 v
@@ -446,11 +449,22 @@ sc_slow_client() {
     local growth=NA
     [[ $rss0 != NA ]] && growth=$(( (peak - ${rss0%.*}) / 1048576 ))
     check "the gateway's RSS grew less than 20 MiB" "$([[ $growth != NA ]] && (( growth < 20 )) && echo 1 || echo 0)" "$growth MiB"
-    local p0 p1
-    p0=$(json "$SC_DIR/bots.json" segments.0.p99)
-    p1=$(json "$SC_DIR/bots.json" segments.1.p99)
-    check "the other bots' p99 stays under twice the p99 before" \
-        "$([[ $p0 != NA && $p1 != NA ]] && lt "$p1" "$(( 2 * p0 ))" && echo 1 || echo 0)" "$p1 us, before $p0 us"
+    # A window's p99 swings by 2x on a shared 4-core machine with or without
+    # slow clients, so one window before is not a stable reference. Normal is
+    # the median p99 of the windows without the slow clients (window 0 starts
+    # right after the logins and is left out); the slow clients send and get
+    # closed within window 2.
+    local p0 p1 pp
+    pp=$(python3 -c 'import json, statistics, sys
+try:
+    p = [s["p99"] for s in json.load(open(sys.argv[1]))["segments"]]
+    print(p[2], int(statistics.median([p[1]] + p[3:6])))
+except Exception:
+    print("NA NA")' "$SC_DIR/bots.json")
+    p1=${pp% *} p0=${pp#* }
+    check "the other bots' p99 while the slow clients send stays under twice normal" \
+        "$([[ $p0 != NA && $p1 != NA ]] && lt "$p1" "$(( 2 * p0 ))" && echo 1 || echo 0)" \
+        "$p1 us, normal $p0 us"
 }
 
 sc_overload() {

@@ -22,7 +22,9 @@ of this file and in the pull requests.
   is not loaded (`retry_later`). The scripts run Redis with AOF. New fault scenarios `redis-down`,
   `redis-down-shutdown` and `fencing`; `redis-restart`, `redis-down`, `redis-down-shutdown`, `fencing`
   and `login-storm` are now required. The README states the demo's four guarantees and the scenario
-  that checks each. No library change.
+  that checks each. `slow-client` compares the p99 while the slow clients send with the median p99 of
+  the 4-second windows without them, instead of the one window before (that window alone swung by 2x
+  without any slow client). No library change.
 - `demo/gameserver`: failure handling and capacity. When a gateway loses its link to a logic node it
   suspends the node's sessions (commands get `retry_later`), reconnects without blocking and with
   backoff (100 ms to 2 s, 3 s for the handshake), and once the link is verified logs every session in
