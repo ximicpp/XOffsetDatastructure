@@ -208,7 +208,12 @@ private:
     void create(OwnedPlayer& e, std::uint64_t player_id);
     bool save(OwnedPlayer& e, bool release = false);
     bool save_alliance(std::uint64_t alliance_id, bool release);
-    void save_dirty();
+    // A save round: the players dirty at its start, saved a slice at a time
+    // so that jobs run between the slices (a round at 10,000 dirty players
+    // takes tens of milliseconds).
+    void start_save_round();
+    void save_slice();
+    bool saving() const { return save_pos_ < save_ids_.size(); }
     // Sends the deltas of both streams; with `ack`, the last one carries the
     // ack flag. False when neither changed.
     bool sync(OwnedPlayer& e, std::uint8_t flags = 0, bool ack = false);
@@ -239,6 +244,8 @@ private:
     std::size_t alliances_owned_ = 0;  // alliances this shard serves (loaded or not)
     std::uint64_t next_boot_us_ = 0;   // alliances not loaded: claimed again then
     std::unordered_set<std::uint64_t> dirty_alliances_;
+    std::vector<std::uint64_t> save_ids_;  // the save round in progress
+    std::size_t save_pos_ = 0;
     std::unordered_map<std::uint64_t, std::uint32_t> moved_;  // player -> node it migrated to
     std::unordered_map<std::uint64_t, PendingJoin> joins_;     // player -> its join in progress
     std::size_t detached_ = 0;                                 // players with detached_us set
@@ -380,19 +387,22 @@ void Shard::run() {
     const auto check_every = std::chrono::milliseconds(100);
     auto next_flush = Clock::now() + flush_every;
     auto next_check = Clock::now() + check_every;
+    auto next_slice = Clock::now();
     for (;;) {
         std::function<void(Shard&)> job;
+        bool more = false;  // jobs left in the queue
         {
             std::unique_lock<std::mutex> lock(mutex_);
             // Detached players, joins, loads and transfers in progress, and
             // alliances not loaded need a look every 100 ms.
             const bool look = detached_ || !joins_.empty() || !loading_.empty() || !arriving_.empty() ||
                               alliances_.size() < alliances_owned_;
-            const auto until = look ? std::min(next_flush, next_check) : next_flush;
+            const auto until = saving() ? Clock::now() : look ? std::min(next_flush, next_check) : next_flush;
             wake_.wait_until(lock, until, [&] { return stopping_ || !jobs_.empty(); });
             if (!jobs_.empty()) {
                 job = std::move(jobs_.front());
                 jobs_.pop_front();
+                more = !jobs_.empty();
                 queue_depth.set(std::int64_t(jobs_.size()));
             } else if (stopping_) {
                 break;
@@ -408,11 +418,17 @@ void Shard::run() {
             run_job("housekeeping", [&] { housekeeping(); });
             next_check = now + check_every;
         }
-        if (now >= next_flush) {
+        // A save round in progress takes turns with the jobs: its next slice
+        // runs when the queue is empty or 2 ms after the last one.
+        if (saving() ? !more || now >= next_slice : now >= next_flush) {
             const std::uint64_t t0 = now_us();
-            run_job("save round", [&] { save_dirty(); });
+            if (!saving()) {
+                run_job("save round", [&] { start_save_round(); });
+                next_flush = now + flush_every;
+            }
+            run_job("save round", [&] { save_slice(); });
             max_job_us.observe(now_us() - t0);
-            next_flush = Clock::now() + flush_every;
+            next_slice = Clock::now() + std::chrono::milliseconds(2);
         }
     }
     // Shutdown: every entity is saved and released; the writer writes them
@@ -865,9 +881,25 @@ bool Shard::save_alliance(std::uint64_t alliance_id, bool release) {
     return true;
 }
 
-void Shard::save_dirty() {
-    for (auto& [id, e] : players_)
-        if (e.dirty) save(e);
+void Shard::start_save_round() {
+    save_ids_.clear();
+    save_pos_ = 0;
+    for (const auto& [id, e] : players_)
+        if (e.dirty) save_ids_.push_back(id);
+}
+
+// Up to 2 ms of saves; the round's last slice saves the alliances too. A
+// player unloaded or saved since the round started is skipped.
+void Shard::save_slice() {
+    constexpr std::uint64_t kSliceUs = 2000;
+    const std::uint64_t t0 = now_us();
+    for (std::size_t n = 0; save_pos_ < save_ids_.size(); ++n) {
+        if (n % 16 == 15 && now_us() - t0 >= kSliceUs) return;
+        OwnedPlayer* e = find(save_ids_[save_pos_++]);
+        if (e && e->dirty) save(*e);
+    }
+    save_ids_.clear();
+    save_pos_ = 0;
     for (auto it = dirty_alliances_.begin(); it != dirty_alliances_.end();) {
         if (!alliances_.count(*it) || save_alliance(*it, false)) it = dirty_alliances_.erase(it);
         else ++it;

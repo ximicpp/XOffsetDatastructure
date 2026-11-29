@@ -83,7 +83,9 @@ services, and the in-house stacks they inspired):
   for Redis: a login hands a claim to the loader threads and is answered when the claim comes back;
   saves go to the write-behind thread.
 - Saves: every second for dirty entities, on logout and unload (a save that also releases the owner
-  record), and for every entity at shutdown (`SIGTERM`).
+  record), and for every entity at shutdown (`SIGTERM`). The shard saves a round in slices of up to
+  2 ms that take turns with its jobs, so a round over 10,000 dirty players never holds the shard for
+  tens of milliseconds.
 - Migration (an operator action: `POST /migrate?player=ID&to=NODE` on the gateway's admin port, only
   while the link to the target is verified): the source shard saves both images, erases the player,
   remembers where it went (commands that still arrive get `retry_later`; nodes never forward commands)
