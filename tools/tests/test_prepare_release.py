@@ -16,6 +16,12 @@ A = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(A)
 
 
+def version_header(full=A.VERSION):
+    """An xoffset_version.hpp that agrees with the version string full."""
+    return "".join("#define " + name + " " + value + "\n"
+                   for name, value in A.version_header_macros(full).items()).encode()
+
+
 class ReleaseArchiveTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -26,6 +32,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         for name in A.REQUIRED_FILES:
             self.write(name, b"// synthetic fixture\n")
         self.write("XOFFSET_VERSION", (A.VERSION + "\n").encode())
+        self.write(A.VERSION_HEADER, version_header())
         self.write("tests/CMakeLists.txt", b"# fixture\n")
         self.write("examples/CMakeLists.txt", b"# fixture\n")
         trees = {}
@@ -82,6 +89,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         with_deps = (component == "full" and cxx_standard == "26")
         payload = {name: b"// synthetic fixture\n" for name in A.install_required(component, with_deps=with_deps)}
         payload["share/XOffsetDatastructure/VERSION"] = (A.VERSION + "\n").encode()
+        payload["include/" + A.VERSION_HEADER] = version_header()
         config = {
             "XOffsetDatastructure_VERSION": '"' + A.VERSION + '"',
             "XOffsetDatastructure_VERSION_NUMERIC": '"' + A.VERSION_NUMERIC + '"',
@@ -263,6 +271,44 @@ class ReleaseArchiveTests(unittest.TestCase):
         """The checkout (or extracted archive) this test belongs to; no Git, no dependency trees."""
         result = A.check_closure(Path(__file__).resolve().parents[2])
         self.assertEqual(result["errors"], [])
+
+    def test_version_header_must_agree_with_xoffset_version(self):
+        self.assertEqual(A.version_header_macros("2.0.0"), {
+            "XOFFSET_VERSION_MAJOR": "2", "XOFFSET_VERSION_MINOR": "0", "XOFFSET_VERSION_PATCH": "0",
+            "XOFFSET_VERSION_PRERELEASE": '""', "XOFFSET_VERSION_STRING": '"2.0.0"',
+            "XOFFSET_DETAIL_VERSION_PRERELEASE_CODE": "9000000"})
+        self.assertEqual(A.version_header_macros("3.1.4-rc.2")["XOFFSET_DETAIL_VERSION_PRERELEASE_CODE"], "4000002")
+        self.assertEqual(A.version_header_macros("2.0.0-preview.6")["XOFFSET_VERSION_PRERELEASE"], '"preview.6"')
+        self.assertEqual(A.version_header_errors(version_header(), A.VERSION), [])
+        stale = version_header("0.9.0")
+        self.write(A.VERSION_HEADER, stale)
+        with self.assertRaisesRegex(ValueError, "xoffset_version.hpp disagrees with XOFFSET_VERSION"):
+            A.create(self.source, self.root / "never-created")
+        self.assertFalse((self.root / "never-created").exists())
+        errors = A.check_closure(self.source)["errors"]
+        self.assertTrue(errors and all("xoffset_version.hpp disagrees" in e for e in errors), errors)
+        self.write(A.VERSION_HEADER, version_header() + b"#define XOFFSET_VERSION_MAJOR 9\n")
+        self.assertIn("found", A.check_closure(self.source)["errors"][0])
+        # audit: an archive whose header was replaced (manifest recomputed) is refused too.
+        self.write(A.VERSION_HEADER, version_header())
+        payload, _ = self.payload()
+        payload[A.VERSION_HEADER] = stale
+        manifest = {"schema": A.SCHEMA, "version": A.VERSION, "archive_root": A.PACKAGE_NAME,
+                    "files": {name: {"bytes": len(data), "sha256": A.sha(data), "mode": A.normalized_mode(name)}
+                              for name, data in sorted(payload.items())}}
+        bad = self.root / "stale-header.tar.gz"
+        bad.write_bytes(A.canonical_gzip(A.canonical_tar(payload, A.json_bytes(manifest))))
+        with self.assertRaisesRegex(ValueError, "xoffset_version.hpp disagrees"):
+            A.audit(bad)
+
+    def test_install_prefix_version_header_must_agree(self):
+        prefix = self.make_prefix("storage")
+        (prefix / "include" / A.VERSION_HEADER).write_bytes(version_header("0.9.0"))
+        with self.assertRaisesRegex(ValueError, "installed include/xoffset_version.hpp disagrees"):
+            A.create_install_package(prefix, "storage", self.root / "never-packed")
+        (prefix / "include" / A.VERSION_HEADER).unlink()
+        with self.assertRaisesRegex(ValueError, "installed package is missing: include/xoffset_version.hpp"):
+            A.create_install_package(prefix, "storage", self.root / "never-packed")
 
     def test_source_mutation_is_not_published(self):
         first = A.collect_source(self.source)

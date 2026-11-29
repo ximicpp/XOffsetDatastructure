@@ -480,6 +480,16 @@ if(NOT XOFFSET_HARDENED)
         set_tests_properties(${test_name}_hardened PROPERTIES LABELS "reflection;hardened")
     endforeach()
 endif()
+# xoffset_version.hpp against the version CMake read from XOFFSET_VERSION.
+add_xoffset_test(test_version basic)
+if(TARGET test_version)
+    target_compile_definitions(test_version PRIVATE
+        "XOFFSET_TEST_CMAKE_VERSION_FULL=\"${XOFFSET_VERSION_FULL}\""
+        "XOFFSET_TEST_CMAKE_VERSION_MAJOR=${XOFFSET_VERSION_MAJOR}"
+        "XOFFSET_TEST_CMAKE_VERSION_MINOR=${XOFFSET_VERSION_MINOR}"
+        "XOFFSET_TEST_CMAKE_VERSION_PATCH=${XOFFSET_VERSION_PATCH}"
+        "XOFFSET_TEST_CMAKE_VERSION_PRERELEASE=\"${XOFFSET_VERSION_PRERELEASE}\"")
+endif()
 # Warning guard: one translation unit with every public header, a field list,
 # a schema pin and a family, built with -Wall -Wextra on GCC and Clang (Apple
 # clang included) and /W3 on MSVC, so a header that makes user code warn fails
@@ -732,15 +742,19 @@ xoffset_write_test_inventory()
 
 
 # Configuration check (xoffset_config.hpp): two translation units that set a
-# hardening switch, the client uplink check or a storage size differently
-# are refused, at link time (ELF, MSVC: the build of the program fails;
+# hardening switch, the client uplink check or a storage size differently, or
+# that see different XOffset versions (config_check_version_fail), are refused, at link time (ELF, MSVC: the build of the program fails;
 # lld-link says /failifmismatch instead of LNK2038) or,
 # on Apple, at startup (the program aborts before main). config_check_same
 # links the same two units configured alike, one of them spelling a size
 # differently (MSVC compares the macro text, so there both spell it the same
 # way).
 function(xoffset_config_check name save_definitions load_definitions)
-    add_library(${name}_save OBJECT EXCLUDE_FROM_ALL config_check/save.cpp)
+    set(save_source config_check/save.cpp)
+    if(ARGC GREATER 3)
+        set(save_source ${ARGV3})
+    endif()
+    add_library(${name}_save OBJECT EXCLUDE_FROM_ALL ${save_source})
     configure_xoffset_target(${name}_save)
     target_compile_definitions(${name}_save PRIVATE ${save_definitions})
     add_executable(${name} EXCLUDE_FROM_ALL config_check/load.cpp $<TARGET_OBJECTS:${name}_save>)
@@ -757,7 +771,7 @@ set_target_properties(config_check_same_save PROPERTIES EXCLUDE_FROM_ALL OFF)
 add_test(NAME config_check_same COMMAND config_check_same)
 set_tests_properties(config_check_same PROPERTIES LABELS "config_check" PASS_REGULAR_EXPRESSION "^OK")
 # MinGW and Cygwin builds have no check (XOFFSET_NO_CONFIG_CHECK).
-set(xoffset_config_check_variants scrub uplink slot)
+set(xoffset_config_check_variants scrub uplink slot version)
 if(MINGW OR CYGWIN)
     set(xoffset_config_check_variants "")
 endif()
@@ -768,11 +782,17 @@ foreach(variant IN LISTS xoffset_config_check_variants)
     elseif(variant STREQUAL "uplink")
         set(save_definitions XOFFSET_CHECK_UPLINK=0)
         set(load_definitions XOFFSET_CHECK_UPLINK=1)
-    else()
+    elseif(variant STREQUAL "slot")
         set(save_definitions XOFFSET_SLOT_MAX_BYTES=65536u)
         set(load_definitions XOFFSET_SLOT_MAX_BYTES=262144u)
     endif()
-    xoffset_config_check(config_check_${variant}_fail "${save_definitions}" "${load_definitions}")
+    if(variant STREQUAL "version")
+        # Two XOffset versions in one program: the save unit sees another
+        # prerelease of the same MAJOR.MINOR.PATCH (save_other_version.cpp).
+        xoffset_config_check(config_check_version_fail "" "" config_check/save_other_version.cpp)
+    else()
+        xoffset_config_check(config_check_${variant}_fail "${save_definitions}" "${load_definitions}")
+    endif()
     if(APPLE)
         set_target_properties(config_check_${variant}_fail config_check_${variant}_fail_save
             PROPERTIES EXCLUDE_FROM_ALL OFF)
@@ -790,7 +810,16 @@ foreach(variant IN LISTS xoffset_config_check_variants)
     else()
         add_test(NAME config_check_${variant}_fail
             COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target config_check_${variant}_fail --config $<CONFIG>)
-        set(expected "XOFFSET_CONFIG_MISMATCH|LNK2038|failifmismatch")
+        # The names the check uses across releases are frozen from 2.0.0
+        # (xoffset_config.hpp): the ELF symbol in full, and on MSVC the
+        # version's detect_mismatch key.
+        if(MSVC AND variant STREQUAL "version")
+            set(expected "(LNK2038|failifmismatch): mismatch detected for 'XOFFSET_VERSION'")
+        elseif(MSVC)
+            set(expected "LNK2038|failifmismatch")
+        else()
+            set(expected "XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit")
+        endif()
     endif()
     set_tests_properties(config_check_${variant}_fail PROPERTIES
         LABELS "config_check"
