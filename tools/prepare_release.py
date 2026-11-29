@@ -35,6 +35,33 @@ def read_version(source):
 
 
 VERSION, VERSION_NUMERIC, VERSION_PRERELEASE = read_version(Path(__file__).resolve().parents[1])
+VERSION_HEADER = "xoffset_version.hpp"
+PRERELEASE_KINDS = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4}
+
+
+def version_header_macros(full):
+    """The macro values xoffset_version.hpp must define for the version string full."""
+    match = VERSION_PATTERN.fullmatch(full)
+    if not match:
+        raise ValueError("malformed version: " + full)
+    major, minor, patch, kind, number = match.groups()
+    return {"XOFFSET_VERSION_MAJOR": major, "XOFFSET_VERSION_MINOR": minor, "XOFFSET_VERSION_PATCH": patch,
+            "XOFFSET_VERSION_PRERELEASE": '"' + (kind + "." + number if kind else "") + '"',
+            "XOFFSET_VERSION_STRING": '"' + full + '"',
+            "XOFFSET_DETAIL_VERSION_PRERELEASE_CODE":
+                str(PRERELEASE_KINDS[kind] * 1000000 + int(number)) if kind else "9000000"}
+
+
+def version_header_errors(data, full, name=VERSION_HEADER):
+    """Every macro of xoffset_version.hpp (bytes) that disagrees with the version string full."""
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    errors = []
+    for macro, expected in version_header_macros(full).items():
+        found = re.findall(r"^#define " + macro + r" (.*)$", text, re.MULTILINE)
+        if found != [expected]:
+            errors.append(name + " disagrees with XOFFSET_VERSION " + full + ": expected #define " + macro +
+                          " " + expected + ", found " + (" / ".join(found) if found else "no definition"))
+    return errors
 PACKAGE_NAME = "xoffsetdatastructure-" + VERSION
 MANIFEST_NAME = "SOURCE_MANIFEST.json"
 SCHEMA = "xoffset-source/v1"
@@ -56,7 +83,7 @@ EXPECTED_REVISIONS = {"boost": "da041154c6bac1a4aa98254a7d6819059e8ac0b0",
 FULL_OWN_HEADERS = ('xoffsetdatastructure.hpp', 'xoffset_arena.hpp', 'xoffset_containers.hpp', 'xoffset_wire.hpp', 'xoffset_schema_hash.hpp', 'xoffset_buffer.hpp', 'xoffset_compactor.hpp', 'xoffset_registration.hpp', 'xoffset_schema_family.hpp', 'xoffset_admission.hpp', 'xoffset_core_lifetime.hpp', 'xoffset_fixed_string.hpp', 'xoffset_schema.hpp', 'xoffset_schema_describe.hpp', 'xoffset_schema_reflect.hpp', 'xoffset_verified_paths.hpp', 'xoffset_schema_names.hpp', 'xoffset_handshake.hpp', 'xoffset_evolution.hpp', 'xoffset_schema_freeze.hpp', 'xoffset_fixed_message.hpp', 'xoffset_delta.hpp', 'xoffset_receiver.hpp', 'xoffset_shared_delta.hpp', 'xoffset_shared_publisher.hpp', 'xoffset_proxy.hpp', 'xoffset_dump.hpp')
 ROOT_FILES = ("CMakeLists.txt", "README.md", "XOFFSET_VERSION", "CHANGELOG.md", "LICENSE",
               "build.sh", "xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp", "xoffset_slot_storage.hpp",
-              "xoffset_error.hpp", "xoffset_config.hpp", "Dockerfile", "docker-compose.yml", ".dockerignore",
+              "xoffset_error.hpp", "xoffset_config.hpp", "xoffset_version.hpp", "Dockerfile", "docker-compose.yml", ".dockerignore",
               "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md")
 # Every current document, and the reports outside docs/ that they link to; check_markdown_link_closure
 # fails the archive when a shipped Markdown file links to a file that is not in it.
@@ -334,6 +361,8 @@ def validate_payload(payload):
             raise ValueError("source member exceeds size limit: " + name)
     if payload["XOFFSET_VERSION"].decode("utf-8").strip() != VERSION:
         raise ValueError("XOFFSET_VERSION differs from " + VERSION)
+    for error in version_header_errors(payload[VERSION_HEADER], VERSION):
+        raise ValueError(error)
     check_cpp_and_cmake_closure(payload)
     check_markdown_link_closure(payload)
     return dependency_lock(payload)
@@ -470,11 +499,16 @@ def closure_payload(source, names=None):
 
 def check_closure(source, names=None):
     """Run the closure checks of create() without the dependency trees: every REQUIRED_FILES entry
-    exists, every literal local include and CMake input is shipped, every relative Markdown link of a
-    shipped document resolves inside the archive. Reports every problem, not only the first."""
+    exists, xoffset_version.hpp agrees with XOFFSET_VERSION, every literal local include and CMake
+    input is shipped, every relative Markdown link of a shipped document resolves inside the
+    archive. Reports every problem, not only the first."""
     payload = closure_payload(source, names)
     errors = ["required file missing from the tree: " + name
               for name in REQUIRED_FILES if name not in payload]
+    if "XOFFSET_VERSION" in payload and VERSION_HEADER in payload:
+        full = payload["XOFFSET_VERSION"].decode("utf-8", errors="replace").strip()
+        errors += (version_header_errors(payload[VERSION_HEADER], full) if VERSION_PATTERN.fullmatch(full)
+                   else ["XOFFSET_VERSION is malformed: " + full])
     errors += list(cpp_and_cmake_closure_errors(payload))
     errors += list(markdown_link_closure_errors(payload))
     return {"status": "failed" if errors else "passed", "version": VERSION,
@@ -502,7 +536,7 @@ def install_required(component, with_deps=True):
     if component not in ("full", "storage"):
         raise ValueError("install component must be full or storage")
     base = {"include/xoffset_virtual_memory.hpp", "include/xoffset_slot_storage.hpp", "include/xoffset_error.hpp",
-            "include/xoffset_config.hpp",
+            "include/xoffset_config.hpp", "include/" + VERSION_HEADER,
             "share/XOffsetDatastructure/licenses/LICENSE",
             "share/XOffsetDatastructure/VERSION", "share/XOffsetDatastructure/CHANGELOG.md",
             "share/XOffsetDatastructure/ALPHA_COMPATIBILITY.md"}
@@ -576,6 +610,8 @@ def validate_install_payload(payload, component):
         raise ValueError("installed package is missing: " + ", ".join(sorted(required - set(payload))))
     if payload["share/XOffsetDatastructure/VERSION"].decode("utf-8").strip() != VERSION:
         raise ValueError("installed VERSION differs from " + VERSION)
+    for error in version_header_errors(payload["include/" + VERSION_HEADER], VERSION, "include/" + VERSION_HEADER):
+        raise ValueError("installed " + error)
     # Parse CMake semantics with universal newlines, while every manifest and
     # archive continues to bind the untouched platform-specific bytes.
     config = payload["lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake"].decode("utf-8").replace("\r\n", "\n")

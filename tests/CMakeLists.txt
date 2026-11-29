@@ -69,6 +69,25 @@ xoffset_disable_exceptions(test_vm_storage_noexc)
 add_test(NAME test_vm_storage_noexc COMMAND test_vm_storage_noexc)
 set_tests_properties(test_vm_storage_noexc PROPERTIES LABELS "storage;no-exceptions")
 
+# Warning guard for the C++17 OS layer: the headers XOffset::storage ships, as
+# C++17 with warnings as errors (see test_public_headers_warnings below).
+# -Wpedantic makes Clang report C++20 attributes in C++17
+# (-Wc++20-attribute-extensions, MSVC C5051 at /W3).
+add_executable(test_storage_headers_warnings test_storage_headers_warnings.cpp)
+set_target_properties(test_storage_headers_warnings PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>
+    COMPILE_WARNING_AS_ERROR ON)
+target_link_libraries(test_storage_headers_warnings PRIVATE XOffset::storage)
+xoffset_enable_test_assertions(test_storage_headers_warnings)
+if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(test_storage_headers_warnings PRIVATE /W3)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    target_compile_options(test_storage_headers_warnings PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME test_storage_headers_warnings COMMAND test_storage_headers_warnings)
+set_tests_properties(test_storage_headers_warnings PROPERTIES LABELS "storage")
+
 if(XOFFSET_STORAGE_ONLY)
     xoffset_write_test_inventory()
     return()
@@ -133,6 +152,7 @@ set(REFLECTION_TESTS
     test_slot_storage
     test_relocating_storage
     test_proxy_scopes
+    test_pin_scope_emit
     test_retire_discard
     test_proxy_fuzz
     test_ordinary_records
@@ -178,6 +198,8 @@ set(REFLECTION_TESTS
     test_shared_delta_publisher_errors
     test_dump
     test_engine_macros
+    test_xoptional
+    test_xvariant
 )
 
 foreach(test_name ${REFLECTION_TESTS})
@@ -228,6 +250,7 @@ set(XOFFSET_FAMILY_FAIL_CASES
     "LIST|a new field taken from XSpare bytes holds a container"
     "NESTED_PADDING|spare bytes of the previous version became padding"
     "LIST_PADDING|spare bytes of the previous version became padding"
+    "OPTIONAL_CONTAINER|a new field taken from XSpare bytes holds a container"
 )
 foreach(entry ${XOFFSET_FAMILY_FAIL_CASES})
     string(REPLACE "|" ";" parts "${entry}")
@@ -264,6 +287,62 @@ foreach(entry ${XOFFSET_WIRE_FAIL_CASES})
     set_tests_properties(wire_admission_${lower}_fail PROPERTIES
         LABELS schema
         PASS_REGULAR_EXPRESSION "${expected}")
+endforeach()
+
+# XOptional (xoffset_containers.hpp): no user value converts to its state, so
+# XOptional<T>{x} and brace elision into a record do not compile, and a
+# built-in array value is refused.
+foreach(entry
+        "VALUE|XOptionalState"
+        "ELISION|XOptionalState"
+        "ARRAY|T is a built-in array")
+    string(REPLACE "|" ";" parts "${entry}")
+    list(GET parts 0 variant)
+    list(GET parts 1 expected)
+    string(TOLOWER "${variant}" lower)
+    add_executable(xoptional_${lower}_fail EXCLUDE_FROM_ALL xoptional/init_fail.cpp)
+    configure_xoffset_target(xoptional_${lower}_fail)
+    target_compile_definitions(xoptional_${lower}_fail PRIVATE XOPTIONAL_FAIL_${variant}=1)
+    add_test(NAME xoptional_${lower}_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xoptional_${lower}_fail --config $<CONFIG>)
+    set_tests_properties(xoptional_${lower}_fail PROPERTIES
+        LABELS schema
+        PASS_REGULAR_EXPRESSION "${expected}")
+endforeach()
+
+# XVariant (xoffset_containers.hpp, xoffset_wire.hpp): an alternative outside
+# the scope rule (every byte pattern valid, no block), a duplicate alternative
+# and a value put straight into the bytes do not compile; an XVariant whose
+# alternatives change other than by appending breaks the family.
+foreach(entry
+        "BOOL|an XVariant alternative must be a type every byte pattern of which is valid"
+        "RECORD_BOOL|an XVariant alternative must be a type every byte pattern of which is valid"
+        "CONTAINER|owns no block"
+        "DUPLICATE|an alternative is listed twice"
+        "INIT|std::byte")
+    string(REPLACE "|" ";" parts "${entry}")
+    list(GET parts 0 variant)
+    list(GET parts 1 expected)
+    string(TOLOWER "${variant}" lower)
+    add_executable(xvariant_${lower}_fail EXCLUDE_FROM_ALL xvariant/scope_fail.cpp)
+    configure_xoffset_target(xvariant_${lower}_fail)
+    target_compile_definitions(xvariant_${lower}_fail PRIVATE XVARIANT_FAIL_${variant}=1)
+    add_test(NAME xvariant_${lower}_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_${lower}_fail --config $<CONFIG>)
+    set_tests_properties(xvariant_${lower}_fail PROPERTIES
+        LABELS schema
+        PASS_REGULAR_EXPRESSION "${expected}")
+endforeach()
+foreach(variant REORDER REMOVE REPLACE STORAGE)
+    string(TOLOWER "${variant}" lower)
+    add_executable(xvariant_family_${lower}_fail EXCLUDE_FROM_ALL xvariant/family_fail.cpp)
+    configure_xoffset_target(xvariant_family_${lower}_fail)
+    target_compile_definitions(xvariant_family_${lower}_fail PRIVATE XVARIANT_FAMILY_FAIL_${variant}=1)
+    add_test(NAME xvariant_family_${lower}_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_family_${lower}_fail --config $<CONFIG>)
+    set_tests_properties(xvariant_family_${lower}_fail PROPERTIES
+        LABELS evolution
+        PASS_REGULAR_EXPRESSION "XVariant alternatives can only be appended")
 endforeach()
 
 # Trust tiers by link type (xoffset_receiver.hpp): XReceiver admit against
@@ -360,11 +439,21 @@ if(XOFFSET_TESTS_REFLECTION)
     set_tests_properties(schema_evolution_lineage_same_hash_fail PROPERTIES
         LABELS "reflection;evolution"
         PASS_REGULAR_EXPRESSION "v1::Stats and v2::Stats have the same schema_hash")
+    # XVariant alternatives convert by position: reordered scalar alternatives
+    # need a hook, and the message names the field.
+    add_executable(xvariant_lineage_reorder_fail EXCLUDE_FROM_ALL xvariant/lineage_fail.cpp)
+    configure_xoffset_target(xvariant_lineage_reorder_fail)
+    add_test(NAME xvariant_lineage_reorder_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_lineage_reorder_fail --config $<CONFIG>)
+    set_tests_properties(xvariant_lineage_reorder_fail PROPERTIES
+        LABELS "reflection;evolution"
+        PASS_REGULAR_EXPRESSION "field 'ev' changed type from")
 else()
     xoffset_cxx26_only(test_schema_freeze)
     foreach(variant type_change container_kind unknown_handle lineage_same_hash)
         xoffset_cxx26_only(schema_evolution_${variant}_fail)
     endforeach()
+    xoffset_cxx26_only(xvariant_lineage_reorder_fail)
 endif()
 
 # SC-8: the library without exceptions. test_no_exceptions checks the
@@ -420,10 +509,13 @@ set(NO_EXCEPTIONS_TESTS
     test_shared_delta_publisher
     test_relocating_storage
     test_proxy_scopes
+    test_pin_scope_emit
     test_retire_discard
     test_proxy_fuzz
     test_dump
     test_engine_macros
+    test_xoptional
+    test_xvariant
 )
 foreach(test_name ${NO_EXCEPTIONS_TESTS})
     if(NOT XOFFSET_TESTS_REFLECTION AND test_name IN_LIST XOFFSET_CXX26_ONLY_TESTS)
@@ -449,6 +541,7 @@ set(HARDENED_TESTS
     test_subtree_copy
     test_assign_range
     test_proxy_scopes
+    test_pin_scope_emit
     test_runtime_regressions
     test_resize_growth
     test_string_append
@@ -479,6 +572,53 @@ if(NOT XOFFSET_HARDENED)
         add_test(NAME ${test_name}_hardened COMMAND ${test_name}_hardened)
         set_tests_properties(${test_name}_hardened PROPERTIES LABELS "reflection;hardened")
     endforeach()
+endif()
+# The try_* entries' refusal inside a pin scope with the pin quarantine and
+# without exceptions (a build configured with XOFFSET_HARDENED=ON has it as
+# test_pin_scope_emit_noexc already).
+if(NOT XOFFSET_HARDENED AND TARGET test_pin_scope_emit_hardened)
+    add_executable(test_pin_scope_emit_hardened_noexc test_pin_scope_emit.cpp)
+    configure_xoffset_target(test_pin_scope_emit_hardened_noexc)
+    xoffset_enable_test_assertions(test_pin_scope_emit_hardened_noexc)
+    xoffset_disable_exceptions(test_pin_scope_emit_hardened_noexc)
+    target_compile_definitions(test_pin_scope_emit_hardened_noexc PRIVATE XOFFSET_HARDENED=1)
+    add_test(NAME test_pin_scope_emit_hardened_noexc COMMAND test_pin_scope_emit_hardened_noexc)
+    set_tests_properties(test_pin_scope_emit_hardened_noexc PROPERTIES LABELS "reflection;hardened;no-exceptions")
+endif()
+# xoffset_version.hpp against the version CMake read from XOFFSET_VERSION.
+add_xoffset_test(test_version basic)
+if(TARGET test_version)
+    target_compile_definitions(test_version PRIVATE
+        "XOFFSET_TEST_CMAKE_VERSION_FULL=\"${XOFFSET_VERSION_FULL}\""
+        "XOFFSET_TEST_CMAKE_VERSION_MAJOR=${XOFFSET_VERSION_MAJOR}"
+        "XOFFSET_TEST_CMAKE_VERSION_MINOR=${XOFFSET_VERSION_MINOR}"
+        "XOFFSET_TEST_CMAKE_VERSION_PATCH=${XOFFSET_VERSION_PATCH}"
+        "XOFFSET_TEST_CMAKE_VERSION_PRERELEASE=\"${XOFFSET_VERSION_PRERELEASE}\"")
+endif()
+# Warning guard: one translation unit with every public header, a field list,
+# a schema pin and a family, built with -Wall -Wextra on GCC and Clang (Apple
+# clang included) and /W3 on MSVC, so a header that makes user code warn fails
+# here. Warnings are errors through COMPILE_WARNING_AS_ERROR (CMake 3.24+), not
+# -Werror or /WX: tests/ ships in the release archive, and a warning a future
+# compiler adds must not break a user's test build for good;
+# `cmake --compile-no-warning-as-error` turns it off. Older CMake ignores the
+# property and the test only shows the warnings. clang-cl builds it at its
+# default warning level.
+add_xoffset_test(test_public_headers_warnings basic)
+if(TARGET test_public_headers_warnings)
+    if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(test_public_headers_warnings PRIVATE /W3)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        target_compile_options(test_public_headers_warnings PRIVATE -Wall -Wextra)
+    endif()
+    set_target_properties(test_public_headers_warnings PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+endif()
+# GCC 13 at -O3 reported -Wstringop-overflow inside XSyncMessage::give only
+# where this test's pinned() inlines it (the guard above does not reach that
+# context), so GCC builds this test with warnings as errors too. MSVC is left
+# out: it warns about the test's own code (C4267, C4996).
+if(TARGET test_shared_delta_publisher AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_target_properties(test_shared_delta_publisher PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 endif()
 # A failure without a caller to return it to goes to the fatal handler.
 add_test(NAME test_no_exceptions_fatal COMMAND test_no_exceptions --fatal)
@@ -714,15 +854,19 @@ xoffset_write_test_inventory()
 
 
 # Configuration check (xoffset_config.hpp): two translation units that set a
-# hardening switch, the client uplink check or a storage size differently
-# are refused, at link time (ELF, MSVC: the build of the program fails;
+# hardening switch, the client uplink check or a storage size differently, or
+# that see different XOffset versions (config_check_version_fail), are refused, at link time (ELF, MSVC: the build of the program fails;
 # lld-link says /failifmismatch instead of LNK2038) or,
 # on Apple, at startup (the program aborts before main). config_check_same
 # links the same two units configured alike, one of them spelling a size
 # differently (MSVC compares the macro text, so there both spell it the same
 # way).
 function(xoffset_config_check name save_definitions load_definitions)
-    add_library(${name}_save OBJECT EXCLUDE_FROM_ALL config_check/save.cpp)
+    set(save_source config_check/save.cpp)
+    if(ARGC GREATER 3)
+        set(save_source ${ARGV3})
+    endif()
+    add_library(${name}_save OBJECT EXCLUDE_FROM_ALL ${save_source})
     configure_xoffset_target(${name}_save)
     target_compile_definitions(${name}_save PRIVATE ${save_definitions})
     add_executable(${name} EXCLUDE_FROM_ALL config_check/load.cpp $<TARGET_OBJECTS:${name}_save>)
@@ -739,7 +883,7 @@ set_target_properties(config_check_same_save PROPERTIES EXCLUDE_FROM_ALL OFF)
 add_test(NAME config_check_same COMMAND config_check_same)
 set_tests_properties(config_check_same PROPERTIES LABELS "config_check" PASS_REGULAR_EXPRESSION "^OK")
 # MinGW and Cygwin builds have no check (XOFFSET_NO_CONFIG_CHECK).
-set(xoffset_config_check_variants scrub uplink slot)
+set(xoffset_config_check_variants scrub uplink slot version)
 if(MINGW OR CYGWIN)
     set(xoffset_config_check_variants "")
 endif()
@@ -750,11 +894,17 @@ foreach(variant IN LISTS xoffset_config_check_variants)
     elseif(variant STREQUAL "uplink")
         set(save_definitions XOFFSET_CHECK_UPLINK=0)
         set(load_definitions XOFFSET_CHECK_UPLINK=1)
-    else()
+    elseif(variant STREQUAL "slot")
         set(save_definitions XOFFSET_SLOT_MAX_BYTES=65536u)
         set(load_definitions XOFFSET_SLOT_MAX_BYTES=262144u)
     endif()
-    xoffset_config_check(config_check_${variant}_fail "${save_definitions}" "${load_definitions}")
+    if(variant STREQUAL "version")
+        # Two XOffset versions in one program: the save unit sees another
+        # prerelease of the same MAJOR.MINOR.PATCH (save_other_version.cpp).
+        xoffset_config_check(config_check_version_fail "" "" config_check/save_other_version.cpp)
+    else()
+        xoffset_config_check(config_check_${variant}_fail "${save_definitions}" "${load_definitions}")
+    endif()
     if(APPLE)
         set_target_properties(config_check_${variant}_fail config_check_${variant}_fail_save
             PROPERTIES EXCLUDE_FROM_ALL OFF)
@@ -772,7 +922,16 @@ foreach(variant IN LISTS xoffset_config_check_variants)
     else()
         add_test(NAME config_check_${variant}_fail
             COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target config_check_${variant}_fail --config $<CONFIG>)
-        set(expected "XOFFSET_CONFIG_MISMATCH|LNK2038|failifmismatch")
+        # The names the check uses across releases are frozen from 2.0.0
+        # (xoffset_config.hpp): the ELF symbol in full, and on MSVC the
+        # version's detect_mismatch key.
+        if(MSVC AND variant STREQUAL "version")
+            set(expected "(LNK2038|failifmismatch): mismatch detected for 'XOFFSET_VERSION'")
+        elseif(MSVC)
+            set(expected "LNK2038|failifmismatch")
+        else()
+            set(expected "XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit")
+        endif()
     endif()
     set_tests_properties(config_check_${variant}_fail PROPERTIES
         LABELS "config_check"

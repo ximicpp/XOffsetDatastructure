@@ -1,12 +1,14 @@
 // tools/schema_freeze (xoffset_schema_freeze.hpp): freezing two releases
 // writes the checked-in snapshots and lock file byte for byte (the snapshots
 // are compiled into this test, so their pins hold), the second snapshot
-// refers to the first for unchanged types, and `check` passes or fails as the
-// lock rules say.
+// refers to the first for unchanged types, snapshots with optional fields
+// and with one-of fields (alternatives and reserves) keep the signature, and `check` passes or fails as the lock rules say.
 //
 //   test_schema_freeze <source dir of tests/schema_freeze>
 #include "schema_freeze/schemas.hpp"
 #include "schema_freeze/game_v2.hpp"
+#include "schema_freeze/optional_v1.hpp"
+#include "schema_freeze/variant_v1.hpp"
 #include "../xoffset_schema_freeze.hpp"
 
 #include <cstdio>
@@ -84,6 +86,13 @@ static_assert(wire_schema_hash_v<game_v2::Player>() == wire_schema_hash_v<game2:
 static_assert(schema_name_digest_v<game_v2::Player> == schema_name_digest_v<game2::Player>);
 static_assert(std::is_same_v<game_v2::Item, game_v1::Item>, "unchanged types refer to the previous snapshot");
 static_assert(std::is_same_v<game_v2::Rarity, game_v1::Rarity>);
+static_assert(wire_schema_hash_v<optional_v1::Hero>() == wire_schema_hash_v<optional1::Hero>());
+static_assert(wire_abi_signature<optional_v1::Hero>() == wire_abi_signature<optional1::Hero>());
+static_assert(schema_name_digest_v<optional_v1::Hero> == schema_name_digest_v<optional1::Hero>);
+static_assert(wire_schema_hash_v<variant_v1::Hero>() == wire_schema_hash_v<variant1::Hero>());
+static_assert(wire_abi_signature<variant_v1::Hero>() == wire_abi_signature<variant1::Hero>());
+static_assert(schema_name_digest_v<variant_v1::Hero> == schema_name_digest_v<variant1::Hero>);
+static_assert(sizeof(variant_v1::Hero) == sizeof(variant1::Hero));
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
@@ -100,7 +109,12 @@ int main(int argc, char** argv) {
     const std::string lock = "tests/schema_freeze/schema.lock";
     CHECK(detail::freeze::freeze<game1::Player>("v1", "game_v1", "tests/schema_freeze/game_v1.hpp", lock) == 0);
     CHECK(detail::freeze::freeze<game2::Player>("v2", "game_v2", "tests/schema_freeze/game_v2.hpp", lock) == 0);
-    for (const char* f : {"game_v1.hpp", "game_v2.hpp", "schema.lock"}) {
+    CHECK(detail::freeze::freeze<optional1::Hero>("v1", "optional_v1", "tests/schema_freeze/optional_v1.hpp",
+                                                  "tests/schema_freeze/optional.lock") == 0);
+    CHECK(detail::freeze::freeze<variant1::Hero>("v1", "variant_v1", "tests/schema_freeze/variant_v1.hpp",
+                                                 "tests/schema_freeze/variant.lock") == 0);
+    for (const char* f : {"game_v1.hpp", "game_v2.hpp", "schema.lock", "optional_v1.hpp", "optional.lock",
+                          "variant_v1.hpp", "variant.lock"}) {
         // XOFFSET_UPDATE_GOLDEN=1: an intended change to the tool's output
         // rewrites the checked-in copies (review their diff).
         if (std::getenv("XOFFSET_UPDATE_GOLDEN"))

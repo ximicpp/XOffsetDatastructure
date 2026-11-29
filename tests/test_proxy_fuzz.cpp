@@ -1,6 +1,7 @@
 // Growth policy part 4: no-crash fuzz of proxies (XRef) and pin scopes.
 //
-// Random interleavings of proxy operations, batch operations, edit / read /
+// Random interleavings of proxy operations (optional fields too: write,
+// reset, emplace and write again), batch operations, edit / read /
 // batch scopes (nested too), growth past the first reservation (buffers start
 // at 4 KiB, so almost every few insertions move them, and some batches cross
 // 1 MiB), XBuffer moves and swaps, reset and reload, destruction with proxies
@@ -34,8 +35,10 @@ struct Player {
     std::int32_t level{0};
     XString name;
     XVector<std::int32_t> items;
+    XOptional<std::int32_t> rank;
+    XOptional<XString> tag;
 };
-XOFFSET_RECORD(Player, id, level, name, items)
+XOFFSET_RECORD(Player, id, level, name, items, rank, tag)
 struct Root {
     XVector<std::int32_t> ints;
     XVector<Player> players;
@@ -54,6 +57,8 @@ struct PlayerM {
     std::int32_t level = 0;
     std::string name;
     std::vector<std::int32_t> items;
+    std::optional<std::int32_t> rank;
+    std::optional<std::string> tag;
 };
 struct Model {
     std::vector<std::int32_t> ints;
@@ -94,6 +99,8 @@ bool same_player(const Player& p, const PlayerM& m) {
         return false;
     for (std::size_t i = 0; i < m.items.size(); ++i)
         if (p.items[std::uint32_t(i)] != m.items[i]) return false;
+    if (p.rank.has_value() != m.rank.has_value() || (m.rank && *p.rank != *m.rank)) return false;
+    if (p.tag.has_value() != m.tag.has_value() || (m.tag && p.tag->view() != *m.tag)) return false;
     return true;
 }
 // Full compare (`deep`) or sizes and a sample.
@@ -387,6 +394,18 @@ private:
             const std::int32_t v = value();
             if (items.push_back(v)) pm.items.push_back(v);
         }
+        if (chance(50)) {
+            const std::int32_t v = value();
+            REQUIRE(p.field<&Player::rank>().set(v));
+            pm.rank = v;
+        }
+        if (chance(40)) {
+            const std::string tag = make_name(rng_);
+            auto t = p.field<&Player::tag>().emplace();
+            REQUIRE(p.field<&Player::tag>().has_value());
+            pm.tag = std::string();
+            if (t.assign(tag)) pm.tag = tag;
+        }
         if (players_.size() < 12) players_.push_back({s->lin, players.size() - 1u, p});
         else players_[pick(12)] = {s->lin, players.size() - 1u, p};
     }
@@ -404,6 +423,8 @@ private:
             REQUIRE(!h.ref.field<&Player::level>().set(1));
             REQUIRE(!h.ref.field<&Player::name>().assign("x"));
             REQUIRE(h.ref.field<&Player::items>().size() == 0u && !h.ref.field<&Player::items>().push_back(1));
+            REQUIRE(!h.ref.field<&Player::rank>().has_value() && !h.ref.field<&Player::rank>().set(1));
+            REQUIRE(!h.ref.field<&Player::tag>().has_value() && !h.ref.field<&Player::tag>().emplace().assign("x"));
             REQUIRE(h.ref.error() == XErrc::stale);
             return;
         }
@@ -419,7 +440,11 @@ private:
         PlayerM& pm = m->players[h.index];
         REQUIRE(h.ref.field<&Player::id>().get() == pm.id);
         REQUIRE(h.ref.field<&Player::name>() == pm.name);
-        switch (pick(3)) {
+        REQUIRE(h.ref.field<&Player::rank>().has_value() == pm.rank.has_value());
+        REQUIRE(!pm.rank || h.ref.field<&Player::rank>().value().get() == *pm.rank);
+        REQUIRE(h.ref.field<&Player::tag>().has_value() == pm.tag.has_value());
+        REQUIRE(!pm.tag || h.ref.field<&Player::tag>().value() == *pm.tag);
+        switch (pick(5)) {
             case 0: {
                 const std::string name = make_name(rng_);
                 if (h.ref.field<&Player::name>().assign(name)) pm.name = name;
@@ -433,11 +458,48 @@ private:
                     pm.items.insert(pm.items.end(), scratch_.begin(), scratch_.end());
                 break;
             }
+            case 2: {
+                // Reset, or write (the value in place, or a fresh one).
+                auto rank = h.ref.field<&Player::rank>();
+                if (chance(30)) {
+                    rank.reset();
+                    pm.rank.reset();
+                } else if (chance(50) && pm.rank) {
+                    rank.value() += 7;
+                    *pm.rank += 7;
+                } else {
+                    const std::int32_t v = value();
+                    rank = v;
+                    pm.rank = v;
+                }
+                break;
+            }
+            case 3: {
+                // A reset frees a heap tag; the next write may reuse it.
+                auto tag = h.ref.field<&Player::tag>();
+                if (chance(35)) {
+                    tag.reset();
+                    pm.tag.reset();
+                } else {
+                    const std::string text = make_name(rng_);
+                    const bool fresh = !pm.tag || chance(30);
+                    auto t = fresh ? tag.emplace() : tag.value();
+                    if (fresh) pm.tag = std::string();
+                    if (chance(50)) {
+                        if (t.assign(text)) pm.tag = text;
+                    } else if (t.append(text)) {
+                        *pm.tag += text;
+                    }
+                }
+                break;
+            }
             default:
                 h.ref.field<&Player::level>() = pm.level = value();
                 break;
         }
         REQUIRE(h.ref.field<&Player::items>().size() == pm.items.size());
+        REQUIRE(h.ref.field<&Player::rank>().has_value() == pm.rank.has_value());
+        REQUIRE(h.ref.field<&Player::tag>().has_value() == pm.tag.has_value());
     }
 
     Slot* slot_of(std::uint64_t lin) {
@@ -598,6 +660,18 @@ private:
                     const std::string name = make_name(rng_);
                     p.name = name;
                     if (p.name.view() == name) m.players.back().name = name;
+                    if (chance(50)) {
+                        const std::int32_t v = value();
+                        p.rank = v;
+                        m.players.back().rank = v;
+                    }
+                    if (chance(30)) {
+                        // (Present and empty first: a failing write may end the scope.)
+                        XString& tag = p.tag.emplace();
+                        m.players.back().tag = std::string();
+                        tag = name;
+                        if (tag.view() == name) m.players.back().tag = name;
+                    }
                     break;
                 }
                 case 2: {

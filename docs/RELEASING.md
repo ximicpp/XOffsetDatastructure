@@ -9,6 +9,11 @@ maintainer after validation and the release PR pass (pushing tags from automated
 - `XOFFSET_VERSION` at the repository root is the only version source: `MAJOR.MINOR.PATCH`, plus
   `-(alpha|beta|preview|rc).N` for prereleases, no leading zeros. CMake and the packaging tools fail on a
   malformed value.
+- `xoffset_version.hpp` carries the same version as macros (`XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
+  `_PRERELEASE`, `_STRING` and the detail prerelease code: alpha 1, beta 2, preview 3, rc 4, stable 9,
+  times 1000000 plus the number). It is checked in, not generated; CMake configure, the `meta` step of
+  `tools/local_validate.sh` and `tools/prepare_release.py` (create, audit, pack-prefix) refuse a tree
+  whose header disagrees with `XOFFSET_VERSION`.
 - The tag is `v` plus the version, annotated, on the merge commit of the release PR. Legacy
   `v1.0.0` and `v2.0-*` tags belong to older prototype implementations. The pre-public internal V2
   iterations are tagged `internal-3.0.0` to `internal-4.3.0` (named `v3.0.0`–`v4.3.0` until 2026-11-26,
@@ -152,7 +157,8 @@ release PR.
 
 Title `Release X.Y.Z`, base `main`, version and docs only:
 
-1. Set `XOFFSET_VERSION`.
+1. Set `XOFFSET_VERSION` and, in the same commit, the macros of `xoffset_version.hpp` (all six;
+   `python3 tools/prepare_release.py check-closure --source-dir .` names any that disagree).
 2. `CHANGELOG.md`: move `## Unreleased` under `## X.Y.Z: <theme>` with two or three sentences of scope,
    and leave an empty `## Unreleased` above it. Keep entries short.
 3. Update the old version in current documents: `git grep -n '<old version>' -- 'README*.md' 'docs/*.md'`.
