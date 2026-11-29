@@ -5,6 +5,14 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+## 2.0.0-preview.7: XOptional and XVariant, version macros, pin scopes refuse to emit in hardened builds
+
+Seventh preview of 2.0.0: the API, the wire format and the delta format may still change until the
+final 2.0.0. Wire 3.0 and Delta 2.0 are unchanged and no existing signature, hash or layout changes,
+so 2.0.0-preview.7 interoperates with the earlier previews for schemas that do not use the new types;
+use the same schemas on both ends. Published without the full release gate and the fuzz run, as for
+every preview; GCC 16 and P2996 ran again on the release commit.
+
 - New wire type `XVariant<Ts...>` (`xoffset_containers.hpp`): one of its alternatives or nothing, with
   one layout on every platform (the largest alternative's bytes, then the index byte, rounded up to the
   largest alignment). Alternatives are types every byte pattern of which is valid and that own no block:
