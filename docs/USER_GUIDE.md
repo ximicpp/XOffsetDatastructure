@@ -45,8 +45,8 @@ XOFFSET_REGISTER_SCHEMA_NAME(Profile, "example.Profile")
   builds with identical wire bytes, and every field gets an accessor of the same name (section 3.5).
   Code compiled only as C++26 may omit it; layout and schema identity then come from P2996 reflection.
 - Members may only be scalars, enums, fixed-size arrays, library containers (`XString`, `XVector`,
-  `XSet`, `XMap`), optional values (`XOptional`, section 2.4) and structs that recursively satisfy
-  these rules. Raw pointers,
+  `XSet`, `XMap`), optional values (`XOptional`, section 2.4), one-of values (`XVariant`, section
+  2.5) and structs that recursively satisfy these rules. Raw pointers,
   references, `union`, polymorphic types, `std::string`/`std::vector` and the like are rejected at
   compile time.
 - Register a unique and stable name for each root type with `XOFFSET_REGISTER_SCHEMA_NAME`.
@@ -87,8 +87,8 @@ XOFFSET_RECORD_DERIVED(Player, (Entity), level, items)   // bases in parentheses
   `memmove`.
 - Enums on the wire must have a fixed underlying type (`enum class`, or
   `enum E : std::uint8_t {...}`); otherwise compilation fails with a suggested fix (section 2.2).
-- `XString`, `XVector`, `XSet`, `XMap`, `XKeyValue`, `XOptional` and `std::array` come with library
-  field lists.
+- `XString`, `XVector`, `XSet`, `XMap`, `XKeyValue`, `XOptional`, `XVariant` and `std::array` come
+  with library field lists.
 - Unions and non-aggregate classes (`std::string`, classes with virtual functions or constructors)
   cannot have a field list. Without reflection the library treats them as opaque: not admitted
   (`is_byte_copy_safe_v` is false), and no "missing field list" error.
@@ -200,6 +200,66 @@ u.nick.reset();                    // absent; the string's block is freed
 - **JSON** (section 6.3): `null` when absent, otherwise the value.
 - **Schema evolution.** An `XOptional` of a type without containers can be taken from `XSpare`
   bytes: zero bytes are an absent optional ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md), section 3).
+
+### 2.5 One-of values: `XVariant<Ts...>`
+
+`std::variant` is not a wire type either. `XVariant<Ts...>` holds one of its alternatives or nothing,
+with one layout on every platform:
+
+```cpp
+struct Damage { std::int32_t amount{}; std::int32_t source{}; };
+struct Heal   { std::int32_t amount{}; };
+enum class Mode : std::uint8_t { idle, run };
+struct Event {
+    std::uint64_t                   seq{};
+    XVariant<Damage, Heal, Mode>    what;   // 12 bytes: 8 of storage, the index, 3 zero bytes
+    XVector<XVariant<Heal, Mode>>   log;
+};
+XOFFSET_RECORD(Damage, amount, source)
+XOFFSET_RECORD(Heal, amount)
+XOFFSET_RECORD(Event, seq, what, log)
+
+Event& e = buf.plain_root();
+e.what = Heal{25};                       // holds Heal
+e.what.emplace<Damage>(40, 7);           // holds Damage{40, 7}
+if (auto* d = e.what.get_if<Damage>()) total += d->amount;
+e.what.visit([&](auto& v) { /* v is the alternative held */ });
+e.what.reset();                          // empty
+```
+
+- **Scope.** An alternative is a type every byte pattern of which is valid and that owns no block:
+  scalars and enums, `std::array`, records of those, an `XOptional` of such a type and a nested
+  `XVariant`. `bool` and the containers (`XString`, `XVector`, `XSet`, `XMap`) at any depth do not
+  compile ("an XVariant alternative must be a type every byte pattern of which is valid and that owns no
+  block"): use `std::uint8_t` or an enum for a flag, and for values with containers a record of
+  `XOptional` fields, at most one of them present. Alternatives are distinct, at most 255, and aligned
+  to at most 8; built-in arrays (use `std::array<E, N>`), references, const or volatile types do not
+  compile.
+- **Layout.** The storage is as large as the largest alternative, the index byte follows it (0 empty,
+  i + 1 the i-th alternative), and the size is rounded up to the largest alignment. Unused bytes are 0:
+  `emplace` and assignment zero the storage behind a smaller alternative. `XVariantSpare<N>` in the list
+  reserves N bytes of storage and takes no index, for alternatives a later version appends
+  ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md), section 3).
+- **No receive tier checks it.** Every byte pattern is valid, so neither the index nor the storage is
+  validated, and no copy, compact, relayout or delta needs to know which alternative is held.
+- **Unknown index.** An index above `alternative_count` is an alternative that a later version appended.
+  It is accepted as opaque bytes: `unknown()` is true, `holds`, `get_if` and `visit` miss, and a relay
+  sends the bytes on unchanged. Code that switches on the alternatives has a branch for it.
+- **Members.** `index()`, `empty()`, `unknown()`, `holds<T>()`, `get_if<T>()` (null when T is not held;
+  there is no throwing `get`), `emplace<T>(args...)` (holds `T{args...}`; the arguments may refer to the
+  value held now), `= value` for an alternative, `reset()` (every byte 0), and `visit(f)`, which calls
+  `f(alternative&)` and returns true, or returns false when empty or unknown. `index_of<T>`,
+  `alternative_count` and `storage_size` are constants.
+- **Initialization.** The bytes are the only member, so `XVariant<int, Mode>{7}` does not compile. Use
+  `{}`, assignment or `emplace`.
+- **Proxies** (section 3.5): the field's proxy has `index()`, `empty()`, `holds<T>()`, `get<T>()` (the
+  alternative's proxy, or one that names nothing when T is not held, like a missing map key),
+  `emplace<T>(args...)` (returns the alternative's proxy) and `reset()`.
+- **JSON** (section 6.3): `null` when empty, `{"index":i,"value":...}` when held, `{"index":i}` when
+  unknown.
+- **Schema evolution.** Alternatives can be appended in a later version of a family, and an `XVariant`
+  can be taken from `XSpare` bytes (zero bytes are empty). The lineage tools (`evolve`, the freeze tool)
+  do not take an `XVariant` yet: they refuse it at compile time.
 
 ## 3. Building and modifying
 

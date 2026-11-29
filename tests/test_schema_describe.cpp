@@ -153,6 +153,8 @@ static_assert(same_as_reflection<xo::XSpare<8>>());
 static_assert(same_as_reflection<xo::XOptional<std::int64_t>>());
 static_assert(same_as_reflection<xo::XOptional<xo::XString>>());
 static_assert(same_as_reflection<xo::XOptional<sd::Vec3>>());
+static_assert(same_as_reflection<xo::XVariant<std::int64_t, sd::Vec3>>());
+static_assert(same_as_reflection<xo::XVariant<std::uint8_t, xo::XVariantSpare<12>>>());
 #endif
 
 namespace {

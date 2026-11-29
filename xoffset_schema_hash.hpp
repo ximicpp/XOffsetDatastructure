@@ -236,6 +236,34 @@ namespace XOffsetDatastructure {
                    ft::FixedString{"}"};
         }
 
+        // An XVariant's alternatives joined by '|'; reserves are not listed
+        // (they show only through s, a and n).
+        template <typename... As>
+        struct xvariant_alternatives_signature;
+        template <>
+        struct xvariant_alternatives_signature<> {
+            template <bool First>
+            static consteval auto text() { return ft::FixedString{""}; }
+        };
+        template <typename A, typename... Rest>
+        struct xvariant_alternatives_signature<A, Rest...> {
+            template <bool First>
+            static consteval auto text() {
+                if constexpr (is_xvariant_spare_v<A>) {
+                    return xvariant_alternatives_signature<Rest...>::template text<First>();
+                } else if constexpr (First) {
+                    return wire_abi_signature<A>() + xvariant_alternatives_signature<Rest...>::template text<false>();
+                } else {
+                    return ft::FixedString{"|"} + wire_abi_signature<A>() +
+                           xvariant_alternatives_signature<Rest...>::template text<false>();
+                }
+            }
+        };
+        template <typename... As>
+        consteval auto xvariant_signature_of(variant_detail::list<As...>*) {
+            return xvariant_alternatives_signature<As...>::template text<true>();
+        }
+
         template <typename T>
         consteval auto wire_abi_signature() {
             using U = std::remove_cv_t<T>;
@@ -257,6 +285,17 @@ namespace XOffsetDatastructure {
                 return ft::FixedString{"spare["} +
                        ft::to_fixed_string<sizeof(U)>() +
                        ft::FixedString{"]"};
+            } else if constexpr (is_xvariant_v<U>) {
+                // xvariant[s:,a:,n:<storage size>]<alternative|alternative|...>.
+                return ft::FixedString{"xvariant[s:"} +
+                       ft::to_fixed_string<sizeof(U)>() +
+                       ft::FixedString{",a:"} +
+                       ft::to_fixed_string<alignof(U)>() +
+                       ft::FixedString{",n:"} +
+                       ft::to_fixed_string<U::storage_size>() +
+                       ft::FixedString{"]<"} +
+                       xvariant_signature_of(static_cast<typename U::alternatives*>(nullptr)) +
+                       ft::FixedString{">"};
             } else if constexpr (is_xoptional_v<U>) {
                 // The state head and the value: xoptional[s:,a:]<T>.
                 return ft::FixedString{"xoptional[s:"} +

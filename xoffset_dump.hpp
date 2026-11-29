@@ -315,6 +315,20 @@ void dump_value(std::string& out, const T& value, const XDumpOptions& opts, std:
     } else if constexpr (detail::is_xoptional_v<Raw>) {
         if (value.has_value()) dump_value(out, *value, opts, depth);
         else out.append("null");
+    } else if constexpr (detail::is_xvariant_v<Raw>) {
+        // null when empty, {"index":i,"value":...} when held, {"index":i}
+        // for an index this program does not know.
+        if (value.empty()) {
+            out.append("null");
+        } else {
+            out.append("{\"index\":");
+            append_integer(out, static_cast<unsigned>(value.index()));
+            if (!value.unknown()) {
+                out.append(opts.indent ? ", \"value\": " : ",\"value\":");
+                value.visit([&](const auto& alternative) { dump_value(out, alternative, opts, depth + 1); });
+            }
+            out.push_back('}');
+        }
     } else if constexpr (std::is_class_v<Raw> && !std::is_union_v<Raw>) {
         out.push_back('{');
         bool first = true;

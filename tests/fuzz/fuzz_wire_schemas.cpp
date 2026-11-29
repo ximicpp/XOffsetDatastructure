@@ -1,9 +1,11 @@
-// libFuzzer target over four more schemas (G5 multi-schema): fixed arrays,
+// libFuzzer target over five more schemas (G5 multi-schema): fixed arrays,
 // enums and std::byte blobs; nested maps with string keys and record values;
 // three-level nested vectors with bool/float; optional values (XOptional of a
 // scalar, a bool, a string, a record with containers and a vector, and a
-// vector of optionals). The first input byte picks the
-// schema, the rest is the wire. There is no spec oracle for these schemas, so
+// vector of optionals); one-of values (XVariant of records, scalars, an enum
+// and a std::array with a reserve, in a vector and in an XOptional; a fuzzed
+// index is empty, an alternative or unknown, and an unknown one is kept as
+// opaque bytes). The first input byte picks the schema, the rest is the wire. There is no spec oracle for these schemas, so
 // the check is differential: if the wire framing is valid, typed load, raw
 // validation and verified receive must agree; if it is not, typed load must
 // reject. An accepted wire must re-save byte-identically, and after an edit
@@ -14,6 +16,7 @@
 // linked with replay_main.cpp, as fuzz_wire_schemas_replay (any compiler).
 #include "v2_fuzz_core.hpp"
 
+#include <array>
 #include <filesystem>
 
 namespace ms {
@@ -57,6 +60,23 @@ struct Opt {
     xo::XOptional<xo::XVector<std::uint16_t>> list;
     xo::XOptional<Cell> cell;
 };
+
+struct Hit {
+    std::int32_t amount{};
+    std::uint16_t source{};
+    Color color{};
+    std::uint8_t crit{};
+};
+// Four alternatives and a reserve: 16 bytes of storage, the index after them.
+using Event = xo::XVariant<Hit, std::int64_t, Color, std::array<std::uint16_t, 3>, xo::XVariantSpare<16, 8>>;
+struct Var {
+    Event ev;
+    xo::XVector<Event> log;
+    xo::XVariant<std::uint8_t, double> small;
+    xo::XOptional<xo::XVariant<std::int32_t, Cell>> last;
+    xo::XVector<xo::XVariant<std::uint16_t, Hit>> marks;
+    std::uint64_t tail{};
+};
 } // namespace ms
 XOFFSET_RECORD_DERIVED(ms::Cell, (), color, reserved, value)
 XOFFSET_RECORD_DERIVED(ms::Fixed, (), arr, cells, grid, marks, blob)
@@ -64,11 +84,14 @@ XOFFSET_RECORD_DERIVED(ms::Inner, (), name, tags, score)
 XOFFSET_RECORD_DERIVED(ms::Maps, (), index, by_id)
 XOFFSET_RECORD_DERIVED(ms::Deep, (), cube, text, flag, ratio)
 XOFFSET_RECORD_DERIVED(ms::Opt, (), level, flag, name, inner, marks, list, cell)
+XOFFSET_RECORD_DERIVED(ms::Hit, (), amount, source, color, crit)
+XOFFSET_RECORD_DERIVED(ms::Var, (), ev, log, small, last, marks, tail)
 
 XOFFSET_REGISTER_SCHEMA_NAME(ms::Fixed, "fuzz.schemas.fixed")
 XOFFSET_REGISTER_SCHEMA_NAME(ms::Maps, "fuzz.schemas.maps")
 XOFFSET_REGISTER_SCHEMA_NAME(ms::Deep, "fuzz.schemas.deep")
 XOFFSET_REGISTER_SCHEMA_NAME(ms::Opt, "fuzz.schemas.optional")
+XOFFSET_REGISTER_SCHEMA_NAME(ms::Var, "fuzz.schemas.variant")
 
 namespace XOffsetDatastructure {
 template<> struct wire_record_layout<ms::Cell> { static constexpr bool ordinary_members = true; };
@@ -77,6 +100,8 @@ template<> struct wire_record_layout<ms::Inner> { static constexpr bool ordinary
 template<> struct wire_record_layout<ms::Maps> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<ms::Deep> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<ms::Opt> { static constexpr bool ordinary_members = true; };
+template<> struct wire_record_layout<ms::Hit> { static constexpr bool ordinary_members = true; };
+template<> struct wire_record_layout<ms::Var> { static constexpr bool ordinary_members = true; };
 }
 
 namespace {
@@ -173,6 +198,56 @@ void edit(ms::Opt& r, std::mt19937_64& rng) {
     if (rng() % 3 == 0) r.cell.reset();
     else r.cell = ms::Cell{ms::Color(rng() % 3), {}, std::int32_t(rng())};
 }
+// Every write of a one-of value: a change of alternative, the same one again,
+// an edit in place and a reset. Each value is read through visit first, so
+// a fuzzed index (empty, known or unknown) reaches the read side too.
+ms::Hit hit(std::mt19937_64& rng) {
+    return ms::Hit{std::int32_t(rng()), std::uint16_t(rng()), ms::Color(rng() % 3), std::uint8_t(rng() % 2)};
+}
+void set(ms::Event& e, std::mt19937_64& rng) {
+    switch (rng() % 6) {
+    case 0: e.reset(); break;
+    case 1: e = hit(rng); break;
+    case 2: e = std::int64_t(rng()); break;
+    case 3: e = ms::Color(rng() % 3); break;
+    case 4: {
+        auto& a = e.emplace<std::array<std::uint16_t, 3>>();
+        for (auto& x : a) x = std::uint16_t(rng());
+        break;
+    }
+    default:
+        if (auto* h = e.get_if<ms::Hit>()) h->amount += 1;
+        break;
+    }
+}
+template <class V>
+std::uint64_t seen(const V& v) {
+    std::uint64_t n = v.index();
+    const bool called = v.visit([&](const auto&) { n += 1000; });
+    if (called != (!v.empty() && !v.unknown())) fail("visit disagrees with index()");
+    return n;
+}
+void edit(ms::Var& r, std::mt19937_64& rng) {
+    std::uint64_t sum = seen(r.ev) + seen(r.small);
+    for (const auto& e : r.log) sum += seen(e);
+    for (const auto& m : r.marks) sum += seen(m);
+    if (r.last.has_value()) sum += seen(*r.last);
+    r.tail += sum;
+    set(r.ev, rng);
+    if (!r.log.empty() && rng() % 3 == 0) r.log.pop_back();
+    set(r.log.emplace_back(), rng);
+    if (!r.log.empty()) set(r.log[rng() % r.log.size()], rng);
+    if (rng() % 2) r.small = std::uint8_t(rng()); else r.small = double(rng() % 1000) / 7.0;
+    if (rng() % 4 == 0) {
+        r.last.reset();
+    } else {
+        auto& last = r.last.has_value() ? *r.last : r.last.emplace();
+        if (rng() % 2) last = std::int32_t(rng());
+        else last = ms::Cell{ms::Color(rng() % 3), {}, std::int32_t(rng())};
+    }
+    auto& m = r.marks.emplace_back();
+    if (rng() % 2) m = std::uint16_t(rng()); else m = hit(rng);
+}
 
 template <class Root>
 void check(const std::string& w, std::mt19937_64& rng) {
@@ -202,24 +277,26 @@ std::string seed(std::mt19937_64& rng) {
     for (int i = int(1 + rng() % 12); i > 0; --i) edit(b.plain_root(), rng);
     return b.save_verified();
 }
-// Seed corpus: 48 wires over the four schemas, each prefixed by its tag byte.
+// Seed corpus: 60 wires over the five schemas, each prefixed by its tag byte.
 // Returns the number written.
 int write_schema_seeds(const std::string& dir) {
     std::filesystem::create_directories(dir);
     std::mt19937_64 rng(20261021);
     int written = 0;
-    for (int i = 0; i < 48; ++i) {
-        const char tag = char(i % 4);
+    for (int i = 0; i < 60; ++i) {
+        const char tag = char(i % 5);
         const std::string w = tag == 0   ? seed<ms::Fixed>(rng)
                               : tag == 1 ? seed<ms::Maps>(rng)
                               : tag == 2 ? seed<ms::Deep>(rng)
-                                         : seed<ms::Opt>(rng);
+                              : tag == 3 ? seed<ms::Opt>(rng)
+                                         : seed<ms::Var>(rng);
         // Every seed must pass the check itself.
         std::mt19937_64 local(i);
         if (tag == 0) check<ms::Fixed>(w, local);
         else if (tag == 1) check<ms::Maps>(w, local);
         else if (tag == 2) check<ms::Deep>(w, local);
-        else check<ms::Opt>(w, local);
+        else if (tag == 3) check<ms::Opt>(w, local);
+        else check<ms::Var>(w, local);
         const auto path = dir + "/seed-" + std::to_string(i) + ".bin";
         std::FILE* f = std::fopen(path.c_str(), "wb");
         if (!f || std::fwrite(&tag, 1, 1, f) != 1 || std::fwrite(w.data(), 1, w.size(), f) != w.size() ||
@@ -250,11 +327,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::uint64_t h = 0xcbf29ce484222325ull;
     for (std::size_t i = 0; i < size; ++i) h = (h ^ data[i]) * 0x100000001b3ull;
     std::mt19937_64 rng(h);
-    switch (data[0] % 4) {
+    switch (data[0] % 5) {
     case 0: check<ms::Fixed>(wire, rng); break;
     case 1: check<ms::Maps>(wire, rng); break;
     case 2: check<ms::Deep>(wire, rng); break;
-    default: check<ms::Opt>(wire, rng); break;
+    case 3: check<ms::Opt>(wire, rng); break;
+    default: check<ms::Var>(wire, rng); break;
     }
     outcome_end();
     return 0;

@@ -31,9 +31,8 @@ add_test(NAME fuzz_v2_wire_smoke
 set_tests_properties(fuzz_v2_wire_smoke PROPERTIES
     LABELS "fuzz" FIXTURES_REQUIRED fuzz_v2_wire_seeds)
 
-# Four more schemas (fixed arrays/enums/blobs, nested maps, nested vectors,
-# optional values);
-# the first input byte picks the schema.
+# Five more schemas (fixed arrays/enums/blobs, nested maps, nested vectors,
+# optional values, one-of values); the first input byte picks the schema.
 add_executable(fuzz_wire_schemas fuzz_wire_schemas.cpp)
 configure_xoffset_target(fuzz_wire_schemas)
 xoffset_enable_test_assertions(fuzz_wire_schemas)

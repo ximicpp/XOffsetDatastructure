@@ -30,6 +30,9 @@ template<std::size_t N> struct wire_record_layout<XSpare<N>> {
 template<class T> struct wire_record_layout<XOptional<T>> {
     static constexpr bool ordinary_members = true;
 };
+template<class... Ts> struct wire_record_layout<XVariant<Ts...>> {
+    static constexpr bool ordinary_members = true;
+};
 
 } // namespace XOffsetDatastructure
 

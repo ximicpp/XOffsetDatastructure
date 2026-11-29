@@ -168,7 +168,11 @@ namespace XOffsetDatastructure {
         consteval Kind kind_of() {
             using U = std::remove_cv_t<T>;
             if constexpr (is_spare_v<U>) return Kind::spare;
-            else if constexpr (fixed_size_scalar<U>) return Kind::scalar;
+            else if constexpr (is_xvariant_v<U>) {
+                static_assert(sizeof(U) == 0,
+                    "evolve: XVariant in lineage tools arrives with the next change");
+                return Kind::other;
+            } else if constexpr (fixed_size_scalar<U>) return Kind::scalar;
             else if constexpr (std::is_enum_v<U>) return Kind::enumeration;
             else if constexpr (std::is_array_v<U>) return Kind::array;
             else if constexpr (is_fixed_string_v<U>) return Kind::string;

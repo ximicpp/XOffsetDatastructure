@@ -32,7 +32,9 @@
 //
 // A second root holds optional values (XOptional of scalars, a string, a
 // record and a vector, and vectors of records and of optionals), present and
-// absent, written, reset and written again.
+// absent, written, reset and written again. A third holds one-of values
+// (XVariant of records, scalars and an enum with a reserve, in a vector and
+// an optional too), empty and held, switched between alternatives.
 //
 // Inputs come from std::mt19937_64 raw output only: its sequence is fixed by
 // the standard, while the distributions differ between standard libraries.
@@ -110,6 +112,17 @@ struct OptRoot {
     std::uint16_t level{};
     std::uint32_t tail{};
 };
+
+using Event = xo::XVariant<Vec3, std::int64_t, Kind, xo::XVariantSpare<16, 8>>;
+struct VarRoot {
+    std::uint64_t epoch{};
+    Event ev;
+    xo::XVector<Event> log;
+    xo::XVector<xo::XVariant<std::uint16_t, std::int32_t>> marks;
+    xo::XOptional<xo::XVariant<std::int32_t, double>> last;
+    xo::XString note;
+    std::uint32_t tail{};
+};
 } // namespace cw
 XOFFSET_RECORD_DERIVED(cw::Vec3, (), x, y, z)
 XOFFSET_RECORD_DERIVED(cw::Item, (), id, equipped, kind, weight, name, stats)
@@ -118,9 +131,11 @@ XOFFSET_RECORD_DERIVED(cw::Root, (), epoch, title, items, units, labels, keys, a
 
 XOFFSET_RECORD(cw::OptUnit, id, hp, nick, pos)
 XOFFSET_RECORD(cw::OptRoot, epoch, boss, motd, units, marks, list, flag, level, tail)
+XOFFSET_RECORD(cw::VarRoot, epoch, ev, log, marks, last, note, tail)
 
 XOFFSET_REGISTER_SCHEMA_NAME(cw::Root, "cross_compiler.v2.root")
 XOFFSET_REGISTER_SCHEMA_NAME(cw::OptRoot, "cross_compiler.v2.optional_root")
+XOFFSET_REGISTER_SCHEMA_NAME(cw::VarRoot, "cross_compiler.v2.variant_root")
 
 namespace {
 using Buffer = xo::TypedXBuffer<cw::Root>;
@@ -271,6 +286,55 @@ void edit(cw::OptRoot& r) {
     r.list.emplace().push_back(42);
 }
 
+void set_event(cw::Event& e, Source& in) {
+    switch (in.below(4)) {
+    case 0: e.reset(); break;
+    case 1: e = cw::Vec3{static_cast<float>(in.below(4096)) / 8.0f, -1.5f, static_cast<float>(in.below(64))}; break;
+    case 2: e = static_cast<std::int64_t>(in.next()); break;
+    default: e = cw::Kind(in.below(4)); break;
+    }
+}
+
+void fill(cw::VarRoot& r, Source& in, std::size_t scale) {
+    r.epoch = in.next();
+    set_event(r.ev, in);
+    for (std::size_t i = 0; i < scale; ++i) {
+        set_event(r.log.emplace_back(), in);
+        auto& m = r.marks.emplace_back();
+        if (in.below(2)) m = static_cast<std::uint16_t>(in.next());
+        else m = static_cast<std::int32_t>(in.next());
+    }
+    if (in.below(3) != 0) {
+        auto& last = r.last.emplace();
+        if (in.below(2)) last = static_cast<std::int32_t>(in.next());
+        else last = static_cast<double>(in.below(1000)) / 4.0;
+    }
+    r.note = in.text(30);
+}
+
+// Switches alternatives (a smaller one zeroes the rest of the storage) and
+// leaves holes in the vectors.
+void churn(cw::VarRoot& r, Source& in) {
+    for (auto& e : r.log)
+        if (in.below(3) == 0) set_event(e, in);
+    if (r.log.size() > 3) r.log.erase(r.log.begin() + 1);
+    if (r.marks.size() > 2) r.marks.erase(r.marks.begin());
+    r.last.reset();
+    r.log.reserve(r.log.capacity() * 2 + 1);
+    r.note = "a note long enough for a heap block, written again";
+}
+
+void edit(cw::VarRoot& r) {
+    Source in(0x5eed0ff1);
+    fill(r, in, 3);
+    r.epoch ^= 0x0f0f0f0f0f0f0f0full;
+    r.ev.emplace<cw::Vec3>(1.0f, 2.0f, 3.0f);
+    if (!r.log.empty()) r.log.front() = std::int64_t{-9};
+    if (r.log.size() > 2) r.log.erase(r.log.begin() + 2);
+    if (!r.marks.empty()) r.marks.back().reset();
+    r.last.emplace() = 0.5;
+}
+
 constexpr xo::XSaveOptions kRuns{.emission = xo::XWireEmission::free_runs};
 constexpr xo::XCompactOptions kTight{.slack_div = 0};
 constexpr xo::XCompactOptions kSlack8{.slack_div = 8};
@@ -329,6 +393,7 @@ Edited edited(const Case& c, const std::string& wire) {
 
 std::vector<Case> cases() {
     using OptBuffer = xo::TypedXBuffer<cw::OptRoot>;
+    using VarBuffer = xo::TypedXBuffer<cw::VarRoot>;
     return {
         {"empty", [] {
             auto b = Buffer::create(4096, cap());
@@ -415,6 +480,14 @@ std::vector<Case> cases() {
             churn(b.plain_root(), in);
             return b.save_compact(kTight);
         }, [](OptBuffer& b) { return b.save_compact(kTight); }),
+        root_case<cw::VarRoot>("variant", [] {
+            Source in(0x5eed000b);
+            auto b = VarBuffer::create(65536, cap());
+            fill(b.plain_root(), in, 50);
+            churn(b.plain_root(), in);
+            fill(b.plain_root(), in, 5);
+            return b.save_verified(kRuns);
+        }),
     };
 }
 

@@ -3,7 +3,8 @@
 // list, a schema pin and a schema family, and calls the common entry points
 // (create, edit, save_verified, load, save_delta_into, apply_delta, clone,
 // save_compact, the schema handshake, stable_erase_if on a record with an
-// XString, the shared publisher with apply_sync). tests/CMakeLists.txt
+// XString, the shared publisher with apply_sync), and writes, loads, reads
+// through proxies and dumps optional and one-of values. tests/CMakeLists.txt
 // compiles it with -Wall -Wextra on GCC and Clang and /W3 on MSVC, warnings
 // as errors, so a header change that makes every user translation unit warn
 // (-Wclass-memaccess, -Wc++26-extensions, -Wnontrivial-memcall,
@@ -57,6 +58,13 @@ struct Root {
     std::int32_t level;
     XSpare<12> spare{};
 };
+struct Hit { std::int32_t amount; std::uint16_t source; std::uint16_t crit; };
+struct Extras {
+    XOptional<std::int32_t> bonus;
+    XOptional<XString> title;
+    XVariant<Hit, std::int64_t, XVariantSpare<16>> event;
+    XVector<XVariant<std::int16_t, float>> marks;
+};
 // stable_erase_if moves records that are not trivially copyable (an XString
 // member) with a raw copy of their inline bytes (XOFFSET_RECORD declares the
 // record ordinary).
@@ -83,6 +91,9 @@ struct View {
 };
 }  // namespace warn_guard
 
+XOFFSET_RECORD(warn_guard::Hit, amount, source, crit)
+XOFFSET_RECORD(warn_guard::Extras, bonus, title, event, marks)
+XOFFSET_REGISTER_SCHEMA_NAME(warn_guard::Extras, "warn_guard.Extras")
 XOFFSET_RECORD(warn_guard::Item, id, count, spare)
 XOFFSET_RECORD(warn_guard::RootV1, id, name, items, stats, spare)
 XOFFSET_RECORD(warn_guard::Root, id, name, items, stats, level, spare)
@@ -293,6 +304,24 @@ int main() {
     }
 
     shared_publisher();
+
+    using warn_guard::Extras;
+    auto extras = TypedXBuffer<Extras>::create(4096, cap);
+    auto x = extras.root();
+    x.bonus() = 5;
+    x.title().emplace() = "a title longer than an inline string";
+    x.event().emplace<warn_guard::Hit>(10, std::uint16_t{2}, std::uint16_t{1});
+    need(extras.edit([](Extras& e) {
+        e.marks.emplace_back() = 2.5f;
+        e.marks.emplace_back().emplace<std::int16_t>(std::int16_t{-3});
+    }), "edit optional and one-of values");
+    auto extras_back = TypedXBuffer<Extras>::load(extras.save_verified(), cap);
+    need(extras_back.read([](const Extras& e) {
+        std::int64_t sum = 0;
+        for (const auto& m : e.marks) m.visit([&](const auto& v) { sum += static_cast<std::int64_t>(v); });
+        return e.bonus.value_or(0) == 5 && e.title && e.event.holds<warn_guard::Hit>() && sum == -1;
+    }), "load optional and one-of values");
+    need(extras_back.read([](const Extras& e) { return !to_json(e).empty(); }), "dump optional and one-of values");
 
     if (failures != 0) return 1;
     std::puts("test_public_headers_warnings: passed");
