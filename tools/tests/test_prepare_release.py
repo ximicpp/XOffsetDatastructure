@@ -208,6 +208,62 @@ class ReleaseArchiveTests(unittest.TestCase):
                 A.create(self.source, self.root / "never-created")
             self.assertFalse((self.root / "never-created").exists())
 
+    def test_check_closure_reports_every_problem_without_dependency_trees(self):
+        self.assertEqual(A.check_closure(self.source)["status"], "passed")
+        for tree in A.DEPENDENCY_TREES:
+            self.assertFalse(any(name.startswith(tree + "/") for name in A.closure_payload(self.source)))
+        self.write("tests/broken.cpp", b'#include "absent.hpp"\n')
+        self.write("docs/USER_GUIDE.md", b"See [the guide](MISSING.md).\n")
+        self.write("CMakeLists.txt", b"add_subdirectory(demo/absent)\n")
+        (self.source / "SECURITY.md").unlink()
+        result = A.check_closure(self.source)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["errors"], [
+            "required file missing from the tree: SECURITY.md",
+            "CMake subdirectory missing: CMakeLists.txt -> demo/absent",
+            "local C++ include missing from source closure: tests/broken.cpp -> absent.hpp",
+            "documentation link target missing from source closure: docs/USER_GUIDE.md -> MISSING.md"])
+        # With an explicit name list (the tracked files) only those files count.
+        names = [name for name in A.closure_payload(self.source) if name != "tests/broken.cpp"]
+        names.append("SECURITY.md")
+        result = A.check_closure(self.source, names)
+        self.assertEqual(result["errors"], [
+            "required file missing from the tree: SECURITY.md",
+            "CMake subdirectory missing: CMakeLists.txt -> demo/absent",
+            "documentation link target missing from source closure: docs/USER_GUIDE.md -> MISSING.md"])
+
+    def test_check_closure_command_reads_names_and_fails_closed(self):
+        names = self.root / "names"
+        names.write_bytes(b"\0".join(name.encode() for name in A.closure_payload(self.source)))
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(A.main(["check-closure", "--source-dir", str(self.source), "--names-from", str(names)]), 0)
+        self.assertEqual(json.loads(out.getvalue())["status"], "passed")
+        self.write("docs/USER_GUIDE.md", b"[x](absent.md)\n")
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(A.main(["check-closure", "--source-dir", str(self.source)]), 1)
+        self.assertIn("docs/USER_GUIDE.md -> absent.md", json.loads(out.getvalue())["errors"][0])
+
+    def test_game_server_demo_ships_its_readme_and_not_its_sources(self):
+        self.assertIn("docs/GAME_SERVER_ARCHITECTURE.md", A.DOC_FILES)
+        self.assertIn("demo/gameserver/README.md", A.DOC_FILES)
+        self.assertIn("demo/gameserver", A.UNDISTRIBUTED_SUBDIRECTORIES)
+        self.write("CMakeLists.txt", b"if(XOFFSET_BUILD_GAMESERVER_DEMO)\n  add_subdirectory(demo/gameserver)\nendif()\n")
+        self.write("docs/GAME_SERVER_ARCHITECTURE.md", b"[demo](../demo/gameserver/README.md)\n")
+        self.write("demo/gameserver/README.md", b"[doc](../../docs/GAME_SERVER_ARCHITECTURE.md)\n")
+        self.write("demo/gameserver/src/gateway.cpp", b"int main() {}\n")
+        _, archive = self.create()
+        _, payload, _ = A.read_archive(archive)
+        self.assertIn("demo/gameserver/README.md", payload)
+        self.assertNotIn("demo/gameserver/src/gateway.cpp", payload)
+        self.write("demo/gameserver/README.md", b"[frames](include/gs/protocol.hpp)\n")
+        with self.assertRaisesRegex(ValueError, "demo/gameserver/README.md -> include/gs/protocol.hpp"):
+            A.create(self.source, self.root / "never-created")
+
+    def test_this_tree_passes_the_closure_checks(self):
+        """The checkout (or extracted archive) this test belongs to; no Git, no dependency trees."""
+        result = A.check_closure(Path(__file__).resolve().parents[2])
+        self.assertEqual(result["errors"], [])
+
     def test_source_mutation_is_not_published(self):
         first = A.collect_source(self.source)
         changed = copy.deepcopy(first[1])

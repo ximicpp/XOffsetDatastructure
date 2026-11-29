@@ -5,6 +5,12 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Release packaging: the source archive ships `docs/GAME_SERVER_ARCHITECTURE.md` and
+  `demo/gameserver/README.md` (the demo sources stay in the Git repository, as for `demo/mapstate`), so
+  `tools/prepare_release.py create` passes its closure checks again. New `prepare_release.py
+  check-closure` runs those checks without the dependency trees; the `meta` step of
+  `tools/local_validate.sh` runs it on the tracked files, so the `pr` and `quick` tiers catch a file
+  missing from the packaging lists. No library change.
 - `try_save_verified` / `try_save_verified_into` / `save_verified_into` on an empty buffer (moved from)
   crashed while resolving its owner; they now refuse it with `XErrc::no_root`, as `save_verified` does
   (`xoffset_verified_paths.hpp`).

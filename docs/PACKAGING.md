@@ -21,7 +21,9 @@ wires; save/load copy bytes into a working buffer rather than borrowing unaligne
 
 The source archive's dependency closure can be checked by content lock in an extracted directory with
 no `.git`. Every relative link in a Markdown file of the archive resolves inside it: `prepare_release.py`
-refuses to create or audit an archive with a link that has no target. It is not a complete Boost distribution, nor an offline research archive containing all
+refuses to create or audit an archive with a link that has no target. `prepare_release.py check-closure
+--source-dir .` runs the same closure checks on a checkout without its dependency trees (the `meta` step
+of `tools/local_validate.sh` runs it on the tracked files of every PR). It is not a complete Boost distribution, nor an offline research archive containing all
 historical raw evidence. `VALIDATION_RUNNER.md` in the source archive keeps some historical entry-point
 notes; the run entry points included in this archive are native full/storage and package validation;
 historical wire fixtures, date-specific Windows/network runners and experiment tools are outside the
