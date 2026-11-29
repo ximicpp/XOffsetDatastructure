@@ -63,7 +63,7 @@ int listen_tcp(std::uint16_t port) {
     return fd;
 }
 
-int connect_tcp(const std::string& host, std::uint16_t port) {
+int connect_tcp(const std::string& host, std::uint16_t port, int rcvbuf) {
     addrinfo hints{};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
@@ -74,9 +74,32 @@ int connect_tcp(const std::string& host, std::uint16_t port) {
         freeaddrinfo(res);
         return -1;
     }
+    if (rcvbuf > 0) (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof rcvbuf);
     const int rc = ::connect(fd, res->ai_addr, res->ai_addrlen);
     freeaddrinfo(res);
     if (rc != 0 || !set_nonblocking(fd)) {
+        ::close(fd);
+        return -1;
+    }
+    set_nodelay(fd);
+    return fd;
+}
+
+int connect_tcp_async(const std::string& host, std::uint16_t port) {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return -1;
+    const int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd < 0 || !set_nonblocking(fd)) {
+        if (fd >= 0) ::close(fd);
+        freeaddrinfo(res);
+        return -1;
+    }
+    const int rc = ::connect(fd, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+    if (rc != 0 && errno != EINPROGRESS) {
         ::close(fd);
         return -1;
     }
@@ -145,6 +168,31 @@ Conn& Loop::adopt(int fd, Framing framing, std::size_t max_frame) {
     epoll_ctl(ep_, EPOLL_CTL_ADD, fd, &ev);
 #endif
     return ref;
+}
+
+Conn& Loop::connect(int fd, Framing framing, std::size_t max_frame, int timeout_ms) {
+    Conn& c = adopt(fd, framing, max_frame);
+    c.connecting = true;
+    c.connect_started_us = now_us();
+    connects_.emplace_back(c.id, c.connect_started_us + std::uint64_t(timeout_ms) * 1000);
+    set_write_interest(c, true);  // writable: the connect finished (or failed)
+    return c;
+}
+
+void Loop::expire_connects() {
+    if (connects_.empty()) return;
+    const std::uint64_t now = now_us();
+    std::size_t keep = 0;
+    for (auto& [id, deadline] : connects_) {
+        Conn* c = find(id);
+        if (!c || !c->connecting) continue;
+        if (now >= deadline) {
+            close(*c);
+            continue;
+        }
+        connects_[keep++] = {id, deadline};
+    }
+    connects_.resize(keep);
 }
 
 Conn* Loop::find(std::uint64_t id) {
@@ -254,6 +302,15 @@ void Loop::set_write_interest(Conn& c, bool on) {
 }
 
 void Loop::write_ready(Conn& c) {
+    if (c.connecting) {
+        int err = 0;
+        socklen_t len = sizeof err;
+        if (getsockopt(c.fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err != 0) {
+            close(c);
+            return;
+        }
+        c.connecting = false;
+    }
     while (c.out_pos < c.out.size()) {
         const ssize_t n = ::send(c.fd, c.out.data() + c.out_pos, c.out.size() - c.out_pos, kSendFlags);
         if (n > 0) {
@@ -290,7 +347,7 @@ void Loop::flush_queued() {
         if (it == conns_.end()) continue;
         Conn& c = *it->second;
         c.queued = false;
-        if (c.dead) continue;
+        if (c.dead || c.connecting) continue;  // a connect in progress: written when it finishes
         if (c.out_pos < c.out.size()) write_ready(c);
         else if (c.closing) close(c);
     }
@@ -379,6 +436,7 @@ void Loop::run(int tick_ms, const std::function<void()>& tick) {
 #endif
         flush_queued();
         if (now_us() >= next_tick) {
+            expire_connects();
             if (tick) tick();
             flush_queued();
             next_tick = now_us() + std::uint64_t(tick_ms) * 1000;

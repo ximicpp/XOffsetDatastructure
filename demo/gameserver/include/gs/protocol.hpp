@@ -22,7 +22,10 @@
 //   3. the login answer and every key delta carry the node's last_seq. After
 //      a reconnect the client drops in-flight commands with seq <= last_seq
 //      (they ran) and sends the others again with the same seq (they never
-//      arrived). With the `rolled_back` flag the node had to load the player
+//      arrived). A g_login_ok on a live connection means the same: the
+//      gateway logged the session in again (its link to the logic node came
+//      back, or the node did not hold the player), and commands in flight
+//      on the old link are lost. With the `rolled_back` flag the node had to load the player
 //      again and set last_seq to the highest seq the gateway had forwarded:
 //      in-flight commands with seq <= last_seq did not apply and never will,
 //      the client reports them so; the others it sends again after a
@@ -55,7 +58,7 @@ enum Frame : std::uint8_t {
     c_resync = 6,   // (empty): a delta did not apply; send key deltas
     // gateway -> client
     g_ack = 20,         // schema ack
-    g_login_ok = 21,    // u64 resume token, u32 logic node, u32 last_seq, u8 LoginFlags
+    g_login_ok = 21,    // u64 resume token, u32 logic node, u32 last_seq, u8 LoginFlags (again while live: rule 3)
     g_error = 22,       // text; the gateway closes the connection after it
     g_pong = 23,        // u64 client time
     g_downlink = 24,    // u8 stream, u8 DeltaFlags, [u32 seq when key or ack], delta
@@ -162,11 +165,25 @@ inline const char* login_fail_name(LoginFail f) {
 constexpr std::size_t kClientFrameLimit = 4096;     // client -> gateway
 constexpr std::size_t kCommandLimit = 4096;         // a command wire
 constexpr std::size_t kServerFrameLimit = 1 << 20;  // server links
-constexpr std::size_t kPlayerLimit = 256 << 10;
-constexpr std::size_t kCityLimit = 64 << 10;
+// A buffer whose limit fits a slot (XOFFSET_SLOT_MAX_BYTES, 256 KiB, less the
+// slot's 64-byte header) lives in a slot of the library's slab and grows in
+// place, instead of in a mapping of its own: 40,000 players stay far below
+// vm.max_map_count. These limits fill the 128 KiB and 64 KiB slots. A limit
+// above a slot needs a larger vm.max_map_count (README).
+constexpr std::size_t kSlotHeader = 64;
+constexpr std::size_t kPlayerLimit = (128 << 10) - kSlotHeader;
+constexpr std::size_t kCityLimit = (64 << 10) - kSlotHeader;
 constexpr std::size_t kAllianceLimit = 1 << 20;
 constexpr std::size_t kConfigLimit = 64 << 10;
 constexpr std::size_t kTicketMacBytes = 32;
+
+// Unsent bytes a connection may hold in the gateway.
+constexpr std::size_t kClientOutLimit = 256 << 10;  // a client that does not read: closed, its session kept
+// The kernel send buffer of a client socket, fixed (no autotuning, which
+// grows it to 4 MiB): with kClientOutLimit it bounds the memory per client.
+constexpr int kClientSendBuffer = 64 << 10;
+constexpr std::size_t kLinkBusyBytes = 4 << 20;     // a logic node link: new commands to it get `busy`
+constexpr std::size_t kLinkFailBytes = 64 << 20;    // a logic node link: closed, like a link failure
 
 // Game rules shared by the logic nodes and the bots (the bots choose valid
 // commands from their replica).

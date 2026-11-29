@@ -19,12 +19,26 @@
 #   baseline       1,000 bots x 10 cmd/s for 20 s with session resumes,
 #                  migrations and the hostile-client checks; no fault. The
 #                  servers count every hostile input they refused
-#   node-kill      kill -9 logic node 1 at second 4, restart it at second 5
-#   gateway-kill   kill -9 the gateway at second 4; the nodes must unload its
-#                  players within the grace period (3 s) + 2 s; the gateway
-#                  comes back at second 10
+#   node-kill      kill -9 logic node 1 at second 4, restart it at second 5;
+#                  its players are back within 5 s, every one of them told
+#                  rolled_back, commands during the outage end retry_later
+#   gateway-kill   kill -9 the gateway at second 4; the nodes must unload and
+#                  save its players within the detach grace (3 s) + 2 s; the
+#                  gateway comes back at second 10
+#   multi-gateway  2 gateways; 50 bots log in again through the second one:
+#                  the first closes their old connections (l_kick), one
+#                  session per player; the second refuses connections over
+#                  --max-connections
+#   slow-client    20 clients ask for key deltas 200 times a second and never
+#                  read: the gateway closes all 20, its RSS grows < 20 MiB,
+#                  the other bots' p99 stays under twice the p99 before
+#   overload       1,000 bots at 10 cmd/s, then 200 cmd/s for 10 s, then 10
+#                  again: the excess gets rate_limited or busy, RSS stays
+#                  bounded, p99 is back under twice normal 5 s after the drop
 #   redis-restart  kill -9 Redis at second 4, restart it at second 5
 #   capacity       40,000 players on one logic node through 3 gateways
+#                  (--max-players 40000): fewer than 20,000 mappings, the
+#                  40,001st login is refused with full
 #   login-storm    40,000 bots log in at once (2 nodes, 3 gateways)
 #
 # The default topology: 1 Redis, 2 logic nodes with 2 shards each, 1
@@ -52,7 +66,7 @@ OUT_ROOT=$(cd "$OUT_ROOT" && pwd)
 SECRET=$OUT_ROOT/auth.key
 head -c 32 /dev/urandom > "$SECRET"
 
-ALL_SCENARIOS="baseline node-kill gateway-kill redis-restart capacity login-storm"
+ALL_SCENARIOS="baseline node-kill gateway-kill multi-gateway slow-client overload redis-restart capacity login-storm"
 REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ')
 
 scenarios=()
@@ -79,6 +93,7 @@ gw_admin() { echo $((P + 40 + $1)); }
 declare -A PID        # role -> pid (redis, node0, node1, gw1, ...)
 declare -A KILLED     # role -> 1 when the scenario killed it on purpose (and did not restart it)
 declare -A BOT_PID
+declare -A GW_ARGS_BY  # gateway -> extra arguments (one string)
 
 start_redis() {
     local mode=${1:-memory}
@@ -110,8 +125,9 @@ start_node() {
 
 start_gateway() {
     local g=$1
+    local extra=(${GW_ARGS_BY[$g]:-})
     "$BIN/gs_gateway" --id "$g" --port "$(gw_port "$g")" --nodes "$(node_list)" --redis "127.0.0.1:$RP" \
-        --rate 100 --auth-secret-file "$SECRET" --admin-port "$(gw_admin "$g")" "${GW_ARGS[@]}" \
+        --rate 100 --auth-secret-file "$SECRET" --admin-port "$(gw_admin "$g")" "${GW_ARGS[@]}" "${extra[@]}" \
         >>"$SC_DIR/gateway$g.log" 2>&1 &
     PID[gw$g]=$!
     unset "KILLED[gw$g]"
@@ -194,7 +210,7 @@ try:
     d = json.load(open(sys.argv[1]))
     v = d
     for k in sys.argv[2].split("."):
-        v = v[k]
+        v = v[int(k)] if isinstance(v, list) else v[k]
     print(v)
 except Exception:
     print("NA")' "$1" "$2"
@@ -309,7 +325,7 @@ sc_baseline() {
 
 sc_node_kill() {
     start_cluster || return 1
-    start_bots bots 1 --bots 200 --seconds 12 --rate 10 --hostile 0 --outage-ms 4000,10000
+    start_bots bots 1 --bots 200 --seconds 12 --rate 10 --hostile 0 --outage-ms 4000,6000
     wait_measuring bots || return 1
     sleep 4
     local before
@@ -324,11 +340,16 @@ sc_node_kill() {
     check "node 1 holds its $before players again within 5 s of the restart" "$back" "now $(node_players 1)"
     wait_bots
     check_bots
+    local told
+    told=$(json "$SC_DIR/bots.json" rolled_back_bots)
+    check "every bot of node 1 was told rolled_back (a login on its live connection)" \
+        "$([[ $told != NA && $before != NA ]] && ! lt "$told" "$before" && echo 1 || echo 0)" "$told of $before bots"
+    at_least "commands during the outage ended retry_later" "$(json "$SC_DIR/bots.json" results.retry_later)" 1
     note "throughput $(json "$SC_DIR/bots.json" throughput) cmd/s (target 2000)"
 }
 
 sc_gateway_kill() {
-    GW_ARGS=(--grace-ms 3000)
+    NODE_ARGS=(--detach-grace-ms 3000)
     start_cluster || return 1
     start_bots bots 1 --bots 200 --seconds 16 --rate 10 --hostile 0 --outage-ms 4000,12000
     wait_measuring bots || return 1
@@ -337,17 +358,108 @@ sc_gateway_kill() {
     log "$SC: gateway killed"
     local unloaded=0 t0
     t0=$(date +%s)
-    wait_until 5 '[[ $(node_players 0) == 0 && $(node_players 1) == 0 ]]' && unloaded=1
-    check "both nodes unload the gateway's players within 3 s + 2 s" "$unloaded" \
-        "players now $(node_players 0) and $(node_players 1)"
-    local backlog
-    backlog=$(( $(metric "$(node_admin 0)" gs_storage_backlog_entities) + $(metric "$(node_admin 1)" gs_storage_backlog_entities) ))
-    note "save backlog after the unload: $backlog"
+    backlog_now() {
+        echo $(( $(metric "$(node_admin 0)" gs_storage_backlog_entities) + $(metric "$(node_admin 1)" gs_storage_backlog_entities) ))
+    }
+    wait_until 5 '[[ $(node_players 0) == 0 && $(node_players 1) == 0 && $(backlog_now) == 0 ]]' && unloaded=1
+    check "both nodes unload and save the gateway's players within 3 s + 2 s" "$unloaded" \
+        "players now $(node_players 0) and $(node_players 1), save backlog $(backlog_now)"
+    at_least "the nodes unloaded 200 detached players" "$(nodes_sum gs_node_detached_unloads_total)" 200
     sleep $(( 6 - ($(date +%s) - t0) > 0 ? 6 - ($(date +%s) - t0) : 0 ))
     start_gateway 1
     log "$SC: gateway restarted"
     wait_bots
     check_bots
+}
+
+gw_sessions() { metric "$(gw_admin "$1")" gs_gateway_sessions; }
+
+sc_multi_gateway() {
+    GATEWAYS=2
+    GW_ARGS_BY[2]="--max-connections 52"
+    start_cluster || return 1
+    start_bots bots 1 --bots 200 --seconds 12 --rate 10 --hostile 0 \
+        --switch 50 --gateway2 "127.0.0.1:$(gw_port 2)" --switch-at-ms 4000
+    wait_measuring bots || return 1
+    sleep 4
+    local moved=0
+    wait_until 5 '[[ $(gw_sessions 1) == 150 && $(gw_sessions 2) == 50 ]]' && moved=1
+    check "50 sessions moved to the second gateway, the first ended theirs" "$moved" \
+        "sessions $(gw_sessions 1) and $(gw_sessions 2)"
+    check "the first gateway closed the 50 old connections at the node's l_kick" \
+        "$([[ $(metric "$(gw_admin 1)" gs_gateway_node_kicks_total) == 50 ]] && echo 1 || echo 0)" \
+        "$(metric "$(gw_admin 1)" gs_gateway_node_kicks_total)"
+    check "one session per player on the nodes (200 players)" \
+        "$([[ $(nodes_sum gs_node_players_total) == 200 ]] && echo 1 || echo 0)" "$(nodes_sum gs_node_players_total)"
+    # Five more connections to the second gateway: 2 fit under --max-connections 52.
+    local fds=() fd i
+    for i in 1 2 3 4 5; do
+        exec {fd}<>"/dev/tcp/127.0.0.1/$(gw_port 2)" && fds+=("$fd")
+    done
+    sleep 0.5
+    at_least "the second gateway refused 3 connections over --max-connections" \
+        "$(metric "$(gw_admin 2)" gs_gateway_refused_connections_total)" 3
+    for fd in "${fds[@]}"; do exec {fd}>&-; done
+    wait_bots
+    check_bots
+}
+
+sc_slow_client() {
+    NODE_ARGS=(--new-player-profile slg)   # 5 KB key deltas: the unread output piles up fast
+    start_cluster || return 1
+    start_bots bots 1 --bots 200 --schedule 10:4,10:8 --hostile 0 --slow 20 --slow-rate 200 --slow-at-ms 4000
+    wait_measuring bots || return 1
+    sleep 3
+    local rss0 peak=0 v
+    rss0=$(metric "$(gw_admin 1)" process_resident_memory_bytes)
+    while alive "${BOT_PID[bots]}"; do
+        v=$(metric "$(gw_admin 1)" process_resident_memory_bytes)
+        [[ $v != NA ]] && (( ${v%.*} > peak )) && peak=${v%.*}
+        sleep 0.5
+    done
+    wait_bots
+    check_bots
+    check "the gateway closed the 20 clients that do not read" \
+        "$([[ $(metric "$(gw_admin 1)" gs_gateway_slow_client_closes_total) == 20 && $(json "$SC_DIR/bots.json" slow_closed) == 20 ]] && echo 1 || echo 0)" \
+        "gateway $(metric "$(gw_admin 1)" gs_gateway_slow_client_closes_total), the clients saw $(json "$SC_DIR/bots.json" slow_closed) of $(json "$SC_DIR/bots.json" slow_started)"
+    local growth=NA
+    [[ $rss0 != NA ]] && growth=$(( (peak - ${rss0%.*}) / 1048576 ))
+    check "the gateway's RSS grew less than 20 MiB" "$([[ $growth != NA ]] && (( growth < 20 )) && echo 1 || echo 0)" "$growth MiB"
+    local p0 p1
+    p0=$(json "$SC_DIR/bots.json" segments.0.p99)
+    p1=$(json "$SC_DIR/bots.json" segments.1.p99)
+    check "the other bots' p99 stays under twice the p99 before" \
+        "$([[ $p0 != NA && $p1 != NA ]] && lt "$p1" "$(( 2 * p0 ))" && echo 1 || echo 0)" "$p1 us, before $p0 us"
+}
+
+sc_overload() {
+    GW_ARGS=(--rate 50)   # the default: the surge asks for more than that per session
+    start_cluster || return 1
+    start_bots bots 1 --bots 1000 --schedule 10:6,200:10,10:5,10:5 --window 64 --hostile 0 --min-completion 0 --verify 100
+    wait_measuring bots || return 1
+    sleep 15
+    local role rss bound gw_rss
+    for role in gw1 node0 node1; do
+        case $role in
+            gw1) rss=$(metric "$(gw_admin 1)" process_resident_memory_bytes); bound=512 ;;
+            node*) rss=$(metric "$(node_admin "${role#node}")" process_resident_memory_bytes); bound=1024 ;;
+        esac
+        check "$role RSS under $bound MiB at the end of the surge" \
+            "$([[ $rss != NA ]] && (( ${rss%.*} < bound * 1048576 )) && echo 1 || echo 0)" \
+            "$([[ $rss != NA ]] && echo $(( ${rss%.*} / 1048576 )) MiB || echo NA)"
+    done
+    wait_bots
+    check_bots
+    local limited busy
+    limited=$(json "$SC_DIR/bots.json" results.rate_limited)
+    busy=$(json "$SC_DIR/bots.json" results.busy)
+    at_least "the excess got rate_limited or busy" "$([[ $limited != NA && $busy != NA ]] && echo $((limited + busy)) || echo NA)" 1
+    local p0 p3
+    p0=$(json "$SC_DIR/bots.json" segments.0.p99)
+    p3=$(json "$SC_DIR/bots.json" segments.3.p99)
+    check "p99 is back under twice normal 5 s after the load drops" \
+        "$([[ $p0 != NA && $p3 != NA ]] && lt "$p3" "$(( 2 * p0 ))" && echo 1 || echo 0)" "$p3 us, normal $p0 us"
+    note "rate_limited $limited, busy $busy; segments p99 $(json "$SC_DIR/bots.json" segments.0.p99) / $(json "$SC_DIR/bots.json" segments.1.p99) / $(json "$SC_DIR/bots.json" segments.2.p99) / $p3 us"
 }
 
 sc_redis_restart() {
@@ -377,6 +489,7 @@ sc_redis_restart() {
 # descriptors, so three gateways and three bot processes share the load.
 sc_capacity() {
     NODES=1 SHARDS=4 GATEWAYS=3
+    NODE_ARGS=(--max-players 40000)
     start_cluster || return 1
     local g per=13334
     for g in 1 2 3; do
@@ -393,6 +506,10 @@ sc_capacity() {
     }
     wait_until 90 track_peak && [[ $peak == 40000 ]] && all=1
     check "40,000 players loaded on node 0" "$all" "at most $peak loaded$(alive "${PID[node0]}" || echo ', then the node died')"
+    "$BIN/gs_bot" --gateway "127.0.0.1:$(gw_port 1)" --auth-secret-file "$SECRET" --bots 1 --first-player 9000000 \
+        --expect-login-fail full --report "$SC_DIR/extra.json" >"$SC_DIR/extra.out" 2>"$SC_DIR/extra.log"
+    local extra_rc=$?
+    check "the 40,001st login is refused with full" "$([[ $extra_rc == 0 ]] && echo 1 || echo 0)" "$(head -n 1 "$SC_DIR/extra.out")"
     local maps rss
     maps=$(metric "$(node_admin 0)" process_memory_maps)
     rss=$(metric "$(node_admin 0)" process_resident_memory_bytes)
@@ -439,7 +556,7 @@ for SC in "${scenarios[@]}"; do
     rm -rf "$SC_DIR"
     mkdir -p "$SC_DIR"
     NODES=2 SHARDS=2 GATEWAYS=1
-    NODE_ARGS=() GW_ARGS=()
+    NODE_ARGS=() GW_ARGS=() GW_ARGS_BY=()
     PID=() KILLED=() BOT_PID=() BOT_RC=()
     SC_FAILED=0 NOTES=""
     req=no
