@@ -150,9 +150,16 @@
 #define XOFFSET_DETAIL_ASSUME(x) ((void)0)
 #endif
 
+// Branch hints for the headers of the C++17 OS layer (XOffset::storage:
+// this header, xoffset_version.hpp, xoffset_error.hpp, xoffset_slot_storage.hpp,
+// xoffset_virtual_memory.hpp). C++17 compilers warn about the C++20
+// attributes (MSVC C5051, Clang -Wc++20-attribute-extensions), so those
+// headers spell them through these macros, never raw.
 #if defined(__cplusplus) && __cplusplus >= 202002L
+#  define XOFFSET_DETAIL_LIKELY [[likely]]
 #  define XOFFSET_DETAIL_UNLIKELY [[unlikely]]
 #else
+#  define XOFFSET_DETAIL_LIKELY
 #  define XOFFSET_DETAIL_UNLIKELY
 #endif
 

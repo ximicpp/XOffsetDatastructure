@@ -425,10 +425,10 @@ public:
     // VirtualMemoryStorage or move. Checks both Reserve and Prepare injection.
     XOFFSET_DETAIL_INLINE bool take_slot_copy(std::size_t cls, std::size_t maximum_capacity, bool movable,
                                               const char* bytes, std::size_t length, void* host_owner) noexcept {
-        if (consume_vm_failure(VmOperation::Reserve)) [[unlikely]] return false;
+        if (consume_vm_failure(VmOperation::Reserve)) XOFFSET_DETAIL_UNLIKELY return false;
         SlotHeader* slot = SlotSlab::acquire(cls);
-        if (!slot) [[unlikely]] return false;
-        if (consume_vm_failure(VmOperation::Prepare)) [[unlikely]] {
+        if (!slot) XOFFSET_DETAIL_UNLIKELY return false;
+        if (consume_vm_failure(VmOperation::Prepare)) XOFFSET_DETAIL_UNLIKELY {
             SlotSlab::release(slot);
             return false;
         }
@@ -578,7 +578,7 @@ public:
     }
 
     XOFFSET_DETAIL_INLINE ~VirtualMemoryStorage() {
-        if (is_slot()) [[likely]] {
+        if (is_slot()) XOFFSET_DETAIL_LIKELY {
             auto* slot = SlotHeader::from_payload(base_);
             slot->owner = nullptr;
             slot->dirty_end = zero_from_ < accessible_bytes_ ? zero_from_ : accessible_bytes_;
