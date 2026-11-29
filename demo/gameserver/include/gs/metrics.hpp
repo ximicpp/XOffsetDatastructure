@@ -22,6 +22,14 @@ struct Counter {
     std::uint64_t get() const { return v.load(std::memory_order_relaxed); }
 };
 
+// A counter one thread adds to and any thread reads: a plain load and store,
+// no locked instruction (the hot counters of a shard thread).
+struct LocalCounter {
+    std::atomic<std::uint64_t> v{0};
+    void add(std::uint64_t n = 1) { v.store(v.load(std::memory_order_relaxed) + n, std::memory_order_relaxed); }
+    std::uint64_t get() const { return v.load(std::memory_order_relaxed); }
+};
+
 // A value one thread sets and any thread reads.
 struct Gauge {
     std::atomic<std::int64_t> v{0};

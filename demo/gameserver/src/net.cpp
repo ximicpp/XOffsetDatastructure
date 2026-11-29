@@ -44,6 +44,10 @@ constexpr std::uint64_t kWakeTag = ~std::uint64_t{0};
 constexpr std::uint64_t kListenerTag = std::uint64_t{1} << 62;
 #endif
 
+// The most one connection's reads take per wakeup; level-triggered polling
+// reports the rest at the next one.
+constexpr std::size_t kReadPerWake = 256 << 10;
+
 }  // namespace
 
 int listen_tcp(std::uint16_t port) {
@@ -224,6 +228,44 @@ void Loop::send_bytes(Conn& c, std::string_view framed) {
     queue(c);
 }
 
+std::size_t Loop::begin_frame(Conn& c, std::size_t room) {
+    if (c.dead || c.closing) return npos;
+    c.frame_at = c.out.size();
+    c.out.resize(c.frame_at + 8 + room);
+    return c.frame_at + 8;
+}
+
+void Loop::end_frame(Conn& c, std::uint8_t type, std::size_t size) {
+    const std::size_t pad = server_pad(size);
+    c.out.resize(c.frame_at + 8 + size + pad);
+    char* f = c.out.data() + c.frame_at;
+    const std::uint32_t len = std::uint32_t(4 + size + pad);
+    store_u32(f, len);
+    f[4] = char(type);
+    f[5] = char(pad);
+    f[6] = f[7] = 0;
+    std::memset(f + 8 + size, 0, pad);
+    pending_out_.fetch_add(8 + size + pad, std::memory_order_relaxed);
+    queue(c);
+}
+
+void Loop::cancel_frame(Conn& c) { c.out.resize(c.frame_at); }
+
+void Loop::release(Conn& c, OnRelease to) {
+    if (c.dead) return;
+    c.dead = true;
+    dead_.push_back(c.id);
+    released_.emplace(c.id, std::move(to));
+}
+
+void Loop::forget(Conn& c) {
+#ifdef __linux__
+    epoll_ctl(ep_, EPOLL_CTL_DEL, c.fd, nullptr);
+#else
+    (void)c;
+#endif
+}
+
 void Loop::close(Conn& c) {
     if (c.dead) return;
     c.dead = true;
@@ -265,13 +307,15 @@ void Loop::drain_posted() {
 
 void Loop::read_ready(Conn& c) {
     char buf[64 * 1024];
+    std::size_t got = 0;
     for (;;) {
         const ssize_t n = ::recv(c.fd, buf, sizeof buf, 0);
         if (n > 0) {
             c.in.append(buf, std::size_t(n));
             c.bytes_in += std::size_t(n);
             c.last_recv_us = now_us();
-            if (std::size_t(n) < sizeof buf) break;
+            got += std::size_t(n);
+            if (std::size_t(n) < sizeof buf || got >= kReadPerWake) break;
             continue;
         }
         if (n == 0) {
@@ -375,6 +419,18 @@ void Loop::reap() {
     for (std::uint64_t id : dead_) {
         auto it = conns_.find(id);
         if (it == conns_.end()) continue;
+        if (auto r = released_.find(id); r != released_.end()) {  // handed to another loop: the socket stays open
+            Conn& c = *it->second;
+            forget(c);
+            pending_out_.fetch_sub(c.out.size() - c.out_pos, std::memory_order_relaxed);
+            const int fd = c.fd;
+            std::string unread = std::move(c.in);
+            OnRelease to = std::move(r->second);
+            released_.erase(r);
+            conns_.erase(it);
+            to(fd, std::move(unread));
+            continue;
+        }
         ::close(it->second->fd);  // also leaves the epoll set
         pending_out_.fetch_sub(it->second->out.size() - it->second->out_pos, std::memory_order_relaxed);
         conns_.erase(it);
@@ -393,7 +449,7 @@ void Loop::run(int tick_ms, const std::function<void()>& tick) {
 #endif
     while (!stopping_) {
         const std::uint64_t now = now_us();
-        const int timeout = now >= next_tick ? 0 : int((next_tick - now) / 1000) + 1;
+        const int timeout = tick_soon_ || now >= next_tick ? 0 : int((next_tick - now) / 1000) + 1;
 #ifdef __linux__
         const int n = epoll_wait(ep_, events.data(), int(events.size()), timeout);
         if (n < 0 && errno != EINTR) break;
@@ -442,11 +498,12 @@ void Loop::run(int tick_ms, const std::function<void()>& tick) {
         }
 #endif
         flush_queued();
-        if (now_us() >= next_tick) {
+        if (tick_soon_ || now_us() >= next_tick) {
+            tick_soon_ = false;
             expire_connects();
-            if (tick) tick();
-            flush_queued();
             next_tick = now_us() + std::uint64_t(tick_ms) * 1000;
+            if (tick) tick();  // may ask for the next one sooner (tick_soon)
+            flush_queued();
         }
         reap();
         const std::uint64_t busy = now_us() - woke;

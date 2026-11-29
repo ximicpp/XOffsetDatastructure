@@ -73,7 +73,7 @@ enum Frame : std::uint8_t {
     g_result = 25,      // u32 seq, u8 Result
     g_login_fail = 26,  // u8 LoginFail, text; the gateway closes the connection after it
     // gateway -> logic (each body starts with u64 player, except l_hello)
-    l_hello = 40,    // u32 gateway id, u32 0, then a schema hello (server role)
+    l_hello = 40,    // u32 gateway id, u32 shard index (the link is for that shard), then a schema hello (server role)
     l_login = 41,    // u64 player, u8 LoginRequest flags, 3 B 0, u32 seq floor (the highest seq forwarded)
     l_command = 42,  // u64 player, u32 seq, u32 0, command wire
     l_logout = 43,   // u64 player

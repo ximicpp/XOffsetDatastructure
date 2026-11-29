@@ -9,16 +9,24 @@
 // delta or result, or the gateway's own result (rate_limited, retry_later,
 // busy).
 //
-// Failures: a session is bound to its logic node only while the link to it
-// is verified. When the link drops, its sessions are suspended (commands get
-// retry_later); when it is back, whether the node restarted or not, the
+// Links to a logic node: one per shard of the node. The first link (shard 0)
+// learns the shard count from the node's l_ack, then the others connect; a
+// player's frames travel on the link to its shard (shard_index in
+// game.hpp), so the node reads them on the thread that holds the player.
+// The node is linked while every shard's link is verified, all with the
+// same incarnation; when one of them drops, the gateway closes the others.
+//
+// Failures: a session is bound to its logic node only while the links to it
+// are verified. When a link drops, its sessions are suspended (commands get
+// retry_later); when they are back, whether the node restarted or not, the
 // gateway logs them in again at --login-rate (the rate client logins share),
 // and the node's answer (with rolled_back when it had to load the player
 // again) reaches the client as a g_login_ok on its live connection. Links to
 // the nodes connect without blocking and back off from 100 ms to 2 s. A
 // client that does not read (256 KiB unsent, over a fixed 64 KiB kernel send
-// buffer) is closed and keeps its session; a node link with 4 MiB unsent turns new commands away with busy,
-// at 64 MiB it is closed like a failed link.
+// buffer) is closed and keeps its session; a node link with 4 MiB unsent
+// turns new commands for its shard away with busy, at 64 MiB it is closed
+// like a failed link.
 // Routes a login to the player's home node (id % nodes); a node that does
 // not hold the player (or is draining) answers redirect with the node that
 // does (Redis owner records, which only the logic nodes read). A migration
@@ -72,6 +80,7 @@ struct Options {
 struct Peer {
     enum Kind { client, node } kind = client;
     std::uint32_t node_id = 0;
+    std::uint32_t shard = 0;  // a node link: the shard of node_id it serves
     // waiting: the login went to the logic node, which has not answered yet.
     enum Stage { hello, login, waiting, live } stage = hello;
     std::uint64_t player = 0;
@@ -98,12 +107,18 @@ struct Session {
     int redirects = 0;
 };
 
+// The links to one logic node, one per shard.
 struct NodeLink {
-    std::uint64_t conn = 0;
-    bool ok = false;  // the handshake passed
-    std::uint64_t started_us = 0;
-    std::uint32_t shards = 0;
+    struct ShardLink {
+        std::uint64_t conn = 0;
+        bool ok = false;  // its handshake passed
+    };
+    std::vector<ShardLink> shards;  // empty: not connecting; [0] first, the others once its l_ack names the count
+    bool ok = false;                // every shard's link verified, one incarnation
+    std::uint64_t started_us = 0;   // when the first link started
+    std::uint32_t count = 0;        // the node's shards, from the first l_ack (0: not known yet)
     std::uint64_t incarnation = 0;
+    std::uint64_t seen_incarnation = 0;  // the last one linked (to log a restart)
     Backoff backoff;
 };
 
@@ -119,9 +134,13 @@ private:
     void on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_view body);
     void on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_view body);
     void on_close(Conn& c);
-    Conn* link(std::uint32_t node);  // the verified link to a node, or null
-    bool to_node(std::uint32_t node, std::uint8_t type, std::string_view head, std::string_view body = {});
+    bool linked(std::uint32_t node) const { return node < nodes() && links_[node].ok; }
+    Conn* link(std::uint32_t node, std::uint64_t player);  // the verified link to the player's shard, or null
+    bool to_node(std::uint32_t node, std::uint64_t player, std::uint8_t type, std::string_view head,
+                 std::string_view body = {});
     bool to_node_player(std::uint32_t node, std::uint8_t type, std::uint64_t player);
+    bool connect_shard(std::uint32_t node, std::uint32_t shard);
+    void close_node(std::uint32_t node);  // closes every link to the node
     void queue_login(std::uint64_t player, Session& s);
     void pump_logins();
     bool send_login(std::uint64_t player, Session& s);
@@ -164,13 +183,15 @@ private:
     std::vector<std::unique_ptr<Gauge>> node_up_;  // node -> 1 while the link is verified
 };
 
-Conn* Gateway::link(std::uint32_t node) {
-    if (node >= nodes() || !links_[node].conn || !links_[node].ok) return nullptr;
-    return loop_.find(links_[node].conn);
+Conn* Gateway::link(std::uint32_t node, std::uint64_t player) {
+    if (!linked(node)) return nullptr;
+    const NodeLink& l = links_[node];
+    return loop_.find(l.shards[shard_index(player, nodes(), l.count)].conn);
 }
 
-bool Gateway::to_node(std::uint32_t node, std::uint8_t type, std::string_view head, std::string_view body) {
-    Conn* c = link(node);
+bool Gateway::to_node(std::uint32_t node, std::uint64_t player, std::uint8_t type, std::string_view head,
+                      std::string_view body) {
+    Conn* c = link(node, player);
     if (!c) return false;
     loop_.send(*c, type, head, body);
     return true;
@@ -179,14 +200,14 @@ bool Gateway::to_node(std::uint32_t node, std::uint8_t type, std::string_view he
 bool Gateway::to_node_player(std::uint32_t node, std::uint8_t type, std::uint64_t player) {
     std::string head;
     put_u64(head, player);
-    return to_node(node, type, head);
+    return to_node(node, player, type, head);
 }
 
 // Logins go to the logic nodes at --login-rate, in arrival order: a node
 // that comes back gets its sessions at a pace it can load them.
 void Gateway::queue_login(std::uint64_t player, Session& s) {
     if (s.bind == Session::queued || s.bind == Session::sent) return;  // one login at a time
-    if (!link(s.node)) {
+    if (!linked(s.node)) {
         s.bind = Session::down;  // logged in when the link is verified
         return;
     }
@@ -220,7 +241,7 @@ bool Gateway::send_login(std::uint64_t player, Session& s) {
     put_u8(head, s.resumed ? login_request_resume : 0);
     head.append(3, '\0');
     put_u32(head, s.max_seq);
-    if (!to_node(s.node, l_login, head)) return false;
+    if (!to_node(s.node, player, l_login, head)) return false;
     s.bind = Session::sent;
     s.login_sent_us = now_us();
     return true;
@@ -387,7 +408,7 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
                 return;
             }
             Session& s = it->second;
-            Conn* l = link(s.node);
+            Conn* l = link(s.node, p.player);
             if (!l) {
                 commands_unrouted_.add();
                 s.bind = Session::down;
@@ -443,28 +464,44 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
 
 void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_view body) {
     Reader r{body};
+    NodeLink& l = links_[p.node_id];
+    const bool current = p.shard < l.shards.size() && l.shards[p.shard].conn == c.id;
     if (type == l_ack) {
         const std::uint32_t node = r.u32();
         const std::uint32_t shards = r.u32();
         const std::uint64_t incarnation = r.u64();
-        if (!r.ok || node != p.node_id ||
+        if (!r.ok || node != p.node_id || shards == 0 || !current ||
             !read_schema_ack<game::Player, game::City, game::Command>(std::string(r.rest()))) {
             std::fprintf(stderr, "gateway: node %u refused the link\n", p.node_id);
-            loop_.close(c);
+            loop_.close(c);  // on_close closes the node's other links
             return;
         }
-        NodeLink& l = links_[node];
-        if (l.incarnation && l.incarnation != incarnation)
+        if (p.shard == 0) {  // the shard count: the other shards' links connect now
+            l.count = shards;
+            l.incarnation = incarnation;
+            l.shards.resize(shards);
+            for (std::uint32_t k = 1; k < shards; ++k)
+                if (!connect_shard(node, k)) {
+                    close_node(node);
+                    return;
+                }
+        } else if (shards != l.count || incarnation != l.incarnation) {  // the node restarted in between: again
+            close_node(node);
+            return;
+        }
+        l.shards[p.shard].ok = true;
+        for (const auto& sl : l.shards)
+            if (!sl.ok) return;
+        if (l.seen_incarnation && l.seen_incarnation != incarnation)
             std::fprintf(stderr, "gateway: node %u restarted (new incarnation)\n", node);
+        l.seen_incarnation = incarnation;
         l.ok = true;
-        l.shards = shards;
-        l.incarnation = incarnation;
         l.backoff.reset();
-        std::fprintf(stderr, "gateway: link to node %u verified (%u shards)\n", node, shards);
+        std::fprintf(stderr, "gateway: links to node %u verified (%u shards)\n", node, shards);
         resume(node);
         return;
     }
-    if (!links_[p.node_id].ok) {  // nothing before the handshake
+    if (!current || !l.shards[p.shard].ok) {  // nothing before the handshake
         loop_.close(c);
         return;
     }
@@ -590,7 +627,7 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
             if (s->bind == Session::sent || s->bind == Session::down) {
                 s->bind = Session::down;
                 queue_login(player, *s);
-            } else if (s->bind == Session::bound && !link(node)) {
+            } else if (s->bind == Session::bound && !linked(node)) {
                 s->bind = Session::down;  // logged in when the link is verified
             }
             return;
@@ -618,15 +655,7 @@ void Gateway::on_close(Conn& c) {
     Peer& p = *it->second;
     if (p.kind == Peer::node) {
         NodeLink& l = links_[p.node_id];
-        if (l.conn == c.id) {
-            const bool was_ok = l.ok;
-            l.ok = false;
-            l.conn = 0;
-            if (was_ok) {
-                l.backoff.reset();  // try again at once
-                suspend(p.node_id);
-            }
-        }
+        if (p.shard < l.shards.size() && l.shards[p.shard].conn == c.id) close_node(p.node_id);
     } else {
         --client_conns_;
         if (p.stage == Peer::live || p.stage == Peer::waiting) {
@@ -639,38 +668,62 @@ void Gateway::on_close(Conn& c) {
     peers_.erase(it);
 }
 
+// Closes every link to the node; when they were all verified, its sessions
+// are suspended and the links connect again at once.
+void Gateway::close_node(std::uint32_t node) {
+    NodeLink& l = links_[node];
+    const bool was_ok = l.ok;
+    std::vector<std::uint64_t> conns;
+    for (const auto& sl : l.shards)
+        if (sl.conn) conns.push_back(sl.conn);
+    l.shards.clear();  // first: the closes below find no link of the node
+    l.ok = false;
+    l.count = 0;
+    for (std::uint64_t id : conns)
+        if (Conn* c = loop_.find(id)) loop_.close(*c);
+    if (was_ok) {
+        l.backoff.reset();  // try again at once
+        suspend(node);
+    }
+}
+
+bool Gateway::connect_shard(std::uint32_t node, std::uint32_t shard) {
+    std::string host;
+    std::uint16_t port = 0;
+    if (!parse_host_port(opt_.nodes[node], host, port)) return false;
+    const int fd = connect_tcp_async(host, port);
+    if (fd < 0) return false;
+    Conn& c = loop_.connect(fd, Framing::server, kServerFrameLimit);
+    auto p = std::make_unique<Peer>();
+    p->kind = Peer::node;
+    p->node_id = node;
+    p->shard = shard;
+    c.user = p.get();
+    peers_.emplace(c.id, std::move(p));
+    links_[node].shards[shard] = NodeLink::ShardLink{c.id, false};
+    std::string hello;
+    put_u32(hello, opt_.id);
+    put_u32(hello, shard);
+    hello += make_schema_hello<game::Player, game::City, game::Command>("gateway-" + std::to_string(opt_.id),
+                                                                         XSchemaRole::server);
+    loop_.send(c, l_hello, hello);
+    return true;
+}
+
 void Gateway::connect_nodes() {
     const std::uint64_t now = now_us();
     for (std::uint32_t n = 0; n < nodes(); ++n) {
         NodeLink& l = links_[n];
-        if (l.conn) {
-            Conn* c = loop_.find(l.conn);
-            if (c && !l.ok && now - l.started_us > 3'000'000) loop_.close(*c);  // the handshake did not finish
-            else if (c) continue;
-            l.conn = 0;
+        if (!l.shards.empty()) {
+            if (l.ok || now - l.started_us <= 3'000'000) continue;
+            close_node(n);  // the handshakes did not finish
         }
         if (!l.backoff.due(now)) continue;
         l.backoff.attempt(now);
-        std::string host;
-        std::uint16_t port = 0;
-        if (!parse_host_port(opt_.nodes[n], host, port)) continue;
-        const int fd = connect_tcp_async(host, port);
-        if (fd < 0) continue;
-        Conn& c = loop_.connect(fd, Framing::server, kServerFrameLimit);
-        auto p = std::make_unique<Peer>();
-        p->kind = Peer::node;
-        p->node_id = n;
-        c.user = p.get();
-        peers_.emplace(c.id, std::move(p));
-        l.conn = c.id;
-        l.ok = false;
+        l.shards.assign(1, NodeLink::ShardLink{});
+        l.count = 0;
         l.started_us = now;
-        std::string hello;
-        put_u32(hello, opt_.id);
-        put_u32(hello, 0);
-        hello += make_schema_hello<game::Player, game::City, game::Command>("gateway-" + std::to_string(opt_.id),
-                                                                             XSchemaRole::server);
-        loop_.send(c, l_hello, hello);
+        if (!connect_shard(n, 0)) l.shards.clear();
     }
 }
 
@@ -748,7 +801,7 @@ AdminResponse Gateway::migrate(const AdminRequest& req) {
         put_u64(head, player);
         put_u32(head, std::uint32_t(to));
         put_u32(head, 0);
-        if (!to_node(it->second.node, l_migrate, head))
+        if (!to_node(it->second.node, player, l_migrate, head))
             return done->set_value(AdminResponse{503, "no link to the player's node\n"});
         done->set_value(AdminResponse{202, "migration requested\n"});
     });
@@ -766,8 +819,7 @@ void Gateway::publish() {
     sessions_g_.set(std::int64_t(sessions_.size()));
     connected_g_.set(std::int64_t(connected));
     unbound_g_.set(std::int64_t(unbound));
-    for (std::uint32_t n = 0; n < nodes(); ++n)
-        node_up_[n]->set(links_[n].conn && links_[n].ok && loop_.find(links_[n].conn) ? 1 : 0);
+    for (std::uint32_t n = 0; n < nodes(); ++n) node_up_[n]->set(links_[n].ok ? 1 : 0);
 }
 
 std::string Gateway::metrics() {
@@ -824,7 +876,8 @@ std::string Gateway::metrics() {
               double(dropped_.get()), g);
     m.counter("gs_gateway_moves_total", "Session routes changed by a migration.", double(moved_.get()), g);
     for (std::uint32_t n = 0; n < nodes(); ++n)
-        m.gauge("gs_gateway_node_up", "1 while the link to the logic node is verified.", double(node_up_[n]->get()),
+        m.gauge("gs_gateway_node_up", "1 while the links to every shard of the logic node are verified.",
+                double(node_up_[n]->get()),
                 g + "," + PromText::label("node", std::to_string(n)));
     m.gauge("gs_loop_max_stall_seconds", "The longest loop iteration since start.", double(loop_.max_stall_us()) / 1e6, g);
     m.gauge("gs_loop_pending_out_bytes", "Bytes queued on all connections and not yet written.",

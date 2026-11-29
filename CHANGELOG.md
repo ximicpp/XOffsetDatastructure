@@ -5,6 +5,28 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: the command hot path. Each shard thread of a logic node runs its own event loop,
+  and every gateway opens one link per shard of each node (`l_hello` names the shard, `l_ack` carries
+  the shard count and the incarnation; a node is linked while all its shard links are verified with one
+  incarnation). The IO thread checks a gateway link's hello and hands the socket to that shard. A
+  command is read with `XReceiver::view` where it landed in the receive buffer, the rules change the
+  player in place and `touch` / `touch_set` what they change, and each delta is written by
+  `try_save_delta_into` straight into the link's send buffer (`touched_only`), only for the entities the
+  command changed; each link is written once per loop wakeup. No frame changes threads on the command
+  path, and once the buffers have grown nothing is allocated; a delta is never copied. A shard reads at
+  most 256 KiB per link per wakeup; `busy` now comes from the gateway's 4 MiB per shard link, and
+  `--max-queue` with the IO thread's `busy` is gone. New `gs_logic --baseline copy|touches`
+  (`XDeltaRecord`) and `--delta-digest on|off` (on in Debug and sanitizer builds: a change the rules did
+  not touch fails at the client, which counts it, asks for key deltas, and `gs_bot` fails the run). New
+  metrics `gs_node_shard_pending_out_bytes` and `gs_node_shard_gateways`;
+  `gs_node_shard_max_stall_seconds` is the longest loop wakeup; `gs_node_busy_total` is gone. New
+  scenarios run by name only: `perf` (a fixed 20,000 commands a second, with `tools/perf_ab.sh` for
+  same-machine A/B runs) and `soak` (30 minutes of random node and Redis restarts, migrations and
+  resumes; RSS growth under 5%). Same-machine A/B against the previous step: logic-node CPU per command
+  0.56x (12.9 to 7.2 us), p50 and p99 equal. `touched_only` keeps a touch log (256 bytes) per player and
+  city buffer: with 40,000 players on one node, RSS per player is 11.1 KiB with `--baseline copy` (10.2
+  KiB before) and 10.4 KiB with `touches`; with the `slg` profile 22.9 KiB and 16.7 KiB. The README is
+  rewritten around the four guarantees. No library change.
 - `demo/gameserver`: a client core and a Windows client. `include/gs/client_core.hpp` holds the
   protocol side of a game client with no socket and no exception (handshake, ticket login, resume with
   the token, the player and city replicas, the commands in flight under the sequence rules, one outcome

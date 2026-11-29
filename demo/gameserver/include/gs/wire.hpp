@@ -30,6 +30,13 @@ inline void put_u32(std::string& s, std::uint32_t v) {
 inline void put_u64(std::string& s, std::uint64_t v) {
     for (int i = 0; i < 8; ++i) s.push_back(char((v >> (8 * i)) & 0xFF));
 }
+// The same into memory the caller owns (a frame written in place).
+inline void store_u32(char* p, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) p[i] = char((v >> (8 * i)) & 0xFF);
+}
+inline void store_u64(char* p, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) p[i] = char((v >> (8 * i)) & 0xFF);
+}
 
 // Reads fixed-width fields from a body; every read is bounds-checked and a
 // short body sets ok = false instead of reading past the end.

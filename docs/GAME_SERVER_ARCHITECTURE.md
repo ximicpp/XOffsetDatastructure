@@ -212,6 +212,11 @@ The schema header is a small library of its own that the servers and every clien
   from them, because two threads reading one buffer at the same time is not supported in this
   version.
 - One `XReceiver` per shard (or one shared by several threads, each loading into its own buffer).
+- With real sockets the hand-over can leave the command path entirely: in
+  [`demo/gameserver`](../demo/gameserver/README.md) each shard thread runs its own event loop with one
+  link from every gateway, reads a command where it landed in the receive buffer (`view`), and writes
+  its deltas straight into that link's send buffer (`try_save_delta_into` a span). Only messages
+  between shards and nodes (alliance joins, migrations) are posted to another thread.
 
 The example passes ThreadSanitizer, AddressSanitizer and UndefinedBehaviorSanitizer builds.
 
@@ -231,9 +236,13 @@ else:
 ## 8. What the example leaves out
 
 The example keeps the program small and deterministic. [`demo/gameserver`](../demo/gameserver/README.md)
-runs the same design as separate processes over TCP, with Redis as the store, session resume, heartbeats,
-rate limits, migration between nodes and a load generator, and reports latency and throughput. A
-production back end adds:
+runs the same design as separate processes over TCP: gateways with login tickets, heartbeats, rate
+limits and session resume; logic nodes whose shards each run an event loop; Redis as the store, with an
+owner record per entity checked by the script that writes the save; a two-step migration between nodes,
+drain and rolling upgrades; a client core without exceptions that also builds with MSVC; and a load
+generator. Fault scenarios (node, gateway and Redis failures, overload, migrations under failure) check
+its four guarantees: saves are not lost silently, each entity has one writer, clients never hang, and a
+command runs at most once. A production back end adds:
 
 - **Network**: sockets with length-prefixed frames ([`examples/server_to_client.cpp`](../examples/server_to_client.cpp)
   shows framing), TLS on client links, mTLS or a private network on server links.

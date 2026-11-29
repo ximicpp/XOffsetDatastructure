@@ -2,7 +2,8 @@
 # -DXOFFSET_BUILD_GAMESERVER_DEMO=ON. The servers use POSIX sockets: epoll on
 # Linux, poll() elsewhere. On Windows only the client builds.
 #
-#   gs_logic    a logic node: IO thread, shard threads, write-behind saves to Redis
+#   gs_logic    a logic node: shard threads with an event loop each, an IO thread,
+#               write-behind saves to Redis
 #   gs_logic_v1 the same source as the previous release (game_v1::Player), for
 #               the rolling-upgrade scenario
 #   gs_gateway  client connections, handshake, sessions, routing

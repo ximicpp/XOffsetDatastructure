@@ -28,6 +28,12 @@ inline std::uint32_t home_node(std::uint64_t player_id, std::uint32_t nodes) { r
 inline std::uint32_t alliance_node(std::uint64_t alliance_id, std::uint32_t nodes) {
     return std::uint32_t(alliance_id % nodes);
 }
+// The shard (of `shards`) of a logic node that serves an entity. The gateway
+// sends a player's frames on its link to that shard (protocol.hpp), so the
+// gateways and the nodes compute it alike: the same --nodes list.
+inline std::uint32_t shard_index(std::uint64_t id, std::uint32_t nodes, std::uint32_t shards) {
+    return std::uint32_t((id / nodes) % shards);
+}
 
 // What a new player starts with. minimal: 3 heroes and 1 item (264 bytes
 // saved). slg: 40 heroes and 200 kinds of items (about 5 KiB), closer to a
@@ -62,13 +68,21 @@ void add_slg_profile(TypedXBuffer<PlayerT>& p) {
         8192);
 }
 
-// collect under the slg profile: one more of an item that rotates with the gold.
+// collect under the slg profile: one more of an item that rotates with the
+// gold. Touches what it changes (deltas with XDeltaOptions::touched_only):
+// the count in place, or the whole map when the item is new (an insert
+// moves entries).
 template <typename PlayerT>
 void collect_item(TypedXBuffer<PlayerT>& p) {
     p.edit(
-        [](PlayerT& v) {
+        [&p](PlayerT& v) {
             const std::uint32_t item = kSlgFirstItem + std::uint32_t((v.gold / 100) % kSlgItemKinds);
-            v.items[item] += 1;
+            if (auto it = v.items.find(item); it != v.items.end()) {
+                p.touch_set(it->second, it->second + 1);
+            } else {
+                v.items[item] = 1;
+                p.touch(v.items);
+            }
         },
         64);
 }

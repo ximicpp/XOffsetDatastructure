@@ -13,7 +13,12 @@
 // them; other systems use poll().
 //
 // One Loop runs on one thread. Other threads hand it work with post(); the
-// loop wakes through a pipe and runs the posted calls in order.
+// loop wakes through a pipe and runs the posted calls in order. A loop reads
+// at most 256 KiB from one connection per wakeup (the rest waits for the
+// next one), so one busy link does not hold up the others, and writes each
+// connection's output once per wakeup. A connection can move to another
+// loop (release(), then adopt() there), and a server frame can be written
+// in place in a connection's output (begin_frame / end_frame).
 #ifndef GS_NET_HPP
 #define GS_NET_HPP
 
@@ -114,6 +119,7 @@ struct Conn {
     std::string in;
     std::string out;
     std::size_t out_pos = 0;
+    std::size_t frame_at = 0;  // begin_frame: where the open frame starts in `out`
     bool connecting = false;  // a non-blocking connect not finished yet (Loop::connect)
     std::uint64_t connect_started_us = 0;
     bool closing = false;  // close once `out` is written
@@ -153,6 +159,22 @@ public:
     void send(Conn& c, std::uint8_t type, std::string_view head, std::string_view body);
     // Queue bytes that are already framed (a client core's output).
     void send_bytes(Conn& c, std::string_view framed);
+    // A server frame written in place: begin_frame makes `room` bytes of
+    // body at the end of c.out and returns the body's offset in c.out
+    // (npos for a connection that is closing); the caller writes the body
+    // at c.out.data() + offset, then end_frame(c, type, size) (size <= room)
+    // writes the header and the pad and queues the frame, or cancel_frame
+    // drops it. Nothing else may touch c.out in between.
+    static constexpr std::size_t npos = ~std::size_t{0};
+    std::size_t begin_frame(Conn& c, std::size_t room);
+    void end_frame(Conn& c, std::uint8_t type, std::size_t size);
+    void cancel_frame(Conn& c);
+    // Hands the connection to `to` (called from this loop's thread after
+    // the current wakeup's frames): the loop forgets it without closing the
+    // socket or calling on_close, and gives `to` the socket and the input
+    // not yet handled. Frames after the current one are not handled here.
+    using OnRelease = std::function<void(int fd, std::string unread)>;
+    void release(Conn& c, OnRelease to);
     void close(Conn& c);           // now
     void close_after_send(Conn& c);
     Conn* find(std::uint64_t id);
@@ -163,6 +185,9 @@ public:
     // Run until stop(); `tick` runs at least every tick_ms.
     void run(int tick_ms, const std::function<void()>& tick);
     void stop() { stopping_ = true; }
+    // From the loop's thread (a tick, a frame): the next tick comes right
+    // after the next wakeup's events, without waiting.
+    void tick_soon() { tick_soon_ = true; }
 
     std::size_t connections() const { return conns_.size(); }
 
@@ -184,6 +209,7 @@ private:
     void reap();
     void drain_posted();
     void expire_connects();
+    void forget(Conn& c);  // leaves the poll set; the socket stays open
 
     struct Listener {
         int fd;
@@ -200,6 +226,8 @@ private:
     std::mutex posted_mutex_;
     std::vector<std::function<void()>> posted_;
     bool stopping_ = false;
+    bool tick_soon_ = false;
+    std::unordered_map<std::uint64_t, OnRelease> released_;  // conn -> where it goes (at reap)
     int ep_ = -1;                       // epoll on Linux; poll() elsewhere
     std::vector<std::uint64_t> queued_;  // connections with output (or a pending close)
     std::vector<std::uint64_t> dead_;
