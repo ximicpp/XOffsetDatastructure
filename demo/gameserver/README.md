@@ -342,7 +342,7 @@ in Redis that differs from the bot's replica in any field.
 | `redis-down-shutdown` | Redis shut down, then `SIGTERM` to logic node 1 (`--shutdown-timeout-ms 3000`); then Redis and node 1 start again | node 1 exits with 4 and leaves its spill file; at its start it writes the file and removes it; the saves equal the replicas (exempt from "exits with 0") |
 | `fencing` | `SIGSTOP` of logic node 1; the script takes 10 of its players over in Redis as a new incarnation of node 1 and writes their saves of 2 s before; `SIGCONT` | the old process exits with 3 (superseded), its saves of those players were refused, Redis holds the takeover's saves; node 1 starts again |
 | `capacity` | 40,000 players on one logic node (`--max-players 40000`) through 3 gateways | all of them loaded; the next login gets `full`; fewer than 20,000 memory mappings |
-| `login-storm` | 40,000 bots log in at once | all in within 30 s; no heartbeat closes; no shard stall over 50 ms |
+| `login-storm` | 40,000 bots log in at once | all in within 30 s; no heartbeat closes; no shard stall over 50 ms up to 3 s after the last login (read before the bots close their 40,000 sockets) |
 
 The scenarios run with Redis in AOF mode (`appendfsync everysec`), so a Redis restart tests the
 nodes, not Redis's own losses. The scenarios in `tools/faults_required.txt` must pass (the exit status

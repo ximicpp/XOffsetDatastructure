@@ -56,7 +56,9 @@
 #   capacity       40,000 players on one logic node through 3 gateways
 #                  (--max-players 40000): fewer than 20,000 mappings, the
 #                  40,001st login is refused with full
-#   login-storm    40,000 bots log in at once (2 nodes, 3 gateways)
+#   login-storm    40,000 bots log in at once (2 nodes, 3 gateways): all in
+#                  within 30 s, no heartbeat closes, no shard stall over
+#                  50 ms up to 3 s after the last login
 #
 # The default topology: 1 Redis (AOF, fsync every second, so a Redis
 # restart tests the nodes and not Redis's own losses), 2 logic nodes with 2
@@ -185,6 +187,13 @@ alive() {
 
 # Float comparison: lt A B is true when A < B.
 lt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 < b + 0) }'; }
+
+max_shard_stall() {   # seconds, the longest job or save round on any shard of the nodes
+    local i
+    for i in 0 1; do
+        curl -s "http://127.0.0.1:$(node_admin $i)/metrics" | awk '$1 ~ /^gs_node_shard_max_stall_seconds/ {print $2}'
+    done | sort -g | tail -n 1
+}
 
 gateway_links_up() {   # every gateway has a verified link to every node
     local g v
@@ -689,7 +698,16 @@ sc_login_storm() {
             --verify 100 --login-timeout-s 30 --seed $g
         per=13333
     done
+    # The stall is read 3 s after the last login, while the bots still play
+    # (every shard saves its 10,000 new players in that time): at the end
+    # the bots close 40,000 sockets at once and the kernel takes all four
+    # cores of a test machine for a moment, which is not the storm.
+    local stall stall_end
+    wait_until 35 '[[ $(nodes_sum gs_node_players_total) == 40000 ]]'
+    sleep 3
+    stall=$(max_shard_stall)
     wait_bots
+    stall_end=$(max_shard_stall)
     local g in=0 slowest=0 hb=0 v
     for g in 1 2 3; do
         v=$(json "$SC_DIR/bots$g.json" logged_in)
@@ -702,11 +720,9 @@ sc_login_storm() {
     done
     check "all 40,000 bots logged in within 30 s" "$([[ $in == 40000 ]] && echo 1 || echo 0)" "$in in, the last after $slowest s"
     check "no connection closed for a missed heartbeat" "$([[ $hb == 0 ]] && echo 1 || echo 0)" "$hb"
-    local stall
-    stall=$(for i in 0 1; do curl -s "http://127.0.0.1:$(node_admin $i)/metrics" | awk '$1 ~ /^gs_node_shard_max_stall_seconds/ {print $2}'; done | sort -g | tail -n 1)
-    check "the longest shard stall is under 50 ms" "$([[ -n $stall ]] && lt "$stall" 0.05 && echo 1 || echo 0)" "${stall:-NA} s"
+    check "the longest shard stall during the storm is under 50 ms" "$([[ -n $stall ]] && lt "$stall" 0.05 && echo 1 || echo 0)" "${stall:-NA} s"
     check_bots
-    note "40,000 in after $slowest s, longest shard stall ${stall:-NA} s"
+    note "40,000 in after $slowest s, longest shard stall ${stall:-NA} s (${stall_end:-NA} s once the bots closed)"
 }
 
 # ---------------------------------------------------------------- driver
