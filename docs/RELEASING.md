@@ -46,8 +46,10 @@ versions follow Semantic Versioning, with the wire format part of the contract:
 - **Patch** (`2.Y.Z`): fixes only. A fix may reject an input that a check should always have rejected
   (a malformed wire, a security fix); it does not reject a wire a correct writer produces.
 - Not covered: ABI (the library is header-only; one executable or process uses one version), names in
-  `detail` namespaces, interfaces marked experimental in [USER_GUIDE.md](USER_GUIDE.md) (such as
-  `XBufferPool`), performance numbers, the text of error messages and diagnostic output, and the
+  `detail` namespaces, interfaces marked experimental in [USER_GUIDE.md](USER_GUIDE.md) section 8
+  (E0 conversion of stored data of older generations and the freeze tool, E3 to E6, such as
+  `XBufferPool`; `TypedXBuffer<T>`, `save_verified_into`, `XSpare`, `XOFFSET_SCHEMA_FAMILY` and the
+  schema handshake are covered, as part of K2, K3 and K6), performance numbers, the text of error messages and diagnostic output, and the
   minimum compiler and platform versions, which a minor release may raise.
 - Stable releases (the final `2.0.0` and later) accept CMake `find_package` requests for any compatible version
   of the same major version (`SameMajorVersion`); prereleases remain `exact-full-version-only`.

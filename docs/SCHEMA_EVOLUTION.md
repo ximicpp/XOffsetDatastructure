@@ -25,6 +25,11 @@ without exceptions; the field-name digest and every check are the same under bot
 `xoffset_evolution.hpp` and `xoffset_schema_freeze.hpp` need the C++26 reflection backend (GCC 16, P2996
 Clang); including them under the field-list backend fails to compile.
 
+Stability ([USER_GUIDE.md](USER_GUIDE.md) section 8): `XSpare<N>`, `XOFFSET_SCHEMA_FAMILY` and the
+handshake are part of K6, covered by the compatibility promise from the final 2.0.0
+([RELEASING.md](RELEASING.md) section 1.1). Loading stored data of an older generation
+(`xoffset_evolution.hpp`) and the freeze tool stay experimental (E0) and may change in a minor release.
+
 ## 1. The rule
 
 A later version only adds fields, and only inside bytes the previous version reserved with `XSpare<N>`.

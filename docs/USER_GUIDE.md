@@ -919,11 +919,11 @@ tests behind each are in [STABILITY_TESTS.md](STABILITY_TESTS.md).
 | --- | --- | --- |
 | K0 | Relocatable: the payload has no absolute addresses, so after any modification the whole region can be copied to any address, process or machine and used there | Compile-time admission (`is_byte_copy_safe_v`) rejects raw pointers, member pointers, references and vtables; container heads hold relative offsets |
 | K1 | Schemas are plain C++ aggregates, no IDL; C++26 reflection or a C++20 field list, with identical wire bytes | `XOFFSET_RECORD`, `XOFFSET_RECORD_DERIVED`, `XOFFSET_REGISTER_SCHEMA_NAME`, the containers |
-| K2 | Objects are built and modified in place in the arena, including variable-length changes, with free-block reuse | `create`, `root`, container members, `maximum_capacity`, `XGrowPolicy` |
-| K3 | What is sent is a copy owned by the caller; the sender keeps modifying | `save_verified<T>` |
+| K2 | Objects are built and modified in place in the arena, including variable-length changes, with free-block reuse | `create`, `root`, container members, `maximum_capacity`, `XGrowPolicy`; `TypedXBuffer<T>`, the typed buffer of section 3 |
+| K3 | What is sent is a copy owned by the caller; the sender keeps modifying | `save_verified<T>`, `save_verified_into<T>`, and their `TypedXBuffer<T>` forms |
 | K4 | Receive checks in three tiers (below); the full tier rejects truncation, out-of-bounds, overlap, incomplete tiling, invalid values and schema mismatch, deltas included; one ASan fuzz round with no findings before every release | `XReceiver`, `load_verified<T>`, delta apply |
 | K5 | A received buffer is modified and sent again; free space travels in the image (the free directory and the free blocks) | Same as K3, K4 |
-| K6 | Schema fingerprints must match exactly; versions of one add-only family share one fingerprint (E0) | Wire header `schema_hash` |
+| K6 | Schema fingerprints must match exactly; versions of one add-only family share one fingerprint, and the handshake refuses a peer of another generation | Wire header `schema_hash`; `XSpare<N>` and `XOFFSET_SCHEMA_FAMILY` (add-only versions); the handshake `make_schema_hello`, `accept_schema_hello`, `read_schema_ack` (`xoffset_handshake.hpp`) ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)) |
 | K7 | The same object representation on every verified compiler and platform | `XOFFSET_PIN_SCHEMA`; library signature baselines in `tools/sigs/`; the cross-compiler wire corpus |
 | K8 | Clients (Windows, iOS, Android) build as C++20 with their native compilers and use the same library and wire as servers ([CLIENT_TARGETS.md](CLIENT_TARGETS.md)) | Field-list backend; `tools/native_targets.sh` |
 | K9 | Native delta sync: whole-state deltas (format 2.0) and shared viewport deltas (XS 2.0), checked at the link's tier and fuzzed before release | `apply_delta`, `apply_sync` ([DELTA_SYNC.md](DELTA_SYNC.md), [SHARED_DELTA.md](SHARED_DELTA.md)) |
@@ -994,15 +994,16 @@ The following interfaces are provided but optional or experimental and may chang
 
 | # | Interface | Notes |
 | --- | --- | --- |
-| E0 | Schema evolution: `XSpare` / `XOFFSET_SCHEMA_FAMILY` (add-only versions), the handshake (`xoffset_handshake.hpp`), stored data of older generations (`xoffset_evolution.hpp`: lineage, `evolve_load_verified`), freeze tool | Add-only versions interoperate with no conversion; another generation is refused at the handshake; stored data converts once on load ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)) |
-| E2 | `save_verified_into`, `TypedXBuffer<T>` | `TypedXBuffer<T>` is the recommended pattern of section 3; the shape of both may still change |
+| E0 | Stored data of older generations (`xoffset_evolution.hpp`: lineage, `evolve_load_verified`), the freeze tool (`xoffset_schema_freeze.hpp`); C++26 reflection build only | Stored data of another generation converts once on load ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) sections 6 and 7) |
 | E3 | `XBufferPool`, reservation and growth policy details, `XStorage` / `storage_kind()`, `SLOT_MAX`, `trim_slot_storage` | High-frequency small buffers |
 | E4 | `load_unverified` | Only for data the caller already trusts |
 | E5 | `XCompactor` | Same-type compaction |
 | E6 | `xoffset_fixed_message.hpp` (fixed-size messages, section 4.4) | Send and receive fixed-size records without XBuffer |
 
 `XHandle`, diagnostic and statistics interfaces, and the low-level members of `XBufferCore` are not
-covered by the guarantees.
+covered by the guarantees. Up to 2.0.0-preview.6 the table above also listed `TypedXBuffer<T>`,
+`save_verified_into` (E2), `XSpare`, `XOFFSET_SCHEMA_FAMILY` and the handshake (part of E0); they are
+part of K2, K3 and K6 now and covered from the final 2.0.0.
 
 ## 9. Performance numbers
 

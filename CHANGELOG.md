@@ -5,6 +5,13 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Stable API scope (documentation): `TypedXBuffer<T>` and `save_verified_into` (formerly E2) join K2
+  and K3, and `XSpare<N>`, `XOFFSET_SCHEMA_FAMILY` and the schema handshake (`make_schema_hello`,
+  `accept_schema_hello`, `read_schema_ack`; formerly part of E0) are the mechanism behind K6, so the
+  compatibility promise of the final 2.0.0 covers them (`docs/USER_GUIDE.md` section 8,
+  `docs/RELEASING.md` 1.1, `docs/STABILITY_TESTS.md`, `docs/SCHEMA_EVOLUTION.md`). Loading stored data
+  of older generations (`xoffset_evolution.hpp`) and the freeze tool stay experimental (E0), as do
+  E3 to E6. No library change.
 - `examples/game_server`: a command sent on a session whose login failed (no save, or a refused save)
   no longer loops forever on the shard thread. A shard that does not hold the player forwards the
   frame only when the route names another shard (the player moved away), and drops it otherwise, as
