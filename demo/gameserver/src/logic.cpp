@@ -10,6 +10,7 @@
 //
 // Every frame between threads and processes carries ids and bytes, never a
 // reference into another thread's buffers.
+#include "gs/admin.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
@@ -46,6 +47,8 @@ struct Options {
     std::uint32_t shards = 4;
     std::string redis = "127.0.0.1:6379";
     int flush_ms = 1000;  // how often dirty entities are saved
+    std::uint16_t admin_port = 0;  // 0: no admin port
+    NewPlayerProfile profile = NewPlayerProfile::minimal;
 };
 
 unsigned long long ull(std::uint64_t v) { return static_cast<unsigned long long>(v); }
@@ -77,7 +80,12 @@ public:
     void put(std::string key, std::string bytes) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            pending_[std::move(key)] = std::move(bytes);
+            auto [it, fresh] = pending_.try_emplace(std::move(key));
+            pending_bytes_ += bytes.size();
+            pending_bytes_ -= it->second.size();
+            it->second = std::move(bytes);
+            backlog_entities.set(std::int64_t(pending_.size() + inflight_.size()));
+            backlog_bytes.set(std::int64_t(pending_bytes_ + inflight_bytes_));
         }
         wake_.notify_one();
     }
@@ -90,6 +98,8 @@ public:
     }
 
     Counter writes, bytes, batches, failures;
+    // Saves handed over and not yet confirmed by Redis.
+    Gauge backlog_entities, backlog_bytes;
 
 private:
     void run() {
@@ -99,6 +109,8 @@ private:
                 wake_.wait(lock, [&] { return stopping_ || !pending_.empty(); });
                 if (pending_.empty() && stopping_) return;
                 inflight_.swap(pending_);
+                inflight_bytes_ = pending_bytes_;
+                pending_bytes_ = 0;
             }
             std::vector<std::pair<std::string, std::string>> batch(inflight_.begin(), inflight_.end());
             std::uint64_t n = 0;
@@ -113,6 +125,9 @@ private:
             }
             std::lock_guard<std::mutex> lock(mutex_);
             inflight_.clear();
+            inflight_bytes_ = 0;
+            backlog_entities.set(std::int64_t(pending_.size()));
+            backlog_bytes.set(std::int64_t(pending_bytes_));
         }
     }
 
@@ -123,6 +138,7 @@ private:
     std::condition_variable wake_;
     std::map<std::string, std::string> pending_;
     std::map<std::string, std::string> inflight_;
+    std::size_t pending_bytes_ = 0, inflight_bytes_ = 0;
     bool stopping_ = false;
 };
 
@@ -147,6 +163,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             jobs_.push_back(std::move(job));
+            queue_depth.set(std::int64_t(jobs_.size()));
         }
         wake_.notify_one();
     }
@@ -163,6 +180,10 @@ public:
                     const std::string& city_wire);
 
     std::atomic<std::uint64_t> players{0};
+    // Read by the admin thread.
+    Counter commands, deltas, delta_bytes;
+    Gauge queue_depth;    // jobs waiting in the mailbox
+    MaxGauge max_job_us;  // the longest job (or save round): how long the mailbox waited
 
 private:
     struct OwnedPlayer {
@@ -269,6 +290,8 @@ private:
     void on_frame(Conn& c, std::uint8_t type, std::string_view body);
     void connect_peers();
     void report();
+    void publish();  // the loop thread's state, for the admin thread
+    std::string metrics();
 
     Options opt_;
     Persister persister_;
@@ -282,6 +305,9 @@ private:
     std::uint64_t last_report_us_ = 0;
     std::uint64_t last_commands_ = 0;
     std::uint64_t last_deltas_ = 0;
+    AdminServer admin_;
+    Gauge gateways_up_;
+    std::vector<std::unique_ptr<Gauge>> peer_up_;  // node -> 1 while the outgoing link is verified
 };
 
 // ---- Shard implementation ----------------------------------------------------------
@@ -307,13 +333,20 @@ void Shard::run() {
             if (!jobs_.empty()) {
                 job = std::move(jobs_.front());
                 jobs_.pop_front();
+                queue_depth.set(std::int64_t(jobs_.size()));
             } else if (stopping_) {
                 break;
             }
         }
-        if (job) job(*this);
+        if (job) {
+            const std::uint64_t t0 = now_us();
+            job(*this);
+            max_job_us.observe(now_us() - t0);
+        }
         if (Clock::now() >= next_flush) {
+            const std::uint64_t t0 = now_us();
             save_dirty();
+            max_job_us.observe(now_us() - t0);
             next_flush = Clock::now() + flush_every;
         }
     }
@@ -369,6 +402,7 @@ void Shard::create(OwnedPlayer& e, std::uint64_t player_id) {
             p.items.emplace(100u, std::int64_t{5});
         },
         256);
+    if (node_.options().profile == NewPlayerProfile::slg) add_slg_profile(e.player);
     {
         auto c = e.city.root();
         c.city_id() = player_id;
@@ -470,6 +504,8 @@ void Shard::push(std::uint64_t player_id, std::uint32_t gateway, TypedXBuffer<T>
     body += out_;
     node_.deltas.add();
     node_.delta_bytes.add(out_.size());
+    deltas.add();
+    delta_bytes.add(out_.size());
     if (st.key) node_.key_deltas.add();
     node_.to_gateway(gateway, l_downlink, std::move(body));
 }
@@ -539,6 +575,7 @@ void Shard::command(std::uint64_t player_id, std::uint32_t gateway, const std::s
         return;
     }
     node_.commands.add();
+    commands.add();
     const auto t0 = Clock::now();
     struct Timer {
         Node& n;
@@ -565,6 +602,7 @@ void Shard::command(std::uint64_t player_id, std::uint32_t gateway, const std::s
             auto p = e->player.root();
             p.gold() += 100;
             p.food() += 50 * farm;
+            if (node_.options().profile == NewPlayerProfile::slg) collect_item(e->player);
             changed = true;
             break;
         }
@@ -821,6 +859,61 @@ void Node::connect_peers() {
     }
 }
 
+void Node::publish() {
+    gateways_up_.set(std::int64_t(gateways_.size()));
+    for (std::uint32_t j = 0; j < nodes(); ++j)
+        peer_up_[j]->set(j != id() && peer_out_[j] && peer_verified_[j] && loop_.find(peer_out_[j]) ? 1 : 0);
+}
+
+std::string Node::metrics() {
+    PromText m;
+    const std::string node_label = PromText::label("node", std::to_string(id()));
+    for (std::size_t i = 0; i < shards_.size(); ++i) {
+        const Shard& s = *shards_[i];
+        const std::string l = node_label + "," + PromText::label("shard", std::to_string(i));
+        m.gauge("gs_node_players", "Players loaded on the shard.", double(s.players.load()), l);
+        m.counter("gs_node_commands_total", "Client commands the shard handled.", double(s.commands.get()), l);
+        m.counter("gs_node_deltas_total", "Deltas the shard wrote for clients.", double(s.deltas.get()), l);
+        m.counter("gs_node_delta_bytes_total", "Bytes of the deltas the shard wrote.", double(s.delta_bytes.get()), l);
+        m.gauge("gs_node_shard_queue_depth", "Jobs waiting in the shard's mailbox.", double(s.queue_depth.get()), l);
+        m.gauge("gs_node_shard_max_stall_seconds", "The longest job or save round on the shard thread since start.",
+                double(s.max_job_us.get()) / 1e6, l);
+    }
+    m.counter("gs_node_logins_total", "Logins (players loaded or created).", double(logins.get()), node_label);
+    m.counter("gs_node_creates_total", "New players created.", double(creates.get()), node_label);
+    m.counter("gs_node_refused_total", "Commands refused (bounds check, session, game rules).", double(refused.get()),
+              node_label);
+    m.counter("gs_node_key_deltas_total", "Key deltas written.", double(key_deltas.get()), node_label);
+    m.counter("gs_node_dropped_downlinks_total", "Downlinks for a gateway with no link.", double(dropped_downlinks.get()),
+              node_label);
+    m.counter("gs_node_migrations_out_total", "Players migrated to another node.", double(migrations_out.get()), node_label);
+    m.counter("gs_node_migrations_in_total", "Players migrated from another node.", double(migrations_in.get()), node_label);
+    m.counter("gs_node_forwarded_total", "Commands forwarded after a migration.", double(forwarded.get()), node_label);
+    m.counter("gs_node_command_seconds_total", "Shard time spent in commands.", double(command_ns.get()) / 1e9, node_label);
+    m.gauge("gs_node_gateways", "Gateways with a link to this node.", double(gateways_up_.get()), node_label);
+    for (std::uint32_t j = 0; j < nodes(); ++j) {
+        if (j == id()) continue;
+        m.gauge("gs_node_peer_up", "1 while the link to the other node is verified.", double(peer_up_[j]->get()),
+                node_label + "," + PromText::label("peer", std::to_string(j)));
+    }
+    m.counter("gs_storage_writes_total", "Saves Redis confirmed.", double(persister_.writes.get()), node_label);
+    m.counter("gs_storage_write_bytes_total", "Bytes of the saves Redis confirmed.", double(persister_.bytes.get()),
+              node_label);
+    m.counter("gs_storage_batches_total", "Pipelined save rounds.", double(persister_.batches.get()), node_label);
+    m.counter("gs_storage_failures_total", "Save rounds that failed.", double(persister_.failures.get()), node_label);
+    m.gauge("gs_storage_backlog_entities", "Saves not yet confirmed by Redis.", double(persister_.backlog_entities.get()),
+            node_label);
+    m.gauge("gs_storage_backlog_bytes", "Bytes of the saves not yet confirmed.", double(persister_.backlog_bytes.get()),
+            node_label);
+    m.gauge("gs_loop_max_stall_seconds", "The longest IO loop iteration since start.", double(loop_.max_stall_us()) / 1e6,
+            node_label);
+    m.gauge("gs_loop_pending_out_bytes", "Bytes queued on the links and not yet written.", double(loop_.pending_out()),
+            node_label);
+    m.gauge("gs_loop_connections", "Open connections of the IO loop.", double(loop_.open_connections()), node_label);
+    process_metrics(m);
+    return m.str();
+}
+
 void Node::report() {
     const std::uint64_t now = now_us();
     if (now - last_report_us_ < 5'000'000) return;
@@ -868,6 +961,17 @@ int Node::run() {
         }
     peer_out_.assign(nodes(), 0);
     peer_verified_.assign(nodes(), false);
+    for (std::uint32_t j = 0; j < nodes(); ++j) peer_up_.push_back(std::make_unique<Gauge>());
+    if (opt_.admin_port) {
+        admin_.route("GET", "/metrics", [this](const AdminRequest&) {
+            return AdminResponse{200, metrics(), "text/plain; version=0.0.4; charset=utf-8"};
+        });
+        admin_.route("GET", "/healthz", [](const AdminRequest&) { return AdminResponse{200, "ok\n"}; });
+        if (!admin_.start(opt_.admin_port)) {
+            std::fprintf(stderr, "gs_logic: cannot listen on admin port %u\n", opt_.admin_port);
+            return 1;
+        }
+    }
 
     loop_.listen(lfd, kServerFrameLimit, [this](Conn& c) {
         links_.push_back(std::make_unique<Link>());
@@ -884,8 +988,10 @@ int Node::run() {
     loop_.run(200, [this] {
         if (g_stop) loop_.stop();
         connect_peers();
+        publish();
         report();
     });
+    admin_.stop();
     for (auto& s : shards_) s->stop();
     persister_.stop();
     std::fprintf(stderr, "node %u: stopped; %llu saves written\n", id(), ull(persister_.writes.get()));
@@ -907,6 +1013,12 @@ std::vector<std::string> split(const std::string& s) {
 }  // namespace
 }  // namespace gs
 
+namespace {
+const char* const kUsage =
+    "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--redis h:p] [--flush-ms MS] [--admin-port P]\n"
+    "                [--new-player-profile minimal|slg]\n";
+}  // namespace
+
 int main(int argc, char** argv) {
     gs::Options o;
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -916,13 +1028,15 @@ int main(int argc, char** argv) {
         else if (k == "--shards") o.shards = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--redis") o.redis = v;
         else if (k == "--flush-ms") o.flush_ms = std::atoi(v.c_str());
-        else {
-            std::fprintf(stderr, "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--redis h:p] [--flush-ms MS]\n");
+        else if (k == "--admin-port") o.admin_port = std::uint16_t(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "--new-player-profile" && gs::parse_profile(v, o.profile)) {
+        } else {
+            std::fprintf(stderr, "%s", kUsage);
             return 2;
         }
     }
     if (o.nodes.empty() || o.shards == 0) {
-        std::fprintf(stderr, "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--redis h:p] [--flush-ms MS]\n");
+        std::fprintf(stderr, "%s", kUsage);
         return 2;
     }
     std::signal(SIGINT, gs::on_signal);

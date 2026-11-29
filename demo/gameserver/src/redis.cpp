@@ -63,29 +63,99 @@ bool Redis::flush_out() {
     return true;
 }
 
-bool Redis::read_exact(std::size_t n, std::string& out) {
-    while (in_.size() - in_pos_ < n) {
-        char buf[64 * 1024];
-        const ssize_t r = ::recv(fd_, buf, sizeof buf, 0);
-        if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) return fail("redis: connection closed");
-        if (in_pos_ > 0) {
-            in_.erase(0, in_pos_);
-            in_pos_ = 0;
-        }
-        in_.append(buf, std::size_t(r));
+namespace {
+
+// One line up to CRLF starting at `pos`; npos when it is not complete.
+std::size_t line_end(std::string_view in, std::size_t pos) {
+    const auto e = in.find("\r\n", pos);
+    return e == std::string_view::npos ? std::string_view::npos : e;
+}
+
+bool parse_int(std::string_view s, std::int64_t& v) {
+    if (s.empty() || s.size() > 20) return false;
+    std::size_t i = 0;
+    bool neg = false;
+    if (s[0] == '-') {
+        neg = true;
+        i = 1;
+        if (s.size() == 1) return false;
     }
-    out.assign(in_, in_pos_, n);
-    in_pos_ += n;
+    std::int64_t x = 0;
+    for (; i < s.size(); ++i) {
+        if (s[i] < '0' || s[i] > '9') return false;
+        x = x * 10 + (s[i] - '0');
+    }
+    v = neg ? -x : x;
     return true;
 }
 
-bool Redis::read_line(std::string& line) {
+std::size_t parse_at(std::string_view in, std::size_t pos, RespValue& out, std::size_t max_bulk, int depth) {
+    if (depth > 8) return kRespBad;
+    if (pos >= in.size()) return 0;
+    const std::size_t e = line_end(in, pos + 1);
+    if (e == std::string_view::npos) return in.size() - pos > 64 * 1024 ? kRespBad : 0;
+    const std::string_view text = in.substr(pos + 1, e - pos - 1);
+    const std::size_t after = e + 2;
+    out.elements.clear();
+    out.str.clear();
+    switch (in[pos]) {
+        case '+': out.type = RespValue::simple; out.str.assign(text); return after - pos;
+        case '-': out.type = RespValue::error; out.str.assign(text); return after - pos;
+        case ':':
+            out.type = RespValue::integer;
+            return parse_int(text, out.number) ? after - pos : kRespBad;
+        case '$': {
+            std::int64_t n = 0;
+            if (!parse_int(text, n) || n < -1) return kRespBad;
+            if (n == -1) {
+                out.type = RespValue::nil;
+                return after - pos;
+            }
+            if (std::uint64_t(n) > max_bulk) return kRespBad;
+            if (in.size() - after < std::size_t(n) + 2) return 0;
+            if (in.compare(after + std::size_t(n), 2, "\r\n") != 0) return kRespBad;
+            out.type = RespValue::bulk;
+            out.str.assign(in.substr(after, std::size_t(n)));
+            return after + std::size_t(n) + 2 - pos;
+        }
+        case '*': {
+            std::int64_t n = 0;
+            if (!parse_int(text, n) || n < -1 || n > (1 << 20)) return kRespBad;
+            if (n == -1) {
+                out.type = RespValue::nil;
+                return after - pos;
+            }
+            out.type = RespValue::array;
+            std::size_t at = after;
+            std::vector<RespValue> elements(static_cast<std::size_t>(n));
+            for (RespValue& el : elements) {
+                const std::size_t used = parse_at(in, at, el, max_bulk, depth + 1);
+                if (used == 0 || used == kRespBad) return used;
+                at += used;
+            }
+            out.elements = std::move(elements);
+            return at - pos;
+        }
+        default: return kRespBad;
+    }
+}
+
+}  // namespace
+
+std::size_t parse_resp(std::string_view in, RespValue& out, std::size_t max_bulk) {
+    return parse_at(in, 0, out, max_bulk, 0);
+}
+
+bool Redis::read_value(RespValue& v) {
     for (;;) {
-        const auto end = in_.find("\r\n", in_pos_);
-        if (end != std::string::npos) {
-            line.assign(in_, in_pos_, end - in_pos_);
-            in_pos_ = end + 2;
+        const std::size_t used = parse_resp(std::string_view(in_).substr(in_pos_), v);
+        if (used == kRespBad) return fail("redis: bad reply");
+        if (used > 0) {
+            in_pos_ += used;
+            if (in_pos_ == in_.size()) {
+                in_.clear();
+                in_pos_ = 0;
+            }
             return true;
         }
         char buf[64 * 1024];
@@ -101,24 +171,19 @@ bool Redis::read_line(std::string& line) {
 }
 
 bool Redis::read_reply(std::optional<std::string>* bulk) {
-    std::string line;
-    if (!read_line(line) || line.empty()) return fail("redis: bad reply");
-    switch (line[0]) {
-        case '+':
-        case ':': return true;
-        case '-': ok_ = false; error_ = line.substr(1); return false;
-        case '$': {
-            const long n = std::strtol(line.c_str() + 1, nullptr, 10);
-            if (n < 0) {
-                if (bulk) bulk->reset();
-                return true;
-            }
-            std::string data, crlf;
-            if (!read_exact(std::size_t(n), data) || !read_exact(2, crlf)) return false;
-            if (bulk) *bulk = std::move(data);
+    RespValue v;
+    if (!read_value(v)) return false;
+    switch (v.type) {
+        case RespValue::simple:
+        case RespValue::integer: return true;
+        case RespValue::error: ok_ = false; error_ = v.str; return false;
+        case RespValue::nil:
+            if (bulk) bulk->reset();
             return true;
-        }
-        default: return fail("redis: unexpected reply " + line);
+        case RespValue::bulk:
+            if (bulk) *bulk = std::move(v.str);
+            return true;
+        default: return fail("redis: unexpected reply");
     }
 }
 

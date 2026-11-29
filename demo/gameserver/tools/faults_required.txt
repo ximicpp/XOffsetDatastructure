@@ -1,0 +1,4 @@
+# Fault scenarios that must pass (demo/gameserver/tools/run_faults.sh). The
+# others run report-only until the pull request that fixes them adds them
+# here.
+baseline

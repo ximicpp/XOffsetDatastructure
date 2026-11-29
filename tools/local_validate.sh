@@ -12,13 +12,14 @@
 #   quick    PRs that leave the library alone (bench/, tools/, tests/, docs/): meta gcc smoke
 #            p2996; refuses to run when a top-level source file, CMakeLists.txt or cmake/
 #            differs from the base
-#   daily    once a day on the head of main: tsan, demo, the whole C++20/C++23 matrix, every
-#            client column and wire-matrix (the steps the pr tier leaves out)
+#   daily    once a day on the head of main: tsan, demo, gameserver, the whole C++20/C++23
+#            matrix, every client column and wire-matrix (the steps the pr tier leaves out)
 #   full     the default before 2026-11-11: pr plus the C++20/C++23 matrix and wire-matrix
-#   release  the same as --release: every step, tsan, demo and every client column included
+#   release  the same as --release: every step, tsan, demo, gameserver and every client column
+#            included
 #
 # Steps, in this order (--steps LIST picks them by name; --clients adds every client column;
-# LIST may also name the groups "classic" = the steps up to demo, "matrix" = the C++20/C++23
+# LIST may also name the groups "classic" = the steps up to gameserver, "matrix" = the C++20/C++23
 # columns and "clients" = the client columns):
 #   meta      the library's own files (top-level *.hpp, *.cpp) use reflection (std::meta, ^^)
 #             only in xoffset_schema_reflect.hpp; every other walk goes through the schema
@@ -52,6 +53,12 @@
 #             --evil failure inputs. The only run of the server -> client path between
 #             processes over TCP (handshake, snapshots, deltas, write-backs); release and
 #             daily only
+#   gameserver the multi-process game server demo (demo/gameserver), GCC 16 Release (C++26
+#             reflection): gs_logic, gs_gateway, gs_bot and the unit tests, then CTest -L demo:
+#             the unit tests, the end-to-end run and tools/run_faults.sh all (the scenarios in
+#             demo/gameserver/tools/faults_required.txt must pass, the others report). Needs
+#             redis-server and redis-cli on the host (copied with their libraries into the
+#             cache and run in the image); release and daily only
 # The C++20/C++23 build matrix (XOFFSET_CXX_STANDARD, XOFFSET_RECORD field lists), each
 # column a Release build + full CTest unless named -asan:
 #   gcc13-c++20          the host's GCC 13         gcc13-c++20-asan    same, Debug + ASan/UBSan
@@ -108,7 +115,7 @@ P2996_ROOT=${P2996_ROOT:-/opt/p2996-toolchain}
 P2996_TARBALL=${P2996_TARBALL:-/mnt/project-files/toolchains/p2996-d77eff1-linux-x86_64.tar.xz}
 CACHE=${XO_VALIDATE_CACHE:-$HOME/.cache/xo-validate}
 SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
-CLASSIC_STEPS="meta gcc asan tsan fuzz diff smoke ir p2996 p2996-ir asm demo"
+CLASSIC_STEPS="meta gcc asan tsan fuzz diff smoke ir p2996 p2996-ir asm demo gameserver"
 ASM_STRICT=0
 CLIENT_STEPS="msvc-c++20 msvc-c++23 clang-cl-c++20 mingw-c++20 ndk29-c++20 ndk30-c++20"
 # client-c++20 picks the first of these the host can run.
@@ -121,9 +128,9 @@ FULL_STEPS="${RELEASE_STEPS/ tsan / }"
 for c in $CLIENT_STEPS; do FULL_STEPS=${FULL_STEPS/ $c / }; done
 FULL_STEPS="$FULL_STEPS client-c++20"
 PR_STEPS="${CLASSIC_STEPS/ tsan / }"
-PR_STEPS="${PR_STEPS% demo} diff-c++20 client-c++20"
+PR_STEPS="${PR_STEPS% demo gameserver} diff-c++20 client-c++20"
 QUICK_STEPS="meta gcc smoke p2996"
-DAILY_STEPS="tsan demo $MATRIX_GROUP $CLIENT_STEPS wire-matrix"
+DAILY_STEPS="tsan demo gameserver $MATRIX_GROUP $CLIENT_STEPS wire-matrix"
 TIER=pr
 CLIENTS=0
 MSVC_ROOT=${XOFFSET_MSVC_ROOT:-/opt/msvc}
@@ -407,6 +414,45 @@ step_demo() {
             demo/mapstate/tools/run_all_tiers.sh '$WORK/demo/bin/Release' '$WORK/demo-results'"
 }
 
+# redis-server and redis-cli of the host with the libraries they load (all but the C
+# library), for the GCC 16 image, which has no Redis: bin/ holds wrappers that set
+# LD_LIBRARY_PATH. The host's glibc is older than the image's, so they run there.
+gameserver_redis_bundle() {
+    local dir=$1 server cli b lib name
+    server=$(command -v redis-server) || return 1
+    cli=$(command -v redis-cli) || return 1
+    rm -rf "$dir"
+    mkdir -p "$dir/bin" "$dir/lib"
+    cp "$server" "$dir/lib/redis-server.bin" && cp "$cli" "$dir/lib/redis-cli.bin" || return 1
+    for b in "$server" "$cli"; do
+        for lib in $(ldd "$b" | awk '$3 ~ /^\// { print $3 }'); do
+            case $(basename "$lib") in libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|ld-linux*) continue ;; esac
+            cp -L "$lib" "$dir/lib/" || return 1
+        done
+    done
+    for name in redis-server redis-cli; do
+        printf '#!/bin/sh\nexec env LD_LIBRARY_PATH="%s/lib" "%s/lib/%s.bin" "$@"\n' "$dir" "$dir" "$name" > "$dir/bin/$name"
+        chmod +x "$dir/bin/$name"
+    done
+}
+
+# The game server demo, built and run in the GCC 16 image with the host's Redis.
+step_gameserver() {
+    local rb="$CACHE/redis-bundle"
+    if [[ ! -x $rb/bin/redis-server ]]; then
+        gameserver_redis_bundle "$rb" || { echo "no redis-server and redis-cli on the host (apt-get install redis-server)"; return 1; }
+    fi
+    rm -rf "$WORK/gameserver/demo/gameserver/faults"
+    in_gcc "cmake -S . -B '$WORK/gameserver' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
+            -DXOFFSET_BUILD_GAMESERVER_DEMO=ON -DXOFFSET_BUILD_TESTS=ON -DXOFFSET_BUILD_TOOLS=OFF \
+            -DXOFFSET_BUILD_EXAMPLES=OFF '-DGS_REDIS_SERVER=$rb/bin/redis-server' '-DGS_REDIS_CLI=$rb/bin/redis-cli' &&
+        cmake --build '$WORK/gameserver' --target gs_logic gs_gateway gs_bot gs_unit_tests --parallel $JOBS &&
+        PATH='$rb/bin':\$PATH ctest --test-dir '$WORK/gameserver' -L demo --output-on-failure --timeout 1800"
+    local rc=$? sum="$WORK/gameserver/demo/gameserver/faults/summary.tsv"
+    [[ -f $sum ]] && awk -F'\t' 'NR > 1 { printf "fault scenario %s: %s (%s)\n", $1, $2, $3 == "yes" ? "required" : "report-only" }' "$sum"
+    return $rc
+}
+
 # Class-0 evidence per compiler, on the Ir builds when those steps ran (else builds them).
 step_asm() {
     local c rc=0 r
@@ -584,6 +630,7 @@ print(f"{n} C++26-only tests/tools not built")' "$WORK/m-$s/test-inventory.json"
         meta) grep -E '^(reflection outside the backend|CJK characters|packaging closure): [0-9]' "$f" | paste -sd ';' ;;
         smoke) grep -E 'bench smoke passed|input wire' "$f" | tail -n 1 ;;
         demo) grep -E '^summarize: |^(selftest|schema lock check|evil): ' "$f" | paste -sd ';' ;;
+        gameserver) { ctest_line "$f"; grep -E '^fault scenario ' "$f" | sed 's/^fault scenario //'; } | paste -sd ';' ;;
         asm) for c in gcc16 p2996; do [[ -f $WORK/asm-$c.json ]] && python3 -c 'import json, sys
 print(sys.argv[2] + ": " + json.load(open(sys.argv[1]))["verdict"])' "$WORK/asm-$c.json" "$c"; done | paste -sd ';' ;;
         ir|p2996-ir)

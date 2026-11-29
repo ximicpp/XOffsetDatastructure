@@ -136,6 +136,7 @@ Conn& Loop::adopt(int fd, std::size_t max_frame) {
     c->last_recv_us = now_us();
     Conn& ref = *c;
     conns_.emplace(ref.id, std::move(c));
+    open_.store(conns_.size(), std::memory_order_relaxed);
 #ifdef __linux__
     epoll_event ev{};
     ev.events = EPOLLIN;
@@ -160,10 +161,8 @@ void Loop::send(Conn& c, std::uint8_t type, std::string_view body) { send(c, typ
 
 void Loop::send(Conn& c, std::uint8_t type, std::string_view head, std::string_view body) {
     if (c.dead || c.closing) return;
-    put_u32(c.out, std::uint32_t(1 + head.size() + body.size()));
-    put_u8(c.out, type);
-    c.out.append(head);
-    c.out.append(body);
+    append_frame(c.out, type, head, body);
+    pending_out_.fetch_add(5 + head.size() + body.size(), std::memory_order_relaxed);
     queue(c);
 }
 
@@ -226,21 +225,16 @@ void Loop::read_ready(Conn& c) {
         close(c);
         return;
     }
-    std::size_t pos = 0;
-    while (!c.dead && c.in.size() - pos >= 5) {
-        Reader r{std::string_view(c.in).substr(pos, 4)};
-        const std::uint32_t len = r.u32();
-        if (len == 0 || len > c.max_frame + 1) {  // before buffering anything more
-            close(c);
-            return;
-        }
-        if (c.in.size() - pos - 4 < len) break;
-        const std::uint8_t type = std::uint8_t(c.in[pos + 4]);
-        const std::string_view body(c.in.data() + pos + 5, len - 1);
-        pos += 4 + std::size_t(len);
+    bool bad = false;
+    const std::size_t used = split_frames(c.in, c.max_frame, bad, [&](std::uint8_t type, std::string_view body) {
         if (on_frame_) on_frame_(c, type, body);
+        return !c.dead;
+    });
+    if (bad) {  // before buffering anything more
+        close(c);
+        return;
     }
-    c.in.erase(0, pos);
+    c.in.erase(0, used);
 }
 
 void Loop::set_write_interest(Conn& c, bool on) {
@@ -260,6 +254,7 @@ void Loop::write_ready(Conn& c) {
         if (n > 0) {
             c.out_pos += std::size_t(n);
             c.bytes_out += std::size_t(n);
+            pending_out_.fetch_sub(std::uint64_t(n), std::memory_order_relaxed);
             continue;
         }
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
@@ -312,9 +307,11 @@ void Loop::reap() {
         auto it = conns_.find(id);
         if (it == conns_.end()) continue;
         ::close(it->second->fd);  // also leaves the epoll set
+        pending_out_.fetch_sub(it->second->out.size() - it->second->out_pos, std::memory_order_relaxed);
         conns_.erase(it);
     }
     dead_.clear();
+    open_.store(conns_.size(), std::memory_order_relaxed);
 }
 
 void Loop::run(int tick_ms, const std::function<void()>& tick) {
@@ -331,6 +328,7 @@ void Loop::run(int tick_ms, const std::function<void()>& tick) {
 #ifdef __linux__
         const int n = epoll_wait(ep_, events.data(), int(events.size()), timeout);
         if (n < 0 && errno != EINTR) break;
+        const std::uint64_t woke = now_us();
         for (int i = 0; i < n; ++i) {
             const std::uint64_t tag = events[std::size_t(i)].data.u64;
             const std::uint32_t re = events[std::size_t(i)].events;
@@ -359,6 +357,7 @@ void Loop::run(int tick_ms, const std::function<void()>& tick) {
         }
         const int rc = ::poll(fds.data(), nfds_t(fds.size()), timeout);
         if (rc < 0 && errno != EINTR) break;
+        const std::uint64_t woke = now_us();
         if (fds[0].revents) drain_posted();
         for (std::size_t i = 0; i < listeners_.size(); ++i)
             if (fds[1 + i].revents) accept_ready(i);
@@ -380,6 +379,8 @@ void Loop::run(int tick_ms, const std::function<void()>& tick) {
             next_tick = now_us() + std::uint64_t(tick_ms) * 1000;
         }
         reap();
+        const std::uint64_t busy = now_us() - woke;
+        if (busy > max_stall_us_.load(std::memory_order_relaxed)) max_stall_us_.store(busy, std::memory_order_relaxed);
     }
 }
 
