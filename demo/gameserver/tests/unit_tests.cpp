@@ -1,7 +1,8 @@
 // Unit tests of the game server demo's building blocks: frame splitting (both
 // framings), RESP parsing, the metrics text format, admin requests, SHA-256,
-// HMAC and the login tickets, and the player profiles. CTest gameserver_unit
-// (label demo).
+// HMAC and the login tickets, the player profiles, the reconnect backoff,
+// non-blocking connects and the buffer limits. CTest gameserver_unit (label
+// demo).
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
 #include "gs/game.hpp"
@@ -9,8 +10,12 @@
 #include "gs/net.hpp"
 #include "gs/redis.hpp"
 
+#include <arpa/inet.h>
 #include <cstdio>
+#include <netinet/in.h>
 #include <string>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -348,6 +353,82 @@ void test_profiles() {
     std::printf("slg profile: %zu heroes, %zu items, %zu bytes saved\n", heroes, items, saved);
 }
 
+void test_backoff() {
+    gs::Backoff b;
+    CHECK(b.due(0));  // the first attempt goes at once
+    const std::uint64_t now = 1'000'000;
+    std::vector<std::uint64_t> delays;
+    for (int i = 0; i < 7; ++i) {
+        b.attempt(now);
+        delays.push_back(b.next_us - now);
+        CHECK(!b.due(now) && b.due(b.next_us));
+    }
+    CHECK((delays == std::vector<std::uint64_t>{100'000, 200'000, 400'000, 800'000, 1'600'000, 2'000'000, 2'000'000}));
+    b.reset();  // the link was verified
+    CHECK(b.due(now));
+    b.attempt(now);
+    CHECK(b.next_us - now == 100'000);
+}
+
+std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t len = sizeof a;
+    getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len);
+    return ntohs(a.sin_port);
+}
+
+void test_async_connect() {
+    gs::Loop loop;
+    const int lfd = gs::listen_tcp(0);
+    CHECK(lfd >= 0);
+    if (lfd < 0) return;
+    const std::uint16_t port = local_port(lfd);
+    // A port nobody listens on (taken, then given back).
+    const int tmp = gs::listen_tcp(0);
+    const std::uint16_t dead_port = local_port(tmp);
+    ::close(tmp);
+
+    std::vector<std::uint8_t> got;
+    bool refused = false;
+    std::uint64_t refused_id = 0;
+    loop.listen(lfd, gs::Framing::server, 1 << 16, [](gs::Conn&) {});
+    loop.on_frame([&](gs::Conn&, std::uint8_t t, std::string_view) {
+        got.push_back(t);
+        if (got.size() == 2 && refused) loop.stop();
+    });
+    loop.on_close([&](gs::Conn& c) {
+        if (c.id == refused_id) refused = true;
+        if (got.size() == 2 && refused) loop.stop();
+    });
+    // Frames sent while the connect is in progress go out when it completes.
+    const int fd = gs::connect_tcp_async("127.0.0.1", port);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        gs::Conn& c = loop.connect(fd, gs::Framing::server, 1 << 16);
+        loop.send(c, 7, "first");
+        loop.send(c, 8, "second");
+    }
+    // A refused connect: an error at once, or a close from the loop.
+    const int dfd = gs::connect_tcp_async("127.0.0.1", dead_port);
+    if (dfd < 0) refused = true;
+    else refused_id = loop.connect(dfd, gs::Framing::server, 1 << 16).id;
+    int ticks = 0;
+    loop.run(5, [&] {
+        if (++ticks > 400) loop.stop();  // 2 s
+    });
+    CHECK((got == std::vector<std::uint8_t>{7, 8}));
+    CHECK(refused);
+}
+
+void test_limits() {
+    // A player or city buffer at its limit still fits the slot class below
+    // the next one (the slot header comes off the slot size), so it stays in
+    // a pinned slot and never needs its own memory mapping.
+    CHECK(gs::kPlayerLimit + gs::kSlotHeader == std::size_t(128) << 10);
+    CHECK(gs::kCityLimit + gs::kSlotHeader == std::size_t(64) << 10);
+    CHECK(gs::kClientOutLimit < gs::kLinkBusyBytes && gs::kLinkBusyBytes < gs::kLinkFailBytes);
+}
+
 }  // namespace
 
 int main() {
@@ -358,6 +439,9 @@ int main() {
     test_metrics();
     test_admin_request();
     test_profiles();
+    test_backoff();
+    test_async_connect();
+    test_limits();
     std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }

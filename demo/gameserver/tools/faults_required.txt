@@ -2,3 +2,9 @@
 # others run report-only until the pull request that fixes them adds them
 # here.
 baseline
+node-kill
+gateway-kill
+multi-gateway
+slow-client
+overload
+capacity

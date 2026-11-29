@@ -55,13 +55,16 @@ services, and the in-house stacks they inspired):
   HMAC in constant time and the expiry, and keeps nothing per ticket. Session tokens come from
   `getrandom`.
 - Sessions by player: one connection per player (a newer login closes the older one), a token for
-  resuming, a grace period after a drop, then `l_logout` to the node. A login the node does not answer
-  within 5 s fails with `g_login_fail(unavailable)`.
+  resuming, a grace period after a drop, then `l_logout` to the node. Logins go to the nodes at
+  `--login-rate` (2,000 per second by default, 100 ms of burst). A login the node does not answer within
+  5 s is sent again; a client whose login no node took within 5 s gets `g_login_fail(unavailable)`.
 - Routing: `gs:route:<id>` in Redis, else the home node (`id % nodes`). `l_moved` from a node updates the
   session's route; `l_unknown` (the node does not hold the player) logs the session in again.
-- Answers a command itself when it cannot forward it: `rate_limited` over the session's rate,
-  `retry_later` without a verified link to the node or while the session logs in again.
+- Answers a command itself when it cannot forward it: `rate_limited` over the session's rate (resync
+  requests count against it too), `retry_later` without a verified link to the node or while the
+  session logs in again, `busy` while the node link has 4 MiB unsent.
 - Never parses a command; the bytes go to the node as the client sent them.
+- Failures and limits: see [Failures and limits](#failures-and-limits).
 
 **`gs_logic`** (an IO thread, N shard threads, a write-behind thread)
 
@@ -82,16 +85,24 @@ services, and the in-house stacks they inspired):
   source shard saves both images, erases the player, remembers where it went (commands that still arrive
   get `retry_later`; nodes never forward commands) and sends `n_migrate` with `last_seq`. The target
   reloads the images at the trusted tier, writes the directory, tells the gateway (`l_moved`), and sends
-  key deltas.
+  key deltas. Logout, resync and migration requests count only from the gateway the player is bound to.
+- Joining an alliance is idempotent (a member joining its alliance again is accepted) and is answered
+  when the alliance's node answered; with no answer within `--join-timeout-ms` (2 s) the command gets
+  `retry_later`.
 
 **`gs_bot`** (one event loop thread)
 
 - N clients, each with a replica of its player and city (`XReceiver<from_server>::apply_delta`). Each
   picks a command its replica says the rules accept (collect, upgrade the farm when it has the gold,
-  rename, join a random alliance once) and keeps one command in flight at the target rate. Latency is
-  from the first send of a command to its answer (the ack on its delta, or `accepted`). After `busy`,
-  `retry_later` or `rate_limited` it sends the command again with a new seq. The protocol state
-  (`ClientSession`) is apart from the sockets.
+  rename, join a random alliance once) and keeps one command in flight at the target rate
+  (`--window N`: up to N, sent at the rate without waiting for answers; the extra ones are always
+  `collect`, valid in any state). Latency is from the first send of a command to its answer (the ack on
+  its delta, or `accepted`). After `busy`, `retry_later` or `rate_limited` it sends the command again
+  with a new seq. The protocol state (`ClientSession`) is apart from the sockets.
+- For the fault scenarios: `--schedule RATE:SECONDS,...` (load segments, latency per segment),
+  `--switch N --gateway2 H:P` (N bots log in through a second gateway and leave their first connection
+  open), `--slow N` (clients that ask for key deltas and never read), `--expect-login-fail REASON` (every
+  login must be refused so).
 - During the run: session resumes (drop the connection, reconnect with the token), migrations of players
   to another node (`POST /migrate` on the gateway's admin port), and before the run a set of
   hostile-client checks: frames out of order or too long, a bad schema hello, another protocol version,
@@ -116,10 +127,11 @@ links.
 | Command | `c_command` (`seq`) -> `l_command` -> (sequence rules, view, rules, change) -> `l_downlink` -> `g_downlink`, the last one with the ack flag; or `l_result` -> `g_result` (`seq`, code) |
 | Resume | new connection, `c_hello`, `c_login` with the token -> `l_login` (resume) -> `l_login_ok` -> `g_login_ok` -> key deltas |
 | Resync | `c_resync` (a delta did not apply) -> `l_resync` -> key deltas |
-| Join an alliance | `c_command` -> `g_result(accepted)`; player's node `n_join` -> alliance's node -> `n_joined` -> player's node -> delta |
+| Join an alliance | `c_command`; player's node `n_join` -> alliance's node -> `n_joined` -> player's node -> delta with the ack (or `g_result(accepted)` when nothing changed) |
 | Migrate | `POST /migrate` -> `l_migrate` -> `n_migrate` (images, `last_seq`) -> Redis route -> `l_moved` -> key deltas |
 | Not here | `l_command` to a node that does not hold the player -> `l_result(retry_later)` + `l_unknown` -> `l_login` (resume, with the highest seq forwarded) where the player is |
 | Logout | `c_logout` -> `l_logout` -> save (write-behind) |
+| Taken over | `c_login` through another gateway -> the node binds the player there -> `l_kick` to the old gateway -> `g_error` and close of the old connection |
 
 ### Sequence numbers and results
 
@@ -135,7 +147,11 @@ loaded and moves it with a migration:
    commands with `seq <= last_seq` (they ran) and sends the others again with the same seq (they never
    arrived). The `rolled_back` flag says the node had to load the player again (from storage); it then
    starts `last_seq` at the highest seq the gateway had forwarded, so in-flight commands up to it did
-   not apply and never will, and the client reports them so. Seqs never go down.
+   not apply and never will, and the client reports them so. Seqs never go down. A `g_login_ok` on a
+   live connection means the same: the gateway logged the session in again after its node link
+   failed, and commands in flight on the old link are settled by its `last_seq`. With several commands
+   in flight, "handled" also covers one that was turned away and whose answer was lost with the
+   connection; the key deltas show the state either way.
 4. `busy`, `retry_later` and `rate_limited` leave `last_seq` alone; the client sends the command again
    with a new seq. After a `rolled_back` key delta it drops such a command instead: it was chosen from
    a state that is gone. The bots count a `refused` for a command that was in flight across a rollback
@@ -145,6 +161,28 @@ loaded and moves it with a migration:
 
 `l_ack` carries the node's shard count and an incarnation number that changes at every start, so a
 gateway sees that a node restarted.
+
+### Failures and limits
+
+| Failure or load | What the servers do | What the client sees |
+| --- | --- | --- |
+| A logic node dies and restarts | The gateway suspends the node's sessions (commands get `retry_later`), reconnects with backoff (100 ms doubling to 2 s, 3 s for the handshake) and, once the link is verified, logs every session in again at `--login-rate`; the node loads the players from storage | `g_login_ok` on its live connection with `rolled_back`, key deltas; in-flight commands up to `last_seq` reported as not applied |
+| The link to a node drops, the node lives | The same; the node still holds the players and answers with their `last_seq` | `g_login_ok` on its live connection, no rollback; commands that ran are settled by `last_seq`, the others sent again |
+| A gateway dies | The nodes detach its players and save and unload them after `--detach-grace-ms` (30 s) unless a gateway binds them again | Reconnects (to any gateway) and logs in; the node takes the player over |
+| A player logs in through another gateway | The node binds the player there and sends `l_kick` to the old gateway | The old connection gets `g_error` and is closed |
+| A client does not read | Its output stops at 64 KiB in the kernel (a fixed send buffer) and 256 KiB in the gateway; then the gateway closes the connection and keeps the session | A closed connection; a resume with the token |
+| A client sends too fast | Token bucket per session (`--rate`, burst twice that), resyncs included | `rate_limited`; the command is sent again with a new seq |
+| A node link with 4 MiB unsent / 64 MiB unsent | New commands to that node get `busy` / the link is closed like a failed one | `busy` / as for a dead node |
+| A shard mailbox over `--max-queue` (10,000) | The IO thread answers `busy` without posting the job | `busy` |
+| Too many connections or players | `--max-connections` (50,000) closes new connections at accept; `--max-players` refuses logins | A closed connection / `g_login_fail(full)` |
+| A library call fails on a shard (out of memory, a buffer at its limit) | Shards use the `try_*` entry points; a failed save keeps the entity dirty, a failed delta sends key deltas next; a job that throws anyway is logged, counted and dropped | The command's result; the node keeps running |
+
+A player buffer may grow to 128 KiB less the 64-byte slot header, a city to 64 KiB less it: at their
+limit they still fit the slot class below the next (`XOFFSET_SLOT_MAX_BYTES` is 256 KiB), so they stay
+in pinned slots inside 4 MiB chunks and never take a memory mapping of their own. A buffer past the slot
+classes gets its own mapping, and Linux allows 65,530 per process by default (`vm.max_map_count`): with
+a 256 KiB player limit (one mapping per player) the node aborted at about 28,500 players. With these
+limits 40,000 players use about 2,000 mappings.
 
 ## 4. Build and run
 
@@ -204,15 +242,18 @@ in Redis that differs from the bot's replica in any field.
 | `baseline` | none: 1,000 bots x 10 cmd/s for 20 s, with resumes, migrations and hostile clients | the servers counted each hostile input: refused hellos, forged and expired tickets, `rate_limited`, `duplicate`, `malformed` and `refused` results |
 | `node-kill` | `kill -9` of logic node 1 at second 4, restart at second 5 | node 1 holds its players again within 5 s |
 | `gateway-kill` | `kill -9` of the gateway at second 4, restart at second 10 | both nodes unload its players within the grace period (3 s) + 2 s |
+| `multi-gateway` | two gateways; 50 bots log in through the second while their first connection stays open; the second takes at most 52 connections | the first gateway closes the 50 old connections at `l_kick`; one session per player on the nodes; connections over `--max-connections` refused |
+| `slow-client` | 20 clients send 200 resync requests a second and never read, while 200 bots play | the gateway closes all 20; its RSS grows less than 20 MiB; the other bots' p99 stays under twice the one before |
+| `overload` | 1,000 bots ask for 200 cmd/s each for 10 s (`--window 64`, the gateway's default rate of 50), then 10 cmd/s | no process exits; RSS under 512 MiB (gateway) and 1 GiB (nodes); the excess gets `rate_limited` or `busy`; 5 s after the load drops, p99 is under twice the one before |
 | `redis-restart` | `kill -9` of Redis at second 4, restart at second 5 | failed save rounds are counted; the backlog is empty within 5 s |
-| `capacity` | 40,000 players on one logic node through 3 gateways | all of them loaded; fewer than 20,000 memory mappings |
+| `capacity` | 40,000 players on one logic node (`--max-players 40000`) through 3 gateways | all of them loaded; the next login gets `full`; fewer than 20,000 memory mappings |
 | `login-storm` | 40,000 bots log in at once | all in within 30 s; no heartbeat closes; no shard stall over 50 ms |
 
 The scenarios in `tools/faults_required.txt` must pass (the exit status says whether they did); the
-others report only, until the change that fixes them adds them to the list. Today only `baseline` is
-required: the others show the failures the next changes fix (a node that dies takes its sessions with
-it, a dead gateway leaves its players loaded, a Redis restart stops all saves, a node aborts past about
-32,000 players, and loads block the shard threads).
+others report only, until the change that fixes them adds them to the list. Required today: `baseline`,
+`node-kill`, `gateway-kill`, `multi-gateway`, `slow-client`, `overload` and `capacity`. `redis-restart`
+and `login-storm` show what the next change fixes (a Redis restart stops all saves, and loads block the
+shard threads).
 
 ## 5. Results
 
@@ -273,11 +314,13 @@ programs (three logic nodes, 200 bots, resumes and migrations): no reports.
 - **Transport security**: TLS on client links; mTLS or a private network on server links (the trusted tier
   between servers assumes one).
 - **Node failure**: a logic node that dies loses at most the changes since its last save round (1 s by
-  default); its players' sessions need a re-login on a live node. Production adds health checks and
-  takeover (and often a write-ahead log of commands).
+  default); the gateways log its sessions in again when it is back, and the clients hear `rolled_back`.
+  Production adds health checks and takeover by another node (and often a write-ahead log of
+  commands).
 - **Cold storage**: saves stay in Redis; a production system also writes them to a database.
 - **Scenes, AOI, battles**: see shared deltas and `demo/mapstate`; a battle service receives entity images
   and returns results the way migration does here.
-- **Several gateways**: links carry the gateway id and nodes route downlinks by it, but the demo starts one.
+- **Several gateways**: links carry the gateway id, nodes route downlinks by it and take a player over
+  from another gateway (`multi-gateway`), but `run_demo.sh` starts one and no balancer spreads clients.
 - **Async Redis on the IO paths**: the gateway's directory lookup at login and the shard's loads are
   blocking calls; production uses an async client or a cache.

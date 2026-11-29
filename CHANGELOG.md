@@ -5,6 +5,23 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: failure handling and capacity. When a gateway loses its link to a logic node it
+  suspends the node's sessions (commands get `retry_later`), reconnects without blocking and with
+  backoff (100 ms to 2 s, 3 s for the handshake), and once the link is verified logs every session in
+  again at `--login-rate` (shared with client logins); the client gets `g_login_ok` on its live
+  connection, with `rolled_back` when the node had to load the player again. Logic nodes detach the
+  players of a lost gateway and unload them after `--detach-grace-ms` (30 s), send `l_kick` to the old
+  gateway when a player logs in through another one, refuse logins over `--max-players` (`full`), answer
+  `busy` from the IO thread when a shard mailbox is over `--max-queue`, use the `try_*` entry points on
+  the shard threads and survive a job that throws. Alliance joins are idempotent and answered when the
+  alliance's node answers (`--join-timeout-ms`). Output limits: 256 KiB per client (over a fixed 64 KiB
+  kernel send buffer; then the connection is closed and the session kept), 4 MiB per node link (`busy`),
+  64 MiB (closed). `--max-connections` on the gateway. Player and city buffer limits are 128 KiB and
+  64 KiB less the slot header, so they stay in pinned slots: 40,000 players on one node use about 2,000
+  memory mappings (the node aborted at about 28,500 before). New fault scenarios `multi-gateway`,
+  `slow-client` and `overload`; `node-kill`, `gateway-kill`, `multi-gateway`, `slow-client`, `overload`
+  and `capacity` are now required. `gs_bot` can keep several commands in flight (`--window`) and gains
+  `--schedule`, `--switch`, `--slow` and `--expect-login-fail`. No library change.
 - `demo/gameserver`: protocol 2. Every command carries a sequence number and gets exactly one answer:
   the ack flag on its last delta, or `g_result` with a code (`accepted`, `malformed`, `refused`,
   `rate_limited`, `busy`, `retry_later`, `duplicate`). Logic nodes keep `last_seq` per player, move it

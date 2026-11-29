@@ -5,7 +5,9 @@
 // ticket signed with the gateway's secret, then it keeps a replica of its
 // player and city (key delta at login, small deltas after), chooses valid
 // commands from that replica and sends them at a set rate, one in flight at a
-// time. Every command carries a sequence number and must get an answer: the
+// time (--window N: up to N, sent at the rate without waiting for the answers;
+// the extra ones are always collect). Every command carries a sequence number
+// and must get an answer: the
 // ack flag on its last delta, or a result code. The latency of a command is
 // the time from its first send to that answer.
 //
@@ -18,6 +20,12 @@
 // end every bot logs out and the bot reads a random sample of the players back
 // from Redis and compares the player and city saves with the replicas, field
 // by field.
+//
+// Fault scenarios add: --switch (bots log in through a second gateway while
+// their first connection stays open: the servers must close it), --slow
+// (clients that ask for key deltas and never read: the gateway must close
+// them), --schedule (load segments, latency per segment) and
+// --expect-login-fail (every login must be refused with that reason).
 //
 // The run fails (exit status 1) when a hostile-client check fails, a command
 // times out or ends without an answer, the servers refuse a command the
@@ -33,6 +41,8 @@
 #include "xoffset_handshake.hpp"
 #include "xoffset_receiver.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -42,7 +52,9 @@
 #include <random>
 #include <string>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace gs {
@@ -59,6 +71,7 @@ struct Options {
     std::uint64_t first_player = 100000;
     double seconds = 10;
     double rate = 10;  // commands per second per bot
+    std::uint32_t window = 1;  // commands in flight per bot: above 1 the bots send at the rate without waiting
     std::uint32_t nodes = 2;
     std::uint32_t reconnects = 0;  // session resumes spread over the run
     std::uint32_t migrations = 0;  // players moved to another node during the run
@@ -70,6 +83,14 @@ struct Options {
     int login_timeout_s = 30;      // the measurement starts when every bot is in, or after this
     std::uint64_t outage_from_ms = 0, outage_to_ms = 0;  // a window (from the measurement start) left out of the target
     std::uint64_t seed = 12345;
+    std::string gateway2;            // --switch: the other gateway
+    std::uint32_t switch_n = 0;      // bots that log in through gateway2 at --switch-at-ms, their connection left open
+    std::uint64_t switch_at_ms = 4000;
+    std::uint32_t slow = 0;          // clients that send --slow-rate resync requests a second and never read
+    double slow_rate = 200;
+    std::uint64_t slow_at_ms = 0;    // from the measurement start
+    std::vector<std::pair<double, double>> schedule;  // (rate, seconds) segments in place of --rate and --seconds
+    int expect_login_fail = -1;      // >= 0: every login must be refused with this LoginFail
 };
 
 std::string make_login(std::string_view secret, std::uint64_t player, std::uint64_t token, std::uint64_t expiry) {
@@ -105,6 +126,14 @@ struct Stats {
     std::uint64_t login_failures[kLoginFailCodes] = {};
     std::uint64_t downlinks = 0, key_deltas = 0, small_deltas = 0, small_delta_bytes = 0, key_delta_bytes = 0;
     std::uint64_t resyncs = 0;
+    std::uint64_t relogins_seen = 0;    // g_login_ok on a live connection: the gateway logged the session in again
+    std::uint64_t rollback_logins = 0;  // logins of a session with client state that said rolled_back
+    std::uint64_t kicked = 0;           // first connections the servers closed after a --switch
+    std::uint64_t kick_messages = 0;    // "logged in elsewhere" on those connections
+    // --schedule: the segment being sent now, and per segment (by first send).
+    std::size_t segment = 0;
+    std::vector<Histogram> seg_latency;
+    std::vector<std::uint64_t> seg_completed;
 };
 
 using Send = std::function<void(std::uint8_t type, std::string_view body)>;
@@ -126,45 +155,50 @@ public:
     bool on_frame(std::uint8_t type, std::string_view body, std::uint64_t now, const Send& out);
 
     bool ready() const { return stage_ == live && !player_cursor_.empty() && !city_cursor_.empty(); }
-    bool in_flight() const { return cmd_.active; }
+    bool in_flight() const { return !cmds_.empty(); }
+    std::size_t in_flight_count() const { return cmds_.size(); }
     Stage stage() const { return stage_; }
 
-    // A command (its wire) with the next seq; ready() and !in_flight().
+    // A command (its wire) with the next seq; ready(). Several can be in
+    // flight: each has its own seq, and seqs go up in the order of sending.
     void send_command(std::string wire, std::uint64_t now, const Send& out) {
-        cmd_ = Command{};
-        cmd_.active = true;
-        cmd_.wire = std::move(wire);
-        cmd_.first_sent_us = now;
-        cmd_.measured = stats_.measuring;
+        Command& c = cmds_.emplace_back();
+        c.wire = std::move(wire);
+        c.first_sent_us = now;
+        c.measured = stats_.measuring;
+        c.segment = stats_.segment;
         ++stats_.sent;
-        transmit(now, out);
+        transmit(c, now, out);
     }
     // Timeouts, and the resends a result asked for. `out` is null while
-    // disconnected: the command waits for the resume, which settles it.
+    // disconnected: the commands wait for the resume, which settles them.
     void tick(std::uint64_t now, const Send* out) {
-        if (!cmd_.active || !out || !ready()) return;
-        if (cmd_.resend_at_us) {
-            if (now >= cmd_.resend_at_us) {
-                ++stats_.resends;
-                transmit(now, *out);
+        if (cmds_.empty() || !out || !ready()) return;
+        for (std::size_t i = 0; i < cmds_.size();) {
+            Command& c = cmds_[i];
+            if (c.resend_at_us) {
+                if (now >= c.resend_at_us) {
+                    ++stats_.resends;
+                    transmit(c, now, *out);
+                }
+            } else if (now - c.sent_us > 5'000'000) {
+                ++stats_.timeouts;
+                cmds_.erase(cmds_.begin() + std::ptrdiff_t(i));
+                continue;
             }
-            return;
-        }
-        if (now - cmd_.sent_us > 5'000'000) {
-            ++stats_.timeouts;
-            cmd_.active = false;
+            ++i;
         }
     }
-    void abandon() {  // the run ended with the command still in flight
-        if (!cmd_.active) return;
-        ++stats_.unresolved;
-        cmd_.active = false;
+    void abandon() {  // the run ended with commands still in flight
+        stats_.unresolved += cmds_.size();
+        cmds_.clear();
     }
     void logout(const Send& out) { out(c_logout, {}); }
 
     const std::uint64_t player;
     std::uint64_t token = 0;
     std::uint32_t node = 0;
+    bool saw_rollback_login = false;  // a login of this session (not a new one) said rolled_back
     TypedXBuffer<game::Player> player_view =
         TypedXBuffer<game::Player>::create(1024, XBuffer::maximum_capacity(kPlayerLimit));
     TypedXBuffer<game::City> city_view = TypedXBuffer<game::City>::create(512, XBuffer::maximum_capacity(kCityLimit));
@@ -172,41 +206,46 @@ public:
 
 private:
     struct Command {
-        bool active = false;
         bool measured = false;
         bool saw_rollback = false;  // the state went back while it was in flight
+        std::size_t segment = 0;
         std::string wire;
         std::uint32_t seq = 0;
         std::uint64_t first_sent_us = 0, sent_us = 0, resend_at_us = 0;
     };
 
-    void transmit(std::uint64_t now, const Send& out) {
-        cmd_.seq = next_seq_++;
-        cmd_.sent_us = now;
-        cmd_.resend_at_us = 0;
+    void transmit(Command& c, std::uint64_t now, const Send& out) {
+        c.seq = next_seq_++;
+        c.resend_at_us = 0;
+        send_seq(c, now, out);
+    }
+    void send_seq(Command& c, std::uint64_t now, const Send& out) {
+        c.sent_us = now;
         std::string head;
-        put_u32(head, cmd_.seq);
-        head += cmd_.wire;
+        put_u32(head, c.seq);
+        head += c.wire;
         out(c_command, head);
     }
-    void complete(std::uint64_t now, bool timed) {
-        if (cmd_.measured && stats_.measuring) {
+    // The command waiting for the answer to `seq` (not one waiting to be sent again).
+    Command* waiting(std::uint32_t seq) {
+        for (Command& c : cmds_)
+            if (!c.resend_at_us && c.seq == seq) return &c;
+        return nullptr;
+    }
+    void complete(Command& c, std::uint64_t now, bool timed) {
+        if (c.measured && stats_.measuring) {
             ++stats_.completed;
-            if (timed) stats_.latency.record(now - cmd_.first_sent_us);
+            if (timed) stats_.latency.record(now - c.first_sent_us);
+            if (c.segment < stats_.seg_latency.size()) {
+                ++stats_.seg_completed[c.segment];
+                if (timed) stats_.seg_latency[c.segment].record(now - c.first_sent_us);
+            }
         }
-        cmd_.active = false;
+        cmds_.erase(cmds_.begin() + (&c - cmds_.data()));
     }
     // last_seq from a login answer (reconnected) or a key delta (sequence rule 3).
     void settle(std::uint32_t last_seq, bool rolled_back, bool reconnected, bool fresh, const Send& out,
                 std::uint64_t now);
-    void send_again(std::uint64_t now, const Send& out) {
-        ++stats_.resent_same_seq;
-        cmd_.sent_us = now;
-        std::string head;
-        put_u32(head, cmd_.seq);
-        head += cmd_.wire;
-        out(c_command, head);
-    }
 
     const std::string& secret_;
     Stats& stats_;
@@ -215,34 +254,48 @@ private:
     XDeltaCursor player_cursor_, city_cursor_;
     bool resyncing_[2] = {false, false};
     std::uint32_t next_seq_ = 1;
-    Command cmd_;
+    std::vector<Command> cmds_;  // in flight, in the order of first sending
 };
 
 void ClientSession::settle(std::uint32_t last_seq, bool rolled_back, bool reconnected, bool fresh, const Send& out,
                            std::uint64_t now) {
     if (next_seq_ <= last_seq) next_seq_ = last_seq + 1;  // seqs never go down
-    if (!cmd_.active) return;
-    if (rolled_back) {
-        // Waiting to be sent again (it was turned away), or forwarded before
-        // the player was loaded again: it did not apply, and its wire was
-        // chosen from a state that is gone, so it is not sent again.
-        // In a new session its outcome is only in the key deltas.
-        if (cmd_.resend_at_us || cmd_.seq <= last_seq || (reconnected && fresh)) {
-            ++stats_.rolled_back;
-            cmd_.active = false;
-            return;
+    std::vector<std::uint32_t> again;  // seqs sent again, in seq order once the loop is done
+    for (std::size_t i = 0; i < cmds_.size();) {
+        Command& c = cmds_[i];
+        if (rolled_back) {
+            // Waiting to be sent again (it was turned away), or forwarded before
+            // the player was loaded again: it did not apply, and its wire was
+            // chosen from a state that is gone, so it is not sent again.
+            // In a new session its outcome is only in the key deltas.
+            if (c.resend_at_us || c.seq <= last_seq || (reconnected && fresh)) {
+                ++stats_.rolled_back;
+                cmds_.erase(cmds_.begin() + std::ptrdiff_t(i));
+                continue;
+            }
+            c.saw_rollback = true;
+            if (reconnected) again.push_back(c.seq);  // lost with the old connection, never forwarded
+            ++i;  // otherwise forwarded after the load: its answer comes
+            continue;
         }
-        cmd_.saw_rollback = true;
-        if (reconnected) send_again(now, out);  // lost with the old connection, never forwarded
-        return;  // otherwise forwarded after the load: its answer comes
+        // Turned away before: it goes again with a new seq whatever happened.
+        if (!reconnected || c.resend_at_us) {
+            ++i;
+            continue;
+        }
+        if (c.seq <= last_seq) {  // handled; its answer went with the old connection
+            ++stats_.handled_on_resume;
+            complete(c, now, false);
+            continue;
+        }
+        again.push_back(c.seq);  // never arrived: the same seq again
+        ++i;
     }
-    // Turned away before: it goes again with a new seq whatever happened.
-    if (!reconnected || cmd_.resend_at_us) return;
-    if (cmd_.seq <= last_seq) {  // it ran; its ack went with the old connection
-        ++stats_.handled_on_resume;
-        complete(now, false);
-    } else {  // never arrived: the same seq again
-        send_again(now, out);
+    // A lower seq after a higher one would be taken for a duplicate.
+    std::sort(again.begin(), again.end());
+    for (const std::uint32_t seq : again) {
+        ++stats_.resent_same_seq;
+        send_seq(*waiting(seq), now, out);
     }
 }
 
@@ -259,9 +312,18 @@ bool ClientSession::on_frame(std::uint8_t type, std::string_view body, std::uint
             node = r.u32();
             const std::uint32_t last_seq = r.u32();
             const std::uint8_t flags = r.u8();
-            if (!r.ok || stage_ != login) break;
+            if (!r.ok || (stage_ != login && stage_ != live)) break;
+            // On a live connection: the gateway logged the session in again
+            // (rule 3); commands in flight on its old link are lost.
+            const bool again = stage_ == live;
+            const bool fresh = !again && !(flags & login_resumed);
+            if (again) ++stats_.relogins_seen;
+            if ((flags & login_rolled_back) && !fresh) {
+                ++stats_.rollback_logins;
+                saw_rollback_login = true;
+            }
             stage_ = live;
-            settle(last_seq, flags & login_rolled_back, true, !(flags & login_resumed), out, now);
+            settle(last_seq, flags & login_rolled_back, true, fresh, out, now);
             return true;
         }
         case g_login_fail: {
@@ -298,8 +360,9 @@ bool ClientSession::on_frame(std::uint8_t type, std::string_view body, std::uint
                 ++stats_.small_deltas;
                 stats_.small_delta_bytes += delta.size();
             }
-            if ((flags & delta_ack) && cmd_.active && !cmd_.resend_at_us && seq == cmd_.seq) {
-                complete(now, true);
+            Command* c = (flags & delta_ack) ? waiting(seq) : nullptr;
+            if (c) {
+                complete(*c, now, true);
             } else if (key) {
                 settle(seq, flags & delta_rolled_back, false, false, out, now);
             }
@@ -310,22 +373,23 @@ bool ClientSession::on_frame(std::uint8_t type, std::string_view body, std::uint
             const std::uint8_t code = r.u8();
             if (!r.ok || code >= kResultCodes) break;
             ++stats_.results[code];
-            if (!cmd_.active || cmd_.resend_at_us || seq != cmd_.seq) return true;  // an older send's answer
+            Command* c = waiting(seq);
+            if (!c) return true;  // an older send's answer
             switch (Result(code)) {
-                case Result::accepted: complete(now, true); break;
-                case Result::duplicate: complete(now, false); break;  // it ran before
+                case Result::accepted: complete(*c, now, true); break;
+                case Result::duplicate: complete(*c, now, false); break;  // it ran before
                 case Result::busy:
                 case Result::retry_later:
                 case Result::rate_limited:  // not run: again, with a new seq (rule 4)
-                    cmd_.resend_at_us = now + 50'000 + (cmd_.first_sent_us + seq) % 50'000;
+                    c->resend_at_us = now + 50'000 + (c->first_sent_us + seq) % 50'000;
                     break;
                 case Result::malformed:
                 case Result::refused:
                     // The replica said it was valid: the servers disagree,
                     // unless the state went back after it was chosen.
-                    if (cmd_.saw_rollback) ++stats_.stale_refused;
+                    if (c->saw_rollback) ++stats_.stale_refused;
                     else ++stats_.errors;
-                    cmd_.active = false;
+                    cmds_.erase(cmds_.begin() + (c - cmds_.data()));
                     break;
             }
             return true;
@@ -343,24 +407,28 @@ bool ClientSession::on_frame(std::uint8_t type, std::string_view body, std::uint
 // A blocking client on a raw socket, for the checks below.
 class RawClient {
 public:
-    RawClient(const std::string& host, std::uint16_t port) : fd_(connect_tcp(host, port)) {}
+    RawClient(const std::string& host, std::uint16_t port, int rcvbuf = 0) : fd_(connect_tcp(host, port, rcvbuf)) {}
     ~RawClient() {
         if (fd_ >= 0) ::close(fd_);
     }
-    bool ok() const { return fd_ >= 0; }
-    void send_raw(const std::string& bytes) {
+    RawClient(const RawClient&) = delete;
+    RawClient& operator=(const RawClient&) = delete;
+    bool ok() const { return fd_ >= 0 && !failed_; }
+    // False once a send failed (the server closed the connection).
+    bool send_raw(const std::string& bytes) {
         std::size_t pos = 0;
-        while (fd_ >= 0 && pos < bytes.size()) {
+        while (fd_ >= 0 && !failed_ && pos < bytes.size()) {
             const ssize_t n = ::send(fd_, bytes.data() + pos, bytes.size() - pos, 0);
             if (n > 0) pos += std::size_t(n);
-            else if (n < 0 && errno == EAGAIN) wait(POLLOUT, 1000);
-            else break;
+            else if (n < 0 && (errno == EAGAIN || errno == EINTR)) wait(POLLOUT, 1000);
+            else failed_ = true;
         }
+        return ok();
     }
-    void send_frame(std::uint8_t type, std::string_view body) {
+    bool send_frame(std::uint8_t type, std::string_view body) {
         std::string f;
         append_frame(f, type, {}, body);
-        send_raw(f);
+        return send_raw(f);
     }
     // The next frame within `ms`; type 0 on timeout, 255 when the server closed.
     std::uint8_t read_frame(std::string& body, int ms) {
@@ -408,6 +476,7 @@ private:
         return ::poll(&p, 1, ms) > 0;
     }
     int fd_;
+    bool failed_ = false;
     std::string in_;
 };
 
@@ -575,6 +644,69 @@ int hostile_checks(const std::string& host, std::uint16_t port, const std::strin
     return failed;
 }
 
+// Clients that ask for key deltas `rate` times a second and never read (a 4
+// KiB receive window): the gateway must close them (kClientOutLimit) and keep
+// its memory. Runs on its own thread from `start` until `stop`; counts the
+// clients that logged in and those the gateway closed.
+struct SlowClients {
+    std::atomic<std::uint32_t> started{0}, closed{0};
+    void run(const std::string& host, std::uint16_t port, const std::string& secret, std::uint64_t first_player,
+             std::uint32_t n, double rate, const std::atomic<bool>& stop) {
+        std::vector<std::unique_ptr<RawClient>> clients;
+        std::string body;
+        for (std::uint32_t i = 0; i < n && !stop; ++i) {
+            auto c = std::make_unique<RawClient>(host, port, 4096);
+            c->send_frame(c_hello, make_hello(kProtocolVersion));
+            if (!c->expect(g_ack, body)) continue;
+            c->send_frame(c_login, make_login(secret, first_player + i, 0, unix_seconds() + 3600));
+            if (!c->expect(g_login_ok, body, 5000)) continue;
+            ++started;
+            clients.push_back(std::move(c));  // from here on it never reads
+        }
+        const auto every = std::chrono::microseconds(std::uint64_t(1e6 / std::max(rate, 1.0)));
+        std::vector<bool> open(clients.size(), true);
+        std::uint32_t still = std::uint32_t(clients.size());
+        while (!stop && still) {
+            for (std::size_t i = 0; i < clients.size(); ++i)
+                if (open[i] && !clients[i]->send_frame(c_resync, {})) {
+                    open[i] = false;
+                    --still;
+                    ++closed;
+                }
+            std::this_thread::sleep_for(every);
+        }
+    }
+};
+
+// --expect-login-fail: every login is refused with that reason (one at a time).
+int expect_refusals(const Options& o, const std::string& host, std::uint16_t port, const std::string& secret) {
+    std::uint32_t refused = 0, other = 0;
+    std::string body;
+    for (std::uint32_t i = 0; i < o.bots; ++i) {
+        RawClient c(host, port);
+        c.send_frame(c_hello, make_hello(kProtocolVersion));
+        int why = -1;
+        if (c.expect(g_ack, body)) {
+            c.send_frame(c_login, make_login(secret, o.first_player + i, 0, unix_seconds() + 3600));
+            for (;;) {
+                const std::uint8_t t = c.read_frame(body, 10000);
+                if (t == g_login_fail && !body.empty()) why = std::uint8_t(body[0]);
+                if (t == g_login_fail || t == g_login_ok || t == 0 || t == 255) break;
+            }
+        }
+        if (why == o.expect_login_fail) ++refused;
+        else ++other;
+    }
+    const char* name = login_fail_name(LoginFail(o.expect_login_fail));
+    std::printf("logins refused with %s: %u of %u\n%s\n", name, refused, o.bots, other ? "FAILED" : "OK");
+    if (!o.report.empty())
+        if (FILE* f = std::fopen(o.report.c_str(), "w")) {
+            std::fprintf(f, "{\"bots\":%u,\"refused\":%u,\"reason\":\"%s\"}\n", o.bots, refused, name);
+            std::fclose(f);
+        }
+    return other ? 1 : 0;
+}
+
 // ---- The runner: sockets, timing, the scenario --------------------------------------
 
 struct Bot {
@@ -586,6 +718,8 @@ struct Bot {
     std::uint64_t reconnect_start_us = 0;  // nonzero while resuming
     std::uint64_t migrate_start_us = 0;    // nonzero while waiting for the new owner's key delta
     std::uint64_t next_connect_us = 0;     // after a refused connect or login: wait before the next try
+    std::uint64_t old_conn = 0;            // --switch: the first connection, left open for the servers to close
+    int gw = 0;                            // 0: --gateway, 1: --gateway2
     bool logged_out = false;
 };
 
@@ -604,6 +738,8 @@ private:
     void on_frame(Conn& c, std::uint8_t type, std::string_view body);
     std::string choose_command(Bot& b, int& kind);
     bool request_migration(Bot& b);
+    void switch_gateways(std::uint64_t now);
+    double rate_now(std::uint64_t now);  // the rate of the segment `now` is in (sets stats_.segment)
     void tick();
     void verify();
     void write_report();
@@ -616,14 +752,20 @@ private:
     std::vector<std::unique_ptr<Bot>> bots_;
     TypedXBuffer<game::Command> out_ = TypedXBuffer<game::Command>::create(256, XBuffer::maximum_capacity(kCommandLimit));
     std::string wire_;
-    std::string host_, admin_host_;
-    std::uint16_t port_ = 0, admin_port_ = 0;
+    std::string host_, admin_host_, host2_;
+    std::uint16_t port_ = 0, admin_port_ = 0, port2_ = 0;
+    std::uint32_t switched_ = 0;
+    bool switch_done_ = false;
+    SlowClients slow_;
+    std::atomic<bool> slow_stop_{false};
+    std::thread slow_thread_;
 
     enum Phase { logging_in, measuring, draining, logging_out, done } phase_ = logging_in;
     std::uint64_t start_us_ = 0, measure_start_us_ = 0, measure_end_us_ = 0, phase_until_us_ = 0;
     std::uint64_t next_event_us_ = 0, event_every_us_ = 0;
     std::uint32_t reconnects_done_ = 0, migrations_done_ = 0, migration_requests_failed_ = 0;
     std::size_t rr_ = 0;
+    std::size_t last_segment_ = 0;
 
     Histogram login_, reconnect_, migrate_;
     std::uint64_t up_bytes_ = 0, down_bytes_ = 0, closed_bytes_in_ = 0, closed_bytes_out_ = 0;
@@ -635,7 +777,7 @@ private:
 };
 
 bool Runner::connect(Bot& b) {
-    const int fd = connect_tcp(host_, port_);
+    const int fd = b.gw ? connect_tcp(host2_, port2_) : connect_tcp(host_, port_);
     if (fd < 0) return false;
     Conn& c = loop_.adopt(fd, Framing::client, kServerFrameLimit);
     c.user = &b;
@@ -646,6 +788,10 @@ bool Runner::connect(Bot& b) {
 
 void Runner::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
     Bot& b = *static_cast<Bot*>(c.user);
+    if (c.id == b.old_conn) {  // the connection left behind by --switch: only its end matters
+        if (type == g_error) ++stats_.kick_messages;
+        return;
+    }
     const std::uint64_t now = now_us();
     b.s.city_key_seen = false;
     if (!b.s.on_frame(type, body, now, sender(c.id))) {
@@ -677,7 +823,9 @@ std::string Runner::choose_command(Bot& b, int& kind) {
     });
     auto cmd = out_.reset();
     cmd.player_id() = b.s.player;
-    const std::uint64_t roll = rng_() % 100;
+    // With commands in flight the replica may not show their effect yet:
+    // only a command that is valid in any state (collect).
+    const std::uint64_t roll = b.s.in_flight() ? 100 : rng_() % 100;
     kind = 0;
     if (alliance == 0 && roll < 2) {
         kind = 3;
@@ -712,9 +860,52 @@ bool Runner::request_migration(Bot& b) {
     return true;
 }
 
+// --switch: these bots log in through the other gateway, a new session,
+// while their first connection stays open: the logic node takes the player
+// over and the first gateway must close that connection (l_kick).
+void Runner::switch_gateways(std::uint64_t now) {
+    switch_done_ = true;
+    for (auto& bp : bots_) {
+        if (switched_ >= opt_.switch_n) break;
+        Bot& b = *bp;
+        if (b.gw != 0 || !b.s.ready() || b.migrate_start_us || b.reconnect_start_us) continue;
+        b.old_conn = b.conn;
+        b.conn = 0;
+        b.gw = 1;
+        b.s.disconnected();
+        b.s.token = 0;
+        ++switched_;
+        if (!connect(b)) b.next_connect_us = now + 100'000;
+    }
+    std::fprintf(stderr, "bot: %u bots log in through the other gateway\n", switched_);
+}
+
+double Runner::rate_now(std::uint64_t now) {
+    if (opt_.schedule.empty() || phase_ != measuring) return opt_.rate;
+    double t = double(now - measure_start_us_) / 1e6;
+    for (std::size_t i = 0; i < opt_.schedule.size(); ++i) {
+        if (t < opt_.schedule[i].second || i + 1 == opt_.schedule.size()) {
+            stats_.segment = i;
+            return opt_.schedule[i].first;
+        }
+        t -= opt_.schedule[i].second;
+    }
+    return opt_.rate;
+}
+
 void Runner::tick() {
     const std::uint64_t now = now_us();
-    const std::uint64_t interval = opt_.rate > 0 ? std::uint64_t(1e6 / opt_.rate) : 0;
+    const double rate = rate_now(now);
+    const std::uint64_t interval = rate > 0 ? std::uint64_t(1e6 / rate) : 0;
+    if (phase_ == measuring && stats_.segment != last_segment_) {
+        // A new --schedule segment: spread the bots over its interval again.
+        // A bot that falls behind sends at once, so after a segment the bots
+        // could not keep up with they would all send in the same tick.
+        last_segment_ = stats_.segment;
+        for (auto& b : bots_) b->next_us = now + rng_() % (interval ? interval : 1);
+    }
+    if (opt_.switch_n && !switch_done_ && phase_ == measuring && now - measure_start_us_ >= opt_.switch_at_ms * 1000)
+        switch_gateways(now);
     std::size_t ready = 0;
     for (auto& bp : bots_) {
         Bot& b = *bp;
@@ -738,7 +929,7 @@ void Runner::tick() {
             out(c_ping, t);
             b.next_ping_us = now + 2'000'000;
         }
-        if (phase_ == measuring && !b.s.in_flight() && interval && now >= b.next_us) {
+        if (phase_ == measuring && b.s.in_flight_count() < opt_.window && interval && now >= b.next_us) {
             int kind = 0;
             std::string wire = choose_command(b, kind);
             if (wire.empty()) {
@@ -764,6 +955,13 @@ void Runner::tick() {
                 measure_start_us_ = now;
                 measure_end_us_ = now + std::uint64_t(opt_.seconds * 1e6);
                 for (auto& b : bots_) b->next_us = now + rng_() % (interval ? interval : 1);
+                if (opt_.slow)
+                    slow_thread_ = std::thread([this] {
+                        const std::uint64_t until = now_us() + opt_.slow_at_ms * 1000;
+                        while (!slow_stop_ && now_us() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                        slow_.run(host_, port_, secret_, opt_.first_player + opt_.bots + 1000, opt_.slow, opt_.slow_rate,
+                                  slow_stop_);
+                    });
                 const std::uint32_t events = opt_.reconnects + opt_.migrations;
                 event_every_us_ = events ? std::uint64_t(opt_.seconds * 1e6 * 0.8) / events : 0;
                 next_event_us_ = now + std::uint64_t(opt_.seconds * 1e6 * 0.1);
@@ -790,6 +988,7 @@ void Runner::tick() {
             if (now >= measure_end_us_) {
                 phase_ = draining;
                 phase_until_us_ = now + 5'000'000;
+                slow_stop_ = true;
             }
             break;
         case draining: {
@@ -902,6 +1101,8 @@ void Runner::write_report() {
     const double small_avg = s.small_deltas ? double(s.small_delta_bytes) / double(s.small_deltas) : 0;
     const double key_avg = s.key_deltas ? double(s.key_delta_bytes) / double(s.key_deltas) : 0;
     auto res = [&](Result r) { return ull(s.results[std::size_t(r)]); };
+    std::uint64_t rolled_back_bots = 0;
+    for (auto& b : bots_) rolled_back_bots += b->s.saw_rollback_login;
     std::printf("\n== gs_bot report ==\n");
     std::printf("bots %u, target %.1f cmd/s each, measured %.1f s\n", opt_.bots, opt_.rate, secs);
     std::printf("commands: sent %llu, completed %llu (%.0f/s), timeouts %llu, unresolved at the end %llu\n",
@@ -915,6 +1116,19 @@ void Runner::write_report() {
     std::printf("  in flight at a reconnect: %llu had run, %llu sent again with their seq; %llu dropped by a rollback, "
                 "%llu refused after one\n",
                 ull(s.handled_on_resume), ull(s.resent_same_seq), ull(s.rolled_back), ull(s.stale_refused));
+    std::printf("  logged in again by the gateway (on a live connection): %llu; logins that rolled the state back: "
+                "%llu (%llu bots)\n",
+                ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots));
+    for (std::size_t i = 0; i < s.seg_latency.size(); ++i)
+        std::printf("  segment %zu (%.0f cmd/s for %.0f s): completed %llu, p50 %llu us, p99 %llu us\n", i,
+                    opt_.schedule[i].first, opt_.schedule[i].second, ull(s.seg_completed[i]),
+                    ull(s.seg_latency[i].percentile(0.5)), ull(s.seg_latency[i].percentile(0.99)));
+    if (opt_.switch_n)
+        std::printf("switch: %u bots logged in through the other gateway; the servers closed %llu first connections "
+                    "(%llu said logged in elsewhere)\n",
+                    switched_, ull(s.kicked), ull(s.kick_messages));
+    if (opt_.slow)
+        std::printf("slow clients: %u logged in, %u closed by the gateway\n", slow_.started.load(), slow_.closed.load());
     std::printf("latency first send -> answer (us): p50 %llu p90 %llu p99 %llu p99.9 %llu max %llu mean %.0f\n",
                 ull(s.latency.percentile(0.5)), ull(s.latency.percentile(0.9)), ull(s.latency.percentile(0.99)),
                 ull(s.latency.percentile(0.999)), ull(s.latency.max()), s.latency.mean());
@@ -955,7 +1169,9 @@ void Runner::write_report() {
                  "\"up_bytes_per_command\":%.1f,\"down_bytes_per_command\":%.1f,"
                  "\"resumes\":%u,\"resume_p50_us\":%llu,\"migrations\":%u,\"migrations_completed\":%llu,"
                  "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"verified\":%llu,\"verify_checked\":%llu,"
-                 "\"verify_missing\":%llu,\"logged_in\":%llu,\"login_all_s\":%.2f,\"target\":%.0f}\n",
+                 "\"verify_missing\":%llu,\"logged_in\":%llu,\"login_all_s\":%.2f,\"target\":%.0f,"
+                 "\"relogins_seen\":%llu,\"rollback_logins\":%llu,\"rolled_back_bots\":%llu,\"switched\":%u,"
+                 "\"kicked\":%llu,\"slow_started\":%u,\"slow_closed\":%u,\"segments\":[",
                  opt_.bots, opt_.rate, secs, ull(s.sent), ull(s.completed), thr, ull(s.timeouts), ull(s.unresolved),
                  ull(s.latency.percentile(0.5)), ull(s.latency.percentile(0.9)), ull(s.latency.percentile(0.99)),
                  ull(s.latency.percentile(0.999)), ull(s.latency.max()), s.latency.mean(), res(Result::accepted),
@@ -964,12 +1180,23 @@ void Runner::write_report() {
                  ull(s.resent_same_seq), ull(s.rolled_back), ull(s.stale_refused), ull(s.small_deltas), small_avg, ull(s.key_deltas), key_avg,
                  up_per, down_per, reconnects_done_, ull(reconnect_.percentile(0.5)), migrations_done_,
                  ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(s.errors), ull(s.apply_failures),
-                 ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_), login_all_s_, target_);
+                 ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_), login_all_s_, target_,
+                 ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots), switched_, ull(s.kicked),
+                 slow_.started.load(), slow_.closed.load());
+    for (std::size_t i = 0; i < s.seg_latency.size(); ++i)
+        std::fprintf(f, "%s{\"rate\":%.1f,\"seconds\":%.1f,\"completed\":%llu,\"p50\":%llu,\"p99\":%llu}",
+                     i ? "," : "", opt_.schedule[i].first, opt_.schedule[i].second, ull(s.seg_completed[i]),
+                     ull(s.seg_latency[i].percentile(0.5)), ull(s.seg_latency[i].percentile(0.99)));
+    std::fprintf(f, "]}\n");
     std::fclose(f);
 }
 
 int Runner::run() {
     if (!parse_host_port(opt_.gateway, host_, port_)) return 2;
+    if (opt_.switch_n && !parse_host_port(opt_.gateway2, host2_, port2_)) {
+        std::fprintf(stderr, "gs_bot: --switch needs --gateway2 h:p\n");
+        return 2;
+    }
     if (opt_.migrations && !parse_host_port(opt_.gateway_admin, admin_host_, admin_port_)) {
         std::fprintf(stderr, "gs_bot: --migrations needs --gateway-admin h:p\n");
         return 2;
@@ -979,6 +1206,9 @@ int Runner::run() {
         std::fprintf(stderr, "gs_bot: %s\n", error.c_str());
         return 2;
     }
+    if (opt_.expect_login_fail >= 0) return expect_refusals(opt_, host_, port_, secret_);
+    stats_.seg_latency.resize(opt_.schedule.size());
+    stats_.seg_completed.resize(opt_.schedule.size());
     int hostile_failed = 0;
     if (opt_.hostile) hostile_failed = hostile_checks(host_, port_, secret_, opt_.first_player + opt_.bots + 1);
     loop_.on_frame([this](Conn& c, std::uint8_t t, std::string_view b) {
@@ -992,6 +1222,10 @@ int Runner::run() {
         closed_bytes_out_ += c.bytes_out;
         Bot& b = *static_cast<Bot*>(c.user);
         if (b.conn == c.id) b.s.disconnected();
+        if (b.old_conn == c.id) {  // closed by the servers after a --switch
+            ++stats_.kicked;
+            b.old_conn = 0;
+        }
     });
     start_us_ = now_us();
     for (std::uint32_t i = 0; i < opt_.bots; ++i) {
@@ -1029,8 +1263,13 @@ int Runner::run() {
             snap = false;
         }
     });
+    slow_stop_ = true;
+    if (slow_thread_.joinable()) slow_thread_.join();
     verify();
-    {
+    if (!opt_.schedule.empty()) {
+        target_ = 0;
+        for (auto& [rate, secs] : opt_.schedule) target_ += double(opt_.bots) * rate * secs;
+    } else {
         double window_s = opt_.seconds;
         if (opt_.outage_to_ms > opt_.outage_from_ms)
             window_s -= double(std::min<std::uint64_t>(opt_.outage_to_ms, std::uint64_t(opt_.seconds * 1000)) -
@@ -1049,6 +1288,7 @@ int Runner::run() {
     if (s.completed == 0 || double(s.completed) < opt_.min_completion * target_) why.push_back("completion below the minimum");
     if (verified_ != verify_checked_) why.push_back("saves differ from the replicas");
     if (migrate_.count() != migrations_done_) why.push_back("migrations not completed");
+    if (s.kicked != switched_) why.push_back("first connections still open after a switch");
     std::string text;
     for (const std::string& w : why) text += (text.empty() ? "" : ", ") + w;
     std::printf("%s%s\n", why.empty() ? "OK" : "FAILED: ", text.c_str());
@@ -1057,9 +1297,11 @@ int Runner::run() {
 
 const char* const kUsage =
     "usage: gs_bot --auth-secret-file FILE [--gateway h:p] [--gateway-admin h:p] [--redis h:p] [--bots N]\n"
-    "              [--first-player ID] [--seconds S] [--rate CMDS] [--nodes N] [--reconnects N]\n"
+    "              [--first-player ID] [--seconds S] [--rate CMDS] [--window N] [--nodes N] [--reconnects N]\n"
     "              [--migrations N] [--verify N] [--report FILE] [--hostile 0|1] [--min-completion F]\n"
-    "              [--settle-ms MS] [--login-timeout-s S] [--outage-ms FROM,TO] [--seed N]\n";
+    "              [--settle-ms MS] [--login-timeout-s S] [--outage-ms FROM,TO] [--seed N]\n"
+    "              [--switch N --gateway2 h:p [--switch-at-ms MS]] [--slow N [--slow-rate R] [--slow-at-ms MS]]\n"
+    "              [--schedule RATE:SECONDS,...] [--expect-login-fail REASON]\n";
 
 }  // namespace
 }  // namespace gs
@@ -1076,6 +1318,7 @@ int main(int argc, char** argv) {
         else if (k == "--first-player") o.first_player = std::strtoull(v.c_str(), nullptr, 10);
         else if (k == "--seconds") o.seconds = std::atof(v.c_str());
         else if (k == "--rate") o.rate = std::atof(v.c_str());
+        else if (k == "--window") o.window = std::max<std::uint32_t>(1, std::uint32_t(std::strtoul(v.c_str(), nullptr, 10)));
         else if (k == "--nodes") o.nodes = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--reconnects") o.reconnects = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--migrations") o.migrations = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
@@ -1086,7 +1329,34 @@ int main(int argc, char** argv) {
         else if (k == "--settle-ms") o.settle_ms = std::atoi(v.c_str());
         else if (k == "--login-timeout-s") o.login_timeout_s = std::atoi(v.c_str());
         else if (k == "--seed") o.seed = std::strtoull(v.c_str(), nullptr, 10);
-        else if (k == "--outage-ms" && v.find(',') != std::string::npos) {
+        else if (k == "--gateway2") o.gateway2 = v;
+        else if (k == "--switch") o.switch_n = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "--switch-at-ms") o.switch_at_ms = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--slow") o.slow = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "--slow-rate") o.slow_rate = std::atof(v.c_str());
+        else if (k == "--slow-at-ms") o.slow_at_ms = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--schedule") {
+            o.schedule.clear();
+            double total = 0;
+            for (const char* p = v.c_str(); *p;) {
+                char* end = nullptr;
+                const double rate = std::strtod(p, &end);
+                if (*end != ':') break;
+                const double secs = std::strtod(end + 1, &end);
+                o.schedule.emplace_back(rate, secs);
+                total += secs;
+                p = *end == ',' ? end + 1 : end;
+            }
+            o.seconds = total;
+            if (!o.schedule.empty()) o.rate = o.schedule.front().first;
+        } else if (k == "--expect-login-fail") {
+            for (int i = 1; i < int(gs::kLoginFailCodes); ++i)
+                if (v == gs::login_fail_name(gs::LoginFail(i))) o.expect_login_fail = i;
+            if (o.expect_login_fail < 0) {
+                std::fprintf(stderr, "gs_bot: unknown login failure %s\n", v.c_str());
+                return 2;
+            }
+        } else if (k == "--outage-ms" && v.find(',') != std::string::npos) {
             o.outage_from_ms = std::strtoull(v.c_str(), nullptr, 10);
             o.outage_to_ms = std::strtoull(v.c_str() + v.find(',') + 1, nullptr, 10);
         } else {

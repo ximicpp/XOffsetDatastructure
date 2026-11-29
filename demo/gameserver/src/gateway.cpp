@@ -6,7 +6,19 @@
 // connection for a grace period (the client reconnects with its resume
 // token). The client's login is answered only when the logic node has the
 // player (l_login_ok), and every command gets an answer: the node's ack
-// delta or result, or the gateway's own result (rate_limited, retry_later).
+// delta or result, or the gateway's own result (rate_limited, retry_later,
+// busy).
+//
+// Failures: a session is bound to its logic node only while the link to it
+// is verified. When the link drops, its sessions are suspended (commands get
+// retry_later); when it is back, whether the node restarted or not, the
+// gateway logs them in again at --login-rate (the rate client logins share),
+// and the node's answer (with rolled_back when it had to load the player
+// again) reaches the client as a g_login_ok on its live connection. Links to
+// the nodes connect without blocking and back off from 100 ms to 2 s. A
+// client that does not read (256 KiB unsent, over a fixed 64 KiB kernel send
+// buffer) is closed and keeps its session; a node link with 4 MiB unsent turns new commands away with busy,
+// at 64 MiB it is closed like a failed link.
 // Routes every command to the logic node that owns the player (the
 // directory in Redis, else the player's home node) and never parses a
 // command: the logic node reads the client's bytes with
@@ -25,9 +37,11 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <future>
 #include <memory>
 #include <string>
+#include <sys/socket.h>
 #include <unordered_map>
 #include <vector>
 
@@ -47,7 +61,9 @@ struct Options {
     int heartbeat_ms = 10000;      // a connection silent this long is closed
     int grace_ms = 15000;          // a session without a connection this long logs out
     int login_timeout_ms = 5000;   // a login the logic node does not answer in time fails
-    double rate = 50;              // commands per second per session (burst: twice that)
+    double rate = 50;              // commands (and resync requests) per second per session (burst: twice that)
+    double login_rate = 2000;      // l_login per second: client logins and logins again after a link failure
+    std::uint32_t max_connections = 50000;  // client connections; one more is closed at once (0: no limit)
     std::uint16_t admin_port = 0;  // 0: no admin port
     std::string secret_file;       // the login ticket secret (required)
 };
@@ -58,6 +74,7 @@ struct Peer {
     // waiting: the login went to the logic node, which has not answered yet.
     enum Stage { hello, login, waiting, live } stage = hello;
     std::uint64_t player = 0;
+    std::uint64_t waiting_since_us = 0;  // stage waiting: when the client's login arrived
     double tokens = 0;
     std::uint64_t refill_us = 0;
 };
@@ -67,17 +84,26 @@ struct Session {
     std::uint32_t node = 0;
     std::uint64_t conn = 0;  // 0: disconnected
     std::uint64_t disconnected_us = 0;
-    std::uint64_t login_sent_us = 0;  // nonzero while an l_login is unanswered
-    std::uint32_t max_seq = 0;        // the highest command seq forwarded: a node that loads the player again starts there
-    bool resumed = false;             // the client's login resumed this session with its token
+    // The binding on the logic node; commands go there only while bound.
+    //   down    no verified link to the node: logged in again when it is back
+    //   queued  waiting for the login rate (--login-rate)
+    //   sent    l_login sent, not answered yet
+    //   bound   the node holds the player for this gateway
+    enum Bind : std::uint8_t { down, queued, sent, bound } bind = down;
+    std::uint64_t login_sent_us = 0;
+    std::uint32_t max_seq = 0;  // the highest command seq forwarded: a node that loads the player again starts there
+    bool resumed = false;       // the client holds state from this session (a resume, or a login that completed)
+    bool rolled_back = false;   // a login rolled the state back and no client has heard it yet
     int redirects = 0;
 };
 
 struct NodeLink {
     std::uint64_t conn = 0;
     bool ok = false;  // the handshake passed
+    std::uint64_t started_us = 0;
     std::uint32_t shards = 0;
     std::uint64_t incarnation = 0;
+    Backoff backoff;
 };
 
 class Gateway {
@@ -92,9 +118,16 @@ private:
     void on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_view body);
     void on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_view body);
     void on_close(Conn& c);
+    Conn* link(std::uint32_t node);  // the verified link to a node, or null
     bool to_node(std::uint32_t node, std::uint8_t type, std::string_view head, std::string_view body = {});
     bool to_node_player(std::uint32_t node, std::uint8_t type, std::uint64_t player);
+    void queue_login(std::uint64_t player, Session& s);
+    void pump_logins();
     bool send_login(std::uint64_t player, Session& s);
+    void suspend(std::uint32_t node);
+    void resume(std::uint32_t node);
+    bool take_token(Peer& p, std::uint64_t now);
+    void send_client(Conn& c, std::uint8_t type, std::string_view head, std::string_view body);
     void result(Conn& c, std::uint32_t seq, Result code);
     void refuse_login(Conn& c, LoginFail why, const char* text);
     Conn* client_of(const Session& s, Peer::Stage stage);
@@ -113,22 +146,32 @@ private:
     std::unordered_map<std::uint64_t, std::unique_ptr<Peer>> peers_;  // conn id -> peer
     std::unordered_map<std::uint64_t, Session> sessions_;            // player -> session
     std::vector<NodeLink> links_;                                    // node -> link
+    std::deque<std::uint64_t> login_queue_;                          // players whose session is `queued`
+    double login_tokens_ = 0;
+    std::uint64_t login_refill_us_ = 0;
+    std::uint32_t client_conns_ = 0;
     std::uint64_t last_report_us_ = 0;
     std::uint64_t last_up_ = 0, last_down_ = 0;
 
     Counter logins_, resumes_, kicks_, commands_up_, downlinks_, dropped_, heartbeat_closes_, expired_,
         refused_hellos_, moved_, commands_in_, commands_unrouted_, relogins_, redirects_, login_timeouts_, resyncs_,
-        node_kicks_;
+        node_kicks_, suspended_commands_, link_relogins_, slow_closes_, refused_connections_, link_overflows_,
+        resyncs_limited_, waiting_timeouts_;
     Counter results_[kResultCodes];          // results sent to clients, by code
     Counter refused_logins_[kLoginFailCodes];  // g_login_fail sent, by reason
     AdminServer admin_;
-    Gauge sessions_g_, connected_g_;
+    Gauge sessions_g_, connected_g_, unbound_g_, login_queue_g_;
     std::vector<std::unique_ptr<Gauge>> node_up_;  // node -> 1 while the link is verified
 };
 
+Conn* Gateway::link(std::uint32_t node) {
+    if (node >= nodes() || !links_[node].conn || !links_[node].ok) return nullptr;
+    return loop_.find(links_[node].conn);
+}
+
 bool Gateway::to_node(std::uint32_t node, std::uint8_t type, std::string_view head, std::string_view body) {
-    Conn* c = node < nodes() && links_[node].conn ? loop_.find(links_[node].conn) : nullptr;
-    if (!c || !links_[node].ok) return false;
+    Conn* c = link(node);
+    if (!c) return false;
     loop_.send(*c, type, head, body);
     return true;
 }
@@ -139,6 +182,38 @@ bool Gateway::to_node_player(std::uint32_t node, std::uint8_t type, std::uint64_
     return to_node(node, type, head);
 }
 
+// Logins go to the logic nodes at --login-rate, in arrival order: a node
+// that comes back gets its sessions at a pace it can load them.
+void Gateway::queue_login(std::uint64_t player, Session& s) {
+    if (s.bind == Session::queued || s.bind == Session::sent) return;  // one login at a time
+    if (!link(s.node)) {
+        s.bind = Session::down;  // logged in when the link is verified
+        return;
+    }
+    s.bind = Session::queued;
+    login_queue_.push_back(player);
+    pump_logins();
+}
+
+void Gateway::pump_logins() {
+    const std::uint64_t now = now_us();
+    const double burst = std::max(1.0, opt_.login_rate / 10);  // 100 ms worth
+    login_tokens_ = std::min(burst, login_tokens_ + double(now - login_refill_us_) * opt_.login_rate / 1e6);
+    login_refill_us_ = now;
+    while (!login_queue_.empty() && login_tokens_ >= 1) {
+        const std::uint64_t player = login_queue_.front();
+        login_queue_.pop_front();
+        auto it = sessions_.find(player);
+        if (it == sessions_.end() || it->second.bind != Session::queued) continue;  // ended or moved on meanwhile
+        if (!send_login(player, it->second)) {
+            it->second.bind = Session::down;
+            continue;
+        }
+        login_tokens_ -= 1;
+    }
+    login_queue_g_.set(std::int64_t(login_queue_.size()));
+}
+
 bool Gateway::send_login(std::uint64_t player, Session& s) {
     std::string head;
     put_u64(head, player);
@@ -146,16 +221,61 @@ bool Gateway::send_login(std::uint64_t player, Session& s) {
     head.append(3, '\0');
     put_u32(head, s.max_seq);
     if (!to_node(s.node, l_login, head)) return false;
+    s.bind = Session::sent;
     s.login_sent_us = now_us();
     return true;
+}
+
+// The link to `node` is gone: its sessions wait (commands get retry_later).
+void Gateway::suspend(std::uint32_t node) {
+    std::size_t n = 0;
+    for (auto& [pid, s] : sessions_) {
+        if (s.node != node || s.bind == Session::down) continue;
+        s.bind = Session::down;
+        s.login_sent_us = 0;
+        ++n;
+    }
+    std::fprintf(stderr, "gateway: link to node %u lost, %zu sessions suspended\n", node, n);
+}
+
+// The link to `node` is verified again: log its sessions in again, whether
+// the node restarted or not (the node says whether the state went back).
+void Gateway::resume(std::uint32_t node) {
+    std::size_t n = 0;
+    for (auto& [pid, s] : sessions_) {
+        if (s.node != node || s.bind != Session::down) continue;
+        queue_login(pid, s);
+        ++n;
+    }
+    link_relogins_.add(n);
+    if (n) std::fprintf(stderr, "gateway: logging %zu sessions in again on node %u\n", n, node);
+}
+
+// The session's rate: commands and resync requests share it.
+bool Gateway::take_token(Peer& p, std::uint64_t now) {
+    p.tokens = std::min(opt_.rate * 2, p.tokens + double(now - p.refill_us) * opt_.rate / 1e6);
+    p.refill_us = now;
+    if (p.tokens < 1) return false;
+    p.tokens -= 1;
+    return true;
+}
+
+// A frame to a client; a client that leaves kClientOutLimit unread is closed
+// (its session stays for the grace period: it resumes and gets key deltas).
+void Gateway::send_client(Conn& c, std::uint8_t type, std::string_view head, std::string_view body) {
+    loop_.send(c, type, head, body);
+    if (c.pending() > kClientOutLimit) {
+        slow_closes_.add();
+        loop_.close(c);
+    }
 }
 
 void Gateway::result(Conn& c, std::uint32_t seq, Result code) {
     std::string body;
     put_u32(body, seq);
     put_u8(body, std::uint8_t(code));
-    loop_.send(c, g_result, body);
     results_[std::size_t(code)].add();
+    send_client(c, g_result, {}, body);
 }
 
 void Gateway::refuse_login(Conn& c, LoginFail why, const char* text) {
@@ -238,6 +358,11 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
             Session& s = sessions_[player];
             if (resume) {
                 resumes_.add();
+                s.resumed = true;
+                // Bound: the node holds the player; it logs in again for new
+                // baselines (key deltas) and last_seq. Otherwise a login is
+                // already on its way, or waits for the link.
+                if (s.bind == Session::bound) s.bind = Session::down;
             } else {
                 s = Session{};
                 s.token = secure_random_u64() | 1;
@@ -245,17 +370,11 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
                 logins_.add();
             }
             s.conn = c.id;
-            s.resumed = resume;
             s.redirects = 0;
             p.player = player;
             p.stage = Peer::waiting;  // g_login_ok when the logic node has the player
-            if (!send_login(player, s)) {
-                p.stage = Peer::hello;
-                s.conn = 0;
-                s.disconnected_us = now_us();
-                if (!resume) sessions_.erase(player);
-                refuse_login(c, LoginFail::unavailable, "logic node unavailable");
-            }
+            p.waiting_since_us = now_us();
+            queue_login(player, s);
             return;
         }
         case c_command: {
@@ -263,35 +382,50 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
             const std::uint32_t seq = r.u32();
             if (!r.ok) break;
             commands_in_.add();
-            const std::uint64_t now = now_us();
-            p.tokens = std::min(opt_.rate * 2, p.tokens + double(now - p.refill_us) * opt_.rate / 1e6);
-            p.refill_us = now;
-            if (p.tokens < 1) {
+            if (!take_token(p, now_us())) {
                 result(c, seq, Result::rate_limited);
                 return;
             }
-            p.tokens -= 1;
             auto it = sessions_.find(p.player);
-            if (it == sessions_.end() || it->second.login_sent_us) {  // logging in again (l_unknown)
+            if (it == sessions_.end() || it->second.bind != Session::bound) {  // suspended, or logging in again
+                suspended_commands_.add();
                 result(c, seq, Result::retry_later);
+                return;
+            }
+            Session& s = it->second;
+            Conn* l = link(s.node);
+            if (!l) {
+                commands_unrouted_.add();
+                s.bind = Session::down;
+                result(c, seq, Result::retry_later);
+                return;
+            }
+            if (l->pending() > kLinkFailBytes) {  // the node stopped reading: a link failure
+                link_overflows_.add();
+                loop_.close(*l);
+                result(c, seq, Result::retry_later);
+                return;
+            }
+            if (l->pending() > kLinkBusyBytes) {
+                result(c, seq, Result::busy);
                 return;
             }
             std::string head;
             put_u64(head, p.player);
             put_u32(head, seq);
             put_u32(head, 0);
-            if (to_node(it->second.node, l_command, head, r.rest())) {  // the client's bytes, unchanged
-                commands_up_.add();
-                it->second.max_seq = std::max(it->second.max_seq, seq);
-            } else {
-                commands_unrouted_.add();
-                result(c, seq, Result::retry_later);
-            }
+            loop_.send(*l, l_command, head, r.rest());  // the client's bytes, unchanged
+            commands_up_.add();
+            s.max_seq = std::max(s.max_seq, seq);
             return;
         }
         case c_resync: {
             if (p.stage != Peer::live) break;
-            if (auto it = sessions_.find(p.player); it != sessions_.end()) {
+            if (!take_token(p, now_us())) {  // each request costs the node key deltas: it counts against the rate
+                resyncs_limited_.add();
+                return;
+            }
+            if (auto it = sessions_.find(p.player); it != sessions_.end() && it->second.bind == Session::bound) {
                 resyncs_.add();
                 to_node_player(it->second.node, l_resync, p.player);
             }
@@ -300,7 +434,7 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
         case c_ping: loop_.send(c, g_pong, body.substr(0, 8)); return;
         case c_logout: {
             if (p.stage != Peer::live && p.stage != Peer::waiting) break;
-            if (auto it = sessions_.find(p.player); it != sessions_.end()) {
+            if (auto it = sessions_.find(p.player); it != sessions_.end() && it->second.conn == c.id) {
                 to_node_player(it->second.node, l_logout, p.player);
                 sessions_.erase(it);
             }
@@ -331,7 +465,9 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
         l.ok = true;
         l.shards = shards;
         l.incarnation = incarnation;
+        l.backoff.reset();
         std::fprintf(stderr, "gateway: link to node %u verified (%u shards)\n", node, shards);
+        resume(node);
         return;
     }
     if (!links_[p.node_id].ok) {  // nothing before the handshake
@@ -357,7 +493,7 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
             put_u8(head, flags);
             if (flags & (delta_key | delta_ack)) put_u32(head, seq);
             downlinks_.add();
-            loop_.send(*client, g_downlink, head, r.rest());  // the delta as the logic node wrote it
+            send_client(*client, g_downlink, head, r.rest());  // the delta as the logic node wrote it
             return;
         }
         case l_result: {
@@ -372,26 +508,34 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
             const std::uint32_t last_seq = r.u32();
             const std::uint8_t flags = r.u8();
             if (!r.ok) break;
-            if (!s) {  // the session ended meanwhile: the node need not keep the player
+            if (!s || s->node != p.node_id) {  // the session ended or moved on meanwhile: the node need not keep it
                 to_node_player(p.node_id, l_logout, player);
                 return;
             }
+            s->bind = Session::bound;
             s->login_sent_us = 0;
             s->redirects = 0;
-            s->node = p.node_id;
-            if (Conn* client = client_of(*s, Peer::waiting)) {
+            if (flags & login_rolled_back) s->rolled_back = true;
+            Conn* client = client_of(*s, Peer::waiting);
+            if (client) {
                 Peer& cp = peer(*client);
                 cp.stage = Peer::live;
                 cp.tokens = opt_.rate * 2;
                 cp.refill_us = now_us();
+            } else {
+                client = client_of(*s, Peer::live);  // logged in again: the live client hears it too (rule 3)
+            }
+            if (client) {
                 std::string ok;
                 put_u64(ok, s->token);
                 put_u32(ok, s->node);
                 put_u32(ok, last_seq);
-                put_u8(ok, std::uint8_t(flags | (s->resumed ? login_resumed : 0)));
+                put_u8(ok, std::uint8_t(flags | (s->rolled_back ? login_rolled_back : 0) |
+                                        (s->resumed ? login_resumed : 0)));
                 loop_.send(*client, g_login_ok, ok);
+                s->rolled_back = false;  // heard
             }
-            // A live client (logged in again after l_unknown) learns last_seq from the key deltas.
+            s->resumed = true;  // from now on the client holds state from this session
             return;
         }
         case l_login_fail: {
@@ -399,12 +543,14 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
             r.uint(3);
             const std::uint32_t node = r.u32();
             if (!r.ok) break;
-            if (!s) return;
+            if (!s || s->node != p.node_id) return;
             s->login_sent_us = 0;
+            s->bind = Session::down;
             if (LoginFail(why) == LoginFail::redirect && node < nodes() && ++s->redirects <= 3) {
                 redirects_.add();
                 s->node = node;
-                if (send_login(player, *s)) return;
+                queue_login(player, *s);
+                return;
             }
             const LoginFail reason = LoginFail(why) == LoginFail::redirect || why >= kLoginFailCodes
                                          ? LoginFail::unavailable
@@ -426,11 +572,11 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
         }
         case l_unknown: {
             if (!r.ok) break;
-            if (!s || s->login_sent_us) return;  // already logging in again
+            if (!s || s->node != p.node_id || s->bind != Session::bound) return;  // already logging in again
             relogins_.add();
             s->node = route(player);
-            s->resumed = true;  // the client holds state from this session
-            send_login(player, *s);
+            s->bind = Session::down;
+            queue_login(player, *s);
             return;
         }
         case l_moved: {
@@ -463,34 +609,54 @@ void Gateway::on_close(Conn& c) {
     if (it == peers_.end()) return;
     Peer& p = *it->second;
     if (p.kind == Peer::node) {
-        links_[p.node_id].ok = false;
-        links_[p.node_id].conn = 0;
-        std::fprintf(stderr, "gateway: link to node %u lost\n", p.node_id);
-    } else if (p.stage == Peer::live || p.stage == Peer::waiting) {
-        if (auto s = sessions_.find(p.player); s != sessions_.end() && s->second.conn == c.id) {
-            s->second.conn = 0;
-            s->second.disconnected_us = now_us();
+        NodeLink& l = links_[p.node_id];
+        if (l.conn == c.id) {
+            const bool was_ok = l.ok;
+            l.ok = false;
+            l.conn = 0;
+            if (was_ok) {
+                l.backoff.reset();  // try again at once
+                suspend(p.node_id);
+            }
+        }
+    } else {
+        --client_conns_;
+        if (p.stage == Peer::live || p.stage == Peer::waiting) {
+            if (auto s = sessions_.find(p.player); s != sessions_.end() && s->second.conn == c.id) {
+                s->second.conn = 0;
+                s->second.disconnected_us = now_us();
+            }
         }
     }
     peers_.erase(it);
 }
 
 void Gateway::connect_nodes() {
+    const std::uint64_t now = now_us();
     for (std::uint32_t n = 0; n < nodes(); ++n) {
-        if (links_[n].conn && loop_.find(links_[n].conn)) continue;
+        NodeLink& l = links_[n];
+        if (l.conn) {
+            Conn* c = loop_.find(l.conn);
+            if (c && !l.ok && now - l.started_us > 3'000'000) loop_.close(*c);  // the handshake did not finish
+            else if (c) continue;
+            l.conn = 0;
+        }
+        if (!l.backoff.due(now)) continue;
+        l.backoff.attempt(now);
         std::string host;
         std::uint16_t port = 0;
         if (!parse_host_port(opt_.nodes[n], host, port)) continue;
-        const int fd = connect_tcp(host, port);
+        const int fd = connect_tcp_async(host, port);
         if (fd < 0) continue;
-        Conn& c = loop_.adopt(fd, Framing::server, kServerFrameLimit);
+        Conn& c = loop_.connect(fd, Framing::server, kServerFrameLimit);
         auto p = std::make_unique<Peer>();
         p->kind = Peer::node;
         p->node_id = n;
         c.user = p.get();
         peers_.emplace(c.id, std::move(p));
-        links_[n].conn = c.id;
-        links_[n].ok = false;
+        l.conn = c.id;
+        l.ok = false;
+        l.started_us = now;
         std::string hello;
         put_u32(hello, opt_.id);
         put_u32(hello, 0);
@@ -515,23 +681,28 @@ void Gateway::tick() {
             heartbeat_closes_.add();
             loop_.close(*c);
         }
+    pump_logins();
+    const std::uint64_t timeout = std::uint64_t(opt_.login_timeout_ms) * 1000;
     for (auto it = sessions_.begin(); it != sessions_.end();) {
         Session& s = it->second;
-        if (s.login_sent_us && now - s.login_sent_us > std::uint64_t(opt_.login_timeout_ms) * 1000) {
-            // The logic node did not answer: the client hears it, it does not hang.
+        if (s.bind == Session::sent && now - s.login_sent_us > timeout) {  // the node did not answer: again
             login_timeouts_.add();
+            s.bind = Session::down;
             s.login_sent_us = 0;
-            if (Conn* client = client_of(s, Peer::waiting)) {
-                peer(*client).stage = Peer::hello;
-                refuse_login(*client, LoginFail::unavailable, "the logic node did not answer");
-                if (!s.resumed) {
-                    to_node_player(s.node, l_logout, it->first);
-                    it = sessions_.erase(it);
-                    continue;
-                }
-                s.conn = 0;
-                s.disconnected_us = now;
+            queue_login(it->first, s);
+        }
+        if (Conn* client = client_of(s, Peer::waiting); client && now - peer(*client).waiting_since_us > timeout) {
+            // No node took the login in time: the client hears it, it does not hang.
+            waiting_timeouts_.add();
+            peer(*client).stage = Peer::hello;
+            refuse_login(*client, LoginFail::unavailable, "the logic node did not answer");
+            if (!s.resumed) {
+                if (s.bind == Session::sent || s.bind == Session::bound) to_node_player(s.node, l_logout, it->first);
+                it = sessions_.erase(it);
+                continue;
             }
+            s.conn = 0;
+            s.disconnected_us = now;
         }
         if (!s.conn && now - s.disconnected_us > std::uint64_t(opt_.grace_ms) * 1000) {
             to_node_player(s.node, l_logout, it->first);
@@ -563,6 +734,8 @@ AdminResponse Gateway::migrate(const AdminRequest& req) {
         if (it == sessions_.end()) return done->set_value(AdminResponse{404, "no session for that player\n"});
         if (to >= nodes()) return done->set_value(AdminResponse{400, "no such node\n"});
         if (it->second.node == to) return done->set_value(AdminResponse{409, "the player is on that node\n"});
+        if (it->second.bind != Session::bound)
+            return done->set_value(AdminResponse{409, "the session is not bound to its node now\n"});
         std::string head;
         put_u64(head, player);
         put_u32(head, std::uint32_t(to));
@@ -577,10 +750,14 @@ AdminResponse Gateway::migrate(const AdminRequest& req) {
 }
 
 void Gateway::publish() {
-    std::size_t connected = 0;
-    for (auto& [pid, s] : sessions_) connected += s.conn != 0;
+    std::size_t connected = 0, unbound = 0;
+    for (auto& [pid, s] : sessions_) {
+        connected += s.conn != 0;
+        unbound += s.bind != Session::bound;
+    }
     sessions_g_.set(std::int64_t(sessions_.size()));
     connected_g_.set(std::int64_t(connected));
+    unbound_g_.set(std::int64_t(unbound));
     for (std::uint32_t n = 0; n < nodes(); ++n)
         node_up_[n]->set(links_[n].conn && links_[n].ok && loop_.find(links_[n].conn) ? 1 : 0);
 }
@@ -590,6 +767,23 @@ std::string Gateway::metrics() {
     const std::string g = PromText::label("gateway", std::to_string(opt_.id));
     m.gauge("gs_gateway_sessions", "Sessions (connected or within the grace period).", double(sessions_g_.get()), g);
     m.gauge("gs_gateway_sessions_connected", "Sessions with a connection.", double(connected_g_.get()), g);
+    m.gauge("gs_gateway_sessions_unbound", "Sessions not bound to their logic node now (link down, logging in).",
+            double(unbound_g_.get()), g);
+    m.gauge("gs_gateway_login_queue", "Logins waiting for the login rate.", double(login_queue_g_.get()), g);
+    m.counter("gs_gateway_node_relogins_total", "Sessions logged in again after their node link came back.",
+              double(link_relogins_.get()), g);
+    m.counter("gs_gateway_suspended_commands_total", "Commands answered retry_later: the session was not bound.",
+              double(suspended_commands_.get()), g);
+    m.counter("gs_gateway_slow_client_closes_total", "Client connections closed with too much output unread.",
+              double(slow_closes_.get()), g);
+    m.counter("gs_gateway_refused_connections_total", "Client connections closed at once: --max-connections.",
+              double(refused_connections_.get()), g);
+    m.counter("gs_gateway_link_overflows_total", "Logic node links closed with too much output unsent.",
+              double(link_overflows_.get()), g);
+    m.counter("gs_gateway_resyncs_limited_total", "Resync requests over the session's rate (dropped).",
+              double(resyncs_limited_.get()), g);
+    m.counter("gs_gateway_waiting_timeouts_total", "Client logins refused: no node answered in time.",
+              double(waiting_timeouts_.get()), g);
     m.counter("gs_gateway_logins_total", "New sessions.", double(logins_.get()), g);
     m.counter("gs_gateway_resumes_total", "Sessions resumed with their token.", double(resumes_.get()), g);
     m.counter("gs_gateway_kicks_total", "Connections closed by a newer login of the same player.", double(kicks_.get()), g);
@@ -604,14 +798,14 @@ std::string Gateway::metrics() {
         m.counter("gs_gateway_refused_logins_total", "Logins refused, by reason.", double(refused_logins_[i].get()),
                   g + "," + PromText::label("reason", login_fail_name(LoginFail(i))));
     }
-    m.counter("gs_gateway_login_timeouts_total", "Logins the logic node did not answer in time.",
+    m.counter("gs_gateway_login_timeouts_total", "l_login the logic node did not answer in time (sent again).",
               double(login_timeouts_.get()), g);
     m.counter("gs_gateway_relogins_total", "Sessions logged in again after a node did not hold the player.",
               double(relogins_.get()), g);
     m.counter("gs_gateway_redirects_total", "Logins a node sent to another node.", double(redirects_.get()), g);
     m.counter("gs_gateway_commands_in_total", "Commands received from clients.", double(commands_in_.get()), g);
     m.counter("gs_gateway_commands_out_total", "Commands forwarded to logic nodes.", double(commands_up_.get()), g);
-    m.counter("gs_gateway_commands_unrouted_total", "Commands answered retry_later: no verified link to the node.",
+    m.counter("gs_gateway_commands_unrouted_total", "Commands answered retry_later: the link to the node had just gone.",
               double(commands_unrouted_.get()), g);
     for (std::size_t i = 0; i < kResultCodes; ++i)
         m.counter("gs_gateway_results_total", "Command results sent to clients (the gateway's and the nodes'), by code.",
@@ -641,11 +835,12 @@ void Gateway::report() {
     std::fprintf(stderr,
                  "gateway %u: sessions %zu (%zu connected) | up %.0f cmd/s, rate-limited %llu | down %.0f frames/s, "
                  "dropped %llu | logins %llu resumes %llu kicks %llu expired %llu heartbeat-closed %llu moved %llu "
-                 "relogins %llu\n",
+                 "relogins %llu (after a link failure %llu) | suspended commands %llu, slow clients closed %llu\n",
                  opt_.id, sessions_.size(), online, double(commands_up_.get() - last_up_) / secs,
                  ull(results_[std::size_t(Result::rate_limited)].get()), double(downlinks_.get() - last_down_) / secs,
                  ull(dropped_.get()), ull(logins_.get()), ull(resumes_.get()), ull(kicks_.get()), ull(expired_.get()),
-                 ull(heartbeat_closes_.get()), ull(moved_.get()), ull(relogins_.get()));
+                 ull(heartbeat_closes_.get()), ull(moved_.get()), ull(relogins_.get()), ull(link_relogins_.get()),
+                 ull(suspended_commands_.get()), ull(slow_closes_.get()));
     last_report_us_ = now;
     last_up_ = commands_up_.get();
     last_down_ = downlinks_.get();
@@ -669,6 +864,8 @@ int Gateway::run() {
         return 1;
     }
     links_.assign(nodes(), NodeLink{});
+    login_tokens_ = std::max(1.0, opt_.login_rate / 10);
+    login_refill_us_ = now_us();
     for (std::uint32_t n = 0; n < nodes(); ++n) node_up_.push_back(std::make_unique<Gauge>());
     if (opt_.admin_port) {
         admin_.route("GET", "/metrics", [this](const AdminRequest&) {
@@ -682,6 +879,13 @@ int Gateway::run() {
         }
     }
     loop_.listen(lfd, Framing::client, kClientFrameLimit, [this](Conn& c) {
+        if (opt_.max_connections && client_conns_ >= opt_.max_connections) {
+            refused_connections_.add();
+            loop_.close(c);
+            return;
+        }
+        ++client_conns_;
+        ::setsockopt(c.fd, SOL_SOCKET, SO_SNDBUF, &kClientSendBuffer, sizeof kClientSendBuffer);
         auto p = std::make_unique<Peer>();
         c.user = p.get();
         peers_.emplace(c.id, std::move(p));
@@ -709,7 +913,8 @@ std::vector<std::string> split(const std::string& s) {
 
 const char* const kUsage =
     "usage: gs_gateway --port P --nodes h:p,h:p --auth-secret-file FILE [--id N] [--redis h:p]\n"
-    "                  [--heartbeat-ms MS] [--grace-ms MS] [--login-timeout-ms MS] [--rate CMDS] [--admin-port P]\n";
+    "                  [--heartbeat-ms MS] [--grace-ms MS] [--login-timeout-ms MS] [--rate CMDS]\n"
+    "                  [--login-rate LOGINS] [--max-connections N] [--admin-port P]\n";
 
 }  // namespace
 }  // namespace gs
@@ -726,6 +931,8 @@ int main(int argc, char** argv) {
         else if (k == "--grace-ms") o.grace_ms = std::atoi(v.c_str());
         else if (k == "--login-timeout-ms") o.login_timeout_ms = std::atoi(v.c_str());
         else if (k == "--rate") o.rate = std::atof(v.c_str());
+        else if (k == "--login-rate") o.login_rate = std::atof(v.c_str());
+        else if (k == "--max-connections") o.max_connections = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--admin-port") o.admin_port = std::uint16_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--auth-secret-file") o.secret_file = v;
         else {

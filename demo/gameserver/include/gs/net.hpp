@@ -158,9 +158,29 @@ std::size_t split_server_frames(std::string_view in, std::size_t max_frame, bool
 
 // ---- Sockets -------------------------------------------------------------------
 
-int listen_tcp(std::uint16_t port);                                     // -1 on failure
-int connect_tcp(const std::string& host, std::uint16_t port);          // blocking connect, then non-blocking; -1 on failure
+int listen_tcp(std::uint16_t port);  // -1 on failure
+// Blocking connect, then non-blocking; -1 on failure. `rcvbuf` > 0 sets
+// SO_RCVBUF before the connect (a small window: a client that reads slowly).
+int connect_tcp(const std::string& host, std::uint16_t port, int rcvbuf = 0);
+// Non-blocking connect: the socket, connected or still connecting (hand it to
+// Loop::connect); -1 when it failed at once.
+int connect_tcp_async(const std::string& host, std::uint16_t port);
 bool parse_host_port(const std::string& text, std::string& host, std::uint16_t& port);
+
+// When to try an outgoing link again: at once after a verified link drops,
+// then 100 ms, doubling up to 2 s, until a link is verified (reset()).
+struct Backoff {
+    static constexpr std::uint64_t first_us = 100'000, max_us = 2'000'000;
+    std::uint64_t next_us = 0;
+    std::uint64_t delay_us = 0;
+    bool due(std::uint64_t now) const { return now >= next_us; }
+    // An attempt starts: the next one waits for the delay unless reset() comes first.
+    void attempt(std::uint64_t now) {
+        delay_us = delay_us == 0 ? first_us : (delay_us * 2 > max_us ? max_us : delay_us * 2);
+        next_us = now + delay_us;
+    }
+    void reset() { next_us = delay_us = 0; }
+};
 
 // ---- Connections and the loop -----------------------------------------------------
 
@@ -172,6 +192,8 @@ struct Conn {
     std::string in;
     std::string out;
     std::size_t out_pos = 0;
+    bool connecting = false;  // a non-blocking connect not finished yet (Loop::connect)
+    std::uint64_t connect_started_us = 0;
     bool closing = false;  // close once `out` is written
     bool dead = false;
     bool queued = false;      // on the loop's list of connections with output to write
@@ -180,6 +202,8 @@ struct Conn {
     std::uint64_t bytes_in = 0;
     std::uint64_t bytes_out = 0;
     void* user = nullptr;  // owner's per-connection state
+
+    std::size_t pending() const { return out.size() - out_pos; }  // queued, not yet written
 };
 
 class Loop {
@@ -194,7 +218,11 @@ public:
     Loop& operator=(const Loop&) = delete;
 
     void listen(int fd, Framing framing, std::size_t max_frame, OnAccept on_accept);
-    Conn& adopt(int fd, Framing framing, std::size_t max_frame);  // an outgoing connection
+    Conn& adopt(int fd, Framing framing, std::size_t max_frame);  // a connected socket
+    // A socket from connect_tcp_async: frames sent before the connect
+    // finishes wait for it; a connect that fails or takes longer than
+    // `timeout_ms` closes the connection (on_close).
+    Conn& connect(int fd, Framing framing, std::size_t max_frame, int timeout_ms = 2000);
     void on_frame(OnFrame f) { on_frame_ = std::move(f); }
     void on_close(OnClose f) { on_close_ = std::move(f); }
 
@@ -231,6 +259,7 @@ private:
     void accept_ready(std::size_t listener);
     void reap();
     void drain_posted();
+    void expire_connects();
 
     struct Listener {
         int fd;
@@ -250,6 +279,7 @@ private:
     int ep_ = -1;                       // epoll on Linux; poll() elsewhere
     std::vector<std::uint64_t> queued_;  // connections with output (or a pending close)
     std::vector<std::uint64_t> dead_;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> connects_;  // (conn, deadline) of connects in progress
     std::atomic<std::uint64_t> pending_out_{0};
     std::atomic<std::uint64_t> max_stall_us_{0};
     std::atomic<std::uint64_t> open_{0};
