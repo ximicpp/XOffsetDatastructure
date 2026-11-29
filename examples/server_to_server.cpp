@@ -41,7 +41,7 @@ struct ZoneServer {
     const char* name;
     XReceiver<XLink::server_peer> rx{player_cap()};
     TypedXBuffer<PlayerState> player = TypedXBuffer<PlayerState>::create(4096, player_cap());
-    std::string out;
+    std::string out{};
 
     // Connect to `to`: the side that connects sends the hello as a server.
     bool connect(ZoneServer& to) {
