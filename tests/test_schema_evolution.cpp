@@ -1,7 +1,7 @@
 // Schema evolution, conversion core (xoffset_evolution.hpp): one case per row
 // of the rule table, hooks and `handles`, enum checks, keyed containers,
-// capacity, the plan text, and that every converted object saves to a wire
-// its own version verifies.
+// optional fields, one-of fields, capacity, the plan text, and that every converted object
+// saves to a wire its own version verifies.
 #include "../xoffset_evolution.hpp"
 
 #include <cstdio>
@@ -123,6 +123,88 @@ XOFFSET_REGISTER_SCHEMA_NAME(swap_b::S, "test.evolution.Swap")
 static_assert(wire_schema_hash_v<swap_a::S>() == wire_schema_hash_v<swap_b::S>());
 static_assert(schema_name_digest_v<swap_a::S> != schema_name_digest_v<swap_b::S>);
 static_assert(!detail::evolve::block_copy<swap_a::S, swap_b::S>());
+
+// Optional fields: the inner record is reordered and extended, the root's
+// fields are reordered and one is added. XOptional is an ordinary record of
+// the library (head_, value_), so it converts by those names.
+namespace opt_a {
+struct Stats { std::int32_t hp; std::int32_t mp; };
+struct Hero {
+    std::int32_t id;
+    XOptional<Stats> stats;
+    XOptional<XString> title;
+    XVector<XOptional<Stats>> history;
+};
+}
+namespace opt_b {
+struct Stats { std::int32_t mp; std::int32_t hp; std::int32_t armor; };
+struct Hero {
+    XOptional<XString> title;
+    std::int32_t id;
+    XOptional<Stats> stats;
+    XVector<XOptional<Stats>> history;
+    std::int64_t added;
+};
+}
+XOFFSET_REGISTER_SCHEMA_NAME(opt_a::Hero, "test.evolution.OptionalHero")
+XOFFSET_REGISTER_SCHEMA_NAME(opt_b::Hero, "test.evolution.OptionalHero")
+static_assert(!detail::evolve::block_copy<XOptional<opt_a::Stats>, XOptional<opt_b::Stats>>());
+static_assert(detail::evolve::block_copy<XOptional<opt_a::Stats>, XOptional<opt_a::Stats>>());
+
+// One-of fields: alternatives convert by position. The record alternative is
+// reordered and extended, so the storage grows from 8 to 12 bytes and the
+// index byte moves from offset 8 to 12; the enum alternative gains an
+// enumerator; b appends an alternative to ev and drops one of wide.
+namespace var_a {
+enum class Mode : std::uint8_t { idle, run };
+struct Hit { std::int32_t amount; std::int32_t source; };
+using Event = XVariant<Hit, std::int32_t, Mode>;
+struct Hero {
+    std::int32_t id;
+    Event ev;
+    XVector<Event> log;
+    XOptional<XVariant<std::int16_t, Hit>> last;
+    XVariant<std::uint8_t, std::uint16_t, std::uint32_t> wide;
+};
+}
+namespace var_b {
+enum class Mode : std::uint8_t { idle, run, jump };
+struct Hit { std::int32_t source; std::int32_t amount; std::int32_t crit; };
+struct Heal { std::int32_t amount; };
+using Event = XVariant<Hit, std::int32_t, Mode, Heal>;
+struct Hero {
+    Event ev;
+    std::int32_t id;
+    XVector<Event> log;
+    XOptional<XVariant<std::int16_t, Hit>> last;
+    XVariant<std::uint8_t, std::uint16_t> wide;
+};
+}
+XOFFSET_REGISTER_SCHEMA_NAME(var_a::Hero, "test.evolution.VariantHero")
+XOFFSET_REGISTER_SCHEMA_NAME(var_b::Hero, "test.evolution.VariantHero")
+static_assert(var_a::Event::storage_size == 8 && var_b::Event::storage_size == 12);
+static_assert(detail::evolve::kind_of<var_a::Event>() == detail::evolve::Kind::variant);
+static_assert(detail::evolve::convertible<var_a::Event, var_b::Event>());
+static_assert(!detail::evolve::convertible<XVariant<std::int32_t, float>, XVariant<float, std::int32_t>>());
+static_assert(detail::evolve::block_copy<var_a::Event, var_a::Event>());
+static_assert(!detail::evolve::block_copy<var_a::Event, var_b::Event>());
+// A record whose variant holds an enum is never copied as bytes.
+struct WithEnum { XVariant<std::int32_t, var_a::Mode> v; };
+static_assert(detail::evolve::has_enum<WithEnum>());
+
+// A hook replaces the positional default: here the alternatives are
+// reordered and widened, which the default rules cannot convert.
+namespace hook_a { struct Box { std::int32_t id; XVariant<std::int32_t, float> v; }; }
+namespace hook_b { struct Box { std::int32_t id; XVariant<float, std::int64_t> v; }; }
+XOFFSET_REGISTER_SCHEMA_NAME(hook_a::Box, "test.evolution.VariantBox")
+XOFFSET_REGISTER_SCHEMA_NAME(hook_b::Box, "test.evolution.VariantBox")
+template <> struct XOffsetDatastructure::xevolve<XVariant<std::int32_t, float>, XVariant<float, std::int64_t>> {
+    static void upgrade(const XVariant<std::int32_t, float>& from, XVariant<float, std::int64_t>& to,
+                        XEvolveContext&) {
+        if (const auto* i = from.get_if<std::int32_t>()) to = std::int64_t{*i};
+        else if (const auto* f = from.get_if<float>()) to = *f;
+    }
+};
 
 // String keys longer than an inline string (found by fuzz_schema_evolution:
 // a key copied outside every payload could not hold them).
@@ -316,6 +398,128 @@ void long_string_keys() {
     CHECK(back.save_compact() == evolve<keys_a::K>(a).save_compact());
 }
 
+void optional_fields() {
+    auto a = TypedXBuffer<opt_a::Hero>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    const std::string long_title(40, 't');  // a heap block
+    {
+        auto& h = a.plain_root();
+        h.id = 7;
+        h.stats = opt_a::Stats{100, 20};
+        h.title = long_title;
+        h.history.emplace_back();  // absent
+        h.history.emplace_back() = opt_a::Stats{1, 2};
+    }
+    auto b = evolve<opt_b::Hero>(a);
+    {
+        const auto& r = b.plain_root();
+        CHECK(r.id == 7 && r.added == 0);
+        CHECK(r.stats && r.stats->hp == 100 && r.stats->mp == 20 && r.stats->armor == 0);
+        CHECK(r.title && r.title->view() == long_title);
+        CHECK(r.history.size() == 2 && !r.history[0] && r.history[0]->hp == 0);
+        CHECK(r.history[1] && r.history[1]->hp == 1 && r.history[1]->mp == 2 && r.history[1]->armor == 0);
+    }
+    // Back: armor and added are dropped; the same object as an identity copy.
+    CHECK(evolve<opt_a::Hero>(b).save_compact() == evolve<opt_a::Hero>(a).save_compact());
+
+    // Absent fields stay absent and read T{}.
+    a.plain_root().stats.reset();
+    a.plain_root().title.reset();
+    auto c = evolve<opt_b::Hero>(a);
+    CHECK(!c.plain_root().stats && c.plain_root().stats->hp == 0 && !c.plain_root().title);
+    auto saved = TypedXBuffer<opt_b::Hero>::load(c.save_verified());
+    CHECK(!saved.plain_root().stats && saved.plain_root().history.size() == 2);
+
+    const std::string plan = evolve_plan<opt_a::Hero, opt_b::Hero>();
+    std::fputs(plan.c_str(), stdout);
+    CHECK(plan.find("stats: convert") != std::string::npos);
+    CHECK(plan.find("armor: init (added)") != std::string::npos);
+    CHECK(plan.find("added: init (added)") != std::string::npos);
+}
+
+void variant_fields() {
+    const auto cap = XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic);
+    auto a = TypedXBuffer<var_a::Hero>::create(4096, cap);
+    {
+        auto& h = a.plain_root();
+        h.id = 7;
+        h.ev = var_a::Hit{100, 3};
+        h.log.emplace_back();                          // empty
+        h.log.emplace_back() = std::int32_t(-5);
+        h.log.emplace_back() = var_a::Mode::run;
+        h.log.emplace_back() = var_a::Hit{1, 2};
+        h.last.emplace() = var_a::Hit{9, 8};
+        h.wide = std::uint16_t(500);
+    }
+    auto b = evolve<var_b::Hero>(a);
+    {
+        const auto& r = b.plain_root();
+        CHECK(r.id == 7);
+        const var_b::Hit* hit = r.ev.get_if<var_b::Hit>();
+        CHECK(hit && hit->amount == 100 && hit->source == 3 && hit->crit == 0);
+        // The index is at the target's storage size, the old offset is a value byte.
+        CHECK(r.ev.index() == 1 && r.ev.bytes_[12] == std::byte{1} && r.ev.bytes_[8] == std::byte{0});
+        CHECK(r.log.size() == 4 && r.log[0].empty());
+        CHECK(r.log[1].get_if<std::int32_t>() && *r.log[1].get_if<std::int32_t>() == -5);
+        CHECK(r.log[2].get_if<var_b::Mode>() && *r.log[2].get_if<var_b::Mode>() == var_b::Mode::run);
+        CHECK(r.log[3].get_if<var_b::Hit>() && r.log[3].get_if<var_b::Hit>()->source == 2);
+        CHECK(r.last && r.last->get_if<var_b::Hit>() && r.last->get_if<var_b::Hit>()->amount == 9);
+        CHECK(r.wide.get_if<std::uint16_t>() && *r.wide.get_if<std::uint16_t>() == 500);
+    }
+    // The converted object verifies as its own version, and converts back.
+    auto saved = TypedXBuffer<var_b::Hero>::load_verified(b.save_verified(), cap);
+    CHECK(saved.plain_root().ev.holds<var_b::Hit>());
+    CHECK(evolve<var_a::Hero>(b).save_compact() == evolve<var_a::Hero>(a).save_compact());
+
+    // Empty to empty.
+    a.plain_root().ev.reset();
+    a.plain_root().last.reset();
+    auto c = evolve<var_b::Hero>(a);
+    CHECK(c.plain_root().ev.empty() && !c.plain_root().last);
+
+    // A source alternative without a counterpart in the target fails.
+    a.plain_root().wide = std::uint32_t(70000);
+    std::string why = failure_of([&] { (void)evolve<var_b::Hero>(a); });
+    CHECK(why.find("wide: XVariant alternative has no counterpart in the target version") != std::string::npos);
+    a.plain_root().wide.reset();
+
+    // An index the source does not know (a later version's alternative) fails.
+    a.plain_root().ev.bytes_[var_a::Event::storage_size] = std::byte{9};
+    CHECK(a.plain_root().ev.unknown());
+    why = failure_of([&] { (void)evolve<var_b::Hero>(a); });
+    CHECK(why.find("ev: XVariant index unknown to the source version") != std::string::npos);
+    a.plain_root().ev.reset();
+
+    // Back: Heal has no counterpart in a, jump is not an enumerator of a's Mode.
+    b.plain_root().ev = var_b::Heal{4};
+    why = failure_of([&] { (void)evolve<var_a::Hero>(b); });
+    CHECK(why.find("ev: XVariant alternative has no counterpart") != std::string::npos);
+    b.plain_root().ev = var_b::Mode::jump;
+    why = failure_of([&] { (void)evolve<var_a::Hero>(b); });
+    CHECK(why.find("ev: enum value is not an enumerator of the target enum") != std::string::npos);
+
+    const std::string plan = evolve_plan<var_a::Hero, var_b::Hero>();
+    std::fputs(plan.c_str(), stdout);
+    CHECK(plan.find("ev: convert (index checked)") != std::string::npos);
+    CHECK(plan.find("crit: init (added)") != std::string::npos);
+    CHECK(plan.find("3: enum (checked)") != std::string::npos);
+    CHECK(plan.find("wide: convert (index checked)") != std::string::npos);
+    CHECK(plan.find("3: fail (no counterpart)") != std::string::npos);
+
+    // A hook converts what the positional default cannot.
+    auto h = TypedXBuffer<hook_a::Box>::create(4096, cap);
+    h.plain_root().id = 1;
+    h.plain_root().v = std::int32_t(-40);
+    auto hb = evolve<hook_b::Box>(h);
+    CHECK(hb.plain_root().id == 1 && hb.plain_root().v.get_if<std::int64_t>() &&
+          *hb.plain_root().v.get_if<std::int64_t>() == -40);
+    h.plain_root().v = 2.5f;
+    hb = evolve<hook_b::Box>(h);
+    CHECK(hb.plain_root().v.get_if<float>() && *hb.plain_root().v.get_if<float>() == 2.5f);
+    const std::string hook_plan = evolve_plan<hook_a::Box, hook_b::Box>();
+    std::fputs(hook_plan.c_str(), stdout);
+    CHECK(hook_plan.find("v: xevolve::upgrade") != std::string::npos);
+}
+
 void plan_text() {
     const std::string plan = evolve_plan<v1::Player, v2::Player>();
     std::fputs(plan.c_str(), stdout);
@@ -345,6 +549,8 @@ int main() {
     capacity_limit();
     swapped_fields_by_name();
     long_string_keys();
+    optional_fields();
+    variant_fields();
     plan_text();
     if (failures) {
         std::fprintf(stderr, "test_schema_evolution: %d failure(s)\n", failures);
