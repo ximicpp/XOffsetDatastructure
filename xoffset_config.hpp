@@ -437,7 +437,7 @@ inline constexpr bool check_sorted = XOFFSET_CHECK_SORTED != 0;
 // values. A program whose units disagree on any of these is refused:
 //   ELF (Linux, Android), GCC and Clang: it does not link. Each unit
 //     instantiates config_guard<values...>, which defines the hidden symbol
-//     XOFFSET_CONFIG_MISMATCH__define_XOFFSET_switches_identically_in_every_translation_unit
+//     XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit
 //     inside the instantiation's COMDAT group. Units that agree share one
 //     group (the linker keeps one); units that disagree bring two, and the
 //     linker reports a duplicate symbol (with LTO: the assembler reports it
@@ -454,6 +454,13 @@ inline constexpr bool check_sorted = XOFFSET_CHECK_SORTED != 0;
 //     main.
 // Mixed versions are found the same way and with the same message (on ELF:
 // the same duplicate symbol).
+// Frozen from 2.0.0: every release defines these three names unchanged, the
+// ELF symbol above, the MSVC detect_mismatch key "XOFFSET_VERSION" and, on
+// Apple, detail::config_first (a hidden inline const char*). Two releases in
+// one program are checked against each other only through them: a release
+// that renamed one would silently no longer be checked against the others,
+// and no test inside one header set can see that (config_check_version_fail
+// skews the version within one set).
 // Nothing on any data path changes. The check is per linked image (hidden
 // symbols): a shared library may use a configuration of its own as long as no
 // XOffset object crosses its boundary. NDEBUG-only checks
@@ -524,9 +531,9 @@ static const config_check config_check_instance{&config_tag<XOFFSET_DETAIL_CONFI
 namespace XOffsetDatastructure::detail {
 template <unsigned long long... Values>
 [[gnu::used, gnu::noinline]] inline void config_guard() noexcept {
-    __asm__(".globl XOFFSET_CONFIG_MISMATCH__define_XOFFSET_switches_identically_in_every_translation_unit\n\t"
-            ".hidden XOFFSET_CONFIG_MISMATCH__define_XOFFSET_switches_identically_in_every_translation_unit\n"
-            "XOFFSET_CONFIG_MISMATCH__define_XOFFSET_switches_identically_in_every_translation_unit:");
+    __asm__(".globl XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit\n\t"
+            ".hidden XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit\n"
+            "XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit:");
 }
 [[gnu::used]] inline void (*const config_guard_instance)() noexcept =
     &config_guard<XOFFSET_DETAIL_CONFIG_VALUES>;

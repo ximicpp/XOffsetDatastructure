@@ -810,7 +810,16 @@ foreach(variant IN LISTS xoffset_config_check_variants)
     else()
         add_test(NAME config_check_${variant}_fail
             COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target config_check_${variant}_fail --config $<CONFIG>)
-        set(expected "XOFFSET_CONFIG_MISMATCH|LNK2038|failifmismatch")
+        # The names the check uses across releases are frozen from 2.0.0
+        # (xoffset_config.hpp): the ELF symbol in full, and on MSVC the
+        # version's detect_mismatch key.
+        if(MSVC AND variant STREQUAL "version")
+            set(expected "(LNK2038|failifmismatch): mismatch detected for 'XOFFSET_VERSION'")
+        elseif(MSVC)
+            set(expected "LNK2038|failifmismatch")
+        else()
+            set(expected "XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit")
+        endif()
     endif()
     set_tests_properties(config_check_${variant}_fail PROPERTIES
         LABELS "config_check"

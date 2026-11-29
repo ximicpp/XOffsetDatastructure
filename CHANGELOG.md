@@ -10,7 +10,11 @@ of this file and in the pull requests.
   and `XOFFSET_VERSION_AT_LEAST(major, minor, patch)`, so code that does not use CMake can test the
   version. The configuration check now includes the version: a program whose translation units
   include two XOffset versions does not link (MSVC: `LNK2038` naming `XOFFSET_VERSION`; Apple:
-  aborts before `main`), as for mixed build switches. `XOFFSET_VERSION` stays the only source of
+  aborts before `main`), as for mixed build switches. The ELF duplicate symbol is renamed once to
+  `XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit`; it,
+  the MSVC key `XOFFSET_VERSION` and Apple's `detail::config_first` are frozen from 2.0.0, since two
+  releases are checked against each other only through them (the `config_check_*_fail` tests match the
+  full ELF name and, for the version, the MSVC key). `XOFFSET_VERSION` stays the only source of
   truth: CMake configure, the `meta` validation step and `tools/prepare_release.py` refuse a tree
   whose header disagrees. The header ships in the source archive and in both install archives.
   New tests `test_version` and `config_check_version_fail`. No change to the generated code.
