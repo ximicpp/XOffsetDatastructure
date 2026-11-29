@@ -217,6 +217,13 @@ void Loop::send(Conn& c, std::uint8_t type, std::string_view head, std::string_v
     queue(c);
 }
 
+void Loop::send_bytes(Conn& c, std::string_view framed) {
+    if (c.dead || c.closing || framed.empty()) return;
+    c.out.append(framed);
+    pending_out_.fetch_add(framed.size(), std::memory_order_relaxed);
+    queue(c);
+}
+
 void Loop::close(Conn& c) {
     if (c.dead) return;
     c.dead = true;

@@ -11,8 +11,10 @@
 // ack flag on its last delta, or a result code. The latency of a command is
 // the time from its first send to that answer.
 //
-// The protocol side of a bot (ClientSession: handshake, login, replicas,
-// sequence rules) does not touch sockets; the Runner owns the connections.
+// The protocol side of a bot is the client core (client_core.hpp: handshake,
+// login, replicas, sequence rules), the same code as gs_client; the Runner
+// owns the connections and moves bytes. --v1-share F: that share of the bots
+// play the previous release (game_v1::Player), spread over the player ids.
 //
 // During the run some bots drop their connection and resume their session
 // with the token, and some players are migrated to another logic node (POST
@@ -31,6 +33,9 @@
 // check: connections the servers closed while the bots played, saves with
 // vip_level set, and the farm upgrade price per level seen in each segment.
 //
+// --check-replica DIR compares the replicas gs_client wrote (player.bin,
+// city.bin) with the saves of --first-player in Redis, field by field.
+//
 // The run fails (exit status 1) when a hostile-client check fails, a command
 // times out or ends without an answer, the servers refuse a command the
 // replica says is valid, fewer than --min-completion of the target commands
@@ -38,6 +43,7 @@
 // does not complete, or a save differs from its replica.
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
+#include "gs/client_core.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
@@ -48,6 +54,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -95,6 +102,9 @@ struct Options {
     std::uint64_t slow_at_ms = 0;    // from the measurement start
     std::vector<std::pair<double, double>> schedule;  // (rate, seconds) segments in place of --rate and --seconds
     int expect_login_fail = -1;      // >= 0: every login must be refused with this LoginFail
+    double v1_share = 0;             // of the bots, on the previous release (game_v1::Player)
+    std::string check_replica;       // a directory with gs_client's replicas of --first-player
+    int replica_release = 2;         // the release that wrote them
 };
 
 std::string make_login(std::string_view secret, std::uint64_t player, std::uint64_t token, std::uint64_t expiry) {
@@ -114,27 +124,16 @@ std::string make_hello(std::uint32_t version) {
     return h;
 }
 
-// ---- The protocol side of one client --------------------------------------------
+// ---- What the bots add to ----------------------------------------------------------
 
-// What every session adds to; the Runner reports it.
-struct Stats {
+// The protocol counters of every bot's client core, and what the Runner measures.
+struct Stats : ClientCounters {
     bool measuring = false;  // completions count (and their latency) only while measuring
     Histogram latency;
-    std::uint64_t sent = 0, completed = 0, timeouts = 0, unresolved = 0, errors = 0, apply_failures = 0;
-    std::uint64_t handled_on_resume = 0;  // in flight at a reconnect, below last_seq: it ran
-    std::uint64_t resent_same_seq = 0;    // in flight at a reconnect, above last_seq: sent again
-    std::uint64_t rolled_back = 0;        // in flight when the state went back: not applied
-    std::uint64_t stale_refused = 0;      // chosen from the replica before a rollback, then refused: not an error
-    std::uint64_t resends = 0;            // sent again with a new seq after busy / retry_later / rate_limited
-    std::uint64_t results[kResultCodes] = {};
-    std::uint64_t login_failures[kLoginFailCodes] = {};
-    std::uint64_t downlinks = 0, key_deltas = 0, small_deltas = 0, small_delta_bytes = 0, key_delta_bytes = 0;
-    std::uint64_t resyncs = 0;
-    std::uint64_t relogins_seen = 0;    // g_login_ok on a live connection: the gateway logged the session in again
-    std::uint64_t rollback_logins = 0;  // logins of a session with client state that said rolled_back
-    std::uint64_t kicked = 0;           // first connections the servers closed after a --switch
-    std::uint64_t kick_messages = 0;    // "logged in elsewhere" on those connections
-    std::uint64_t drops = 0;            // connections the servers closed while the bot played (not after a --switch)
+    std::uint64_t completed = 0;
+    std::uint64_t kicked = 0;         // first connections the servers closed after a --switch
+    std::uint64_t kick_messages = 0;  // "logged in elsewhere" on those connections
+    std::uint64_t drops = 0;          // connections the servers closed while the bot played (not after a --switch)
     // --schedule: the segment being sent now, and per segment (by first send).
     std::size_t segment = 0;
     std::vector<Histogram> seg_latency;
@@ -144,295 +143,6 @@ struct Stats {
     // the lowest and highest per segment; 0: none seen.
     std::vector<std::int64_t> seg_price_min, seg_price_max;
 };
-
-using Send = std::function<void(std::uint8_t type, std::string_view body)>;
-
-class ClientSession {
-public:
-    ClientSession(std::uint64_t id, const std::string& secret, Stats& stats) : player(id), secret_(secret), stats_(stats) {}
-
-    enum Stage { off, hello, login, live };
-
-    void connected(const Send& out) {
-        stage_ = hello;
-        out(c_hello, make_hello(kProtocolVersion));
-    }
-    // The connection is gone; the token and the in-flight command stay for the resume.
-    void disconnected() { stage_ = off; }
-
-    // False: close the connection.
-    bool on_frame(std::uint8_t type, std::string_view body, std::uint64_t now, const Send& out);
-
-    bool ready() const { return stage_ == live && !player_cursor_.empty() && !city_cursor_.empty(); }
-    bool in_flight() const { return !cmds_.empty(); }
-    std::size_t in_flight_count() const { return cmds_.size(); }
-    Stage stage() const { return stage_; }
-
-    // A command (its wire) with the next seq; ready(). Several can be in
-    // flight: each has its own seq, and seqs go up in the order of sending.
-    void send_command(std::string wire, std::uint64_t now, const Send& out, bool farm_upgrade = false) {
-        const bool alone = cmds_.empty();
-        Command& c = cmds_.emplace_back();
-        c.wire = std::move(wire);
-        c.first_sent_us = now;
-        c.measured = stats_.measuring;
-        c.segment = stats_.segment;
-        if (farm_upgrade && alone) {
-            c.priced = true;
-            c.gold_before = player_view.read([](const game::Player& p) { return p.gold; });
-            c.farm_before = city_view.read([](const game::City& v) {
-                auto it = v.buildings.find(std::uint32_t(game::Building::farm));
-                return it == v.buildings.end() ? 0 : it->second;
-            });
-        }
-        ++stats_.sent;
-        transmit(c, now, out);
-    }
-    // Timeouts, and the resends a result asked for. `out` is null while
-    // disconnected: the commands wait for the resume, which settles them.
-    void tick(std::uint64_t now, const Send* out) {
-        if (cmds_.empty() || !out || !ready()) return;
-        for (std::size_t i = 0; i < cmds_.size();) {
-            Command& c = cmds_[i];
-            if (c.resend_at_us) {
-                if (now >= c.resend_at_us) {
-                    ++stats_.resends;
-                    transmit(c, now, *out);
-                }
-            } else if (now - c.sent_us > 5'000'000) {
-                ++stats_.timeouts;
-                cmds_.erase(cmds_.begin() + std::ptrdiff_t(i));
-                continue;
-            }
-            ++i;
-        }
-    }
-    void abandon() {  // the run ended with commands still in flight
-        stats_.unresolved += cmds_.size();
-        cmds_.clear();
-    }
-    void logout(const Send& out) { out(c_logout, {}); }
-
-    const std::uint64_t player;
-    std::uint64_t token = 0;
-    std::uint32_t node = 0;
-    bool saw_rollback_login = false;  // a login of this session (not a new one) said rolled_back
-    TypedXBuffer<game::Player> player_view =
-        TypedXBuffer<game::Player>::create(1024, XBuffer::maximum_capacity(kPlayerLimit));
-    TypedXBuffer<game::City> city_view = TypedXBuffer<game::City>::create(512, XBuffer::maximum_capacity(kCityLimit));
-    bool city_key_seen = false;  // set on each key delta of the city (the last stream of a login or a migration)
-
-private:
-    struct Command {
-        bool measured = false;
-        bool saw_rollback = false;  // the state went back while it was in flight
-        bool priced = false;        // a farm upgrade sent with nothing else in flight: its price is recorded
-        std::int64_t gold_before = 0;
-        std::int32_t farm_before = 0;
-        std::size_t segment = 0;
-        std::string wire;
-        std::uint32_t seq = 0;
-        std::uint64_t first_sent_us = 0, sent_us = 0, resend_at_us = 0;
-    };
-
-    void transmit(Command& c, std::uint64_t now, const Send& out) {
-        c.seq = next_seq_++;
-        c.resend_at_us = 0;
-        send_seq(c, now, out);
-    }
-    void send_seq(Command& c, std::uint64_t now, const Send& out) {
-        c.sent_us = now;
-        std::string head;
-        put_u32(head, c.seq);
-        head += c.wire;
-        out(c_command, head);
-    }
-    // The command waiting for the answer to `seq` (not one waiting to be sent again).
-    Command* waiting(std::uint32_t seq) {
-        for (Command& c : cmds_)
-            if (!c.resend_at_us && c.seq == seq) return &c;
-        return nullptr;
-    }
-    void complete(Command& c, std::uint64_t now, bool timed) {
-        // A farm upgrade that nothing else ran beside: the gold it cost.
-        const std::int64_t cost =
-            c.priced ? c.gold_before - player_view.read([](const game::Player& p) { return p.gold; }) : 0;
-        if (cost > 0 && timed && !c.saw_rollback && c.segment < stats_.seg_price_min.size()) {
-            const std::int64_t per_level = cost / (c.farm_before + 1);
-            std::int64_t& lo = stats_.seg_price_min[c.segment];
-            std::int64_t& hi = stats_.seg_price_max[c.segment];
-            lo = lo == 0 ? per_level : std::min(lo, per_level);
-            hi = std::max(hi, per_level);
-        }
-        for (Command& other : cmds_) other.priced = false;  // this one's effect lands while they are in flight
-        if (c.measured && stats_.measuring) {
-            ++stats_.completed;
-            if (timed) stats_.latency.record(now - c.first_sent_us);
-            if (c.segment < stats_.seg_latency.size()) {
-                ++stats_.seg_completed[c.segment];
-                if (timed) stats_.seg_latency[c.segment].record(now - c.first_sent_us);
-            }
-        }
-        cmds_.erase(cmds_.begin() + (&c - cmds_.data()));
-    }
-    // last_seq from a login answer (reconnected) or a key delta (sequence rule 3).
-    void settle(std::uint32_t last_seq, bool rolled_back, bool reconnected, bool fresh, const Send& out,
-                std::uint64_t now);
-
-    const std::string& secret_;
-    Stats& stats_;
-    Stage stage_ = off;
-    XReceiver<XLink::from_server> rx_{XBuffer::maximum_capacity(kPlayerLimit)};
-    XDeltaCursor player_cursor_, city_cursor_;
-    bool resyncing_[2] = {false, false};
-    std::uint32_t next_seq_ = 1;
-    std::vector<Command> cmds_;  // in flight, in the order of first sending
-};
-
-void ClientSession::settle(std::uint32_t last_seq, bool rolled_back, bool reconnected, bool fresh, const Send& out,
-                           std::uint64_t now) {
-    if (next_seq_ <= last_seq) next_seq_ = last_seq + 1;  // seqs never go down
-    std::vector<std::uint32_t> again;  // seqs sent again, in seq order once the loop is done
-    for (std::size_t i = 0; i < cmds_.size();) {
-        Command& c = cmds_[i];
-        if (rolled_back) {
-            // Waiting to be sent again (it was turned away), or forwarded before
-            // the player was loaded again: it did not apply, and its wire was
-            // chosen from a state that is gone, so it is not sent again.
-            // In a new session its outcome is only in the key deltas.
-            if (c.resend_at_us || c.seq <= last_seq || (reconnected && fresh)) {
-                ++stats_.rolled_back;
-                cmds_.erase(cmds_.begin() + std::ptrdiff_t(i));
-                continue;
-            }
-            c.saw_rollback = true;
-            if (reconnected) again.push_back(c.seq);  // lost with the old connection, never forwarded
-            ++i;  // otherwise forwarded after the load: its answer comes
-            continue;
-        }
-        // Turned away before: it goes again with a new seq whatever happened.
-        if (!reconnected || c.resend_at_us) {
-            ++i;
-            continue;
-        }
-        if (c.seq <= last_seq) {  // handled; its answer went with the old connection
-            ++stats_.handled_on_resume;
-            complete(c, now, false);
-            continue;
-        }
-        again.push_back(c.seq);  // never arrived: the same seq again
-        ++i;
-    }
-    // A lower seq after a higher one would be taken for a duplicate.
-    std::sort(again.begin(), again.end());
-    for (const std::uint32_t seq : again) {
-        ++stats_.resent_same_seq;
-        send_seq(*waiting(seq), now, out);
-    }
-}
-
-bool ClientSession::on_frame(std::uint8_t type, std::string_view body, std::uint64_t now, const Send& out) {
-    Reader r{body};
-    switch (type) {
-        case g_ack:
-            if (stage_ != hello || !read_schema_ack<game::Player, game::City, game::Command>(std::string(body))) break;
-            out(c_login, make_login(secret_, player, token, unix_seconds() + 3600));
-            stage_ = login;
-            return true;
-        case g_login_ok: {
-            token = r.u64();
-            node = r.u32();
-            const std::uint32_t last_seq = r.u32();
-            const std::uint8_t flags = r.u8();
-            if (!r.ok || (stage_ != login && stage_ != live)) break;
-            // On a live connection: the gateway logged the session in again
-            // (rule 3); commands in flight on its old link are lost.
-            const bool again = stage_ == live;
-            const bool fresh = !again && !(flags & login_resumed);
-            if (again) ++stats_.relogins_seen;
-            if ((flags & login_rolled_back) && !fresh) {
-                ++stats_.rollback_logins;
-                saw_rollback_login = true;
-            }
-            stage_ = live;
-            settle(last_seq, flags & login_rolled_back, true, fresh, out, now);
-            return true;
-        }
-        case g_login_fail: {
-            const std::uint8_t why = r.u8();
-            if (why < kLoginFailCodes) ++stats_.login_failures[why];
-            if (LoginFail(why) == LoginFail::bad_ticket || LoginFail(why) == LoginFail::expired_ticket) ++stats_.errors;
-            return false;  // the gateway closes; the runner reconnects later
-        }
-        case g_downlink: {
-            const auto stream = Stream(r.u8());
-            const std::uint8_t flags = r.u8();
-            const std::uint32_t seq = (flags & (delta_key | delta_ack)) ? r.u32() : 0;
-            if (!r.ok || stage_ != live || std::uint8_t(stream) > 1) break;
-            const std::string delta(r.rest());
-            const bool is_player = stream == Stream::player;
-            const bool key = flags & delta_key;
-            ++stats_.downlinks;
-            if (resyncing_[std::uint8_t(stream)] && !key) return true;  // waiting for the key delta
-            const XStatus s = is_player ? rx_.apply_delta(player_view, delta, player_cursor_)
-                                        : rx_.apply_delta(city_view, delta, city_cursor_);
-            if (!s) {  // out of step: ask for key deltas, keep the connection
-                ++stats_.apply_failures;
-                ++stats_.resyncs;
-                resyncing_[0] = resyncing_[1] = true;
-                out(c_resync, {});
-                return true;
-            }
-            if (key) {
-                resyncing_[std::uint8_t(stream)] = false;
-                ++stats_.key_deltas;
-                stats_.key_delta_bytes += delta.size();
-                if (!is_player) city_key_seen = true;
-            } else {
-                ++stats_.small_deltas;
-                stats_.small_delta_bytes += delta.size();
-            }
-            Command* c = (flags & delta_ack) ? waiting(seq) : nullptr;
-            if (c) {
-                complete(*c, now, true);
-            } else if (key) {
-                settle(seq, flags & delta_rolled_back, false, false, out, now);
-            }
-            return true;
-        }
-        case g_result: {
-            const std::uint32_t seq = r.u32();
-            const std::uint8_t code = r.u8();
-            if (!r.ok || code >= kResultCodes) break;
-            ++stats_.results[code];
-            Command* c = waiting(seq);
-            if (!c) return true;  // an older send's answer
-            switch (Result(code)) {
-                case Result::accepted: complete(*c, now, true); break;
-                case Result::duplicate: complete(*c, now, false); break;  // it ran before
-                case Result::busy:
-                case Result::retry_later:
-                case Result::rate_limited:  // not run: again, with a new seq (rule 4)
-                    c->resend_at_us = now + 50'000 + (c->first_sent_us + seq) % 50'000;
-                    break;
-                case Result::malformed:
-                case Result::refused:
-                    // The replica said it was valid: the servers disagree,
-                    // unless the state went back after it was chosen.
-                    if (c->saw_rollback) ++stats_.stale_refused;
-                    else ++stats_.errors;
-                    cmds_.erase(cmds_.begin() + (c - cmds_.data()));
-                    break;
-            }
-            return true;
-        }
-        case g_pong: return true;
-        case g_error: ++stats_.errors; return true;  // the gateway closes after it
-        default: break;
-    }
-    ++stats_.errors;
-    return false;
-}
 
 // ---- Hostile clients: what a cheater or a broken client sends -----------------
 
@@ -741,12 +451,33 @@ int expect_refusals(const Options& o, const std::string& host, std::uint16_t por
 
 // ---- The runner: sockets, timing, the scenario --------------------------------------
 
+// What the Runner keeps of a command in flight (the core holds its wire and seq).
+struct Sent {
+    std::uint64_t tag = 0;
+    bool measured = false;
+    bool priced = false;  // a farm upgrade sent with nothing else in flight: its price is recorded
+    std::int64_t gold_before = 0;
+    std::int32_t farm_before = 0;
+    std::size_t segment = 0;
+};
+
 struct Bot {
-    explicit Bot(std::uint64_t player, const std::string& secret, Stats& stats) : s(player, secret, stats) {}
-    ClientSession s;
+    // The client core of the bot's release.
+    static std::unique_ptr<ClientSession> make(bool v1, Stats& stats) {
+        ClientOptions o;
+        o.label = v1 ? "bot-1.0" : "bot-2.0";
+        if (v1) return std::make_unique<ClientCore<game_v1::Player>>(stats, o);
+        return std::make_unique<ClientCore<game::Player>>(stats, o);
+    }
+    Bot(std::uint64_t player, const Ticket& ticket, bool v1, Stats& stats) : s(make(v1, stats)) {
+        (void)player;
+        s->set_ticket(ticket);
+    }
+    std::unique_ptr<ClientSession> s;
+    std::vector<Sent> sent;  // in flight, in the order of sending
+    std::uint64_t next_tag = 1;
     std::uint64_t conn = 0;
     std::uint64_t next_us = 0;
-    std::uint64_t next_ping_us = 0;
     std::uint64_t reconnect_start_us = 0;  // nonzero while resuming
     std::uint64_t migrate_start_us = 0;    // nonzero while waiting for the new owner's key delta
     std::uint64_t next_connect_us = 0;     // after a refused connect or login: wait before the next try
@@ -763,13 +494,16 @@ public:
 
 private:
     bool connect(Bot& b);
-    Send sender(std::uint64_t conn) {
-        return [this, conn](std::uint8_t type, std::string_view body) {
-            if (Conn* c = loop_.find(conn)) loop_.send(*c, type, body);
-        };
+    // The core's output to the bot's connection.
+    void flush(Bot& b) {
+        std::string& out = b.s->output();
+        if (out.empty()) return;
+        if (Conn* c = loop_.find(b.conn)) loop_.send_bytes(*c, out);
+        out.clear();
     }
     void on_frame(Conn& c, std::uint8_t type, std::string_view body);
-    std::string choose_command(Bot& b, int& kind);
+    void command_done(Bot& b, const CommandDone& d);
+    const std::string& choose_command(Bot& b, int& kind);  // empty: not written
     bool request_migration(Bot& b);
     void switch_gateways(std::uint64_t now);
     double rate_now(std::uint64_t now);  // the rate of the segment `now` is in (sets stats_.segment)
@@ -783,7 +517,7 @@ private:
     std::mt19937_64 rng_;
     Stats stats_;
     std::vector<std::unique_ptr<Bot>> bots_;
-    TypedXBuffer<game::Command> out_ = TypedXBuffer<game::Command>::create(256, XBuffer::maximum_capacity(kCommandLimit));
+    CommandWriter writer_;
     std::string wire_;
     std::string host_, admin_host_, host2_;
     std::uint16_t port_ = 0, admin_port_ = 0, port2_ = 0;
@@ -804,6 +538,8 @@ private:
     std::uint64_t up_bytes_ = 0, down_bytes_ = 0, closed_bytes_in_ = 0, closed_bytes_out_ = 0;
     std::uint64_t verified_ = 0, verify_checked_ = 0, verify_missing_ = 0;
     std::uint64_t vip_set_ = 0;  // saves checked whose vip_level is set (a release-2 server ran collect)
+    std::uint64_t vip_seen_ = 0;  // replicas of current-release bots among them that show it
+    std::uint64_t v1_bots_ = 0, v1_checked_ = 0, v1_verified_ = 0;
     std::uint64_t kind_counts_[5] = {};
     std::uint64_t logged_in_ = 0;
     double login_all_s_ = -1;  // when every bot was in; -1: not all of them
@@ -816,7 +552,8 @@ bool Runner::connect(Bot& b) {
     Conn& c = loop_.adopt(fd, Framing::client, kServerFrameLimit);
     c.user = &b;
     b.conn = c.id;
-    b.s.connected(sender(c.id));
+    b.s->connected(now_us());
+    flush(b);
     return true;
 }
 
@@ -827,71 +564,95 @@ void Runner::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
         return;
     }
     const std::uint64_t now = now_us();
-    b.s.city_key_seen = false;
-    if (!b.s.on_frame(type, body, now, sender(c.id))) {
+    const std::uint64_t city_keys = b.s->city_keys();
+    if (!b.s->on_frame(type, body, now)) {
         b.closing = true;
         loop_.close(c);
         b.next_connect_us = now + 200'000 + rng_() % 300'000;
         return;
     }
-    if (b.s.ready()) {
+    flush(b);
+    if (b.s->ready()) {
         if (b.reconnect_start_us) {
             reconnect_.record(now - b.reconnect_start_us);
             b.reconnect_start_us = 0;
         }
-        if (b.migrate_start_us && b.s.city_key_seen) {  // the new owner's key deltas arrived
+        if (b.migrate_start_us && b.s->city_keys() != city_keys) {  // the new owner's key deltas arrived
             migrate_.record(now - b.migrate_start_us);
             b.migrate_start_us = 0;
         }
     }
 }
 
-std::string Runner::choose_command(Bot& b, int& kind) {
+// A command that ended: what the Runner measures.
+void Runner::command_done(Bot& b, const CommandDone& d) {
+    auto it = std::find_if(b.sent.begin(), b.sent.end(), [&](const Sent& x) { return x.tag == d.tag; });
+    if (it == b.sent.end()) return;
+    const Sent m = *it;
+    b.sent.erase(it);
+    if (!d.ran()) return;
+    // A farm upgrade that nothing else ran beside: the gold it cost.
+    const std::int64_t cost = m.priced ? m.gold_before - b.s->summary().gold : 0;
+    if (cost > 0 && d.timed() && !d.saw_rollback && m.segment < stats_.seg_price_min.size()) {
+        const std::int64_t per_level = cost / (m.farm_before + 1);
+        std::int64_t& lo = stats_.seg_price_min[m.segment];
+        std::int64_t& hi = stats_.seg_price_max[m.segment];
+        lo = lo == 0 ? per_level : std::min(lo, per_level);
+        hi = std::max(hi, per_level);
+    }
+    for (Sent& other : b.sent) other.priced = false;  // this one's effect lands while they are in flight
+    if (m.measured && stats_.measuring) {
+        ++stats_.completed;
+        if (d.timed()) stats_.latency.record(d.now_us - d.first_sent_us);
+        if (m.segment < stats_.seg_latency.size()) {
+            ++stats_.seg_completed[m.segment];
+            if (d.timed()) stats_.seg_latency[m.segment].record(d.now_us - d.first_sent_us);
+        }
+    }
+}
+
+const std::string& Runner::choose_command(Bot& b, int& kind) {
     // Choose a command the rules accept, from the replica.
-    const auto [gold, alliance, name0] = b.s.player_view.read([](const game::Player& p) {
-        return std::tuple<std::int64_t, std::uint64_t, char>(p.gold, p.alliance_id,
-                                                             p.name.view().empty() ? ' ' : p.name.view().back());
-    });
-    const std::int32_t farm = b.s.city_view.read([](const game::City& c) {
-        auto it = c.buildings.find(std::uint32_t(game::Building::farm));
-        return it == c.buildings.end() ? 0 : it->second;
-    });
-    auto cmd = out_.reset();
-    cmd.player_id() = b.s.player;
+    const std::uint64_t me = b.s->player();
+    kind = 0;
+    wire_.clear();
     // With commands in flight the replica may not show their effect yet:
     // only a command that is valid in any state (collect).
-    const std::uint64_t roll = b.s.in_flight() ? 100 : rng_() % 100;
-    kind = 0;
-    if (alliance == 0 && roll < 2) {
+    if (b.s->in_flight()) {
+        if (!writer_.write(me, game::CommandKind::collect, 0, 0, {}, wire_)) wire_.clear();
+        return wire_;
+    }
+    const ReplicaSummary r = b.s->summary();
+    const std::uint64_t roll = rng_() % 100;
+    XStatus st;
+    if (r.alliance == 0 && roll < 2) {
         kind = 3;
-        cmd.kind() = std::uint32_t(game::CommandKind::join_alliance);
-        cmd.arg() = std::int64_t(1 + rng_() % kAllianceCount);
+        st = writer_.write(me, game::CommandKind::join_alliance, 0, std::int64_t(1 + rng_() % kAllianceCount), {}, wire_);
     } else if (roll < 12) {
         kind = 2;
-        cmd.kind() = std::uint32_t(game::CommandKind::rename);
-        cmd.text() = "bot" + std::to_string(b.s.player) + (name0 == 'a' ? "b" : "a");
-    } else if (roll < 22 && farm < kFarmMaxLevel && gold >= std::int64_t(farm + 1) * kFarmGoldPerLevel) {
+        const std::string name = "bot" + std::to_string(me) + (!r.name.empty() && r.name.back() == 'a' ? "b" : "a");
+        st = writer_.write(me, game::CommandKind::rename, 0, 0, name, wire_);
+    } else if (roll < 22 && r.farm < kFarmMaxLevel && r.gold >= std::int64_t(r.farm + 1) * kFarmGoldPerLevel) {
         kind = 1;
-        cmd.kind() = std::uint32_t(game::CommandKind::upgrade_building);
-        cmd.target() = std::uint32_t(game::Building::farm);
+        st = writer_.write(me, game::CommandKind::upgrade_building, std::uint32_t(game::Building::farm), 0, {}, wire_);
     } else {
-        cmd.kind() = std::uint32_t(game::CommandKind::collect);
+        st = writer_.write(me, game::CommandKind::collect, 0, 0, {}, wire_);
     }
-    if (!out_.try_save_verified_into(wire_, XSaveOptions{.emission = XWireEmission::dense})) return {};
+    if (!st) wire_.clear();
     return wire_;
 }
 
 // POST /migrate on the gateway's admin port (an operator action).
 bool Runner::request_migration(Bot& b) {
-    const std::uint32_t to = (b.s.node + 1) % opt_.nodes;
+    const std::uint32_t to = (b.s->node() + 1) % opt_.nodes;
     const int status = admin_call(admin_host_, admin_port_, "POST",
-                                  "/migrate?player=" + std::to_string(b.s.player) + "&to=" + std::to_string(to));
+                                  "/migrate?player=" + std::to_string(b.s->player()) + "&to=" + std::to_string(to));
     if (status != 202) {
         ++migration_requests_failed_;
-        std::fprintf(stderr, "bot: migration of %llu to node %u: status %d\n", ull(b.s.player), to, status);
+        std::fprintf(stderr, "bot: migration of %llu to node %u: status %d\n", ull(b.s->player()), to, status);
         return false;
     }
-    b.s.node = to;
+    b.s->set_node(to);
     return true;
 }
 
@@ -903,12 +664,12 @@ void Runner::switch_gateways(std::uint64_t now) {
     for (auto& bp : bots_) {
         if (switched_ >= opt_.switch_n) break;
         Bot& b = *bp;
-        if (b.gw != 0 || !b.s.ready() || b.migrate_start_us || b.reconnect_start_us) continue;
+        if (b.gw != 0 || !b.s->ready() || b.migrate_start_us || b.reconnect_start_us) continue;
         b.old_conn = b.conn;
         b.conn = 0;
         b.gw = 1;
-        b.s.disconnected();
-        b.s.token = 0;
+        b.s->disconnected();
+        b.s->forget_token();
         ++switched_;
         if (!connect(b)) b.next_connect_us = now + 100'000;
     }
@@ -946,32 +707,36 @@ void Runner::tick() {
         Bot& b = *bp;
         if (b.logged_out) continue;
         Conn* c = loop_.find(b.conn);
-        if (b.s.stage() == ClientSession::off || !c) {  // dropped: resume with the token
+        if (b.s->stage() == ClientSession::Stage::off || !c) {  // dropped: resume with the token
             if (phase_ == logging_out || phase_ == done) continue;
-            b.s.tick(now, nullptr);
             if (!b.reconnect_start_us) b.reconnect_start_us = now;
             if (now < b.next_connect_us) continue;
             if (!connect(b)) b.next_connect_us = now + 100'000 + rng_() % 200'000;  // the gateway is down: back off
             continue;
         }
-        const Send out = sender(b.conn);
-        b.s.tick(now, &out);
-        if (!b.s.ready()) continue;
+        b.s->tick(now);
+        flush(b);
+        if (!b.s->ready()) continue;
         ++ready;
-        if (now >= b.next_ping_us) {
-            std::string t;
-            put_u64(t, now);
-            out(c_ping, t);
-            b.next_ping_us = now + 2'000'000;
-        }
-        if (phase_ == measuring && b.s.in_flight_count() < opt_.window && interval && now >= b.next_us) {
+        if (phase_ == measuring && b.s->in_flight_count() < opt_.window && interval && now >= b.next_us) {
             int kind = 0;
-            std::string wire = choose_command(b, kind);
+            const std::string& wire = choose_command(b, kind);
             if (wire.empty()) {
                 ++stats_.errors;
             } else {
                 ++kind_counts_[kind];
-                b.s.send_command(std::move(wire), now, out, kind == 1);
+                Sent& m = b.sent.emplace_back();
+                m.tag = b.next_tag++;
+                m.measured = stats_.measuring;
+                m.segment = stats_.segment;
+                if (kind == 1 && b.sent.size() == 1) {  // a farm upgrade alone in flight: its price is recorded
+                    const ReplicaSummary r = b.s->summary();
+                    m.priced = true;
+                    m.gold_before = r.gold;
+                    m.farm_before = r.farm;
+                }
+                b.s->send_command(wire, now, m.tag);
+                flush(b);
             }
             b.next_us = std::max(b.next_us + interval, now);
         }
@@ -1007,7 +772,7 @@ void Runner::tick() {
                 next_event_us_ += event_every_us_;
                 Bot& b = *bots_[rr_++ % bots_.size()];
                 Conn* c = loop_.find(b.conn);
-                if (c && b.s.ready()) {
+                if (c && b.s->ready()) {
                     const bool migrate = migrations_done_ < opt_.migrations &&
                                          (reconnects_done_ >= opt_.reconnects || (migrations_done_ <= reconnects_done_));
                     if (migrate && opt_.nodes > 1) {
@@ -1029,13 +794,14 @@ void Runner::tick() {
             break;
         case draining: {
             bool any = false;
-            for (auto& b : bots_) any = any || b->s.in_flight();
+            for (auto& b : bots_) any = any || b->s->in_flight();
             if (!any || now >= phase_until_us_) {
                 measure_end_us_ = now;
                 for (auto& bp : bots_) {
-                    bp->s.abandon();  // still no answer: unresolved
-                    if (Conn* c = loop_.find(bp->conn)) {
-                        bp->s.logout(sender(c->id));
+                    bp->s->abandon(now);  // still no answer: unresolved
+                    if (loop_.find(bp->conn)) {
+                        bp->s->logout();
+                        flush(*bp);
                         bp->logged_out = true;
                     }
                 }
@@ -1053,34 +819,6 @@ void Runner::tick() {
             break;
         case done: break;
     }
-}
-
-// Every field of the save against the replica.
-bool same_player(const game::Player& s, const game::Player& v) {
-    if (s.player_id != v.player_id || s.alliance_id != v.alliance_id || s.city_id != v.city_id || s.gold != v.gold ||
-        s.food != v.food || s.level != v.level || s.name.view() != v.name.view() || s.vip_level != v.vip_level ||
-        s.heroes.size() != v.heroes.size() || s.items.size() != v.items.size())
-        return false;
-    for (std::size_t i = 0; i < s.heroes.size(); ++i) {
-        const game::Hero &a = s.heroes[i], &b = v.heroes[i];
-        if (a.id != b.id || a.level != b.level || a.star != b.star) return false;
-    }
-    for (const auto& [item, count] : s.items) {
-        auto it = v.items.find(item);
-        if (it == v.items.end() || it->second != count) return false;
-    }
-    return true;
-}
-
-bool same_city(const game::City& s, const game::City& v) {
-    if (s.city_id != v.city_id || s.owner_id != v.owner_id || s.x != v.x || s.y != v.y || s.level != v.level ||
-        s.buildings.size() != v.buildings.size())
-        return false;
-    for (const auto& [building, level] : s.buildings) {
-        auto it = v.buildings.find(building);
-        if (it == v.buildings.end() || it->second != level) return false;
-    }
-    return true;
 }
 
 void Runner::verify() {
@@ -1102,31 +840,90 @@ void Runner::verify() {
     const std::size_t n = std::min<std::size_t>(opt_.verify, bots_.size());
     for (std::size_t i = 0; i < n; ++i) std::swap(order[i], order[i + pick() % (order.size() - i)]);
     for (std::size_t i = 0; i < n; ++i) {
-        ClientSession& b = bots_[order[i]]->s;
+        ClientSession& b = *bots_[order[i]]->s;
+        const bool v1 = b.previous_release();
         ++verify_checked_;
-        auto pbytes = redis.get(player_key(b.player));
-        auto cbytes = redis.get(city_key(b.player));
+        v1_checked_ += v1;
+        auto pbytes = redis.get(player_key(b.player()));
+        auto cbytes = redis.get(city_key(b.player()));
         if (!pbytes || !cbytes) {
             ++verify_missing_;
-            std::fprintf(stderr, "bot: no save of %llu in redis\n", ull(b.player));
+            std::fprintf(stderr, "bot: no save of %llu in redis\n", ull(b.player()));
             continue;
         }
         auto ps = rx.load_typed<game::Player>(*pbytes);
         auto cs = rx.load_typed<game::City>(*cbytes);
         if (!ps || !cs) {
-            std::fprintf(stderr, "bot: save of %llu refused by the receiver\n", ull(b.player));
+            std::fprintf(stderr, "bot: save of %llu refused by the receiver\n", ull(b.player()));
             continue;
         }
-        const bool player_same =
-            ps->read([&](const game::Player& s) { return b.player_view.read([&](const game::Player& v) { return same_player(s, v); }); });
-        vip_set_ += ps->read([](const game::Player& s) { return s.vip_level != 0; });
-        const bool city_same =
-            cs->read([&](const game::City& s) { return b.city_view.read([&](const game::City& v) { return same_city(s, v); }); });
-        verified_ += player_same && city_same;
-        if (!player_same || !city_same)
-            std::fprintf(stderr, "bot: save of %llu differs from its replica (%s%s)\n", ull(b.player),
-                         player_same ? "" : "player ", city_same ? "" : "city");
+        const bool same = ps->read([&](const game::Player& p) {
+            return cs->read([&](const game::City& c) { return b.same_as(p, c); });
+        });
+        const std::int32_t vip = ps->read([](const game::Player& p) { return p.vip_level; });
+        vip_set_ += vip != 0;
+        vip_seen_ += !v1 && vip != 0 && b.summary().vip == vip;
+        verified_ += same;
+        v1_verified_ += same && v1;
+        if (!same)
+            std::fprintf(stderr, "bot: save of %llu differs from its replica (release %d client)\n", ull(b.player()),
+                         v1 ? 1 : 2);
     }
+}
+
+// A player replica (wire) of release P against the save.
+template <typename P>
+bool replica_matches(XReceiver<XLink::server_peer>& rx, const std::string& wire, TypedXBuffer<game::Player>& save) {
+    auto v = rx.load_typed<P>(wire);
+    return v && save.read([&](const game::Player& s) { return v->read([&](const P& r) { return same_player(s, r); }); });
+}
+
+// --check-replica: gs_client's replicas (player.bin, city.bin in the
+// directory) against the saves of --first-player, field by field.
+int check_replica(const Options& o) {
+    auto read_file = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        char buf[65536];
+        std::size_t n;
+        out.clear();
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string rp, rc, host;
+    std::uint16_t port = 0;
+    Redis redis;
+    if (!read_file(o.check_replica + "/player.bin", rp) || !read_file(o.check_replica + "/city.bin", rc)) {
+        std::printf("no replicas in %s\nFAILED\n", o.check_replica.c_str());
+        return 1;
+    }
+    if (!parse_host_port(o.redis, host, port) || !redis.connect(host, port)) {
+        std::printf("cannot connect to redis at %s\nFAILED\n", o.redis.c_str());
+        return 1;
+    }
+    auto ps_bytes = redis.get(player_key(o.first_player));
+    auto cs_bytes = redis.get(city_key(o.first_player));
+    XReceiver<XLink::server_peer> rx(XBuffer::maximum_capacity(kPlayerLimit));
+    if (!ps_bytes || !cs_bytes) {
+        std::printf("no save of %llu in redis\nFAILED\n", ull(o.first_player));
+        return 1;
+    }
+    auto ps = rx.load_typed<game::Player>(*ps_bytes);
+    auto cs = rx.load_typed<game::City>(*cs_bytes);
+    auto city = rx.load_typed<game::City>(rc);
+    if (!ps || !cs || !city) {
+        std::printf("a save or the city replica was refused by the receiver\nFAILED\n");
+        return 1;
+    }
+    const bool player_same = o.replica_release == 1 ? replica_matches<game_v1::Player>(rx, rp, *ps)
+                                                    : replica_matches<game::Player>(rx, rp, *ps);
+    const bool city_same =
+        cs->read([&](const game::City& s) { return city->read([&](const game::City& v) { return same_city(s, v); }); });
+    std::printf("replicas of %llu (release %d client) against the saves: player %s, city %s\n%s\n", ull(o.first_player),
+                o.replica_release, player_same ? "same" : "DIFFERENT", city_same ? "same" : "DIFFERENT",
+                player_same && city_same ? "OK" : "FAILED");
+    return player_same && city_same ? 0 : 1;
 }
 
 void Runner::write_report() {
@@ -1139,7 +936,7 @@ void Runner::write_report() {
     const double key_avg = s.key_deltas ? double(s.key_delta_bytes) / double(s.key_deltas) : 0;
     auto res = [&](Result r) { return ull(s.results[std::size_t(r)]); };
     std::uint64_t rolled_back_bots = 0;
-    for (auto& b : bots_) rolled_back_bots += b->s.saw_rollback_login;
+    for (auto& b : bots_) rolled_back_bots += b->s->saw_rollback_login();
     std::printf("\n== gs_bot report ==\n");
     std::printf("bots %u, target %.1f cmd/s each, measured %.1f s\n", opt_.bots, opt_.rate, secs);
     std::printf("commands: sent %llu, completed %llu (%.0f/s), timeouts %llu, unresolved at the end %llu\n",
@@ -1188,8 +985,10 @@ void Runner::write_report() {
                 ull(s.login_failures[std::size_t(LoginFail::unavailable)] + s.login_failures[std::size_t(LoginFail::full)] +
                     s.login_failures[std::size_t(LoginFail::storage_unavailable)]));
     std::printf("saves checked against replicas (player and city, every field): %llu of %llu match, %llu missing; "
-                "vip_level set in %llu\n",
-                ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(vip_set_));
+                "vip_level set in %llu (shown by %llu current-release replicas)\n",
+                ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(vip_set_), ull(vip_seen_));
+    std::printf("previous-release clients (game_v1::Player): %llu bots, %llu of %llu checked saves match\n",
+                ull(v1_bots_), ull(v1_verified_), ull(v1_checked_));
     std::printf("connections the servers closed while the bots played: %llu\n", ull(s.drops));
     std::printf("logins: %llu of %u bots in%s\n", ull(logged_in_), opt_.bots,
                 login_all_s_ >= 0 ? (" after " + std::to_string(login_all_s_).substr(0, 5) + " s").c_str() : "");
@@ -1213,7 +1012,7 @@ void Runner::write_report() {
                  "\"verify_missing\":%llu,\"logged_in\":%llu,\"login_all_s\":%.2f,\"target\":%.0f,"
                  "\"relogins_seen\":%llu,\"rollback_logins\":%llu,\"rolled_back_bots\":%llu,\"switched\":%u,"
                  "\"kicked\":%llu,\"slow_started\":%u,\"slow_closed\":%u,\"drops\":%llu,\"vip_set\":%llu,"
-                 "\"segments\":[",
+                 "\"vip_seen\":%llu,\"v1_bots\":%llu,\"v1_checked\":%llu,\"v1_verified\":%llu,\"segments\":[",
                  opt_.bots, opt_.rate, secs, ull(s.sent), ull(s.completed), thr, ull(s.timeouts), ull(s.unresolved),
                  ull(s.latency.percentile(0.5)), ull(s.latency.percentile(0.9)), ull(s.latency.percentile(0.99)),
                  ull(s.latency.percentile(0.999)), ull(s.latency.max()), s.latency.mean(), res(Result::accepted),
@@ -1224,7 +1023,8 @@ void Runner::write_report() {
                  ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(s.errors), ull(s.apply_failures),
                  ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_), login_all_s_, target_,
                  ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots), switched_, ull(s.kicked),
-                 slow_.started.load(), slow_.closed.load(), ull(s.drops), ull(vip_set_));
+                 slow_.started.load(), slow_.closed.load(), ull(s.drops), ull(vip_set_), ull(vip_seen_), ull(v1_bots_),
+                 ull(v1_checked_), ull(v1_verified_));
     for (std::size_t i = 0; i < s.seg_latency.size(); ++i)
         std::fprintf(f,
                      "%s{\"rate\":%.1f,\"seconds\":%.1f,\"completed\":%llu,\"p50\":%llu,\"p99\":%llu,"
@@ -1260,9 +1060,9 @@ int Runner::run() {
     if (opt_.hostile) hostile_failed = hostile_checks(host_, port_, secret_, opt_.first_player + opt_.bots + 1);
     loop_.on_frame([this](Conn& c, std::uint8_t t, std::string_view b) {
         Bot& bot = *static_cast<Bot*>(c.user);
-        const bool was_ready = bot.s.ready();
+        const bool was_ready = bot.s->ready();
         on_frame(c, t, b);
-        if (!was_ready && bot.s.ready() && phase_ == logging_in) login_.record(now_us() - start_us_);
+        if (!was_ready && bot.s->ready() && phase_ == logging_in) login_.record(now_us() - start_us_);
     });
     loop_.on_close([this](Conn& c) {
         closed_bytes_in_ += c.bytes_in;
@@ -1271,7 +1071,7 @@ int Runner::run() {
         if (b.conn == c.id) {
             if (!b.closing && !b.logged_out && phase_ <= draining) ++stats_.drops;
             b.closing = false;
-            b.s.disconnected();
+            b.s->disconnected();
         }
         if (b.old_conn == c.id) {  // closed by the servers after a --switch
             ++stats_.kicked;
@@ -1280,8 +1080,18 @@ int Runner::run() {
     });
     start_us_ = now_us();
     for (std::uint32_t i = 0; i < opt_.bots; ++i) {
-        auto b = std::make_unique<Bot>(opt_.first_player + i, secret_, stats_);
-        b->s.node = home_node(b->s.player, opt_.nodes);
+        const std::uint64_t player = opt_.first_player + i;
+        // --v1-share: spread over the ids, so every node and shard has some.
+        const bool v1 = std::floor(double(i + 1) * opt_.v1_share) != std::floor(double(i) * opt_.v1_share);
+        v1_bots_ += v1;
+        auto b = std::make_unique<Bot>(player, sign_login_ticket(secret_, player, unix_seconds() + 4 * 3600), v1, stats_);
+        if (!b->s->ok()) {
+            std::fprintf(stderr, "bot: cannot create the replicas: %s\n", b->s->status().error().message.c_str());
+            return 1;
+        }
+        b->s->set_node(home_node(player, opt_.nodes));
+        Bot* raw = b.get();
+        b->s->on_done([this, raw](const CommandDone& d) { command_done(*raw, d); });
         if (!connect(*b)) {
             std::fprintf(stderr, "bot: cannot connect to %s\n", opt_.gateway.c_str());
             return 1;
@@ -1352,7 +1162,8 @@ const char* const kUsage =
     "              [--migrations N] [--verify N] [--report FILE] [--hostile 0|1] [--min-completion F]\n"
     "              [--settle-ms MS] [--login-timeout-s S] [--outage-ms FROM,TO] [--seed N]\n"
     "              [--switch N --gateway2 h:p [--switch-at-ms MS]] [--slow N [--slow-rate R] [--slow-at-ms MS]]\n"
-    "              [--schedule RATE:SECONDS,...] [--expect-login-fail REASON]\n";
+    "              [--schedule RATE:SECONDS,...] [--expect-login-fail REASON] [--v1-share F]\n"
+    "       gs_bot --check-replica DIR --first-player ID [--replica-release 1|2] [--redis h:p]\n";
 
 }  // namespace
 }  // namespace gs
@@ -1386,6 +1197,9 @@ int main(int argc, char** argv) {
         else if (k == "--slow") o.slow = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--slow-rate") o.slow_rate = std::atof(v.c_str());
         else if (k == "--slow-at-ms") o.slow_at_ms = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--v1-share") o.v1_share = std::clamp(std::atof(v.c_str()), 0.0, 1.0);
+        else if (k == "--check-replica") o.check_replica = v;
+        else if (k == "--replica-release") o.replica_release = std::atoi(v.c_str());
         else if (k == "--schedule") {
             o.schedule.clear();
             double total = 0;
@@ -1415,6 +1229,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+    if (!o.check_replica.empty()) return gs::check_replica(o);
     if (o.secret_file.empty()) {
         std::fprintf(stderr, "gs_bot: --auth-secret-file is required\n%s", gs::kUsage);
         return 2;

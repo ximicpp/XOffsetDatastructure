@@ -3,7 +3,8 @@
 #
 #   demo/gameserver/tools/run_faults.sh BIN_DIR SCENARIO...
 #
-# BIN_DIR holds gs_logic, gs_gateway and gs_bot. SCENARIO is a name from the
+# BIN_DIR holds gs_logic, gs_logic_v1, gs_gateway, gs_bot and gs_client_noexc
+# (or gs_client). SCENARIO is a name from the
 # list below, `all`, or `required` (the names in tools/faults_required.txt).
 # Each scenario starts its own Redis, logic nodes, gateways and bots, injects
 # its fault, and checks the outcome with the bots' exit status and the
@@ -14,7 +15,9 @@
 # Checks every scenario makes: the bots exit with 0 (no timeouts, every
 # command answered, completion of the target, a random sample of saves equal
 # to the replicas); no server exits on its own; after SIGTERM every server
-# exits with 0.
+# exits with 0. The bots are mixed clients: V1_SHARE (default 0.3) of them
+# play the previous release (game_v1::Player, no vip_level), the others the
+# current one.
 #
 #   baseline       1,000 bots x 10 cmd/s for 20 s with session resumes,
 #                  migrations and the hostile-client checks; no fault. The
@@ -75,14 +78,24 @@
 #   rolling-upgrade  both nodes start as gs_logic_v1 (the previous release,
 #                  no vip_level); under load each one is drained, stopped,
 #                  started as gs_logic and given its players back: no bot
-#                  connection drops, vip_level is set in the saves and the
-#                  replicas (a release-2 rule), every save equals its replica
+#                  connection drops, vip_level is set in the saves (a
+#                  release-2 rule) and seen by the current-release bots, the
+#                  previous-release bots stay in step (every save equals its
+#                  replica, for both releases)
 #   config-reload  under load a new configuration table (farm upgrades 60
 #                  gold per level instead of 100) is written and POST
 #                  /reload-config sent to both nodes: the bots see the new
 #                  price in every upgrade after it and the old one in every
 #                  upgrade before it, p99 of the window with the reload under
 #                  twice normal (the median of the windows around it)
+#   windows-client gs_client, the console client on the client core, next to
+#                  200 bots: login, 100 commands, the connection dropped with
+#                  a command in flight and the session resumed, logout; every
+#                  command answered, and its replicas equal the save in Redis
+#                  field by field (gs_bot --check-replica). GS_CLIENT_EXE
+#                  names a Windows build (tools/windows_client.sh: MSVC
+#                  /EHs-c-) to run under wine; without it the native
+#                  gs_client_noexc runs
 #
 # The default topology: 1 Redis (AOF, fsync every second, so a Redis
 # restart tests the nodes and not Redis's own losses), 2 logic nodes with 2
@@ -93,8 +106,9 @@
 #
 # Env: REDIS_SERVER and REDIS_CLI (default: from PATH), GS_FAULTS_PORT (base
 # port, default 17000; uses the 60 ports above it), OUT_DIR (logs, reports
-# and summary.tsv; default a new temporary directory). Needs bash 5, curl
-# and python3.
+# and summary.tsv; default a new temporary directory), V1_SHARE (the bots of
+# the previous release, 0 to 1), GS_CLIENT_EXE and WINE (windows-client).
+# Needs bash 5, curl and python3.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -112,7 +126,8 @@ SECRET=$OUT_ROOT/auth.key
 head -c 32 /dev/urandom > "$SECRET"
 
 ALL_SCENARIOS="baseline node-kill gateway-kill multi-gateway slow-client overload redis-restart redis-down
-redis-down-shutdown fencing capacity login-storm migrate-under-load migrate-kill drain rolling-upgrade config-reload"
+redis-down-shutdown fencing capacity login-storm migrate-under-load migrate-kill drain rolling-upgrade config-reload
+windows-client"
 ALL_SCENARIOS=$(echo $ALL_SCENARIOS)
 REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ')
 
@@ -246,7 +261,7 @@ start_bots() {
     local name=$1 g=$2
     shift 2
     "$BIN/gs_bot" --gateway "127.0.0.1:$(gw_port "$g")" --gateway-admin "127.0.0.1:$(gw_admin "$g")" \
-        --redis "127.0.0.1:$RP" --nodes "$NODES" --auth-secret-file "$SECRET" \
+        --redis "127.0.0.1:$RP" --nodes "$NODES" --auth-secret-file "$SECRET" --v1-share "${V1_SHARE:-0.3}" \
         --report "$SC_DIR/$name.json" "$@" >"$SC_DIR/$name.out" 2>"$SC_DIR/$name.log" &
     BOT_PID[$name]=$!
 }
@@ -969,12 +984,20 @@ sc_rolling_upgrade() {
         "$([[ $v1 == 2 ]] && grep -q 'release 2' "$SC_DIR/logic0.log" && grep -q 'release 2' "$SC_DIR/logic1.log" && echo 1 || echo 0)"
     wait_bots
     check_bots
-    local drops vip
+    local drops vip seen v1n v1c v1v
     drops=$(json "$SC_DIR/bots.json" drops)
     vip=$(json "$SC_DIR/bots.json" vip_set)
+    seen=$(json "$SC_DIR/bots.json" vip_seen)
+    v1n=$(json "$SC_DIR/bots.json" v1_bots)
+    v1c=$(json "$SC_DIR/bots.json" v1_checked)
+    v1v=$(json "$SC_DIR/bots.json" v1_verified)
     check "no bot connection dropped during the upgrade" "$([[ $drops == 0 ]] && echo 1 || echo 0)" "$drops"
-    check "vip_level (release 2) is set in the saves and equal in the replicas" \
-        "$([[ $vip != NA && $vip -gt 0 ]] && echo 1 || echo 0)" "set in $vip of $(json "$SC_DIR/bots.json" verify_checked) saves checked"
+    check "vip_level (release 2) is set in the saves and the current-release bots see it" \
+        "$([[ $vip != NA && $seen != NA && $vip -gt 0 && $seen -gt 0 ]] && echo 1 || echo 0)" \
+        "set in $vip of $(json "$SC_DIR/bots.json" verify_checked) saves checked, seen by $seen current-release bots"
+    check "the previous-release bots stay in step: every save of theirs equals their replica" \
+        "$([[ $v1c != NA && $v1c -gt 0 && $v1v == "$v1c" ]] && echo 1 || echo 0)" \
+        "$v1n of $(json "$SC_DIR/bots.json" bots) bots are release 1; $v1v of $v1c of their saves checked are equal"
     note "retry_later $(json "$SC_DIR/bots.json" results.retry_later), p99 $(json "$SC_DIR/bots.json" latency_us.p99) us, completed $(json "$SC_DIR/bots.json" completed) of $(json "$SC_DIR/bots.json" target)"
 }
 
@@ -1017,6 +1040,49 @@ print(p[2], statistics.median([p[1], p[3], p[4]]))' "$SC_DIR/bots.json" 2>/dev/n
     check "p99 of the window with the reload stays under twice normal" \
         "$([[ -n $reload && -n $normal ]] && ! lt "$((2 * ${normal%.*}))" "$reload" && echo 1 || echo 0)" \
         "$reload us, normal $normal us"
+}
+
+# A path as the client sees it: a Windows path under wine.
+client_path() {
+    if [[ -n ${GS_CLIENT_EXE:-} ]]; then
+        env -u TMPDIR WINEDEBUG=-all winepath -w "$1" 2>/dev/null || echo "Z:$1"
+    else
+        echo "$1"
+    fi
+}
+
+sc_windows_client() {
+    start_cluster || return 1
+    start_bots bots 1 --bots 200 --seconds 15 --rate 10 --hostile 0
+    wait_measuring bots || return 1
+    local id=900001 rc kind out=$SC_DIR/replica cmd=()
+    mkdir -p "$out"
+    if [[ -n ${GS_CLIENT_EXE:-} ]]; then
+        kind="$(basename "$GS_CLIENT_EXE") under wine"
+        cmd=(env -u TMPDIR WINEDEBUG=-all "${WINE:-wine}" "$GS_CLIENT_EXE")
+    elif [[ -x $BIN/gs_client_noexc ]]; then
+        kind="gs_client_noexc"
+        cmd=("$BIN/gs_client_noexc")
+    else
+        kind="gs_client"
+        cmd=("$BIN/gs_client")
+    fi
+    "${cmd[@]}" --gateway "127.0.0.1:$(gw_port 1)" --auth-secret-file "$(client_path "$SECRET")" --player "$id" \
+        --commands 100 --resume-at 50 --replica-out "$(client_path "$out")" >"$SC_DIR/client.out" 2>"$SC_DIR/client.log"
+    rc=$?
+    tr -d '\r' < "$SC_DIR/client.out" > "$SC_DIR/client.txt"
+    check "$kind: login, 100 commands, every one answered" \
+        "$([[ $rc == 0 ]] && grep -qx OK "$SC_DIR/client.txt" && echo 1 || echo 0)" \
+        "status $rc; $(grep ' commands: ' "$SC_DIR/client.txt" | sed 's/^gs_client: //')"
+    check "the connection dropped with a command in flight and the session resumed" \
+        "$(grep -q 'resuming' "$SC_DIR/client.txt" && [[ $rc == 0 ]] && echo 1 || echo 0)"
+    # The save the node writes when the logout unloads the player.
+    local same=0
+    wait_until 10 "'$BIN/gs_bot' --check-replica '$out' --redis 127.0.0.1:$RP --first-player $id >'$SC_DIR/check.out' 2>&1" &&
+        same=1
+    check "the client's replicas equal the player's save in Redis, field by field" "$same" "$(head -n 1 "$SC_DIR/check.out")"
+    wait_bots
+    check_bots
 }
 
 # ---------------------------------------------------------------- driver

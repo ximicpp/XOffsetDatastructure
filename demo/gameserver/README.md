@@ -41,6 +41,7 @@ services, and the in-house stacks they inspired):
 | Cross-entity requests | Messages between actors by id (alliance, mail, trade) | Joining an alliance: player's node -> alliance's node -> back, by id | — |
 | Scenes and AOI | Grid or cross-linked-list AOI on scene servers, viewport updates | Not repeated here: see shared deltas ([SHARED_DELTA.md](../../docs/SHARED_DELTA.md)) and [`demo/mapstate`](../mapstate/README.md) | Shared deltas per viewport |
 | Hot update | Scripts or config tables reloaded without a restart; rolling upgrades of the servers | Config table as an XOffset image each shard loads; `POST /reload-config` gives every shard the new bytes in turn. A rolling upgrade from `gs_logic_v1` (the previous release's `Player`) to `gs_logic`: drain, stop, start, rebalance, node by node | Add-only schema evolution lets clients and servers update in any order: both releases share links, saves and migrations |
+| Client platforms | Engines build Windows, iOS and Android clients, often without exceptions (MSVC `/EHs-c-`, `-fno-exceptions`); the protocol code is shared by the client and the bots | The client core (`client_core.hpp`): protocol, replicas and sequence rules with no socket and no exception; `gs_bot` and `gs_client` (POSIX or Winsock) are built on it; `gs_client` builds with MSVC `/EHs-c-` and plays against the Linux servers | Every entry the client uses reports failures as values (`try_*`, `XStatus` / `XResult`); `edit()` fails softly |
 | Monitoring, load tests | Metrics per process, bots that replay player behavior | Metrics line every 5 s per process; `gs_bot` with latency percentiles, byte counts, CPU per process | — |
 
 ## 2. Processes and threads
@@ -128,7 +129,9 @@ services, and the in-house stacks they inspired):
   (`--window N`: up to N, sent at the rate without waiting for answers; the extra ones are always
   `collect`, valid in any state). Latency is from the first send of a command to its answer (the ack on
   its delta, or `accepted`). After `busy`, `retry_later` or `rate_limited` it sends the command again
-  with a new seq. The protocol state (`ClientSession`) is apart from the sockets.
+  with a new seq. The protocol is the client core's (below); the bot keeps the sockets and the
+  measurements. `--v1-share F`: that share of the bots are clients of the previous release
+  (`game_v1::Player`); the fault scenarios use 0.3.
 - For the fault scenarios: `--schedule RATE:SECONDS,...` (load segments, latency per segment),
   `--switch N --gateway2 H:P` (N bots log in through a second gateway and leave their first connection
   open), `--slow N` (clients that ask for key deltas and never read), `--expect-login-fail REASON` (every
@@ -142,6 +145,27 @@ services, and the in-house stacks they inspired):
   the replicas. The report also counts the connections the servers closed while the bots played, the
   saves with `vip_level` set, and the farm upgrade price per level each segment saw (gold before and
   after an upgrade that was alone in flight).
+
+**The client core and `gs_client`**
+
+- `include/gs/client_core.hpp` is the protocol side of a game client, with no socket and no exception:
+  the handshake, the login with a ticket and the resume with the token, the replicas of the player and
+  the city (key deltas at login, small deltas after; a delta that does not apply asks for key deltas),
+  and the commands in flight under the sequence rules below, each with one outcome (applied, accepted,
+  duplicate, ran before the resume, rolled back, refused, timed out). Its owner feeds it the bytes the
+  gateway sent and writes out the bytes it queued. It uses only the library's entries that report
+  failures as values (`try_create`, `try_save_verified_into`, `XReceiver::apply_delta`, the handshake
+  functions) and `edit()`, so it builds with `-fno-exceptions` and with MSVC `/EHs-c-`, the way game
+  engines build. `ClientCore<game::Player>` is the current release; `ClientCore<game_v1::Player>` is
+  the previous one, which keeps the bytes of `vip_level` spare and applies the current release's deltas
+  all the same.
+- `gs_client` is one console client over a blocking socket, POSIX or Winsock: the login, `--commands`
+  commands (100) chosen from its replica, the connection dropped once with a command in flight
+  (`--resume-at`, 50) and the session resumed with its token, the logout; `--replica-out DIR` writes
+  its replicas, which `gs_bot --check-replica DIR` compares with the player's saves in Redis field by
+  field. `--release 1` plays the previous release. `gs_client_noexc` is the same program without
+  exceptions. On Windows the CMake project builds only `gs_client_noexc` and the client core's unit
+  tests (`gs_client_tests_noexc`).
 
 ### Storage and ownership
 
@@ -220,6 +244,13 @@ Each of these has a fault scenario (below) that checks it.
    and the client gets key deltas with `rolled_back` and drops its in-flight commands instead of sending
    them again. Commands during a migration get `retry_later` on the source and run only after the target
    took the player over. (`baseline` replays a seq, `node-kill`, `migrate-under-load`)
+5. **Two releases play together.** Clients of the previous release (`game_v1::Player`) and of the
+   current one share the gateways, the nodes and the saves, before, during and after a rolling upgrade
+   of the servers. A previous-release client never sees `vip_level` and its replica stays equal to the
+   save in every field it has; a current-release client sees `vip_level` once a current-release node
+   set it. (`rolling-upgrade`; in every scenario 30% of the bots are previous-release clients)
+6. **The Windows client is the same client.** `gs_client` built by MSVC without exceptions logs in,
+   plays, resumes its session and ends with replicas equal to the saves. (`windows-client`)
 
 Not covered: moving a node's players to another node when it does not come back (a process supervisor
 restarts it), Redis's own availability (replication, failover), transport encryption. A node that dies
@@ -314,7 +345,7 @@ README); build from a checkout. Linux or macOS, with Redis (`redis-server`, `red
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_GAMESERVER_DEMO=ON
-cmake --build build --target gs_logic gs_logic_v1 gs_gateway gs_bot
+cmake --build build --target gs_logic gs_logic_v1 gs_gateway gs_bot gs_client gs_client_noexc
 # bots, seconds, commands per second per bot, logic nodes, shards per node
 demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
 ```
@@ -324,9 +355,29 @@ The script writes a new ticket secret (`auth.key`, 32 random bytes) that the gat
 It starts Redis (port 6390, AOF with an fsync every second), the logic nodes and a gateway, runs the bots, and
 prints their report, the CPU time each server used during the run, and each server's last metrics line.
 `RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. CTest (`ctest -L demo`)
-runs the unit tests (`gameserver_unit`: frames, RESP replies, the metrics format) and, with
+runs the unit tests (`gameserver_unit`: frames, RESP replies, the metrics format;
+`gameserver_client` and `gameserver_client_noexc`: the client core against an in-memory gateway, with
+and without exceptions) and, with
 `redis-server` found at configure time, a short version of this run (`gameserver_demo`) and the fault
 scenarios below (`gameserver_faults`).
+
+One client against a gateway (it signs its ticket with the gateway's secret file, as the login service
+would; `run_demo.sh` starts the gateway on port 7100 and writes the secret to its `OUT_DIR`):
+
+```sh
+build/bin/Release/gs_client --gateway 127.0.0.1:7100 --auth-secret-file OUT_DIR/auth.key --player 900001
+```
+
+The client on Windows: `demo/gameserver/tools/windows_client.sh BIN_DIR` builds `gs_client_noexc.exe`
+and the client core's unit tests with the real MSVC on Linux (`cl.exe` under wine,
+`cmake/toolchains/msvc-wine-x86_64.cmake`, C++20, `/EHs-c-`), checks that every compile command has
+`/EHs-c-` and none `/EHsc`, runs the unit tests under wine and then the `windows-client` scenario with
+that `.exe` against the Linux servers in `BIN_DIR`. On Windows itself:
+
+```sh
+cmake -S . -B build -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_GAMESERVER_DEMO=ON
+cmake --build build --config Release --target gs_client_noexc
+```
 
 ### Admin port and metrics
 
@@ -363,7 +414,8 @@ its own, and every server must exit with 0 after `SIGTERM`. `gs_bot` fails a run
 out or ends without an answer, when the servers refuse a command the replica says is valid, when fewer
 than 95% of the target commands complete (bots x rate x seconds, less the outage window
 of the scenario), or when one of 200 players picked at random over all nodes has a player or city save
-in Redis that differs from the bot's replica in any field.
+in Redis that differs from the bot's replica in any field. 30% of the bots are clients of the previous
+release (`V1_SHARE`, `gs_bot --v1-share`).
 
 | Scenario | Fault | Extra checks |
 | --- | --- | --- |
@@ -382,7 +434,8 @@ in Redis that differs from the bot's replica in any field.
 | `migrate-under-load` | 200 bots x 10 cmd/s (2,000 cmd/s) while 20 players a second migrate for 10 s (200 migrations through the gateway) | all 200 handed over; `l_unknown` sent at most once per migration |
 | `migrate-kill` | 200 migrations from node 0 to node 1 in progress (node 1 stopped with `SIGSTOP`, `POST /migrate?count=200` on node 0), then (a) `kill -9` of the target, or (b) `kill -9` of the source and `SIGCONT` of the target; the dead node starts again | (a) node 0 asked Redis about all 200 and kept them; (b) node 1 took all 200 over; after each, every bot's owner record in Redis names one live node, and each node holds as many players as the records name it |
 | `drain` | `POST /drain` on node 1 under load (400 bots x 10 cmd/s), then `SIGTERM`, a new start, `POST /rebalance` on node 0 | node 1 holds no players within 10 s and exits with 0; it holds its 200 players again after the rebalance; no bot connection is closed |
-| `rolling-upgrade` | both nodes start as `gs_logic_v1`; under load each one is drained, stopped, started as `gs_logic` and given its players back | each step completes; no bot connection is closed; `vip_level` (a release-2 rule) is set in the saves and equals the replicas |
+| `rolling-upgrade` | both nodes start as `gs_logic_v1`; under load each one is drained, stopped, started as `gs_logic` and given its players back | each step completes; no bot connection is closed; `vip_level` (a release-2 rule) is set in the saves and the current-release bots' replicas show it; every save of a previous-release bot checked equals its replica |
+| `windows-client` | none: `gs_client` next to 200 bots, with `GS_CLIENT_EXE` the MSVC `/EHs-c-` build under wine (`tools/windows_client.sh`), otherwise the native `gs_client_noexc` | the login, 100 commands, each answered, the connection dropped with a command in flight and the session resumed; after the logout its replicas equal the player's saves in Redis field by field |
 | `config-reload` | under load a new table (farm upgrades 60 gold per level instead of 100) is written to `--config-file` and `POST /reload-config` sent to both nodes | every shard uses the new version; the bots saw 100 per level in every upgrade of the windows before and 60 in every one after; p99 of the window with the reload under twice normal (the median of the windows around it) |
 
 The scenarios run with Redis in AOF mode (`appendfsync everysec`), so a Redis restart tests the
@@ -445,7 +498,7 @@ programs (three logic nodes, 200 bots, resumes and migrations): no reports.
 ## 6. What this demo leaves out
 
 - **The login service**: the gateway checks tickets signed with a shared secret; here the bots sign their
-  own, where a login service would issue them after authenticating the player.
+  own, and so does `gs_client`, where a login service would issue them after authenticating the player.
 - **Transport security**: TLS on client links; mTLS or a private network on server links (the trusted tier
   between servers assumes one).
 - **Node failure**: a logic node that dies loses at most the changes since its last save round (1 s by
