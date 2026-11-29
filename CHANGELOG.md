@@ -5,6 +5,24 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: storage and ownership. Redis holds one owner record per entity
+  (`gs:owner:<kind>:<id>`, a token `<node>:<incarnation>:<claim>`; every logic node takes a new
+  incarnation from `gs:incarnation` at start), and every access is a Lua script that checks it in the
+  same step: `claim` (a load and a claim in one round trip; a player another live node owns gets
+  `redirect`), `save` and `save_release` (a player and its city together, only for the owner and only
+  newer than the version Redis holds), `transfer` (migration). A node whose save finds another owner
+  gives the entity up; a node that is no longer its node's current incarnation stops serving and exits
+  with 3. The write-behind thread keeps the newest save per entity while Redis is away (backlog metrics,
+  backoff, 1 s timeouts, `EVALSHA` with the scripts loaded on every connect); after 5 x `--flush-ms` the
+  node refuses new logins with `storage_unavailable` and `/healthz` answers 503. At shutdown what Redis
+  did not confirm within `--shutdown-timeout-ms` goes to `--spill-file` (exit status 4) and is written
+  at the next start. Loads run on two loader threads, so no shard thread waits for Redis. The gateway no
+  longer connects to Redis (`gs:route` is gone; logins go to the home node, which redirects). `n_migrate`
+  carries the source's owner token and both wires start 8-byte aligned; `n_joined` can say the alliance
+  is not loaded (`retry_later`). The scripts run Redis with AOF. New fault scenarios `redis-down`,
+  `redis-down-shutdown` and `fencing`; `redis-restart`, `redis-down`, `redis-down-shutdown`, `fencing`
+  and `login-storm` are now required. The README states the demo's four guarantees and the scenario
+  that checks each. No library change.
 - `demo/gameserver`: failure handling and capacity. When a gateway loses its link to a logic node it
   suspends the node's sessions (commands get `retry_later`), reconnects without blocking and with
   backoff (100 ms to 2 s, 3 s for the handshake), and once the link is verified logs every session in

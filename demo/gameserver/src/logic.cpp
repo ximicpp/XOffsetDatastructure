@@ -6,7 +6,10 @@
 //   - N shard threads, each an actor with a mailbox. A shard owns its
 //     entities (players with their cities, alliances): one TypedXBuffer per
 //     entity, used by that thread only;
-//   - one write-behind thread that saves dirty entities to Redis in batches.
+//   - storage (store.hpp): one write-behind thread that saves dirty entities
+//     to Redis, two loader threads that claim and load them. A shard thread
+//     never waits for Redis: a load is a request whose answer comes back as
+//     a job.
 //
 // Every frame between threads and processes carries ids and bytes, never a
 // reference into another thread's buffers.
@@ -16,20 +19,32 @@
 // is bound to with seq > last_seq, and answers every command, with the ack
 // flag on its last delta or with an l_result.
 //
+// Ownership: Redis holds one owner record per entity, and every save checks
+// it in the same script (store.hpp). A login claims the player (a claim
+// another live node holds answers redirect); a save the owner check refuses
+// makes the shard give the entity up; a node whose incarnation is no longer
+// current in Redis stops serving and exits with status 3.
+//
 // Failures: when a gateway's link drops, its players are detached and, if no
 // gateway binds them again within --detach-grace-ms, saved and unloaded. A
 // login through another gateway takes the player over and the old gateway
 // gets l_kick. --max-players caps the players loaded (l_login_fail(full)); a
 // shard mailbox over --max-queue turns commands away with busy on the IO
-// thread. Shard threads use the library's try_* entry points, and a job that
-// throws anyway is logged, counted and dropped: the node keeps running.
-// Links to the other nodes connect without blocking and back off.
+// thread. While Redis does not take the saves, the backlog keeps the newest
+// save of each entity; when the oldest change waits more than 5 x
+// --flush-ms, new logins get storage_unavailable and /healthz answers 503.
+// At shutdown every entity is saved and released; what Redis has not
+// confirmed within --shutdown-timeout-ms goes to --spill-file (exit status
+// 4) and is written at the next start. Shard threads use the library's try_*
+// entry points, and a job that throws anyway is logged, counted and
+// dropped: the node keeps running. Links to the other nodes connect without
+// blocking and back off.
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
-#include "gs/redis.hpp"
+#include "gs/store.hpp"
 #include "xoffset_handshake.hpp"
 #include "xoffset_receiver.hpp"
 
@@ -68,98 +83,11 @@ struct Options {
     std::uint64_t max_players = 0;    // players loaded on the node (0: no limit)
     std::size_t max_queue = 10000;    // jobs waiting in a shard's mailbox before commands get busy
     int join_timeout_ms = 2000;       // an alliance join not answered in time: retry_later
+    int shutdown_timeout_ms = 10000;  // shutdown waits this long for Redis to confirm the saves
+    std::string spill_file;           // the saves Redis did not confirm at shutdown (default gs_logic.<node>.spill)
 };
 
 unsigned long long ull(std::uint64_t v) { return static_cast<unsigned long long>(v); }
-
-// ---- Write-behind saves --------------------------------------------------------
-
-// Shards hand finished saves here and go on; this thread writes them to
-// Redis in one pipelined batch per round. A load first looks here, so a
-// player who logs out and straight back in gets the save not yet written.
-class Persister {
-public:
-    explicit Persister(const std::string& redis_addr) : addr_(redis_addr) {}
-
-    bool start() {
-        std::string host;
-        std::uint16_t port = 0;
-        if (!parse_host_port(addr_, host, port) || !redis_.connect(host, port)) return false;
-        worker_ = std::thread([this] { run(); });
-        return true;
-    }
-    void stop() {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            stopping_ = true;
-        }
-        wake_.notify_one();
-        if (worker_.joinable()) worker_.join();
-    }
-    void put(std::string key, std::string bytes) {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            auto [it, fresh] = pending_.try_emplace(std::move(key));
-            pending_bytes_ += bytes.size();
-            pending_bytes_ -= it->second.size();
-            it->second = std::move(bytes);
-            backlog_entities.set(std::int64_t(pending_.size() + inflight_.size()));
-            backlog_bytes.set(std::int64_t(pending_bytes_ + inflight_bytes_));
-        }
-        wake_.notify_one();
-    }
-    // The newest save not yet confirmed by Redis.
-    std::optional<std::string> pending_get(const std::string& key) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (auto it = pending_.find(key); it != pending_.end()) return it->second;
-        if (auto it = inflight_.find(key); it != inflight_.end()) return it->second;
-        return std::nullopt;
-    }
-
-    Counter writes, bytes, batches, failures;
-    // Saves handed over and not yet confirmed by Redis.
-    Gauge backlog_entities, backlog_bytes;
-
-private:
-    void run() {
-        for (;;) {
-            {
-                std::unique_lock<std::mutex> lock(mutex_);
-                wake_.wait(lock, [&] { return stopping_ || !pending_.empty(); });
-                if (pending_.empty() && stopping_) return;
-                inflight_.swap(pending_);
-                inflight_bytes_ = pending_bytes_;
-                pending_bytes_ = 0;
-            }
-            std::vector<std::pair<std::string, std::string>> batch(inflight_.begin(), inflight_.end());
-            std::uint64_t n = 0;
-            for (auto& [k, v] : batch) n += v.size();
-            if (redis_.set_many(batch)) {
-                writes.add(batch.size());
-                bytes.add(n);
-                batches.add();
-            } else {
-                failures.add();
-                std::fprintf(stderr, "persister: redis write failed: %s\n", redis_.error().c_str());
-            }
-            std::lock_guard<std::mutex> lock(mutex_);
-            inflight_.clear();
-            inflight_bytes_ = 0;
-            backlog_entities.set(std::int64_t(pending_.size()));
-            backlog_bytes.set(std::int64_t(pending_bytes_));
-        }
-    }
-
-    std::string addr_;
-    Redis redis_;
-    std::thread worker_;
-    std::mutex mutex_;
-    std::condition_variable wake_;
-    std::map<std::string, std::string> pending_;
-    std::map<std::string, std::string> inflight_;
-    std::size_t pending_bytes_ = 0, inflight_bytes_ = 0;
-    bool stopping_ = false;
-};
 
 class Node;
 
@@ -197,8 +125,13 @@ public:
     void joined(std::uint64_t player_id, std::uint64_t alliance_id);
     void migrate_out(std::uint64_t player_id, std::uint32_t to, std::uint32_t gateway);
     void migrate_in(std::uint64_t player_id, std::uint32_t gateway, std::uint32_t last_seq, bool dirty,
-                    const std::string& player_wire, const std::string& city_wire);
+                    const std::string& from_token, const std::string& player_wire, const std::string& city_wire);
     void gateway_lost(std::uint32_t gateway);
+    // Storage answers (store.hpp), posted by the loader and writer threads.
+    void claimed(std::uint64_t player_id, const std::string& token, LoadResult r);
+    void alliance_claimed(std::uint64_t alliance_id, const std::string& token, LoadResult r);
+    void transferred(std::uint64_t player_id, const std::string& token, LoadResult r);
+    void fenced(EntityKind kind, std::uint64_t id, const std::string& token);
 
     std::atomic<std::uint64_t> players{0};
     // Read by the admin thread.
@@ -218,6 +151,30 @@ private:
         std::uint32_t last_seq = 0;  // the highest command seq handled
         bool dirty = false;
         std::uint64_t detached_us = 0;  // nonzero: its gateway's link dropped then
+        std::string token;              // its owner token in Redis
+    };
+    // A login waiting for its claim (the loader's answer).
+    struct LoginRequest {
+        std::uint32_t gateway = 0;
+        std::uint8_t flags = 0;
+        std::uint32_t seq_floor = 0;
+    };
+    struct Loading {
+        std::string token;  // empty: waiting for the writer to confirm this node's saves of the player
+        LoginRequest login;
+        std::uint64_t since_us = 0;
+        bool cancelled = false;  // logged out meanwhile: the claim is released when it comes back
+    };
+    // A migrated player waiting for its owner record to move here
+    // (transfer); commands get retry_later meanwhile.
+    struct Arriving {
+        explicit Arriving(OwnedPlayer p) : e(std::move(p)) {}
+        OwnedPlayer e;
+        std::string from_token;
+        bool in_flight = false;
+        std::uint64_t retry_us = 0;
+        std::optional<LoginRequest> login;  // a login that came meanwhile: answered on arrival
+        bool unload_after = false;          // logged out meanwhile
     };
     // An alliance join waiting for the alliance's answer (or its timeout).
     struct PendingJoin {
@@ -239,13 +196,18 @@ private:
     void unload(std::unordered_map<std::uint64_t, OwnedPlayer>::iterator it);
     void answer_join(OwnedPlayer& e, std::uint64_t player_id, bool changed);
     void boot_alliances();
-    std::optional<std::string> load(const std::string& key, bool& failed);
+    void answer_login(OwnedPlayer& e, std::uint64_t player_id, std::uint8_t flags);
+    void release_only(EntityKind kind, std::uint64_t id, const std::string& token);
+    void claim(std::uint64_t player_id, Loading& w);
+    void start_transfer(std::uint64_t player_id, Arriving& a);
+    void drop(std::unordered_map<std::uint64_t, OwnedPlayer>::iterator it);  // without a save
     OwnedPlayer* find(std::uint64_t id) {
         auto it = players_.find(id);
         return it == players_.end() ? nullptr : &it->second;
     }
     void create(OwnedPlayer& e, std::uint64_t player_id);
-    bool save(OwnedPlayer& e);
+    bool save(OwnedPlayer& e, bool release = false);
+    bool save_alliance(std::uint64_t alliance_id, bool release);
     void save_dirty();
     // Sends the deltas of both streams; with `ack`, the last one carries the
     // ack flag. False when neither changed.
@@ -268,9 +230,14 @@ private:
     bool stopping_ = false;
 
     // Used by this shard's thread only.
-    Redis redis_;  // loads and directory writes
     std::unordered_map<std::uint64_t, OwnedPlayer> players_;
+    std::unordered_map<std::uint64_t, Loading> loading_;    // player -> its claim in flight
+    std::unordered_map<std::uint64_t, Arriving> arriving_;  // player -> its transfer
     std::unordered_map<std::uint64_t, TypedXBuffer<game::Alliance>> alliances_;
+    std::unordered_map<std::uint64_t, std::string> alliance_tokens_;
+    std::unordered_set<std::uint64_t> alliances_claiming_;
+    std::size_t alliances_owned_ = 0;  // alliances this shard serves (loaded or not)
+    std::uint64_t next_boot_us_ = 0;   // alliances not loaded: claimed again then
     std::unordered_set<std::uint64_t> dirty_alliances_;
     std::unordered_map<std::uint64_t, std::uint32_t> moved_;  // player -> node it migrated to
     std::unordered_map<std::uint64_t, PendingJoin> joins_;     // player -> its join in progress
@@ -285,14 +252,19 @@ private:
 
 class Node {
 public:
-    explicit Node(Options o) : opt_(std::move(o)), persister_(opt_.redis) {}
+    explicit Node(Options o) : opt_(std::move(o)) {}
 
     int run();
 
     const Options& options() const { return opt_; }
     std::uint32_t id() const { return opt_.node; }
     std::uint32_t nodes() const { return std::uint32_t(opt_.nodes.size()); }
-    Persister& persister() { return persister_; }
+    Writer& writer() { return *writer_; }
+    Loader& loader() { return *loader_; }
+    // A token no claim of this incarnation used before; a version above
+    // every save handed over before.
+    std::string new_token() { return OwnerToken{id(), incarnation_, next_claim_.fetch_add(1)}.str(); }
+    std::uint64_t next_version() { return next_version_.fetch_add(1); }
     const std::string& config_wire() const { return config_wire_; }
 
     Shard& shard_of(std::uint64_t entity_id) {
@@ -301,6 +273,9 @@ public:
     bool owns_alliance_shard(std::uint64_t alliance_id, const Shard* s) {
         return alliance_node(alliance_id, nodes()) == id() && &shard_of(alliance_id) == s;
     }
+    // Any thread: the outgoing link to the node is verified (as of the IO
+    // thread's last look, at most 200 ms ago).
+    bool peer_up(std::uint32_t node) const { return node < peer_up_.size() && peer_up_[node]->get() == 1; }
 
     // Any thread: queue a frame on a link; the IO thread writes it.
     void to_gateway(std::uint32_t gateway, std::uint8_t type, std::string body) {
@@ -321,7 +296,8 @@ public:
 
     Counter commands, refused, deltas, delta_bytes, key_deltas, logins, creates, migrations_out, migrations_in,
         dropped_downlinks, unknowns, redirects, load_failures, rollbacks, kicks, full, busy, job_failures,
-        save_failures, detached_unloads, join_timeouts, logouts;
+        save_failures, detached_unloads, join_timeouts, logouts, degraded_logins, fenced_entities, transfer_retries,
+        transfers_refused, joins_unavailable;
     // Players loaded on all shards; a login takes a place before it loads
     // (--max-players).
     std::atomic<std::uint64_t> players_total{0};
@@ -351,9 +327,13 @@ private:
     void publish();  // the loop thread's state, for the admin thread
     std::string metrics();
 
+    int shutdown();  // the exit status
+
     Options opt_;
-    Persister persister_;
-    std::uint64_t incarnation_ = secure_random_u64();  // new at every start: gateways see a restart
+    std::uint64_t incarnation_ = 0;  // from Redis (INCR gs:incarnation), new at every start
+    std::atomic<std::uint64_t> next_claim_{1}, next_version_{1};
+    std::unique_ptr<Writer> writer_;
+    std::unique_ptr<Loader> loader_;
     std::string config_wire_;
     std::vector<std::unique_ptr<Shard>> shards_;
     Loop loop_;
@@ -374,10 +354,8 @@ private:
 // ---- Shard implementation ----------------------------------------------------------
 
 bool Shard::start() {
-    std::string host;
-    std::uint16_t port = 0;
-    if (!parse_host_port(node_.options().redis, host, port) || !redis_.connect(host, port)) return false;
     if (!peer_rx_.reload(config_, node_.config_wire())) return false;
+    for (std::uint64_t aid = 1; aid <= kAllianceCount; ++aid) alliances_owned_ += node_.owns_alliance_shard(aid, this);
     worker_ = std::thread([this] { run(); });
     post([](Shard& s) { s.boot_alliances(); });
     return true;
@@ -406,8 +384,11 @@ void Shard::run() {
         std::function<void(Shard&)> job;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            // Detached players and joins in progress need a look every 100 ms.
-            const auto until = (detached_ || !joins_.empty()) ? std::min(next_flush, next_check) : next_flush;
+            // Detached players, joins, loads and transfers in progress, and
+            // alliances not loaded need a look every 100 ms.
+            const bool look = detached_ || !joins_.empty() || !loading_.empty() || !arriving_.empty() ||
+                              alliances_.size() < alliances_owned_;
+            const auto until = look ? std::min(next_flush, next_check) : next_flush;
             wake_.wait_until(lock, until, [&] { return stopping_ || !jobs_.empty(); });
             if (!jobs_.empty()) {
                 job = std::move(jobs_.front());
@@ -434,10 +415,16 @@ void Shard::run() {
             next_flush = Clock::now() + flush_every;
         }
     }
-    // Shutdown: every loaded entity goes to storage.
+    // Shutdown: every entity is saved and released; the writer writes them
+    // out (Node::shutdown). Claims in flight are left: their owner records
+    // name an incarnation that a restart replaces.
     run_job("shutdown save", [&] {
-        for (auto& [id, e] : players_) save(e);
-        save_dirty();
+        for (auto& [id, e] : players_)
+            if (!save(e, true)) release_only(EntityKind::player, id, e.token);
+        for (auto& [aid, a] : alliances_) save_alliance(aid, true);
+        if (!arriving_.empty())
+            std::fprintf(stderr, "node %u: %zu migrated players were still waiting for their transfer at shutdown\n",
+                         node_.id(), arriving_.size());
     });
 }
 
@@ -465,16 +452,54 @@ void Shard::housekeeping() {
         result(it->second.gateway, it->first, it->second.seq, Result::retry_later);
         it = joins_.erase(it);
     }
+    // Logins waiting for the writer: a player claimed again only after
+    // Redis confirmed this node's saves of it (the claim reads the newest).
+    for (auto it = loading_.begin(); it != loading_.end();) {
+        Loading& w = it->second;
+        if (!w.token.empty()) {  // its claim is in flight
+            ++it;
+        } else if (!node_.writer().unconfirmed(EntityKind::player, it->first)) {
+            claim(it->first, w);
+            ++it;
+        } else if (now - w.since_us > 2'000'000) {
+            node_.give_place();
+            node_.load_failures.add();
+            login_fail(w.login.gateway, it->first, LoginFail::storage_unavailable);
+            it = loading_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto& [id, a] : arriving_)
+        if (!a.in_flight && now >= a.retry_us) start_transfer(id, a);
+    if (alliances_.size() + alliances_claiming_.size() < alliances_owned_ && now >= next_boot_us_) boot_alliances();
 }
 
-// Saves the player and drops it from the shard.
+// Saves and releases the player and drops it from the shard.
 void Shard::unload(std::unordered_map<std::uint64_t, OwnedPlayer>::iterator it) {
-    save(it->second);
+    if (!save(it->second, true)) release_only(EntityKind::player, it->first, it->second.token);
+    drop(it);
+}
+
+void Shard::drop(std::unordered_map<std::uint64_t, OwnedPlayer>::iterator it) {
     if (it->second.detached_us) --detached_;
     joins_.erase(it->first);
     players_.erase(it);
     players = players_.size();
     node_.give_place();
+}
+
+// Drops the owner record of a claim that is not used (the save Redis holds
+// stays).
+void Shard::release_only(EntityKind kind, std::uint64_t id, const std::string& token) {
+    SaveItem item;
+    item.kind = kind;
+    item.release = true;
+    item.id = id;
+    item.token = token;
+    item.version = node_.next_version();
+    item.since_us = now_us();
+    node_.writer().put(std::move(item));
 }
 
 // The gateway's link dropped: its players wait for a gateway to bind them
@@ -488,30 +513,55 @@ void Shard::gateway_lost(std::uint32_t gateway) {
         }
 }
 
-std::optional<std::string> Shard::load(const std::string& key, bool& failed) {
-    failed = false;
-    if (auto p = node_.persister().pending_get(key)) return p;
-    auto v = redis_.get(key);
-    if (!v && !redis_.ok()) failed = true;
-    return v;
-}
-
+// Claims the alliances of this shard that are not loaded (or being claimed).
 void Shard::boot_alliances() {
     for (std::uint64_t aid = 1; aid <= kAllianceCount; ++aid) {
-        if (!node_.owns_alliance_shard(aid, this)) continue;
-        auto a = TypedXBuffer<game::Alliance>::create(1024, grow_to(kAllianceLimit));
-        bool failed = false;
-        if (auto saved = load(alliance_key(aid), failed); saved && peer_rx_.reload(a, *saved)) {
-            alliances_.insert_or_assign(aid, std::move(a));
-            continue;
-        }
-        auto r = a.root();
-        r.alliance_id() = aid;
-        r.name() = "Alliance " + std::to_string(aid);
-        r.notice() = std::string("Welcome!");
-        alliances_.insert_or_assign(aid, std::move(a));
+        if (!node_.owns_alliance_shard(aid, this) || alliances_.count(aid) || alliances_claiming_.count(aid)) continue;
+        if (node_.writer().unconfirmed(EntityKind::alliance, aid)) continue;  // housekeeping comes back
+        const std::string token = node_.new_token();
+        alliances_claiming_.insert(aid);
+        Loader::Request q;
+        q.kind = EntityKind::alliance;
+        q.id = aid;
+        q.token = token;
+        q.done = [this, aid, token](LoadResult r) {
+            post([aid, token, r = std::move(r)](Shard& s) { s.alliance_claimed(aid, token, r); });
+        };
+        node_.loader().submit(std::move(q));
+    }
+}
+
+void Shard::alliance_claimed(std::uint64_t aid, const std::string& token, LoadResult r) {
+    alliances_claiming_.erase(aid);
+    if (r.status != LoadResult::claimed || r.images.size() != 1) {
+        if (r.status == LoadResult::held)
+            std::fprintf(stderr, "node %u: alliance %llu is held by node %u; claimed again in 1 s\n", node_.id(), ull(aid),
+                         r.holder);
+        next_boot_us_ = now_us() + 1'000'000;
+        return;
+    }
+    auto a = TypedXBuffer<game::Alliance>::try_create(1024, grow_to(kAllianceLimit));
+    if (!a) {
+        release_only(EntityKind::alliance, aid, token);
+        next_boot_us_ = now_us() + 1'000'000;
+        return;
+    }
+    const std::optional<std::string>& saved = r.images[0];
+    bool fresh = !saved;
+    if (saved && !peer_rx_.reload(*a, *saved)) {
+        std::fprintf(stderr, "node %u: save of alliance %llu refused by the receiver; it starts empty\n", node_.id(),
+                     ull(aid));
+        fresh = true;
+    }
+    if (fresh) {
+        auto root = a->root();
+        root.alliance_id() = aid;
+        root.name() = "Alliance " + std::to_string(aid);
+        root.notice() = std::string("Welcome!");
         dirty_alliances_.insert(aid);
     }
+    alliances_.insert_or_assign(aid, std::move(*a));
+    alliance_tokens_[aid] = token;
 }
 
 void Shard::create(OwnedPlayer& e, std::uint64_t player_id) {
@@ -565,15 +615,44 @@ void Shard::login_fail(std::uint32_t gateway, std::uint64_t player_id, LoginFail
 
 // The answer (l_login_ok) goes out before the key deltas, so the gateway
 // tells the client it is in before the client's first delta.
+void Shard::answer_login(OwnedPlayer& e, std::uint64_t player_id, std::uint8_t flags) {
+    std::string ok;
+    put_u64(ok, player_id);
+    put_u32(ok, e.last_seq);
+    put_u8(ok, flags);
+    ok.append(3, '\0');
+    node_.to_gateway(e.gateway, l_login_ok, std::move(ok));
+    sync(e, (flags & login_rolled_back) ? delta_rolled_back : 0);  // fresh baselines: key deltas
+}
+
 void Shard::login(std::uint64_t player_id, std::uint32_t gateway, std::uint8_t request_flags, std::uint32_t seq_floor) {
+    // Superseded: the node stops within 200 ms and the gateway logs its
+    // sessions in again when the link is back (with the new incarnation).
+    if (node_.writer().superseded()) return;
     if (auto m = moved_.find(player_id); m != moved_.end()) {  // it went to another node
         node_.redirects.add();
         login_fail(gateway, player_id, LoginFail::redirect, m->second);
         return;
     }
-    std::uint8_t flags = 0;
-    OwnedPlayer* slot = find(player_id);
-    if (slot) {  // already loaded: this session takes over
+    const LoginRequest req{gateway, request_flags, seq_floor};
+    if (auto a = arriving_.find(player_id); a != arriving_.end()) {  // answered when its transfer lands
+        a->second.login = req;
+        a->second.unload_after = false;
+        return;
+    }
+    if (auto l = loading_.find(player_id); l != loading_.end()) {  // answered when its claim comes back
+        Loading& w = l->second;
+        if (w.login.gateway != gateway) {  // the newer login wins; the other gateway ends its session
+            std::string body;
+            put_u64(body, player_id);
+            node_.kicks.add();
+            node_.to_gateway(w.login.gateway, l_kick, std::move(body));
+        }
+        w.login = LoginRequest{gateway, request_flags, std::max(w.login.seq_floor, seq_floor)};
+        w.cancelled = false;
+        return;
+    }
+    if (OwnedPlayer* slot = find(player_id)) {  // already loaded: this session takes over
         if (slot->gateway != gateway) {  // through another gateway: the old one ends its session
             std::string body;
             put_u64(body, player_id);
@@ -591,67 +670,146 @@ void Shard::login(std::uint64_t player_id, std::uint32_t gateway, std::uint8_t r
         }
         slot->player_base.reset();
         slot->city_base.reset();
-    } else {
-        if (!node_.take_place()) {
-            node_.full.add();
-            login_fail(gateway, player_id, LoginFail::full);
-            return;
-        }
-        auto made = make_owned();
-        if (!made) {  // no memory for the buffers: the node is full
-            node_.give_place();
-            node_.full.add();
-            login_fail(gateway, player_id, LoginFail::full);
-            return;
-        }
-        OwnedPlayer& e = *made;
-        bool failed = false;
-        auto pw = load(player_key(player_id), failed);
-        if (failed) {
-            std::fprintf(stderr, "node %u: load of %llu failed: %s\n", node_.id(), ull(player_id), redis_.error().c_str());
-            node_.give_place();
+        answer_login(*slot, player_id, 0);
+        return;
+    }
+    // Not held here: a claim (and a load) through the loader.
+    if (node_.writer().degraded(now_us())) {  // Redis has not taken the saves for too long
+        node_.degraded_logins.add();
+        login_fail(gateway, player_id, LoginFail::storage_unavailable);
+        return;
+    }
+    if (!node_.take_place()) {
+        node_.full.add();
+        login_fail(gateway, player_id, LoginFail::full);
+        return;
+    }
+    Loading& w = loading_[player_id];
+    w.login = req;
+    w.since_us = now_us();
+    // A save of it not confirmed yet (it logged out a moment ago): the claim
+    // waits for it (housekeeping), so it reads the newest save.
+    if (!node_.writer().unconfirmed(EntityKind::player, player_id)) claim(player_id, w);
+}
+
+void Shard::claim(std::uint64_t player_id, Loading& w) {
+    w.token = node_.new_token();
+    Loader::Request q;
+    q.kind = EntityKind::player;
+    q.id = player_id;
+    q.token = w.token;
+    q.done = [this, player_id, token = w.token](LoadResult r) {
+        post([player_id, token, r = std::move(r)](Shard& s) { s.claimed(player_id, token, r); });
+    };
+    node_.loader().submit(std::move(q));
+}
+
+void Shard::claimed(std::uint64_t player_id, const std::string& token, LoadResult r) {
+    auto it = loading_.find(player_id);
+    if (it == loading_.end() || it->second.token != token) {  // not waited for any more
+        if (r.status == LoadResult::claimed) release_only(EntityKind::player, player_id, token);
+        return;
+    }
+    const Loading w = std::move(it->second);
+    loading_.erase(it);
+    const std::uint32_t gateway = w.login.gateway;
+    if (w.cancelled || r.status != LoadResult::claimed || r.images.size() != 2) {
+        node_.give_place();
+        if (r.status == LoadResult::claimed) release_only(EntityKind::player, player_id, token);
+        if (w.cancelled || node_.writer().superseded()) return;  // superseded: see login()
+        if (r.status == LoadResult::held && r.holder != node_.id() && r.holder < node_.nodes()) {
+            node_.redirects.add();  // another node holds it: the gateway logs it in there
+            login_fail(gateway, player_id, LoginFail::redirect, r.holder);
+        } else {
             node_.load_failures.add();
             login_fail(gateway, player_id, LoginFail::storage_unavailable);
-            return;
         }
-        if (!pw) {
-            create(e, player_id);
-            flags |= login_created;
-        } else {
-            auto cw = load(city_key(player_id), failed);
-            if (!cw || !peer_rx_.reload(e.player, *pw) || !peer_rx_.reload(e.city, *cw)) {
-                std::fprintf(stderr, "node %u: save of %llu refused\n", node_.id(), ull(player_id));
-                node_.give_place();
-                node_.load_failures.add();
-                login_fail(gateway, player_id, LoginFail::storage_unavailable);
-                return;
-            }
-        }
-        // Not held here: whatever the gateway forwarded without an answer may
-        // or may not be in the save. last_seq starts at the gateway's floor,
-        // so none of it runs now, and the client hears that it did not apply
-        // (sequence rule 3).
-        flags |= login_rolled_back;
-        e.last_seq = seq_floor;
-        if (request_flags & login_request_resume) node_.rollbacks.add();  // the client's state went back
-        e.gateway = gateway;
-        slot = &players_.insert_or_assign(player_id, std::move(e)).first->second;
-        players = players_.size();
-        node_.logins.add();
+        return;
     }
-    std::string ok;
-    put_u64(ok, player_id);
-    put_u32(ok, slot->last_seq);
-    put_u8(ok, flags);
-    ok.append(3, '\0');
-    node_.to_gateway(gateway, l_login_ok, std::move(ok));
-    sync(*slot, (flags & login_rolled_back) ? delta_rolled_back : 0);  // fresh baselines: key deltas
+    auto made = make_owned();
+    if (!made) {  // no memory for the buffers: the node is full
+        node_.give_place();
+        node_.full.add();
+        release_only(EntityKind::player, player_id, token);
+        login_fail(gateway, player_id, LoginFail::full);
+        return;
+    }
+    OwnedPlayer& e = *made;
+    std::uint8_t flags = 0;
+    if (!r.images[0]) {
+        create(e, player_id);
+        flags |= login_created;
+    } else if (!r.images[1] || !peer_rx_.reload(e.player, *r.images[0]) || !peer_rx_.reload(e.city, *r.images[1])) {
+        std::fprintf(stderr, "node %u: save of %llu refused\n", node_.id(), ull(player_id));
+        node_.give_place();
+        node_.load_failures.add();
+        release_only(EntityKind::player, player_id, token);
+        login_fail(gateway, player_id, LoginFail::storage_unavailable);
+        return;
+    }
+    // Not held here: whatever the gateway forwarded without an answer may
+    // or may not be in the save. last_seq starts at the gateway's floor,
+    // so none of it runs now, and the client hears that it did not apply
+    // (sequence rule 3).
+    flags |= login_rolled_back;
+    e.last_seq = w.login.seq_floor;
+    if (w.login.flags & login_request_resume) node_.rollbacks.add();  // the client's state went back
+    e.gateway = gateway;
+    e.token = token;
+    OwnedPlayer& slot = players_.insert_or_assign(player_id, std::move(e)).first->second;
+    players = players_.size();
+    node_.logins.add();
+    answer_login(slot, player_id, flags);
+}
+
+// A save the owner check refused: if the player (or alliance) is still held
+// with that token, another owner has it now and this node gives it up
+// without saving. The gateway logs the session in again where it is.
+void Shard::fenced(EntityKind kind, std::uint64_t id, const std::string& token) {
+    // A superseded node gives everything up at once: it stops (its last
+    // saves of these are refused too), and the gateway logs the sessions in
+    // again when the link is back.
+    if (node_.writer().superseded()) return;
+    if (kind == EntityKind::player) {
+        auto it = players_.find(id);
+        if (it == players_.end() || it->second.token != token) return;  // gone, or claimed again since
+        node_.fenced_entities.add();
+        std::fprintf(stderr, "node %u: player %llu has another owner in Redis; given up\n", node_.id(), ull(id));
+        const std::uint32_t gateway = it->second.gateway;
+        drop(it);
+        std::string body;
+        put_u64(body, id);
+        node_.unknowns.add();
+        node_.to_gateway(gateway, l_unknown, std::move(body));
+        return;
+    }
+    auto t = alliance_tokens_.find(id);
+    if (t == alliance_tokens_.end() || t->second != token) return;
+    node_.fenced_entities.add();
+    std::fprintf(stderr, "node %u: alliance %llu has another owner in Redis; given up\n", node_.id(), ull(id));
+    alliances_.erase(id);
+    alliance_tokens_.erase(t);
+    dirty_alliances_.erase(id);
+    next_boot_us_ = now_us() + 1'000'000;
 }
 
 void Shard::logout(std::uint64_t player_id, std::uint32_t gateway) {
     auto it = players_.find(player_id);
     if (it == players_.end()) {
         moved_.erase(player_id);
+        if (auto l = loading_.find(player_id); l != loading_.end() && l->second.login.gateway == gateway) {
+            if (l->second.token.empty()) {  // not claimed yet
+                node_.give_place();
+                loading_.erase(l);
+            } else {
+                l->second.cancelled = true;
+            }
+        }
+        if (auto a = arriving_.find(player_id);
+            a != arriving_.end() && (a->second.login ? a->second.login->gateway : a->second.e.gateway) == gateway) {
+            a->second.unload_after = true;
+            a->second.login.reset();
+        }
         return;
     }
     if (it->second.gateway != gateway) return;  // another gateway holds the session now
@@ -667,19 +825,43 @@ void Shard::resync(std::uint64_t player_id, std::uint32_t gateway) {
     sync(*e);  // key deltas, with last_seq
 }
 
-bool Shard::save(OwnedPlayer& e) {
+bool Shard::save(OwnedPlayer& e, bool release) {
     if (e.player.relayout_advised()) (void)e.player.relayout();
     if (e.city.relayout_advised()) (void)e.city.relayout();
-    const std::uint64_t id = e.player.read([](const game::Player& p) { return p.player_id; });
-    std::string city;
-    if (!e.player.try_save_verified_into(out_) || !e.city.try_save_verified_into(city)) {
+    SaveItem item;
+    item.images.resize(2);
+    item.id = e.player.read([](const game::Player& p) { return p.player_id; });
+    if (!e.player.try_save_verified_into(item.images[0]) || !e.city.try_save_verified_into(item.images[1])) {
         node_.save_failures.add();
-        std::fprintf(stderr, "node %u: save of %llu failed\n", node_.id(), ull(id));
+        std::fprintf(stderr, "node %u: save of %llu failed\n", node_.id(), ull(item.id));
         return false;  // stays dirty: the next round tries again
     }
-    node_.persister().put(player_key(id), out_);
-    node_.persister().put(city_key(id), std::move(city));
+    item.kind = EntityKind::player;
+    item.release = release;
+    item.token = e.token;
+    item.version = node_.next_version();
+    item.since_us = now_us();
+    node_.writer().put(std::move(item));
     e.dirty = false;
+    return true;
+}
+
+bool Shard::save_alliance(std::uint64_t alliance_id, bool release) {
+    auto& a = alliances_.at(alliance_id);
+    if (a.relayout_advised()) (void)a.relayout();
+    SaveItem item;
+    item.images.resize(1);
+    if (!a.try_save_verified_into(item.images[0])) {
+        node_.save_failures.add();
+        return false;
+    }
+    item.kind = EntityKind::alliance;
+    item.release = release;
+    item.id = alliance_id;
+    item.token = alliance_tokens_[alliance_id];
+    item.version = node_.next_version();
+    item.since_us = now_us();
+    node_.writer().put(std::move(item));
     return true;
 }
 
@@ -687,15 +869,8 @@ void Shard::save_dirty() {
     for (auto& [id, e] : players_)
         if (e.dirty) save(e);
     for (auto it = dirty_alliances_.begin(); it != dirty_alliances_.end();) {
-        auto& a = alliances_.at(*it);
-        if (a.relayout_advised()) (void)a.relayout();
-        if (!a.try_save_verified_into(out_)) {
-            node_.save_failures.add();
-            ++it;
-            continue;
-        }
-        node_.persister().put(alliance_key(*it), out_);
-        it = dirty_alliances_.erase(it);
+        if (!alliances_.count(*it) || save_alliance(*it, false)) it = dirty_alliances_.erase(it);
+        else ++it;
     }
 }
 
@@ -800,9 +975,10 @@ void Shard::command(std::uint64_t player_id, std::uint32_t gateway, std::uint32_
     OwnedPlayer* e = find(player_id);
     if (!e) {
         // Sequence rule 5: never forwarded. Moved away: the gateway learns the
-        // new node from l_moved. Otherwise it logs the session in again.
+        // new node from l_moved. Loading or arriving: answered soon.
+        // Otherwise it logs the session in again.
         result(gateway, player_id, seq, Result::retry_later);
-        if (!moved_.count(player_id)) {
+        if (!moved_.count(player_id) && !loading_.count(player_id) && !arriving_.count(player_id)) {
             std::string body;
             put_u64(body, player_id);
             node_.unknowns.add();
@@ -900,6 +1076,7 @@ void Shard::command(std::uint64_t player_id, std::uint32_t gateway, std::uint32_
 // crash or a timeout converges.
 void Shard::add_member(std::uint64_t alliance_id, std::uint64_t player_id, std::uint32_t reply_node) {
     bool admitted = false;
+    std::uint64_t result = kJoinUnavailable;  // not loaded now (its claim is in flight or failed)
     if (auto it = alliances_.find(alliance_id); it != alliances_.end()) {
         enum JoinState { full, member, room };
         const JoinState state = it->second.read([&](const game::Alliance& a) {
@@ -912,8 +1089,8 @@ void Shard::add_member(std::uint64_t alliance_id, std::uint64_t player_id, std::
             admitted = it->second.edit([&](game::Alliance& a) { a.members.push_back(player_id); }, 64);
             dirty_alliances_.insert(alliance_id);
         }
+        result = admitted ? alliance_id : 0;
     }
-    const std::uint64_t result = admitted ? alliance_id : 0;
     if (reply_node == node_.id()) {
         node_.shard_of(player_id).post([player_id, result](Shard& s) { s.joined(player_id, result); });
     } else {
@@ -932,6 +1109,14 @@ void Shard::joined(std::uint64_t player_id, std::uint64_t alliance_id) {
             put_u64(body, player_id);
             put_u64(body, alliance_id);
             node_.to_node(m->second, n_joined, std::move(body));
+        }
+        return;
+    }
+    if (alliance_id == kJoinUnavailable) {  // the alliance is not loaded: the join did not run
+        if (auto j = joins_.find(player_id); j != joins_.end()) {
+            node_.joins_unavailable.add();
+            result(j->second.gateway, player_id, j->second.seq, Result::retry_later);
+            joins_.erase(j);
         }
         return;
     }
@@ -964,6 +1149,7 @@ void Shard::answer_join(OwnedPlayer& e, std::uint64_t player_id, bool changed) {
 void Shard::migrate_out(std::uint64_t player_id, std::uint32_t to, std::uint32_t gateway) {
     auto it = players_.find(player_id);
     if (it == players_.end() || to == node_.id() || to >= node_.nodes() || it->second.gateway != gateway) return;
+    if (!node_.peer_up(to)) return;  // no verified link to the target: it stays here
     OwnedPlayer& e = it->second;
     if (auto j = joins_.find(player_id); j != joins_.end()) {  // not known to have run; a join again converges
         result(j->second.gateway, player_id, j->second.seq, Result::retry_later);
@@ -974,16 +1160,21 @@ void Shard::migrate_out(std::uint64_t player_id, std::uint32_t to, std::uint32_t
         node_.save_failures.add();
         return;  // it stays here
     }
+    // n_migrate: the fixed fields add up to 32 bytes, the token and the
+    // player wire are padded to 8, so both wires start 8-byte aligned.
     std::string body;
     put_u64(body, player_id);
     put_u32(body, e.gateway);
     put_u32(body, e.last_seq);  // the sequence rules move with the player
     put_u8(body, e.dirty ? 1 : 0);
     body.append(3, '\0');
+    put_u32(body, std::uint32_t(e.token.size()));
     put_u32(body, std::uint32_t(player_wire.size()));
     put_u32(body, 0);
+    body += e.token;  // the target moves the owner record from it (transfer)
+    body.append(server_pad(e.token.size()), '\0');
     body += player_wire;
-    body.append(server_pad(player_wire.size()), '\0');  // the city wire starts 8-byte aligned too
+    body.append(server_pad(player_wire.size()), '\0');
     body += city_wire;
     if (e.detached_us) --detached_;
     players_.erase(it);
@@ -995,30 +1186,75 @@ void Shard::migrate_out(std::uint64_t player_id, std::uint32_t to, std::uint32_t
 }
 
 void Shard::migrate_in(std::uint64_t player_id, std::uint32_t gateway, std::uint32_t last_seq, bool dirty,
-                       const std::string& player_wire, const std::string& city_wire) {
+                       const std::string& from_token, const std::string& player_wire, const std::string& city_wire) {
     auto made = make_owned();
     if (!made || !peer_rx_.reload(made->player, player_wire) || !peer_rx_.reload(made->city, city_wire)) {
         std::fprintf(stderr, "node %u: migration of %llu refused\n", node_.id(), ull(player_id));
         return;
     }
-    OwnedPlayer& e = *made;
     node_.players_total.fetch_add(1);  // a migration is admitted over --max-players
     moved_.erase(player_id);
-    e.gateway = gateway;
-    e.last_seq = last_seq;
-    e.dirty = dirty;
-    OwnedPlayer& slot = players_.insert_or_assign(player_id, std::move(e)).first->second;
-    players = players_.size();
-    // The directory first, then the gateway: later logins and frames come here.
-    if (!redis_.set(route_key(player_id), std::to_string(node_.id())))
-        std::fprintf(stderr, "node %u: directory write failed: %s\n", node_.id(), redis_.error().c_str());
+    made->gateway = gateway;
+    made->last_seq = last_seq;
+    made->dirty = dirty;
+    made->token = node_.new_token();
+    Arriving& a = arriving_.insert_or_assign(player_id, Arriving(std::move(*made))).first->second;
+    a.from_token = from_token;
+    // The gateway sends the player's frames here from now on; its commands
+    // get retry_later until the owner record moved (transfer).
     std::string body;
     put_u64(body, player_id);
     put_u32(body, node_.id());
     put_u32(body, 0);
     node_.to_gateway(gateway, l_moved, std::move(body));
+    start_transfer(player_id, a);
+}
+
+void Shard::start_transfer(std::uint64_t player_id, Arriving& a) {
+    a.in_flight = true;
+    Loader::Request q;
+    q.op = Loader::Request::transfer;
+    q.kind = EntityKind::player;
+    q.id = player_id;
+    q.token = a.e.token;
+    q.from_token = a.from_token;
+    q.done = [this, player_id, token = a.e.token](LoadResult r) {
+        post([player_id, token, r = std::move(r)](Shard& s) { s.transferred(player_id, token, r); });
+    };
+    node_.loader().submit(std::move(q));
+}
+
+void Shard::transferred(std::uint64_t player_id, const std::string& token, LoadResult r) {
+    auto it = arriving_.find(player_id);
+    if (it == arriving_.end() || it->second.e.token != token) return;
+    Arriving& a = it->second;
+    a.in_flight = false;
+    if (r.status == LoadResult::failed) {  // Redis did not answer: housekeeping tries again in 1 s
+        node_.transfer_retries.add();
+        a.retry_us = now_us() + 1'000'000;
+        return;
+    }
+    if (r.status == LoadResult::held) {  // the source did not own it: its commands get l_unknown from now on
+        std::fprintf(stderr, "node %u: migration of %llu refused: its owner is %s, not the source\n", node_.id(),
+                     ull(player_id), r.prev_owner.c_str());
+        node_.transfers_refused.add();
+        node_.give_place();
+        arriving_.erase(it);
+        return;
+    }
+    const std::optional<LoginRequest> login = a.login;
+    const bool unload_after = a.unload_after;
+    auto pit = players_.insert_or_assign(player_id, std::move(a.e)).first;
+    arriving_.erase(it);
+    players = players_.size();
     node_.migrations_in.add();
-    sync(slot);  // new baselines: the client gets key deltas (with last_seq) from its new owner
+    if (unload_after) {
+        unload(pit);
+    } else if (login) {
+        this->login(player_id, login->gateway, login->flags, login->seq_floor);  // takes over: key deltas
+    } else {
+        sync(pit->second);  // new baselines: the client gets key deltas (with last_seq) from its new owner
+    }
 }
 
 // ---- Node implementation ----------------------------------------------------------
@@ -1148,14 +1384,17 @@ void Node::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
             const auto last_seq = r.u32();
             const bool dirty = r.u8() != 0;
             r.uint(3);
+            const std::size_t tsize = r.u32();
             const std::size_t psize = r.u32();
             (void)r.u32();
             std::string_view rest = r.rest();
-            const std::size_t city_at = psize + server_pad(psize);
-            if (!r.ok || city_at > rest.size()) break;
-            shard_of(pid).post([pid, gw, last_seq, dirty, pw = std::string(rest.substr(0, psize)),
+            const std::size_t player_at = tsize + server_pad(tsize);
+            const std::size_t city_at = player_at + psize + server_pad(psize);
+            if (!r.ok || tsize > 64 || city_at > rest.size()) break;
+            shard_of(pid).post([pid, gw, last_seq, dirty, token = std::string(rest.substr(0, tsize)),
+                                pw = std::string(rest.substr(player_at, psize)),
                                 cw = std::string(rest.substr(city_at))](Shard& s) {
-                s.migrate_in(pid, gw, last_seq, dirty, pw, cw);
+                s.migrate_in(pid, gw, last_seq, dirty, token, pw, cw);
             });
             break;
         }
@@ -1260,14 +1499,46 @@ std::string Node::metrics() {
         m.gauge("gs_node_peer_up", "1 while the link to the other node is verified.", double(peer_up_[j]->get()),
                 node_label + "," + PromText::label("peer", std::to_string(j)));
     }
-    m.counter("gs_storage_writes_total", "Saves Redis confirmed.", double(persister_.writes.get()), node_label);
-    m.counter("gs_storage_write_bytes_total", "Bytes of the saves Redis confirmed.", double(persister_.bytes.get()),
+    const Writer& w = *writer_;
+    const Loader& ld = *loader_;
+    const std::uint64_t now = now_us();
+    m.gauge("gs_node_incarnation", "This start's incarnation (gs:incarnation in Redis).", double(incarnation_), node_label);
+    m.counter("gs_node_degraded_logins_total", "Logins refused with storage_unavailable while the node was degraded.",
+              double(degraded_logins.get()), node_label);
+    m.counter("gs_node_fenced_total", "Entities given up: a save found another owner in Redis.",
+              double(fenced_entities.get()), node_label);
+    m.counter("gs_node_transfer_retries_total", "Migrations whose transfer Redis did not answer (tried again).",
+              double(transfer_retries.get()), node_label);
+    m.counter("gs_node_transfers_refused_total", "Migrations whose source did not own the player in Redis.",
+              double(transfers_refused.get()), node_label);
+    m.counter("gs_node_joins_unavailable_total", "Alliance joins answered retry_later: the alliance was not loaded.",
+              double(joins_unavailable.get()), node_label);
+    m.counter("gs_storage_writes_total", "Saves Redis confirmed.", double(w.writes.get()), node_label);
+    m.counter("gs_storage_write_bytes_total", "Bytes of the saves Redis confirmed.", double(w.bytes.get()), node_label);
+    m.counter("gs_storage_batches_total", "Pipelined save rounds that wrote something.", double(w.batches.get()),
               node_label);
-    m.counter("gs_storage_batches_total", "Pipelined save rounds.", double(persister_.batches.get()), node_label);
-    m.counter("gs_storage_failures_total", "Save rounds that failed.", double(persister_.failures.get()), node_label);
-    m.gauge("gs_storage_backlog_entities", "Saves not yet confirmed by Redis.", double(persister_.backlog_entities.get()),
-            node_label);
-    m.gauge("gs_storage_backlog_bytes", "Bytes of the saves not yet confirmed.", double(persister_.backlog_bytes.get()),
+    m.counter("gs_storage_failures_total", "Save rounds that failed (the saves wait in the backlog).",
+              double(w.failures.get()), node_label);
+    m.counter("gs_storage_refused_total", "Saves the owner check refused: another owner has the entity.",
+              double(w.refused.get()), node_label);
+    m.counter("gs_storage_stale_total", "Saves older than the one Redis holds (sent before a timeout): not written.",
+              double(w.stale.get()), node_label);
+    m.counter("gs_storage_reconnects_total", "Connections to Redis made again (writer and loaders).",
+              double(w.reconnects.get() + ld.reconnects.get()), node_label);
+    m.gauge("gs_storage_backlog_entities", "Saves not yet confirmed by Redis (at most one per entity).",
+            double(w.backlog_entities.get()), node_label);
+    m.gauge("gs_storage_backlog_bytes", "Bytes of the saves not yet confirmed.", double(w.backlog_bytes.get()), node_label);
+    m.gauge("gs_storage_backlog_age_seconds", "How long the oldest change not confirmed by Redis has waited.",
+            double(w.oldest_age_us(now)) / 1e6, node_label);
+    m.gauge("gs_storage_degraded", "1 while the oldest change has waited over 5 x --flush-ms: new logins are refused.",
+            w.degraded(now) ? 1.0 : 0.0, node_label);
+    m.counter("gs_storage_claims_total", "Claims (a load and the owner record in one script).", double(ld.claims.get()),
+              node_label);
+    m.counter("gs_storage_transfers_total", "Owner records moved for migrations.", double(ld.transfers.get()), node_label);
+    m.counter("gs_storage_load_round_trips_total", "Pipelined claim rounds.", double(ld.round_trips.get()), node_label);
+    m.counter("gs_storage_load_failures_total", "Claim rounds Redis did not answer.", double(ld.failures.get()),
+              node_label);
+    m.gauge("gs_storage_load_queue", "Claims and transfers waiting for a loader thread.", double(ld.queued.get()),
             node_label);
     m.gauge("gs_loop_max_stall_seconds", "The longest IO loop iteration since start.", double(loop_.max_stall_us()) / 1e6,
             node_label);
@@ -1291,8 +1562,8 @@ void Node::report() {
                  id(), ull(players), double(cmds - last_commands_) / secs,
                  cmds ? double(command_ns.get()) / double(cmds) / 1000.0 : 0.0, ull(refused.get()),
                  double(ds - last_deltas_) / secs, ds ? double(delta_bytes.get()) / double(ds) : 0.0,
-                 ull(key_deltas.get()), ull(persister_.writes.get()), double(persister_.bytes.get()) / 1e6,
-                 ull(persister_.batches.get()), ull(migrations_out.get()), ull(migrations_in.get()),
+                 ull(key_deltas.get()), ull(writer_->writes.get()), double(writer_->bytes.get()) / 1e6,
+                 ull(writer_->batches.get()), ull(migrations_out.get()), ull(migrations_in.get()),
                  ull(unknowns.get()));
     last_report_us_ = now;
     last_commands_ = cmds;
@@ -1312,27 +1583,51 @@ int Node::run() {
         std::fprintf(stderr, "gs_logic: cannot listen on %u\n", port);
         return 1;
     }
-    if (!persister_.start()) {
-        std::fprintf(stderr, "gs_logic: cannot connect to redis %s\n", opt_.redis.c_str());
+    // Storage first: the saves a shutdown could not write, then a new
+    // incarnation. Redis gets 10 s to answer.
+    if (opt_.spill_file.empty()) opt_.spill_file = "gs_logic." + std::to_string(opt_.node) + ".spill";
+    StartupReport started;
+    std::string error;
+    if (!store_startup(opt_.redis, id(), opt_.spill_file, now_us() + 10'000'000, started, error)) {
+        std::fprintf(stderr, "gs_logic: %s\n", error.c_str());
         return 1;
     }
-    config_wire_ = build_config();
-    for (std::uint32_t i = 0; i < opt_.shards; ++i) shards_.push_back(std::make_unique<Shard>(*this));
-    for (auto& s : shards_)
-        if (!s->start()) {
-            std::fprintf(stderr, "gs_logic: shard start failed (redis or config)\n");
-            return 1;
-        }
+    incarnation_ = started.incarnation;
+    if (started.replayed || started.replay_refused)
+        std::fprintf(stderr, "node %u: wrote %zu saves from %s (%zu refused: another owner has them now)\n", id(),
+                     started.replayed, opt_.spill_file.c_str(), started.replay_refused);
+    writer_ = std::make_unique<Writer>(
+        opt_.redis, id(), incarnation_, opt_.flush_ms,
+        Writer::Hooks{[this](EntityKind kind, std::uint64_t eid, const std::string& token) {
+            shard_of(eid).post([kind, eid, token](Shard& s) { s.fenced(kind, eid, token); });
+        }});
+    loader_ = std::make_unique<Loader>(opt_.redis, id(), incarnation_);
     peer_out_.assign(nodes(), 0);
     peer_verified_.assign(nodes(), false);
     peer_backoff_.assign(nodes(), Backoff{});
     peer_started_us_.assign(nodes(), 0);
     for (std::uint32_t j = 0; j < nodes(); ++j) peer_up_.push_back(std::make_unique<Gauge>());
+    config_wire_ = build_config();
+    for (std::uint32_t i = 0; i < opt_.shards; ++i) shards_.push_back(std::make_unique<Shard>(*this));
+    writer_->start();
+    loader_->start();
+    for (auto& s : shards_)
+        if (!s->start()) {
+            std::fprintf(stderr, "gs_logic: shard start failed (config)\n");
+            return 1;
+        }
     if (opt_.admin_port) {
         admin_.route("GET", "/metrics", [this](const AdminRequest&) {
             return AdminResponse{200, metrics(), "text/plain; version=0.0.4; charset=utf-8"};
         });
-        admin_.route("GET", "/healthz", [](const AdminRequest&) { return AdminResponse{200, "ok\n"}; });
+        // 503 while degraded: Redis has not taken the saves for over 5 x --flush-ms.
+        admin_.route("GET", "/healthz", [this](const AdminRequest&) {
+            const std::uint64_t now = now_us();
+            if (!writer_->degraded(now)) return AdminResponse{200, "ok\n"};
+            return AdminResponse{503, "degraded: " + std::to_string(writer_->backlog_entities.get()) +
+                                          " saves not confirmed by Redis, the oldest for " +
+                                          std::to_string(writer_->oldest_age_us(now) / 1000) + " ms\n"};
+        });
         if (!admin_.start(opt_.admin_port)) {
             std::fprintf(stderr, "gs_logic: cannot listen on admin port %u\n", opt_.admin_port);
             return 1;
@@ -1353,20 +1648,45 @@ int Node::run() {
             for (auto& s : shards_) s->post([gw](Shard& sh) { sh.gateway_lost(gw); });
         }
     });
-    std::fprintf(stderr, "node %u: listening on %u, %u shards, redis %s, protocol %u\n", id(), port, opt_.shards,
-                 opt_.redis.c_str(), kProtocolVersion);
+    std::fprintf(stderr, "node %u: listening on %u, %u shards, redis %s, incarnation %llu, protocol %u\n", id(), port,
+                 opt_.shards, opt_.redis.c_str(), ull(incarnation_), kProtocolVersion);
     last_report_us_ = now_us();
     loop_.run(200, [this] {
-        if (g_stop) loop_.stop();
+        if (g_stop || writer_->superseded()) loop_.stop();
         connect_peers();
         publish();
         report();
     });
+    return shutdown();
+}
+
+// Every entity is saved and released; the writer gets --shutdown-timeout-ms
+// to write them. What it could not write goes to the spill file (status 4),
+// written at the next start. A superseded node exits with 3.
+int Node::shutdown() {
     admin_.stop();
+    loader_->stop();
     for (auto& s : shards_) s->stop();
-    persister_.stop();
-    std::fprintf(stderr, "node %u: stopped; %llu saves written\n", id(), ull(persister_.writes.get()));
-    return 0;
+    std::vector<SaveItem> left = writer_->finish(now_us() + std::uint64_t(opt_.shutdown_timeout_ms) * 1000);
+    const bool superseded = writer_->superseded();
+    std::fprintf(stderr, "node %u: stopped; %llu saves written, %llu refused by the owner check\n", id(),
+                 ull(writer_->writes.get()), ull(writer_->refused.get()));
+    int status = superseded ? 3 : 0;
+    if (!left.empty()) {
+        std::string error;
+        if (!write_spill_file(opt_.spill_file, left, error)) {
+            std::fprintf(stderr, "node %u: %zu saves not written to Redis, and the spill file failed: %s\n", id(),
+                         left.size(), error.c_str());
+            return 5;
+        }
+        std::fprintf(stderr,
+                     "node %u: %zu saves not written to Redis within %d ms: kept in %s, written at the next start\n",
+                     id(), left.size(), opt_.shutdown_timeout_ms, opt_.spill_file.c_str());
+        if (!superseded) status = 4;
+    }
+    if (superseded)
+        std::fprintf(stderr, "node %u: exiting: superseded by a newer incarnation of node %u\n", id(), id());
+    return status;
 }
 
 std::vector<std::string> split(const std::string& s) {
@@ -1388,7 +1708,7 @@ namespace {
 const char* const kUsage =
     "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--redis h:p] [--flush-ms MS] [--admin-port P]\n"
     "                [--new-player-profile minimal|slg] [--detach-grace-ms MS] [--max-players N]\n"
-    "                [--max-queue JOBS] [--join-timeout-ms MS]\n";
+    "                [--max-queue JOBS] [--join-timeout-ms MS] [--shutdown-timeout-ms MS] [--spill-file PATH]\n";
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1405,6 +1725,8 @@ int main(int argc, char** argv) {
         else if (k == "--max-players") o.max_players = std::strtoull(v.c_str(), nullptr, 10);
         else if (k == "--max-queue") o.max_queue = std::strtoull(v.c_str(), nullptr, 10);
         else if (k == "--join-timeout-ms") o.join_timeout_ms = std::atoi(v.c_str());
+        else if (k == "--shutdown-timeout-ms") o.shutdown_timeout_ms = std::atoi(v.c_str());
+        else if (k == "--spill-file") o.spill_file = v;
         else if (k == "--new-player-profile" && gs::parse_profile(v, o.profile)) {
         } else {
             std::fprintf(stderr, "%s", kUsage);

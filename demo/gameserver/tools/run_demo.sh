@@ -37,8 +37,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$REDIS_SERVER" --port "$REDIS_PORT" --save "" --appendonly no --daemonize no \
-    >"$OUT_DIR/redis.log" 2>&1 &
+# AOF with an fsync every second, as a deployment would run it.
+"$REDIS_SERVER" --port "$REDIS_PORT" --save "" --appendonly yes --appendfsync everysec --dir "$OUT_DIR" \
+    --daemonize no >"$OUT_DIR/redis.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do
     redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1 && break
@@ -52,11 +53,11 @@ for ((i = 0; i < NODES; i++)); do
 done
 for ((i = 0; i < NODES; i++)); do
     "$BIN/gs_logic" --node "$i" --nodes "$node_list" --shards "$SHARDS" \
-        --redis "127.0.0.1:$REDIS_PORT" >"$OUT_DIR/logic$i.log" 2>&1 &
+        --redis "127.0.0.1:$REDIS_PORT" --spill-file "$OUT_DIR/node$i.spill" >"$OUT_DIR/logic$i.log" 2>&1 &
     pids+=($!)
 done
 sleep 0.5
-"$BIN/gs_gateway" --id 1 --port "$GATEWAY_PORT" --nodes "$node_list" --redis "127.0.0.1:$REDIS_PORT" \
+"$BIN/gs_gateway" --id 1 --port "$GATEWAY_PORT" --nodes "$node_list" \
     --rate 100 --auth-secret-file "$OUT_DIR/auth.key" --admin-port "$GATEWAY_ADMIN_PORT" \
     >"$OUT_DIR/gateway.log" 2>&1 &
 pids+=($!)

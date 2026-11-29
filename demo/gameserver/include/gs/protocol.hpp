@@ -84,10 +84,15 @@ enum Frame : std::uint8_t {
     n_hello = 80,    // u32 node id, u32 0, then a schema hello (server role)
     n_ack = 81,      // u32 node id, u32 0, then a schema ack
     n_join = 82,     // u64 alliance, u64 player, u32 reply node, u32 0
-    n_joined = 83,   // u64 player, u64 alliance (0: refused)
-    n_migrate = 84,  // u64 player, u32 gateway, u32 last_seq, u8 dirty, 3 B 0, u32 player wire size, u32 0,
-                     // player wire, zero bytes to a multiple of 8, city wire
+    n_joined = 83,   // u64 player, u64 alliance (0: full; kJoinUnavailable: not loaded now)
+    n_migrate = 84,  // u64 player, u32 gateway, u32 last_seq, u8 dirty, 3 B 0, u32 owner token size,
+                     // u32 player wire size, u32 0, the source's owner token (store.hpp), zero bytes to a
+                     // multiple of 8, player wire, zero bytes to a multiple of 8, city wire
 };
+
+// n_joined: the alliance is not loaded on its node now (its claim is in
+// flight, or Redis did not answer): the join did not run, retry_later.
+constexpr std::uint64_t kJoinUnavailable = ~std::uint64_t{0};
 
 enum class Stream : std::uint8_t { player = 0, city = 1 };
 

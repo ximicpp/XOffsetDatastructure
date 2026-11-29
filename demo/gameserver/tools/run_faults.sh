@@ -35,16 +35,34 @@
 #   overload       1,000 bots at 10 cmd/s, then 200 cmd/s for 10 s, then 10
 #                  again: the excess gets rate_limited or busy, RSS stays
 #                  bounded, p99 is back under twice normal 5 s after the drop
-#   redis-restart  kill -9 Redis at second 4, restart it at second 5
+#   redis-restart  kill -9 Redis at second 4, restart it at second 5: the
+#                  nodes count failed save rounds, the backlog is empty 5 s
+#                  after the restart
+#   redis-down     Redis stopped (SIGSTOP) for 10 s: loaded players keep
+#                  playing (95% completion), new logins get
+#                  storage_unavailable, /healthz answers 503, the backlog
+#                  stays at most one save per loaded entity and is empty 5 s
+#                  after Redis is back
+#   redis-down-shutdown  Redis shut down, then SIGTERM to logic node 1: it
+#                  exits with 4 and leaves its spill file; Redis and node 1
+#                  start again, node 1 writes the spill file, and the saves
+#                  equal the replicas
+#   fencing        SIGSTOP logic node 1; the script takes 10 of its players
+#                  over in Redis as a new incarnation of node 1 and writes
+#                  their saves of 2 s earlier; SIGCONT: the old process's
+#                  saves of them are refused, it exits with 3 (superseded),
+#                  Redis keeps the takeover's saves; node 1 starts again
 #   capacity       40,000 players on one logic node through 3 gateways
 #                  (--max-players 40000): fewer than 20,000 mappings, the
 #                  40,001st login is refused with full
 #   login-storm    40,000 bots log in at once (2 nodes, 3 gateways)
 #
-# The default topology: 1 Redis, 2 logic nodes with 2 shards each, 1
-# gateway (100 commands per second per session), 200 bots x 10 cmd/s for
-# 12 s; faults are timed from the start of the bots' measurement. Gateways
-# and bots share a new ticket secret (auth.key in OUT_DIR).
+# The default topology: 1 Redis (AOF, fsync every second, so a Redis
+# restart tests the nodes and not Redis's own losses), 2 logic nodes with 2
+# shards each, 1 gateway (100 commands per second per session), 200 bots x
+# 10 cmd/s for 12 s; faults are timed from the start of the bots'
+# measurement. Gateways and bots share a new ticket secret (auth.key in
+# OUT_DIR).
 #
 # Env: REDIS_SERVER and REDIS_CLI (default: from PATH), GS_FAULTS_PORT (base
 # port, default 17000; uses the 60 ports above it), OUT_DIR (logs, reports
@@ -66,7 +84,9 @@ OUT_ROOT=$(cd "$OUT_ROOT" && pwd)
 SECRET=$OUT_ROOT/auth.key
 head -c 32 /dev/urandom > "$SECRET"
 
-ALL_SCENARIOS="baseline node-kill gateway-kill multi-gateway slow-client overload redis-restart capacity login-storm"
+ALL_SCENARIOS="baseline node-kill gateway-kill multi-gateway slow-client overload redis-restart redis-down
+redis-down-shutdown fencing capacity login-storm"
+ALL_SCENARIOS=$(echo $ALL_SCENARIOS)
 REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ')
 
 scenarios=()
@@ -96,7 +116,7 @@ declare -A BOT_PID
 declare -A GW_ARGS_BY  # gateway -> extra arguments (one string)
 
 start_redis() {
-    local mode=${1:-memory}
+    local mode=${1:-aof}
     local args=(--port "$RP" --bind 127.0.0.1 --save "" --daemonize no --dir "$SC_DIR")
     if [[ $mode == aof ]]; then args+=(--appendonly yes --appendfsync everysec); else args+=(--appendonly no); fi
     "$REDIS_SERVER" "${args[@]}" >>"$SC_DIR/redis.log" 2>&1 &
@@ -118,7 +138,8 @@ node_list() {
 start_node() {
     local i=$1
     "$BIN/gs_logic" --node "$i" --nodes "$(node_list)" --shards "$SHARDS" --redis "127.0.0.1:$RP" \
-        --admin-port "$(node_admin "$i")" "${NODE_ARGS[@]}" >>"$SC_DIR/logic$i.log" 2>&1 &
+        --admin-port "$(node_admin "$i")" --spill-file "$SC_DIR/node$i.spill" "${NODE_ARGS[@]}" \
+        >>"$SC_DIR/logic$i.log" 2>&1 &
     PID[node$i]=$!
     unset "KILLED[node$i]"
 }
@@ -126,7 +147,7 @@ start_node() {
 start_gateway() {
     local g=$1
     local extra=(${GW_ARGS_BY[$g]:-})
-    "$BIN/gs_gateway" --id "$g" --port "$(gw_port "$g")" --nodes "$(node_list)" --redis "127.0.0.1:$RP" \
+    "$BIN/gs_gateway" --id "$g" --port "$(gw_port "$g")" --nodes "$(node_list)" \
         --rate 100 --auth-secret-file "$SECRET" --admin-port "$(gw_admin "$g")" "${GW_ARGS[@]}" "${extra[@]}" \
         >>"$SC_DIR/gateway$g.log" 2>&1 &
     PID[gw$g]=$!
@@ -173,7 +194,7 @@ gateway_links_up() {   # every gateway has a verified link to every node
 }
 
 start_cluster() {   # [redis mode]
-    start_redis "${1:-memory}" || return 1
+    start_redis "${1:-aof}" || return 1
     local i g
     for ((i = 0; i < NODES; i++)); do start_node "$i"; done
     sleep 0.3
@@ -463,14 +484,14 @@ sc_overload() {
 }
 
 sc_redis_restart() {
-    start_cluster memory || return 1
+    start_cluster || return 1
     start_bots bots 1 --bots 200 --seconds 12 --rate 10 --hostile 0
     wait_measuring bots || return 1
     sleep 4
     kill9 redis
     log "$SC: redis killed"
     sleep 1
-    start_redis memory
+    start_redis
     log "$SC: redis restarted"
     local f0 f1
     sleep 1
@@ -483,6 +504,132 @@ sc_redis_restart() {
     wait_bots
     check_bots
     note "redis keys at the end: $("$REDIS_CLI" -p "$RP" dbsize 2>/dev/null)"
+}
+
+backlog_sum() { nodes_sum gs_storage_backlog_entities; }
+healthz() { curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$(node_admin "$1")/healthz"; }
+
+sc_redis_down() {
+    start_cluster || return 1
+    start_bots bots 1 --bots 200 --seconds 20 --rate 10 --hostile 0
+    wait_measuring bots || return 1
+    sleep 3
+    kill -STOP "${PID[redis]}"
+    log "$SC: redis stopped"
+    sleep 6
+    # 6 s in: past 5 x --flush-ms, both nodes are degraded.
+    local h0 h1
+    h0=$(healthz 0)
+    h1=$(healthz 1)
+    check "/healthz answers 503 on both nodes" "$([[ $h0 == 503 && $h1 == 503 ]] && echo 1 || echo 0)" "$h0, $h1"
+    "$BIN/gs_bot" --gateway "127.0.0.1:$(gw_port 1)" --auth-secret-file "$SECRET" --bots 4 --first-player 9000000 \
+        --expect-login-fail storage_unavailable --report "$SC_DIR/new.json" >"$SC_DIR/new.out" 2>"$SC_DIR/new.log"
+    local new_rc=$?
+    check "new logins are refused with storage_unavailable" "$([[ $new_rc == 0 ]] && echo 1 || echo 0)" \
+        "$(head -n 1 "$SC_DIR/new.out")"
+    local backlog loaded
+    backlog=$(backlog_sum)
+    loaded=$(( $(nodes_sum gs_node_players_total) + 16 ))   # players and the 16 alliances
+    check "the backlog holds at most one save per loaded entity" \
+        "$([[ $backlog != NA ]] && (( ${backlog%.*} <= loaded )) && echo 1 || echo 0)" "$backlog saves, $loaded entities"
+    sleep $(( 10 - 6 - 1 ))
+    kill -CONT "${PID[redis]}"
+    log "$SC: redis back"
+    local drained=0
+    wait_until 5 '[[ $(backlog_sum) == 0 ]]' && drained=1
+    check "the backlog is empty within 5 s of Redis coming back" "$drained" "now $(backlog_sum)"
+    at_least "the nodes counted failed save rounds" "$(nodes_sum gs_storage_failures_total)" 1
+    check "/healthz answers 200 again" "$([[ $(healthz 0) == 200 && $(healthz 1) == 200 ]] && echo 1 || echo 0)"
+    wait_bots
+    check_bots
+    note "backlog $backlog of $loaded entities, completion $(json "$SC_DIR/bots.json" completed) of $(json "$SC_DIR/bots.json" target)"
+}
+
+sc_redis_down_shutdown() {
+    NODE_ARGS=(--shutdown-timeout-ms 3000)
+    start_cluster || return 1
+    start_bots bots 1 --bots 200 --seconds 16 --rate 10 --hostile 0 --outage-ms 4000,13000
+    wait_measuring bots || return 1
+    sleep 4
+    kill -TERM "${PID[redis]}"
+    wait "${PID[redis]}" 2>/dev/null
+    log "$SC: redis shut down"
+    sleep 1
+    kill -TERM "${PID[node1]}"
+    local rc
+    wait "${PID[node1]}" 2>/dev/null
+    rc=$?
+    KILLED[node1]=1
+    log "$SC: node 1 stopped with status $rc"
+    check "node 1 exits with 4 (saves not written)" "$([[ $rc == 4 ]] && echo 1 || echo 0)" "status $rc"
+    check "node 1 left its spill file" "$([[ -s $SC_DIR/node1.spill ]] && echo 1 || echo 0)" \
+        "$(grep -m1 'kept in' "$SC_DIR/logic1.log" | sed 's/.*: //')"
+    start_redis || return 1
+    log "$SC: redis started"
+    start_node 1
+    log "$SC: node 1 restarted"
+    local replayed=0
+    wait_until 5 "grep -q 'saves from' '$SC_DIR/logic1.log'" && [[ ! -e $SC_DIR/node1.spill ]] && replayed=1
+    check "node 1 wrote the spill file at its start and removed it" "$replayed" \
+        "$(grep -m1 'saves from' "$SC_DIR/logic1.log" | sed 's/^node 1: //')"
+    wait_bots
+    check_bots
+}
+
+sc_fencing() {
+    start_cluster || return 1
+    start_bots bots 1 --bots 200 --seconds 16 --rate 10 --hostile 0 --outage-ms 4000,12000
+    wait_measuring bots || return 1
+    # Players 100001, 100003, ...: node 1's (id % 2). Their saves at second 2
+    # are what the takeover writes.
+    local ids=() id
+    for ((id = 100001; id < 100021; id += 2)); do ids+=("$id"); done
+    sleep 2
+    for id in "${ids[@]}"; do
+        "$REDIS_CLI" -p "$RP" copy "gs:player:$id" "gs:fence:player:$id" replace >/dev/null
+        "$REDIS_CLI" -p "$RP" copy "gs:city:$id" "gs:fence:city:$id" replace >/dev/null
+    done
+    sleep 2
+    kill -STOP "${PID[node1]}"
+    log "$SC: node 1 stopped (SIGSTOP)"
+    # A new incarnation of node 1, as a restart elsewhere would take it.
+    local inc k=0
+    inc=$("$REDIS_CLI" -p "$RP" incr gs:incarnation)
+    "$REDIS_CLI" -p "$RP" set gs:node:1 "$inc" >/dev/null
+    for id in "${ids[@]}"; do
+        k=$((k + 1))
+        "$REDIS_CLI" -p "$RP" set "gs:owner:player:$id" "1:$inc:$k" >/dev/null
+        "$REDIS_CLI" -p "$RP" del "gs:ver:player:$id" >/dev/null
+        "$REDIS_CLI" -p "$RP" copy "gs:fence:player:$id" "gs:player:$id" replace >/dev/null
+        "$REDIS_CLI" -p "$RP" copy "gs:fence:city:$id" "gs:city:$id" replace >/dev/null
+    done
+    log "$SC: ${#ids[@]} players taken over by incarnation $inc"
+    sleep 1
+    kill -CONT "${PID[node1]}"
+    log "$SC: node 1 continued"
+    local exited=0 rc=NA
+    wait_until 5 "! alive ${PID[node1]}" && exited=1
+    if (( exited )); then
+        wait "${PID[node1]}" 2>/dev/null
+        rc=$?
+    fi
+    KILLED[node1]=1
+    check "the old node 1 exits with 3 (superseded)" "$([[ $rc == 3 ]] && echo 1 || echo 0)" \
+        "status $rc; $(grep -m1 'superseded:' "$SC_DIR/logic1.log" | sed 's/^gs_logic: //')"
+    local refused
+    refused=$(grep -m1 'refused by the owner check' "$SC_DIR/logic1.log" | sed -E 's/.* ([0-9]+) refused by.*/\1/')
+    at_least "its saves of the taken-over players were refused" "${refused:-NA}" 1
+    local same=0
+    for id in "${ids[@]}"; do
+        [[ $("$REDIS_CLI" -p "$RP" eval "return redis.call('GET', KEYS[1]) == redis.call('GET', KEYS[2]) and redis.call('GET', KEYS[3]) == redis.call('GET', KEYS[4]) and 1 or 0" 4 \
+            "gs:player:$id" "gs:fence:player:$id" "gs:city:$id" "gs:fence:city:$id") == 1 ]] && same=$((same + 1))
+    done
+    check "Redis holds the takeover's saves of all ${#ids[@]} players" "$([[ $same == "${#ids[@]}" ]] && echo 1 || echo 0)" \
+        "$same of ${#ids[@]}"
+    start_node 1
+    log "$SC: node 1 restarted"
+    wait_bots
+    check_bots
 }
 
 # 40,000 players on one node. One process here may hold at most 20,000 file
@@ -545,6 +692,7 @@ sc_login_storm() {
     stall=$(for i in 0 1; do curl -s "http://127.0.0.1:$(node_admin $i)/metrics" | awk '$1 ~ /^gs_node_shard_max_stall_seconds/ {print $2}'; done | sort -g | tail -n 1)
     check "the longest shard stall is under 50 ms" "$([[ -n $stall ]] && lt "$stall" 0.05 && echo 1 || echo 0)" "${stall:-NA} s"
     check_bots
+    note "40,000 in after $slowest s, longest shard stall ${stall:-NA} s"
 }
 
 # ---------------------------------------------------------------- driver

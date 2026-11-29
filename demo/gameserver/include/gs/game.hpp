@@ -17,13 +17,13 @@ inline XBuffer::MaximumCapacity grow_to(std::size_t bytes) {
     return XBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
-// Redis keys: one value per entity, holding its saved arena bytes.
+// Redis keys: one value per entity, holding its saved arena bytes. Who may
+// write them is in the owner records (store.hpp).
 inline std::string player_key(std::uint64_t id) { return "gs:player:" + std::to_string(id); }
 inline std::string city_key(std::uint64_t id) { return "gs:city:" + std::to_string(id); }
 inline std::string alliance_key(std::uint64_t id) { return "gs:alliance:" + std::to_string(id); }
-// The directory: which logic node owns a player that moved off its home node.
-inline std::string route_key(std::uint64_t id) { return "gs:route:" + std::to_string(id); }
-
+// Where a login goes first; a node that does not hold the player answers
+// redirect with the node that does.
 inline std::uint32_t home_node(std::uint64_t player_id, std::uint32_t nodes) { return std::uint32_t(player_id % nodes); }
 inline std::uint32_t alliance_node(std::uint64_t alliance_id, std::uint32_t nodes) {
     return std::uint32_t(alliance_id % nodes);

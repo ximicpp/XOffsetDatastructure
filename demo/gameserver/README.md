@@ -7,11 +7,11 @@ logic nodes, Redis as the store, and a load generator that measures them:
 ```
  gs_bot (N clients)          gs_gateway                      gs_logic node 0..M-1                Redis
  ------------------          ----------                      --------------------                -----
- TCP, length-prefixed  --->  handshake, login, token   --->  IO thread (epoll)                   gs:player:<id>
- frames                      heartbeat, rate limit           shard threads (actors) ---------->  gs:city:<id>
- replica per player    <---  route by session          <---  write-behind thread (batched SET)   gs:alliance:<id>
-                             directory lookup  <---------------------------------------------    gs:route:<id>
-                                                             node <-> node links (join, migrate)
+ TCP, length-prefixed  --->  handshake, login, ticket  --->  IO thread (epoll)                   gs:player:<id>
+ frames                      heartbeat, rate limit           shard threads (actors)              gs:city:<id>
+ replica per player    <---  route: home node, then    <---  write-behind thread (save scripts)  gs:alliance:<id>
+                             redirect / l_moved              loader threads (claim scripts) -->  gs:owner:<kind>:<id>
+                                                             node <-> node links (join, migrate) gs:node:<i>
 ```
 
 Everything that crosses a process boundary is XOffset bytes inside a small frame: a client command is the
@@ -34,10 +34,10 @@ services, and the in-house stacks they inspired):
 | Exactly what happened | Sequence numbers per command, idempotent retries, an answer for every request | `u32 seq` on every command, deduplicated by the node; every command ends in an ack on its delta or a result code | — |
 | Liveness, abuse | Heartbeats, per-session rate limits, frame size caps | Ping every 2 s, closed after 10 s of silence; token bucket per session; length checked before buffering | `XReceiver<XLink::from_client>` (bounds tier, default `XOFFSET_CHECK_UPLINK=1`) checks the structure, game rules the values |
 | Game logic | Entities sharded by id over nodes; inside a node, actors or single-threaded services own entities (no locks) | `gs_logic`: an IO thread, N shard threads with mailboxes; one `TypedXBuffer` per entity, owned by one shard | Changes in place (proxies, `edit()`), no object model to keep in sync with a wire format |
-| Entity directory | A routing table (Redis, etcd, ZooKeeper) for entities that moved off their home node | `gs:route:<id>` in Redis, written by the node that receives a migrated player | — |
+| Ownership | One owner per entity, decided by a store or a coordinator (Redis, etcd, ZooKeeper); a node that lost an entity must not write it | An owner record per entity in Redis (`gs:owner:<kind>:<id>`), checked by the same Lua script that writes the save; a login goes to the home node, which claims the player or answers `redirect` | — |
 | State to clients | Snapshot on login, then deltas or events; full resync on gaps | Key delta at login and resume, small deltas after every change | `save_delta_into` / `apply_delta`: changed bytes only (about 21 B per command here) |
-| Persistence | Redis as the hot store, MySQL / MongoDB as cold storage; one blob per player (often a protobuf blob); dirty flags, periodic write-back, a write on logout | Write-behind thread, one pipelined batch per round, dirty entities saved every second and on logout; a load first looks at saves not yet written | The blob is the arena image (`save_verified_into`), loaded with `reload` at the trusted tier |
-| Cross-server moves | Serialize the player, send it to the target, switch the route, resync the client | `l_migrate` -> `n_migrate` (both images) -> route in Redis -> `l_moved` to the gateway -> key deltas | The images are sent as they are |
+| Persistence | Redis as the hot store, MySQL / MongoDB as cold storage; one blob per player (often a protobuf blob); dirty flags, periodic write-back, a write on logout | Write-behind thread, pipelined save scripts, dirty entities saved every second and on logout; a backlog that keeps the newest save per entity while Redis is away; a spill file at shutdown | The blob is the arena image (`save_verified_into`), loaded with `reload` at the trusted tier |
+| Cross-server moves | Serialize the player, send it to the target, switch the owner, resync the client | `l_migrate` -> `n_migrate` (both images, the source's owner token) -> `l_moved` to the gateway -> owner record moved (`transfer`) -> key deltas | The images are sent as they are |
 | Cross-entity requests | Messages between actors by id (alliance, mail, trade) | Joining an alliance: player's node -> alliance's node -> back, by id | — |
 | Scenes and AOI | Grid or cross-linked-list AOI on scene servers, viewport updates | Not repeated here: see shared deltas ([SHARED_DELTA.md](../../docs/SHARED_DELTA.md)) and [`demo/mapstate`](../mapstate/README.md) | Shared deltas per viewport |
 | Hot update | Scripts or config tables reloaded without a restart | Config table as an XOffset image each shard loads; reloading means loading new bytes | Add-only schema evolution lets clients and servers update in any order |
@@ -58,15 +58,17 @@ services, and the in-house stacks they inspired):
   resuming, a grace period after a drop, then `l_logout` to the node. Logins go to the nodes at
   `--login-rate` (2,000 per second by default, 100 ms of burst). A login the node does not answer within
   5 s is sent again; a client whose login no node took within 5 s gets `g_login_fail(unavailable)`.
-- Routing: `gs:route:<id>` in Redis, else the home node (`id % nodes`). `l_moved` from a node updates the
-  session's route; `l_unknown` (the node does not hold the player) logs the session in again.
+- Routing: a login goes to the player's home node (`id % nodes`); a node that does not hold the player
+  answers `l_login_fail(redirect, node)` with the node that does (at most 3 redirects). `l_moved` from a
+  node updates the session's route; `l_unknown` (the node does not hold the player) logs the session in
+  again. The gateway does not connect to Redis.
 - Answers a command itself when it cannot forward it: `rate_limited` over the session's rate (resync
   requests count against it too), `retry_later` without a verified link to the node or while the
   session logs in again, `busy` while the node link has 4 MiB unsent.
 - Never parses a command; the bytes go to the node as the client sent them.
 - Failures and limits: see [Failures and limits](#failures-and-limits).
 
-**`gs_logic`** (an IO thread, N shard threads, a write-behind thread)
+**`gs_logic`** (an IO thread, N shard threads, a write-behind thread, two loader threads)
 
 - Links: one from each gateway (`l_hello` with the gateway id and a server-role schema hello), one to each
   other node (`n_hello`). A link that has not passed the handshake gets no other frame through.
@@ -77,18 +79,22 @@ services, and the in-house stacks they inspired):
   per client stream and `last_seq`. Commands: the sequence rules (below), `XReceiver<from_client>::view`,
   then the game rules, then the change in place and `save_delta_into` for the client, the last delta
   carrying the ack.
-- Saves: every second for dirty entities, on logout, and for every loaded entity at shutdown (`SIGTERM`). The shard
-  hands the image to the write-behind thread and goes on; the thread writes all pending saves in one
-  pipelined Redis round. Loads check the pending saves first, so a player who logs out and straight back
-  in sees the save not yet written.
-- Migration (an operator action: `POST /migrate?player=ID&to=NODE` on the gateway's admin port): the
-  source shard saves both images, erases the player, remembers where it went (commands that still arrive
-  get `retry_later`; nodes never forward commands) and sends `n_migrate` with `last_seq`. The target
-  reloads the images at the trusted tier, writes the directory, tells the gateway (`l_moved`), and sends
-  key deltas. Logout, resync and migration requests count only from the gateway the player is bound to.
+- Storage and ownership: see [Storage and ownership](#storage-and-ownership). A shard thread never waits
+  for Redis: a login hands a claim to the loader threads and is answered when the claim comes back;
+  saves go to the write-behind thread.
+- Saves: every second for dirty entities, on logout and unload (a save that also releases the owner
+  record), and for every entity at shutdown (`SIGTERM`).
+- Migration (an operator action: `POST /migrate?player=ID&to=NODE` on the gateway's admin port, only
+  while the link to the target is verified): the source shard saves both images, erases the player,
+  remembers where it went (commands that still arrive get `retry_later`; nodes never forward commands)
+  and sends `n_migrate` with `last_seq` and its owner token. The target reloads the images at the
+  trusted tier, tells the gateway (`l_moved`), moves the owner record from the source's token to its own
+  (`transfer`; commands get `retry_later` until then, and a transfer Redis does not answer is tried
+  again every second), and sends key deltas. Logout, resync and migration requests count only from the
+  gateway the player is bound to.
 - Joining an alliance is idempotent (a member joining its alliance again is accepted) and is answered
-  when the alliance's node answered; with no answer within `--join-timeout-ms` (2 s) the command gets
-  `retry_later`.
+  when the alliance's node answered; with no answer within `--join-timeout-ms` (2 s), or while the
+  alliance is not loaded on its node, the command gets `retry_later`.
 
 **`gs_bot`** (one event loop thread)
 
@@ -111,6 +117,83 @@ services, and the in-house stacks they inspired):
 - At the end every bot logs out, and the bot reads a sample of saves from Redis and compares them with
   the replicas.
 
+### Storage and ownership
+
+Redis decides who owns an entity (a player with its city, or an alliance); the code is in
+`include/gs/store.hpp` and `src/store.cpp`.
+
+| Key | Holds |
+| --- | --- |
+| `gs:player:<id>`, `gs:city:<id>`, `gs:alliance:<id>` | The saves: arena images |
+| `gs:owner:<kind>:<id>` | The owner token `<node>:<incarnation>:<claim>` (kind `player` or `alliance`) |
+| `gs:ver:<kind>:<id>` | The version of the save Redis holds, for the current owner |
+| `gs:incarnation` | Taken (`INCR`) by every logic node when it starts |
+| `gs:node:<i>` | Node i's current incarnation |
+
+Every access is one Lua script (loaded with `SCRIPT LOAD` after every connect, called with `EVALSHA`
+in pipelines), so the owner check and the write are one step:
+
+- `claim` takes the entity when nobody owns it, when this incarnation of the node owns it, or when its
+  owner's incarnation is no longer that node's current one (the node restarted), and returns the saves:
+  a load and a claim are one round trip. Otherwise it returns the owner, and the login gets `redirect`
+  to that node.
+- `save` writes the saves (a player and its city together) when the token is the owner and the version
+  is newer than the one Redis holds. A save from another token writes nothing, and the node gives the
+  entity up (the session is logged in again where the entity is). A save older than the one Redis holds,
+  sent before a timeout and run after a newer one, writes nothing either.
+- `save_release` does the same and then drops the owner record: logout, unload and shutdown.
+- `transfer` moves the owner record from the source's token to the target's: migration.
+
+The write-behind thread keeps a backlog with the newest save of each entity: a newer save replaces one
+not written yet, so the backlog holds at most one save per entity whatever the outage. A round that
+fails stays in the backlog and the thread retries with a backoff (100 ms to 2 s); connects, sends and
+receives time out after 1 s, so a Redis that hangs looks like one that is down. When the oldest change
+has waited more than 5 x `--flush-ms` the node is degraded: new logins get
+`g_login_fail(storage_unavailable)`, `/healthz` answers 503, and loaded players keep playing. A player
+that logs out and back in is claimed again only after Redis confirmed the node's saves of it, so the
+claim reads the newest save.
+
+Two loader threads, each with its own connection, run the claims in pipelines of up to 64 and post the
+answers back to the shards as jobs.
+
+At `SIGTERM` every entity is saved and released, and the node waits up to `--shutdown-timeout-ms`
+(10 s) for Redis to confirm them. What Redis did not confirm goes to `--spill-file` (default
+`gs_logic.<node>.spill` in the working directory) and the node exits with 4; at its next start it writes
+the spill file before it serves, through the same scripts, so a save is written only while its token
+still owns the entity, and removes the file. At start the node waits up to 10 s for Redis.
+
+A node whose incarnation is no longer `gs:node:<i>` (another process started as node i while this one
+was stopped or cut off) learns it within a second (the write-behind thread reads `gs:node:<i>` with
+every round), stops serving, saves and releases what it still owns (saves of entities the new
+incarnation claimed are refused), and exits with 3: `superseded by a newer incarnation`.
+
+### Guarantees
+
+Each of these has a fault scenario (below) that checks it.
+
+1. **Saves are not lost silently.** While Redis is reachable every change reaches it within
+   `--flush-ms` (1 s). While it is not, the node keeps the newest save of every dirty entity, reports the
+   backlog in its metrics, refuses new logins once the oldest change waited 5 x `--flush-ms`, and writes
+   everything when Redis is back. A shutdown returns 0 only when everything is written; otherwise the
+   saves go to the spill file and the status is not 0. A node that crashes loses at most the last
+   `--flush-ms` of changes. (`redis-restart`, `redis-down`, `redis-down-shutdown`, `node-kill`)
+2. **One writer per entity.** Each entity has one owner record in Redis, checked by the script that
+   writes its saves; a player and its city are written by one script. A node that lost the owner record
+   writes nothing and gives the entity up. (`fencing`)
+3. **Clients do not hang.** Every command ends with an effect (the ack on its delta), a refusal with a
+   reason, or a resynchronized session (key deltas). After a node restart, a dropped link or a gateway
+   restart the client is consistent again within a bounded time. (`node-kill`, `gateway-kill`,
+   `overload`, `slow-client`, every scenario's "no command without an answer")
+4. **A command runs at most once.** Commands carry a sequence number per session, the node runs only
+   seqs above `last_seq`, and `last_seq` moves with a migration. After a node crash the state goes back,
+   and the client gets key deltas with `rolled_back` and drops its in-flight commands instead of sending
+   them again. (`baseline` replays a seq, `node-kill`)
+
+Not covered: moving a node's players to another node when it does not come back (a process supervisor
+restarts it), Redis's own availability (replication, failover), transport encryption. A migration
+still erases the player on the source before the target has taken it, so a node that dies in the middle
+of one loses that player's changes since its last save.
+
 ## 3. Frames (protocol 2)
 
 Client connections use `u32 length | u8 type | body` (little-endian): every byte counts on a mobile
@@ -123,14 +206,14 @@ links.
 | Flow | Frames |
 | --- | --- |
 | Connect | `c_hello` (protocol version, schema hello) -> `g_ack`, or `g_error` and close |
-| Login | `c_login` (ticket) -> `l_login` -> (load or create) -> `l_login_ok` -> `g_login_ok`; then `l_downlink` x2 (key deltas, with `last_seq`) -> `g_downlink` x2. A refusal: `g_login_fail` with a reason, and close |
+| Login | `c_login` (ticket) -> `l_login` to the home node -> (claim and load, or create) -> `l_login_ok` -> `g_login_ok`; then `l_downlink` x2 (key deltas, with `last_seq`) -> `g_downlink` x2. Another node owns the player: `l_login_fail(redirect, node)` -> `l_login` there. A refusal: `g_login_fail` with a reason, and close |
 | Command | `c_command` (`seq`) -> `l_command` -> (sequence rules, view, rules, change) -> `l_downlink` -> `g_downlink`, the last one with the ack flag; or `l_result` -> `g_result` (`seq`, code) |
 | Resume | new connection, `c_hello`, `c_login` with the token -> `l_login` (resume) -> `l_login_ok` -> `g_login_ok` -> key deltas |
 | Resync | `c_resync` (a delta did not apply) -> `l_resync` -> key deltas |
 | Join an alliance | `c_command`; player's node `n_join` -> alliance's node -> `n_joined` -> player's node -> delta with the ack (or `g_result(accepted)` when nothing changed) |
-| Migrate | `POST /migrate` -> `l_migrate` -> `n_migrate` (images, `last_seq`) -> Redis route -> `l_moved` -> key deltas |
+| Migrate | `POST /migrate` -> `l_migrate` -> `n_migrate` (images, `last_seq`, owner token) -> `l_moved` -> `transfer` in Redis -> key deltas |
 | Not here | `l_command` to a node that does not hold the player -> `l_result(retry_later)` + `l_unknown` -> `l_login` (resume, with the highest seq forwarded) where the player is |
-| Logout | `c_logout` -> `l_logout` -> save (write-behind) |
+| Logout | `c_logout` -> `l_logout` -> save and release (write-behind) |
 | Taken over | `c_login` through another gateway -> the node binds the player there -> `l_kick` to the old gateway -> `g_error` and close of the old connection |
 
 ### Sequence numbers and results
@@ -159,8 +242,8 @@ loaded and moves it with a migration:
 5. Nodes never forward commands to each other. A node that does not hold the player answers
    `retry_later` and sends `l_unknown`; the gateway logs the session in again where the player is.
 
-`l_ack` carries the node's shard count and an incarnation number that changes at every start, so a
-gateway sees that a node restarted.
+`l_ack` carries the node's shard count and its incarnation (from `gs:incarnation`), new at every
+start, so a gateway sees that a node restarted.
 
 ### Failures and limits
 
@@ -175,6 +258,11 @@ gateway sees that a node restarted.
 | A node link with 4 MiB unsent / 64 MiB unsent | New commands to that node get `busy` / the link is closed like a failed one | `busy` / as for a dead node |
 | A shard mailbox over `--max-queue` (10,000) | The IO thread answers `busy` without posting the job | `busy` |
 | Too many connections or players | `--max-connections` (50,000) closes new connections at accept; `--max-players` refuses logins | A closed connection / `g_login_fail(full)` |
+| Redis is down, or hangs | Saves wait in the backlog (one per entity), retried with a backoff; after 5 x `--flush-ms` the node is degraded (`/healthz` 503); loaded players are served | Commands work; a new login gets `g_login_fail(storage_unavailable)` |
+| Redis restarts | The scripts are loaded again on the new connection and the backlog is written | Nothing (AOF keeps Redis's data) |
+| `SIGTERM` while Redis is down | The saves Redis did not confirm within `--shutdown-timeout-ms` go to the spill file, exit status 4; the next start writes them | As for a node restart |
+| A node is superseded (a newer incarnation of it started) | Its saves of entities the new incarnation claimed are refused; it stops serving and exits with 3 | As for a node restart |
+| A save finds another owner | The node gives the entity up without saving and sends `l_unknown` | `g_login_ok` on its live connection from the node that owns it |
 | A library call fails on a shard (out of memory, a buffer at its limit) | Shards use the `try_*` entry points; a failed save keeps the entity dirty, a failed delta sends key deltas next; a job that throws anyway is logged, counted and dropped | The command's result; the node keeps running |
 
 A player buffer may grow to 128 KiB less the 64-byte slot header, a city to 64 KiB less it: at their
@@ -198,7 +286,7 @@ demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
 
 The script writes a new ticket secret (`auth.key`, 32 random bytes) that the gateway
 (`--auth-secret-file`) and the bots share, and allows 100 commands per second per session.
-It starts Redis (port 6390, no persistence), the logic nodes and a gateway, runs the bots, and
+It starts Redis (port 6390, AOF with an fsync every second), the logic nodes and a gateway, runs the bots, and
 prints their report, the CPU time each server used during the run, and each server's last metrics line.
 `RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. CTest (`ctest -L demo`)
 runs the unit tests (`gameserver_unit`: frames, RESP replies, the metrics format) and, with
@@ -209,10 +297,12 @@ scenarios below (`gameserver_faults`).
 
 `gs_logic` and `gs_gateway` take `--admin-port P`: a small HTTP server on 127.0.0.1 only (never on a
 public interface), with `GET /metrics` in the Prometheus text format and `GET /healthz`; the gateway's
-also takes `POST /migrate?player=ID&to=NODE`, the operator action that moves a player. The metrics
-include, for a logic node: players, commands, deltas and delta bytes per shard, each shard's mailbox
-depth and longest job, the IO loop's longest iteration, the save backlog (entities and bytes not yet
-confirmed by Redis), failed save rounds, links to gateways and other nodes; for a gateway: sessions,
+also takes `POST /migrate?player=ID&to=NODE`, the operator action that moves a player. A logic node's
+`/healthz` answers 503 while it is degraded. The metrics include, for a logic node: players, commands,
+deltas and delta bytes per shard, each shard's mailbox depth and longest job, the IO loop's longest
+iteration, the save backlog (entities and bytes not yet confirmed by Redis, the age of the oldest
+change, degraded or not), failed save rounds, saves the owner check refused, stale saves, claims,
+transfers, reconnects to Redis, the incarnation, links to gateways and other nodes; for a gateway: sessions,
 logins, resumes, commands in and out, results by code, refused hellos and logins by reason, logins sent
 again after `l_unknown`, the state of each node link and the bytes queued for writing; for a node also
 results by code, `l_unknown` sent and rolled-back sessions; for both: CPU seconds, resident memory,
@@ -245,15 +335,17 @@ in Redis that differs from the bot's replica in any field.
 | `multi-gateway` | two gateways; 50 bots log in through the second while their first connection stays open; the second takes at most 52 connections | the first gateway closes the 50 old connections at `l_kick`; one session per player on the nodes; connections over `--max-connections` refused |
 | `slow-client` | 20 clients send 200 resync requests a second and never read, while 200 bots play | the gateway closes all 20; its RSS grows less than 20 MiB; the other bots' p99 stays under twice the one before |
 | `overload` | 1,000 bots ask for 200 cmd/s each for 10 s (`--window 64`, the gateway's default rate of 50), then 10 cmd/s | no process exits; RSS under 512 MiB (gateway) and 1 GiB (nodes); the excess gets `rate_limited` or `busy`; 5 s after the load drops, p99 is under twice the one before |
-| `redis-restart` | `kill -9` of Redis at second 4, restart at second 5 | failed save rounds are counted; the backlog is empty within 5 s |
+| `redis-restart` | `kill -9` of Redis at second 4, restart at second 5 (AOF) | failed save rounds are counted; the backlog is empty within 5 s |
+| `redis-down` | Redis stopped (`SIGSTOP`) for 10 s | both nodes answer 503 on `/healthz`; new logins get `storage_unavailable`; the backlog holds at most one save per loaded entity; it is empty within 5 s of Redis coming back; loaded players complete 95% of their commands |
+| `redis-down-shutdown` | Redis shut down, then `SIGTERM` to logic node 1 (`--shutdown-timeout-ms 3000`); then Redis and node 1 start again | node 1 exits with 4 and leaves its spill file; at its start it writes the file and removes it; the saves equal the replicas (exempt from "exits with 0") |
+| `fencing` | `SIGSTOP` of logic node 1; the script takes 10 of its players over in Redis as a new incarnation of node 1 and writes their saves of 2 s before; `SIGCONT` | the old process exits with 3 (superseded), its saves of those players were refused, Redis holds the takeover's saves; node 1 starts again |
 | `capacity` | 40,000 players on one logic node (`--max-players 40000`) through 3 gateways | all of them loaded; the next login gets `full`; fewer than 20,000 memory mappings |
 | `login-storm` | 40,000 bots log in at once | all in within 30 s; no heartbeat closes; no shard stall over 50 ms |
 
-The scenarios in `tools/faults_required.txt` must pass (the exit status says whether they did); the
-others report only, until the change that fixes them adds them to the list. Required today: `baseline`,
-`node-kill`, `gateway-kill`, `multi-gateway`, `slow-client`, `overload` and `capacity`. `redis-restart`
-and `login-storm` show what the next change fixes (a Redis restart stops all saves, and loads block the
-shard threads).
+The scenarios run with Redis in AOF mode (`appendfsync everysec`), so a Redis restart tests the
+nodes, not Redis's own losses. The scenarios in `tools/faults_required.txt` must pass (the exit status
+says whether they did); the others report only, until the change that fixes them adds them to the list.
+All the scenarios above are required.
 
 ## 5. Results
 
@@ -309,18 +401,20 @@ programs (three logic nodes, 200 bots, resumes and migrations): no reports.
 
 ## 6. What this demo leaves out
 
-- **Authentication**: any player id may log in. A login service issues the player id and the gateway checks
-  its signature.
+- **The login service**: the gateway checks tickets signed with a shared secret; here the bots sign their
+  own, where a login service would issue them after authenticating the player.
 - **Transport security**: TLS on client links; mTLS or a private network on server links (the trusted tier
   between servers assumes one).
 - **Node failure**: a logic node that dies loses at most the changes since its last save round (1 s by
   default); the gateways log its sessions in again when it is back, and the clients hear `rolled_back`.
-  Production adds health checks and takeover by another node (and often a write-ahead log of
-  commands).
+  Production adds health checks and takeover by another node (the owner records allow it: a claim
+  succeeds once the old incarnation is replaced), and often a write-ahead log of commands.
+- **Redis availability**: one Redis; production runs replicas with failover (the owner records then
+  need a store whose failover keeps acknowledged writes, or fencing tokens checked by the store).
 - **Cold storage**: saves stay in Redis; a production system also writes them to a database.
 - **Scenes, AOI, battles**: see shared deltas and `demo/mapstate`; a battle service receives entity images
   and returns results the way migration does here.
 - **Several gateways**: links carry the gateway id, nodes route downlinks by it and take a player over
   from another gateway (`multi-gateway`), but `run_demo.sh` starts one and no balancer spreads clients.
-- **Async Redis on the IO paths**: the gateway's directory lookup at login and the shard's loads are
-  blocking calls; production uses an async client or a cache.
+- **An async Redis client**: the write-behind and loader threads use blocking calls with timeouts, so the
+  shard and IO threads never wait; an async client would need fewer threads.

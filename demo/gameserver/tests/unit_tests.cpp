@@ -1,14 +1,17 @@
 // Unit tests of the game server demo's building blocks: frame splitting (both
 // framings), RESP parsing, the metrics text format, admin requests, SHA-256,
 // HMAC and the login tickets, the player profiles, the reconnect backoff,
-// non-blocking connects and the buffer limits. CTest gameserver_unit (label
-// demo).
+// non-blocking connects, the buffer limits, and the storage layer's owner
+// tokens, script replies, spill file and backlog. CTest gameserver_unit
+// (label demo); the scripts themselves run against Redis in the fault
+// scenarios.
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
 #include "gs/redis.hpp"
+#include "gs/store.hpp"
 
 #include <arpa/inet.h>
 #include <cstdio>
@@ -431,6 +434,133 @@ void test_limits() {
 
 }  // namespace
 
+gs::RespValue resp_int(std::int64_t n) {
+    gs::RespValue v;
+    v.type = gs::RespValue::integer;
+    v.number = n;
+    return v;
+}
+gs::RespValue resp_bulk(std::string s) {
+    gs::RespValue v;
+    v.type = gs::RespValue::bulk;
+    v.str = std::move(s);
+    return v;
+}
+gs::RespValue resp_array(std::vector<gs::RespValue> e) {
+    gs::RespValue v;
+    v.type = gs::RespValue::array;
+    v.elements = std::move(e);
+    return v;
+}
+
+void test_store() {
+    using gs::EntityKind;
+    // Owner tokens.
+    const gs::OwnerToken t{3, 17, 42};
+    CHECK(t.str() == "3:17:42");
+    auto back = gs::OwnerToken::parse("3:17:42");
+    CHECK(back && back->node == 3 && back->incarnation == 17 && back->claim == 42);
+    for (const char* bad : {"", "3:17", "3:17:42:1", "3::42", ":17:42", "3:17:", "a:b:c", "3:17:4x", "4294967296:1:1",
+                            "1:12345678901234567890:1"})
+        CHECK(!gs::OwnerToken::parse(bad));
+    CHECK(gs::owner_key(EntityKind::player, 7) == "gs:owner:player:7");
+    CHECK(gs::version_key(EntityKind::alliance, 3) == "gs:ver:alliance:3");
+    CHECK(gs::node_key(1) == "gs:node:1");
+    CHECK((gs::data_keys(EntityKind::player, 9) == std::vector<std::string>{gs::player_key(9), gs::city_key(9)}));
+    CHECK((gs::data_keys(EntityKind::alliance, 2) == std::vector<std::string>{gs::alliance_key(2)}));
+
+    // Script replies.
+    auto c = gs::parse_claim(resp_array({resp_int(1), resp_bulk("0:5:9"), resp_bulk(std::string("p\0q", 3)), gs::RespValue{}}));
+    CHECK(c.status == gs::ScriptReply::ok && c.owner == "0:5:9" && c.images.size() == 2 && c.images[0] &&
+          *c.images[0] == std::string("p\0q", 3) && !c.images[1]);
+    c = gs::parse_claim(resp_array({resp_int(0), resp_bulk("1:8:2")}));
+    CHECK(c.status == gs::ScriptReply::refused && c.owner == "1:8:2");
+    gs::RespValue err;
+    err.type = gs::RespValue::error;
+    err.str = "NOSCRIPT No matching script";
+    CHECK(gs::parse_claim(err).status == gs::ScriptReply::failed);
+    CHECK(gs::parse_save(resp_array({resp_int(1)})).status == gs::ScriptReply::ok);
+    CHECK(gs::parse_save(resp_array({resp_int(2)})).status == gs::ScriptReply::stale);
+    auto sv = gs::parse_save(resp_array({resp_int(0), resp_bulk("1:9:1"), resp_bulk("9")}));
+    CHECK(sv.status == gs::ScriptReply::refused && sv.owner == "1:9:1" && sv.live == "9");
+    CHECK(gs::parse_save(resp_array({resp_int(0)})).status == gs::ScriptReply::failed);
+    CHECK(gs::parse_save(resp_int(1)).status == gs::ScriptReply::failed);
+    CHECK(gs::parse_transfer(resp_array({resp_int(1)})).status == gs::ScriptReply::ok);
+    auto tr = gs::parse_transfer(resp_array({resp_int(0), resp_bulk("")}));
+    CHECK(tr.status == gs::ScriptReply::refused && tr.owner.empty());
+
+    // The spill file.
+    std::vector<gs::SaveItem> items(2);
+    items[0].kind = EntityKind::player;
+    items[0].id = 100001;
+    items[0].token = "1:4:77";
+    items[0].version = 12345;
+    items[0].release = true;
+    items[0].images = {std::string("player\0bytes", 12), std::string(3000, 'c')};
+    items[1].kind = EntityKind::alliance;
+    items[1].id = 5;
+    items[1].token = "1:4:2";
+    items[1].version = 9;
+    const std::string bytes = gs::encode_spill(items);
+    std::vector<gs::SaveItem> got;
+    CHECK(gs::decode_spill(bytes, got) && got.size() == 2);
+    if (got.size() == 2) {
+        CHECK(got[0].kind == EntityKind::player && got[0].id == 100001 && got[0].token == "1:4:77" &&
+              got[0].version == 12345 && got[0].release && got[0].images == items[0].images);
+        CHECK(got[1].kind == EntityKind::alliance && got[1].id == 5 && !got[1].release && got[1].images.empty());
+    }
+    CHECK(!gs::decode_spill(bytes.substr(0, bytes.size() - 1), got));
+    CHECK(!gs::decode_spill(bytes + "x", got));
+    CHECK(!gs::decode_spill("GSSPILL2" + bytes.substr(8), got));
+    char path[] = "/tmp/gs_spill_test.XXXXXX";
+    const int fd = ::mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        ::close(fd);
+        std::string error;
+        CHECK(gs::write_spill_file(path, items, error));
+        std::string read;
+        if (FILE* f = std::fopen(path, "rb")) {
+            char buf[4096];
+            std::size_t n;
+            while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) read.append(buf, n);
+            std::fclose(f);
+        }
+        CHECK(read == bytes);
+        std::remove(path);
+    }
+
+    // The backlog: the newest save of an entity replaces an older one and
+    // keeps its age. Nothing is written (no thread, no Redis).
+    gs::Writer w("127.0.0.1:1", 1, 4, 1000, {});
+    gs::SaveItem a;
+    a.id = 7;
+    a.token = "1:4:1";
+    a.version = 1;
+    a.images = {"old player", "old city"};
+    a.since_us = 1'000'000;
+    gs::SaveItem b = a;
+    b.version = 2;
+    b.images = {"new player", "new city"};
+    b.since_us = 3'000'000;
+    gs::SaveItem other = a;
+    other.kind = EntityKind::alliance;  // the same id, another entity
+    other.images = {"alliance"};
+    w.put(a);
+    w.put(b);
+    w.put(other);
+    CHECK(w.backlog_entities.get() == 2);
+    CHECK(w.unconfirmed(EntityKind::player, 7) && w.unconfirmed(EntityKind::alliance, 7) &&
+          !w.unconfirmed(EntityKind::player, 8));
+    CHECK(!w.degraded(5'000'000) && w.degraded(6'000'001));  // 5 x flush_ms after the oldest change
+    const auto left = w.finish(0);
+    CHECK(left.size() == 2);
+    for (const auto& item : left)
+        if (item.kind == EntityKind::player)
+            CHECK(item.version == 2 && item.images[0] == "new player" && item.since_us == 1'000'000);
+    CHECK(w.backlog_entities.get() == 0);
+}
+
 int main() {
     test_frames();
     test_server_frames();
@@ -442,6 +572,7 @@ int main() {
     test_backoff();
     test_async_connect();
     test_limits();
+    test_store();
     std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }
