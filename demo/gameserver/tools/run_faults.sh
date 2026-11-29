@@ -36,6 +36,7 @@
 #   overload       1,000 bots at 10 cmd/s, then 200 cmd/s for 10 s, then 10
 #                  again: the excess gets rate_limited or busy, RSS stays
 #                  bounded, p99 is back under twice normal 5 s after the drop
+#                  (medians of 3-second windows before and after)
 #   redis-restart  kill -9 Redis at second 4, restart it at second 5: the
 #                  nodes count failed save rounds, the backlog is empty 5 s
 #                  after the restart
@@ -479,9 +480,13 @@ except Exception:
 sc_overload() {
     GW_ARGS=(--rate 50)   # the default: the surge asks for more than that per session
     start_cluster || return 1
-    start_bots bots 1 --bots 1000 --schedule 10:6,200:10,10:5,10:5 --window 64 --hostile 0 --min-completion 0 --verify 100
+    # Windows: 4 x 3 s at 10 cmd/s, the surge (10 s at 200), 5 s at 10, then
+    # 3 x 3 s at 10 (from 5 s after the drop) and a last 3 s that is not
+    # compared (the bots' drain at the end lands in it).
+    start_bots bots 1 --bots 1000 --schedule 10:3,10:3,10:3,10:3,200:10,10:5,10:3,10:3,10:3,10:3 --window 64 --hostile 0 \
+        --min-completion 0 --verify 100
     wait_measuring bots || return 1
-    sleep 15
+    sleep 21
     local role rss bound gw_rss
     for role in gw1 node0 node1; do
         case $role in
@@ -498,12 +503,21 @@ sc_overload() {
     limited=$(json "$SC_DIR/bots.json" results.rate_limited)
     busy=$(json "$SC_DIR/bots.json" results.busy)
     at_least "the excess got rate_limited or busy" "$([[ $limited != NA && $busy != NA ]] && echo $((limited + busy)) || echo NA)" 1
-    local p0 p3
-    p0=$(json "$SC_DIR/bots.json" segments.0.p99)
-    p3=$(json "$SC_DIR/bots.json" segments.3.p99)
+    # One window's p99 swings by 2x on a shared 4-core machine (see
+    # slow-client): normal is the median p99 of windows 1-3 before the surge
+    # (window 0 starts right after the logins), and "back" the median of
+    # the three windows from 5 s after the drop.
+    local p0 p3 pp all
+    pp=$(python3 -c 'import json, statistics, sys
+try:
+    p = [s["p99"] for s in json.load(open(sys.argv[1]))["segments"]]
+    print(int(statistics.median(p[6:9])), int(statistics.median(p[1:4])), "/".join(map(str, p)))
+except Exception:
+    print("NA NA NA")' "$SC_DIR/bots.json")
+    read -r p3 p0 all <<< "$pp"
     check "p99 is back under twice normal 5 s after the load drops" \
         "$([[ $p0 != NA && $p3 != NA ]] && lt "$p3" "$(( 2 * p0 ))" && echo 1 || echo 0)" "$p3 us, normal $p0 us"
-    note "rate_limited $limited, busy $busy; segments p99 $(json "$SC_DIR/bots.json" segments.0.p99) / $(json "$SC_DIR/bots.json" segments.1.p99) / $(json "$SC_DIR/bots.json" segments.2.p99) / $p3 us"
+    note "rate_limited $limited, busy $busy; segments p99 $all us"
 }
 
 sc_redis_restart() {

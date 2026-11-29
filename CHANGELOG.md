@@ -24,7 +24,8 @@ of this file and in the pull requests.
   and `login-storm` are now required. The README states the demo's four guarantees and the scenario
   that checks each. `slow-client` compares the p99 while the slow clients send with the median p99 of
   the 4-second windows without them, instead of the one window before (that window alone swung by 2x
-  without any slow client). A shard saves a round in slices of up to 2 ms between its jobs.
+  without any slow client); `overload` compares the medians of the 3-second windows after and before
+  the surge the same way. A shard saves a round in slices of up to 2 ms between its jobs.
   `login-storm` reads the longest shard stall 3 s after the last login, before the bots close their
   40,000 sockets. No library change.
 - `demo/gameserver`: failure handling and capacity. When a gateway loses its link to a logic node it
