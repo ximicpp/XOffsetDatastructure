@@ -1,17 +1,21 @@
 // Unit tests of the game server demo's building blocks: frame splitting (both
 // framings), RESP parsing, the metrics text format, admin requests, SHA-256,
 // HMAC and the login tickets, the player profiles, the reconnect backoff,
-// non-blocking connects, the buffer limits, and the storage layer's owner
-// tokens, script replies, spill file and backlog. CTest gameserver_unit
+// non-blocking connects, the buffer limits, the storage layer's owner
+// tokens, script replies, spill file and backlog, the migration frames and
+// the rule that settles a migration with no answer, the configuration table
+// file, and the two releases of Player sharing saves. CTest gameserver_unit
 // (label demo); the scripts themselves run against Redis in the fault
 // scenarios.
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
+#include "gs/migrate.hpp"
 #include "gs/net.hpp"
 #include "gs/redis.hpp"
 #include "gs/store.hpp"
+#include "xoffset_receiver.hpp"
 
 #include <arpa/inet.h>
 #include <cstdio>
@@ -561,6 +565,97 @@ void test_store() {
     CHECK(w.backlog_entities.get() == 0);
 }
 
+void test_migrate() {
+    gs::MigrateFrame m;
+    m.player = 100123;
+    m.migration = 77;
+    m.from_node = 1;
+    m.gateway = 3;
+    m.last_seq = 4242;
+    m.token = "1:4:77";
+    m.player_wire = std::string("player\0wire!!", 13);
+    m.city_wire = "city!";
+    const std::string body = gs::encode_migrate(m);
+    CHECK(body.size() == 40 + 8 + 16 + 5);
+    CHECK(body.compare(48, 13, m.player_wire) == 0);  // both wires start 8-byte aligned
+    CHECK(body.compare(64, 5, m.city_wire) == 0);
+    gs::MigrateFrame got;
+    CHECK(gs::decode_migrate(body, got));
+    CHECK(got.player == m.player && got.migration == 77 && got.from_node == 1 && got.gateway == 3 && got.last_seq == 4242 &&
+          got.token == m.token && got.player_wire == m.player_wire && got.city_wire == m.city_wire);
+    for (std::size_t n : {std::size_t(0), std::size_t(39), std::size_t(47), std::size_t(60)})
+        CHECK(!gs::decode_migrate(std::string_view(body).substr(0, n), got));  // truncated
+    gs::MigrateFrame big = m;
+    big.token.assign(65, 't');
+    CHECK(!gs::decode_migrate(gs::encode_migrate(big), got));
+    std::string huge = body;
+    huge[28] = '\xff';  // the player wire size, far past the end
+    CHECK(!gs::decode_migrate(huge, got));
+    m.city_wire.clear();
+    CHECK(gs::decode_migrate(gs::encode_migrate(m), got) && got.city_wire.empty());
+
+    const std::string ack = gs::encode_migrate_ack(gs::MigrateAck{100123, 77, true});
+    CHECK(ack.size() == 24);
+    gs::MigrateAck a;
+    CHECK(gs::decode_migrate_ack(ack, a) && a.player == 100123 && a.migration == 77 && a.ok);
+    CHECK(gs::decode_migrate_ack(gs::encode_migrate_ack(gs::MigrateAck{5, 6, false}), a) && !a.ok);
+    CHECK(!gs::decode_migrate_ack(ack.substr(0, 16), a));
+    const std::string moved = gs::encode_moved(9, 1, 0);
+    gs::Reader r{moved};
+    CHECK(moved.size() == 16 && r.u64() == 9 && r.u32() == 1 && r.u32() == 0 && r.ok);
+
+    // The source asked Redis after no answer (migrate.hpp).
+    using gs::LoadResult;
+    using gs::MigrationOutcome;
+    auto outcome = [](LoadResult::Status st, std::string owner) {
+        LoadResult r;
+        r.status = st;
+        r.prev_owner = std::move(owner);
+        return gs::resolve_outcome(r, 1);
+    };
+    CHECK(outcome(LoadResult::failed, "") == MigrationOutcome::retry);
+    CHECK(outcome(LoadResult::claimed, "0:5:9") == MigrationOutcome::kept);
+    CHECK(outcome(LoadResult::held, "1:8:2") == MigrationOutcome::moved);  // the target's token
+    CHECK(outcome(LoadResult::held, "0:6:1") == MigrationOutcome::lost);   // another incarnation of the source
+    CHECK(outcome(LoadResult::held, "") == MigrationOutcome::lost);        // nobody
+    CHECK(outcome(LoadResult::held, "garbage") == MigrationOutcome::lost);
+}
+
+void test_config_and_releases() {
+    using namespace XOffsetDatastructure;
+    XReceiver<XLink::server_peer> rx(gs::grow_to(gs::kPlayerLimit));
+    // The table gs_logic --write-config writes, as a shard loads it.
+    auto t = rx.load_typed<game::ConfigTable>(gs::build_config(60, 2));
+    CHECK(bool(t));
+    if (t) {
+        const auto [version, farm] = t->read([](const game::ConfigTable& c) {
+            std::int64_t gold = 0;
+            for (const game::BuildingConfig& b : c.buildings)
+                if (b.building == std::uint32_t(game::Building::farm)) gold = b.gold_per_level;
+            return std::pair<std::uint32_t, std::int64_t>(c.version, gold);
+        });
+        CHECK(version == 2 && farm == 60);
+    }
+    // gs_logic and gs_logic_v1 share saves and migrations: a release-2 save
+    // with vip_level set goes through a release-1 server, which changes the
+    // gold and leaves vip_level's bytes alone; release 2 reads them back.
+    auto v2 = TypedXBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    v2.root().gold() = 500;
+    v2.root().vip_level() = 7;
+    auto v1 = TypedXBuffer<game_v1::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    CHECK(rx.reload(v1, v2.save_verified()));
+    v1.root().gold() = 600;
+    gs::collect_item(v1);  // the helpers take either release
+    auto back = TypedXBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    CHECK(rx.reload(back, v1.save_verified()));
+    CHECK(back.read([](const game::Player& p) { return p.gold == 600 && p.vip_level == 7; }));
+    // A release-1 save loads as release 2 with vip_level 0.
+    auto fresh = TypedXBuffer<game_v1::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    fresh.root().gold() = 1;
+    CHECK(rx.reload(back, fresh.save_verified()));
+    CHECK(back.read([](const game::Player& p) { return p.gold == 1 && p.vip_level == 0; }));
+}
+
 int main() {
     test_frames();
     test_server_frames();
@@ -573,6 +668,8 @@ int main() {
     test_async_connect();
     test_limits();
     test_store();
+    test_migrate();
+    test_config_and_releases();
     std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }

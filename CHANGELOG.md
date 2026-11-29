@@ -5,6 +5,22 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: migration handoff, drain and rolling upgrades. A migration is a two-step handoff:
+  the source keeps the player (its commands get `retry_later`) and sends `n_migrate` with a migration
+  id; the target moves the owner record (`transfer`), takes the player over and answers the new
+  `n_migrate_ack`, and both ends send `l_moved` (now with the node it came from). The source drops the
+  player only at an ok and serves it again at a fail; with no answer within 2 s or a dropped link it
+  moves the owner record to a new token of its own, so Redis decides and a late transfer of the target
+  fails. The `moved_` table and the forwarding of `n_joined` are gone (sequence rule 5). Logic nodes
+  take `POST /migrate?to=N&player=ID|count=N`, `POST /drain` (every player to the other nodes, logins
+  redirected), `POST /rebalance` (players back to their live home node) and `POST /reload-config` (the
+  `--config-file` table, written by `gs_logic --write-config`, taken by one shard at a time). New
+  target `gs_logic_v1`: the same source built with the previous release's `game_v1::Player`; release
+  2's `collect` raises `vip_level`. A join with an alliance whose node is down gets `retry_later` at
+  once. `gs_bot` reports connections the servers closed, saves with `vip_level` set and the farm
+  upgrade price per segment. New required fault scenarios `migrate-under-load`, `migrate-kill`
+  (target or source killed with 200 migrations in flight), `drain`, `rolling-upgrade` and
+  `config-reload`; `start_redis` refuses a port where a Redis already answers. No library change.
 - `demo/gameserver`: storage and ownership. Redis holds one owner record per entity
   (`gs:owner:<kind>:<id>`, a token `<node>:<incarnation>:<claim>`; every logic node takes a new
   incarnation from `gs:incarnation` at start), and every access is a Lua script that checks it in the

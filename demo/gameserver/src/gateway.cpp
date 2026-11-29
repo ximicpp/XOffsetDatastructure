@@ -20,10 +20,12 @@
 // buffer) is closed and keeps its session; a node link with 4 MiB unsent turns new commands away with busy,
 // at 64 MiB it is closed like a failed link.
 // Routes a login to the player's home node (id % nodes); a node that does
-// not hold the player answers redirect with the node that does (Redis owner
-// records, which only the logic nodes read), and a migration moves the
-// session with l_moved. The gateway never parses a command: the logic node
-// reads the client's bytes with XReceiver<XLink::from_client>.
+// not hold the player (or is draining) answers redirect with the node that
+// does (Redis owner records, which only the logic nodes read). A migration
+// moves the session with l_moved, which both ends send once the target
+// holds the player: the first one moves the route, the second one finds it
+// moved. The gateway never parses a command: the logic node reads the
+// client's bytes with XReceiver<XLink::from_client>.
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
 #include "gs/game.hpp"
@@ -573,9 +575,23 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
         }
         case l_moved: {
             const std::uint32_t node = r.u32();
-            if (r.ok && s && node < nodes()) {
-                s->node = node;
-                moved_.add();
+            const std::uint32_t from = r.u32();
+            if (!r.ok || node >= nodes()) break;
+            if (!s) {  // the session ended meanwhile (its l_logout went to the old node): the new one need not keep it
+                to_node_player(node, l_logout, player);
+                return;
+            }
+            if (s->node != from) return;  // the other end's notice came first, or the session moved on
+            s->node = node;
+            moved_.add();
+            // Bound: the new node holds the player for this gateway. A login
+            // in flight went to the old node, which answers it with a
+            // redirect this route no longer takes: send it here instead.
+            if (s->bind == Session::sent || s->bind == Session::down) {
+                s->bind = Session::down;
+                queue_login(player, *s);
+            } else if (s->bind == Session::bound && !link(node)) {
+                s->bind = Session::down;  // logged in when the link is verified
             }
             return;
         }

@@ -20,8 +20,11 @@
 //                 token is the owner and the version is newer than Redis's
 //   save_release  the same, then drops the owner record (logout, unload,
 //                 shutdown)
-//   transfer      moves the owner record from one token to another
-//                 (migration)
+//   transfer      moves the owner record from one token to another while
+//                 it is still the first: the target of a migration takes
+//                 it from the source's token, and a source that got no
+//                 answer moves it to a new token of its own (migrate.hpp),
+//                 so exactly one of the two succeeds
 // A save from a token that is not the owner writes nothing: the node gives
 // the entity up. A save older than the one Redis holds (a pipeline sent
 // before a timeout and run after the next one) writes nothing either.

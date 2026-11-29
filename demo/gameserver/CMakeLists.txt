@@ -2,6 +2,8 @@
 # -DXOFFSET_BUILD_GAMESERVER_DEMO=ON. POSIX sockets: epoll on Linux, poll() elsewhere.
 #
 #   gs_logic    a logic node: IO thread, shard threads, write-behind saves to Redis
+#   gs_logic_v1 the same source as the previous release (game_v1::Player), for
+#               the rolling-upgrade scenario
 #   gs_gateway  client connections, handshake, sessions, routing
 #   gs_bot      load generator and end-to-end checks
 #
@@ -21,6 +23,10 @@ foreach(program logic gateway bot)
     target_link_libraries(gs_${program} PRIVATE gs_common)
     set_target_properties(gs_${program} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
 endforeach()
+add_executable(gs_logic_v1 src/logic.cpp)
+target_compile_definitions(gs_logic_v1 PRIVATE GS_LOGIC_V1=1)
+target_link_libraries(gs_logic_v1 PRIVATE gs_common)
+set_target_properties(gs_logic_v1 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
 
 # Unit tests of the building blocks (frames, RESP, metrics, admin requests,
 # SHA-256 and the login tickets).

@@ -13,3 +13,8 @@ redis-down-shutdown
 fencing
 capacity
 login-storm
+migrate-under-load
+migrate-kill
+drain
+rolling-upgrade
+config-reload

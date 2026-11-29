@@ -37,10 +37,10 @@ services, and the in-house stacks they inspired):
 | Ownership | One owner per entity, decided by a store or a coordinator (Redis, etcd, ZooKeeper); a node that lost an entity must not write it | An owner record per entity in Redis (`gs:owner:<kind>:<id>`), checked by the same Lua script that writes the save; a login goes to the home node, which claims the player or answers `redirect` | — |
 | State to clients | Snapshot on login, then deltas or events; full resync on gaps | Key delta at login and resume, small deltas after every change | `save_delta_into` / `apply_delta`: changed bytes only (about 21 B per command here) |
 | Persistence | Redis as the hot store, MySQL / MongoDB as cold storage; one blob per player (often a protobuf blob); dirty flags, periodic write-back, a write on logout | Write-behind thread, pipelined save scripts, dirty entities saved every second and on logout; a backlog that keeps the newest save per entity while Redis is away; a spill file at shutdown | The blob is the arena image (`save_verified_into`), loaded with `reload` at the trusted tier |
-| Cross-server moves | Serialize the player, send it to the target, switch the owner, resync the client | `l_migrate` -> `n_migrate` (both images, the source's owner token) -> `l_moved` to the gateway -> owner record moved (`transfer`) -> key deltas | The images are sent as they are |
+| Cross-server moves | Serialize the player, send it to the target, switch the owner, resync the client; drain a server before a restart | Two-step handoff: `n_migrate` (both images, the source's owner token) -> owner record moved (`transfer`) -> `n_migrate_ack` to the source and `l_moved` to the gateway -> key deltas; the source keeps the player until the ack, and Redis decides when none comes. `POST /drain`, `POST /rebalance` | The images are sent as they are |
 | Cross-entity requests | Messages between actors by id (alliance, mail, trade) | Joining an alliance: player's node -> alliance's node -> back, by id | — |
 | Scenes and AOI | Grid or cross-linked-list AOI on scene servers, viewport updates | Not repeated here: see shared deltas ([SHARED_DELTA.md](../../docs/SHARED_DELTA.md)) and [`demo/mapstate`](../mapstate/README.md) | Shared deltas per viewport |
-| Hot update | Scripts or config tables reloaded without a restart | Config table as an XOffset image each shard loads; reloading means loading new bytes | Add-only schema evolution lets clients and servers update in any order |
+| Hot update | Scripts or config tables reloaded without a restart; rolling upgrades of the servers | Config table as an XOffset image each shard loads; `POST /reload-config` gives every shard the new bytes in turn. A rolling upgrade from `gs_logic_v1` (the previous release's `Player`) to `gs_logic`: drain, stop, start, rebalance, node by node | Add-only schema evolution lets clients and servers update in any order: both releases share links, saves and migrations |
 | Monitoring, load tests | Metrics per process, bots that replay player behavior | Metrics line every 5 s per process; `gs_bot` with latency percentiles, byte counts, CPU per process | — |
 
 ## 2. Processes and threads
@@ -59,9 +59,11 @@ services, and the in-house stacks they inspired):
   `--login-rate` (2,000 per second by default, 100 ms of burst). A login the node does not answer within
   5 s is sent again; a client whose login no node took within 5 s gets `g_login_fail(unavailable)`.
 - Routing: a login goes to the player's home node (`id % nodes`); a node that does not hold the player
-  answers `l_login_fail(redirect, node)` with the node that does (at most 3 redirects). `l_moved` from a
-  node updates the session's route; `l_unknown` (the node does not hold the player) logs the session in
-  again. The gateway does not connect to Redis.
+  (or is draining) answers `l_login_fail(redirect, node)` with the node that does (at most 3 redirects).
+  `l_moved` (from both ends of a migration, once the target holds the player) moves the session's route
+  from the old node to the new one, and a login in flight to the old node goes to the new one instead;
+  `l_unknown` (the node does not hold the player) logs the session in again. The gateway does not
+  connect to Redis.
 - Answers a command itself when it cannot forward it: `rate_limited` over the session's rate (resync
   requests count against it too), `retry_later` without a verified link to the node or while the
   session logs in again, `busy` while the node link has 4 MiB unsent.
@@ -86,14 +88,34 @@ services, and the in-house stacks they inspired):
   record), and for every entity at shutdown (`SIGTERM`). The shard saves a round in slices of up to
   2 ms that take turns with its jobs, so a round over 10,000 dirty players never holds the shard for
   tens of milliseconds.
-- Migration (an operator action: `POST /migrate?player=ID&to=NODE` on the gateway's admin port, only
-  while the link to the target is verified): the source shard saves both images, erases the player,
-  remembers where it went (commands that still arrive get `retry_later`; nodes never forward commands)
-  and sends `n_migrate` with `last_seq` and its owner token. The target reloads the images at the
-  trusted tier, tells the gateway (`l_moved`), moves the owner record from the source's token to its own
-  (`transfer`; commands get `retry_later` until then, and a transfer Redis does not answer is tried
-  again every second), and sends key deltas. Logout, resync and migration requests count only from the
-  gateway the player is bound to.
+- Migration, a two-step handoff (`include/gs/migrate.hpp`), only while the link to the target is
+  verified. The source shard marks the player migrating and sends `n_migrate` with both images,
+  `last_seq` and its owner token; the player stays on the source, and its commands get `retry_later`
+  (nodes never forward commands). The target reloads the images at the trusted tier and moves the owner
+  record from the source's token to its own (`transfer`). Then it takes the player over, answers
+  `n_migrate_ack(ok)`, tells the gateway (`l_moved`) and sends key deltas; if it cannot (no memory,
+  images refused, draining, or the owner record is not the source's) it answers `n_migrate_ack(fail)`
+  and the source serves the player again. The source drops the player only at the ok, and sends
+  `l_moved` too. With no answer within 2 s, or when the link to the target drops, the source moves the
+  owner record from its token to a new one of its own (the same `transfer` script) and Redis decides:
+  still the source's (the target never moved it, and now cannot) -> served here again; the target's ->
+  the migration happened. A login, logout or resync that arrives meanwhile is answered when the
+  migration ends. Operator actions: `POST /migrate?player=ID&to=NODE` on the gateway's admin port (logout,
+  resync and migration requests count only from the gateway the player is bound to), and on a node's
+  admin port `POST /migrate?to=NODE&player=ID` or `&count=N`.
+- Drain and rebalance (a node's admin port): `POST /drain` migrates every player of the node to the
+  other nodes (each to its home node when that is another live node), at most 64 in progress per shard,
+  and redirects new logins there; a detached player is saved and unloaded instead. `POST /rebalance`
+  migrates each player whose home node is another live node back there. A rolling upgrade is drain,
+  `SIGTERM`, start the new release, rebalance from the other node, node by node. Alliances do not
+  migrate: a stopping node saves and releases them, the restarted one claims them again, and joins
+  meanwhile get `retry_later`.
+- Configuration: the `ConfigTable` image from `--config-file` (written by `gs_logic --write-config
+  PATH`, the stand-in for an offline tool), or a built-in one. `POST /reload-config` reads the file again,
+  checks it with the receiver, and has each shard take it in turn between its jobs.
+- `gs_logic_v1` is built from the same source with the previous release's `game_v1::Player` (no
+  `vip_level`, which `gs_logic`'s `collect` raises by one): the old server of the `rolling-upgrade`
+  scenario.
 - Joining an alliance is idempotent (a member joining its alliance again is accepted) and is answered
   when the alliance's node answered; with no answer within `--join-timeout-ms` (2 s), or while the
   alliance is not loaded on its node, the command gets `retry_later`.
@@ -117,7 +139,9 @@ services, and the in-house stacks they inspired):
   a forged ticket, an expired ticket, another player's ticket, malformed and refused commands, a replayed
   seq, a resync request, and a burst over the rate limit in which every command must be answered.
 - At the end every bot logs out, and the bot reads a sample of saves from Redis and compares them with
-  the replicas.
+  the replicas. The report also counts the connections the servers closed while the bots played, the
+  saves with `vip_level` set, and the farm upgrade price per level each segment saw (gold before and
+  after an upgrade that was alone in flight).
 
 ### Storage and ownership
 
@@ -144,7 +168,9 @@ in pipelines), so the owner check and the write are one step:
   entity up (the session is logged in again where the entity is). A save older than the one Redis holds,
   sent before a timeout and run after a newer one, writes nothing either.
 - `save_release` does the same and then drops the owner record: logout, unload and shutdown.
-- `transfer` moves the owner record from the source's token to the target's: migration.
+- `transfer` moves the owner record from one token to another when it is still the first: the target
+  of a migration takes it from the source's token, and a source that got no answer moves it to a new
+  token of its own, so one of the two wins and the other's transfer fails.
 
 The write-behind thread keeps a backlog with the newest save of each entity: a newer save replaces one
 not written yet, so the backlog holds at most one save per entity whatever the outage. A round that
@@ -181,20 +207,23 @@ Each of these has a fault scenario (below) that checks it.
    `--flush-ms` of changes. (`redis-restart`, `redis-down`, `redis-down-shutdown`, `node-kill`)
 2. **One writer per entity.** Each entity has one owner record in Redis, checked by the script that
    writes its saves; a player and its city are written by one script. A node that lost the owner record
-   writes nothing and gives the entity up. (`fencing`)
+   writes nothing and gives the entity up. A migration ends with one holder whichever side dies: the
+   source keeps the player until the target confirms, and Redis settles a migration with no answer.
+   (`fencing`, `migrate-kill`)
 3. **Clients do not hang.** Every command ends with an effect (the ack on its delta), a refusal with a
    reason, or a resynchronized session (key deltas). After a node restart, a dropped link or a gateway
-   restart the client is consistent again within a bounded time. (`node-kill`, `gateway-kill`,
-   `overload`, `slow-client`, every scenario's "no command without an answer")
+   restart the client is consistent again within a bounded time. A drain, a rebalance and a rolling
+   upgrade move players without closing a connection. (`node-kill`, `gateway-kill`, `overload`,
+   `slow-client`, `drain`, `rolling-upgrade`, every scenario's "no command without an answer")
 4. **A command runs at most once.** Commands carry a sequence number per session, the node runs only
    seqs above `last_seq`, and `last_seq` moves with a migration. After a node crash the state goes back,
    and the client gets key deltas with `rolled_back` and drops its in-flight commands instead of sending
-   them again. (`baseline` replays a seq, `node-kill`)
+   them again. Commands during a migration get `retry_later` on the source and run only after the target
+   took the player over. (`baseline` replays a seq, `node-kill`, `migrate-under-load`)
 
 Not covered: moving a node's players to another node when it does not come back (a process supervisor
-restarts it), Redis's own availability (replication, failover), transport encryption. A migration
-still erases the player on the source before the target has taken it, so a node that dies in the middle
-of one loses that player's changes since its last save.
+restarts it), Redis's own availability (replication, failover), transport encryption. A node that dies
+loses its players' changes since their last save, migrated or not.
 
 ## 3. Frames (protocol 2)
 
@@ -213,7 +242,8 @@ links.
 | Resume | new connection, `c_hello`, `c_login` with the token -> `l_login` (resume) -> `l_login_ok` -> `g_login_ok` -> key deltas |
 | Resync | `c_resync` (a delta did not apply) -> `l_resync` -> key deltas |
 | Join an alliance | `c_command`; player's node `n_join` -> alliance's node -> `n_joined` -> player's node -> delta with the ack (or `g_result(accepted)` when nothing changed) |
-| Migrate | `POST /migrate` -> `l_migrate` -> `n_migrate` (images, `last_seq`, owner token) -> `l_moved` -> `transfer` in Redis -> key deltas |
+| Migrate | `POST /migrate` -> `l_migrate` -> source: `n_migrate` (images, `last_seq`, owner token; commands meanwhile `retry_later`) -> target: `transfer` in Redis -> `n_migrate_ack(ok)` to the source, `l_moved` -> key deltas; the source drops the player and sends `l_moved`. `n_migrate_ack(fail)`: the source serves it again. No answer in 2 s: the source asks Redis (`transfer` to a new token of its own) |
+| Drain | `POST /drain` on a node -> a migration for each player; logins there `l_login_fail(redirect, node)`. `POST /rebalance` on another node -> migrations home |
 | Not here | `l_command` to a node that does not hold the player -> `l_result(retry_later)` + `l_unknown` -> `l_login` (resume, with the highest seq forwarded) where the player is |
 | Logout | `c_logout` -> `l_logout` -> save and release (write-behind) |
 | Taken over | `c_login` through another gateway -> the node binds the player there -> `l_kick` to the old gateway -> `g_error` and close of the old connection |
@@ -265,6 +295,9 @@ start, so a gateway sees that a node restarted.
 | `SIGTERM` while Redis is down | The saves Redis did not confirm within `--shutdown-timeout-ms` go to the spill file, exit status 4; the next start writes them | As for a node restart |
 | A node is superseded (a newer incarnation of it started) | Its saves of entities the new incarnation claimed are refused; it stops serving and exits with 3 | As for a node restart |
 | A save finds another owner | The node gives the entity up without saving and sends `l_unknown` | `g_login_ok` on its live connection from the node that owns it |
+| The target of a migration dies, or does not answer within 2 s | The source moves the owner record to a new token of its own in Redis; the target never moved it, so the source serves the player again (a target that comes back later cannot move it) | `retry_later` for up to about 2 s, then commands run on the source |
+| The source of a migration dies | The target moves the owner record (the source's token is still in it), takes the player over and sends `l_moved`; the gateway logs the session in there; the source's other players load again when it restarts | `g_login_ok` on its live connection, no rollback for the migrated players |
+| A node is drained, stopped and started (or upgraded) | Its players migrate to the other nodes and back after `/rebalance`; its alliances are saved, released and claimed again | Nothing but key deltas; joins with that node's alliances get `retry_later` while it is down |
 | A library call fails on a shard (out of memory, a buffer at its limit) | Shards use the `try_*` entry points; a failed save keeps the entity dirty, a failed delta sends key deltas next; a job that throws anyway is logged, counted and dropped | The command's result; the node keeps running |
 
 A player buffer may grow to 128 KiB less the 64-byte slot header, a city to 64 KiB less it: at their
@@ -281,7 +314,7 @@ README); build from a checkout. Linux or macOS, with Redis (`redis-server`, `red
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_GAMESERVER_DEMO=ON
-cmake --build build --target gs_logic gs_gateway gs_bot
+cmake --build build --target gs_logic gs_logic_v1 gs_gateway gs_bot
 # bots, seconds, commands per second per bot, logic nodes, shards per node
 demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
 ```
@@ -299,12 +332,15 @@ scenarios below (`gameserver_faults`).
 
 `gs_logic` and `gs_gateway` take `--admin-port P`: a small HTTP server on 127.0.0.1 only (never on a
 public interface), with `GET /metrics` in the Prometheus text format and `GET /healthz`; the gateway's
-also takes `POST /migrate?player=ID&to=NODE`, the operator action that moves a player. A logic node's
-`/healthz` answers 503 while it is degraded. The metrics include, for a logic node: players, commands,
+also takes `POST /migrate?player=ID&to=NODE`, the operator action that moves a player, and a logic
+node's `POST /migrate?to=NODE&player=ID` (or `&count=N`), `POST /drain`, `POST /rebalance` and `POST
+/reload-config`. A logic node's `/healthz` answers 503 while it is degraded. The metrics include, for a logic node: players, commands,
 deltas and delta bytes per shard, each shard's mailbox depth and longest job, the IO loop's longest
 iteration, the save backlog (entities and bytes not yet confirmed by Redis, the age of the oldest
 change, degraded or not), failed save rounds, saves the owner check refused, stale saves, claims,
-transfers, reconnects to Redis, the incarnation, links to gateways and other nodes; for a gateway: sessions,
+transfers, reconnects to Redis, the incarnation, links to gateways and other nodes, migrations started,
+handed over, taken over, kept, decided by Redis, refused and in progress, draining or not, the
+configuration table's version per shard; for a gateway: sessions,
 logins, resumes, commands in and out, results by code, refused hellos and logins by reason, logins sent
 again after `l_unknown`, the state of each node link and the bytes queued for writing; for a node also
 results by code, `l_unknown` sent and rolled-back sessions; for both: CPU seconds, resident memory,
@@ -343,6 +379,11 @@ in Redis that differs from the bot's replica in any field.
 | `fencing` | `SIGSTOP` of logic node 1; the script takes 10 of its players over in Redis as a new incarnation of node 1 and writes their saves of 2 s before; `SIGCONT` | the old process exits with 3 (superseded), its saves of those players were refused, Redis holds the takeover's saves; node 1 starts again |
 | `capacity` | 40,000 players on one logic node (`--max-players 40000`) through 3 gateways | all of them loaded; the next login gets `full`; fewer than 20,000 memory mappings |
 | `login-storm` | 40,000 bots log in at once | all in within 30 s; no heartbeat closes; no shard stall over 50 ms up to 3 s after the last login (read before the bots close their 40,000 sockets) |
+| `migrate-under-load` | 200 bots x 10 cmd/s (2,000 cmd/s) while 20 players a second migrate for 10 s (200 migrations through the gateway) | all 200 handed over; `l_unknown` sent at most once per migration |
+| `migrate-kill` | 200 migrations from node 0 to node 1 in progress (node 1 stopped with `SIGSTOP`, `POST /migrate?count=200` on node 0), then (a) `kill -9` of the target, or (b) `kill -9` of the source and `SIGCONT` of the target; the dead node starts again | (a) node 0 asked Redis about all 200 and kept them; (b) node 1 took all 200 over; after each, every bot's owner record in Redis names one live node, and each node holds as many players as the records name it |
+| `drain` | `POST /drain` on node 1 under load (400 bots x 10 cmd/s), then `SIGTERM`, a new start, `POST /rebalance` on node 0 | node 1 holds no players within 10 s and exits with 0; it holds its 200 players again after the rebalance; no bot connection is closed |
+| `rolling-upgrade` | both nodes start as `gs_logic_v1`; under load each one is drained, stopped, started as `gs_logic` and given its players back | each step completes; no bot connection is closed; `vip_level` (a release-2 rule) is set in the saves and equals the replicas |
+| `config-reload` | under load a new table (farm upgrades 60 gold per level instead of 100) is written to `--config-file` and `POST /reload-config` sent to both nodes | every shard uses the new version; the bots saw 100 per level in every upgrade of the windows before and 60 in every one after; p99 of the window with the reload under twice normal (the median of the windows around it) |
 
 The scenarios run with Redis in AOF mode (`appendfsync everysec`), so a Redis restart tests the
 nodes, not Redis's own losses. The scenarios in `tools/faults_required.txt` must pass (the exit status

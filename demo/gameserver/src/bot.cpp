@@ -27,6 +27,10 @@
 // them), --schedule (load segments, latency per segment) and
 // --expect-login-fail (every login must be refused with that reason).
 //
+// The report also has what the rolling-upgrade and config-reload scenarios
+// check: connections the servers closed while the bots played, saves with
+// vip_level set, and the farm upgrade price per level seen in each segment.
+//
 // The run fails (exit status 1) when a hostile-client check fails, a command
 // times out or ends without an answer, the servers refuse a command the
 // replica says is valid, fewer than --min-completion of the target commands
@@ -130,10 +134,15 @@ struct Stats {
     std::uint64_t rollback_logins = 0;  // logins of a session with client state that said rolled_back
     std::uint64_t kicked = 0;           // first connections the servers closed after a --switch
     std::uint64_t kick_messages = 0;    // "logged in elsewhere" on those connections
+    std::uint64_t drops = 0;            // connections the servers closed while the bot played (not after a --switch)
     // --schedule: the segment being sent now, and per segment (by first send).
     std::size_t segment = 0;
     std::vector<Histogram> seg_latency;
     std::vector<std::uint64_t> seg_completed;
+    // The farm upgrade price per level the servers charged (seen in the
+    // replica: gold before and after an upgrade that was alone in flight),
+    // the lowest and highest per segment; 0: none seen.
+    std::vector<std::int64_t> seg_price_min, seg_price_max;
 };
 
 using Send = std::function<void(std::uint8_t type, std::string_view body)>;
@@ -161,12 +170,21 @@ public:
 
     // A command (its wire) with the next seq; ready(). Several can be in
     // flight: each has its own seq, and seqs go up in the order of sending.
-    void send_command(std::string wire, std::uint64_t now, const Send& out) {
+    void send_command(std::string wire, std::uint64_t now, const Send& out, bool farm_upgrade = false) {
+        const bool alone = cmds_.empty();
         Command& c = cmds_.emplace_back();
         c.wire = std::move(wire);
         c.first_sent_us = now;
         c.measured = stats_.measuring;
         c.segment = stats_.segment;
+        if (farm_upgrade && alone) {
+            c.priced = true;
+            c.gold_before = player_view.read([](const game::Player& p) { return p.gold; });
+            c.farm_before = city_view.read([](const game::City& v) {
+                auto it = v.buildings.find(std::uint32_t(game::Building::farm));
+                return it == v.buildings.end() ? 0 : it->second;
+            });
+        }
         ++stats_.sent;
         transmit(c, now, out);
     }
@@ -208,6 +226,9 @@ private:
     struct Command {
         bool measured = false;
         bool saw_rollback = false;  // the state went back while it was in flight
+        bool priced = false;        // a farm upgrade sent with nothing else in flight: its price is recorded
+        std::int64_t gold_before = 0;
+        std::int32_t farm_before = 0;
         std::size_t segment = 0;
         std::string wire;
         std::uint32_t seq = 0;
@@ -233,6 +254,17 @@ private:
         return nullptr;
     }
     void complete(Command& c, std::uint64_t now, bool timed) {
+        // A farm upgrade that nothing else ran beside: the gold it cost.
+        const std::int64_t cost =
+            c.priced ? c.gold_before - player_view.read([](const game::Player& p) { return p.gold; }) : 0;
+        if (cost > 0 && timed && !c.saw_rollback && c.segment < stats_.seg_price_min.size()) {
+            const std::int64_t per_level = cost / (c.farm_before + 1);
+            std::int64_t& lo = stats_.seg_price_min[c.segment];
+            std::int64_t& hi = stats_.seg_price_max[c.segment];
+            lo = lo == 0 ? per_level : std::min(lo, per_level);
+            hi = std::max(hi, per_level);
+        }
+        for (Command& other : cmds_) other.priced = false;  // this one's effect lands while they are in flight
         if (c.measured && stats_.measuring) {
             ++stats_.completed;
             if (timed) stats_.latency.record(now - c.first_sent_us);
@@ -721,6 +753,7 @@ struct Bot {
     std::uint64_t old_conn = 0;            // --switch: the first connection, left open for the servers to close
     int gw = 0;                            // 0: --gateway, 1: --gateway2
     bool logged_out = false;
+    bool closing = false;                  // the bot closes its connection itself (not a drop)
 };
 
 class Runner {
@@ -770,6 +803,7 @@ private:
     Histogram login_, reconnect_, migrate_;
     std::uint64_t up_bytes_ = 0, down_bytes_ = 0, closed_bytes_in_ = 0, closed_bytes_out_ = 0;
     std::uint64_t verified_ = 0, verify_checked_ = 0, verify_missing_ = 0;
+    std::uint64_t vip_set_ = 0;  // saves checked whose vip_level is set (a release-2 server ran collect)
     std::uint64_t kind_counts_[5] = {};
     std::uint64_t logged_in_ = 0;
     double login_all_s_ = -1;  // when every bot was in; -1: not all of them
@@ -795,6 +829,7 @@ void Runner::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
     const std::uint64_t now = now_us();
     b.s.city_key_seen = false;
     if (!b.s.on_frame(type, body, now, sender(c.id))) {
+        b.closing = true;
         loop_.close(c);
         b.next_connect_us = now + 200'000 + rng_() % 300'000;
         return;
@@ -936,7 +971,7 @@ void Runner::tick() {
                 ++stats_.errors;
             } else {
                 ++kind_counts_[kind];
-                b.s.send_command(std::move(wire), now, out);
+                b.s.send_command(std::move(wire), now, out, kind == 1);
             }
             b.next_us = std::max(b.next_us + interval, now);
         }
@@ -980,6 +1015,7 @@ void Runner::tick() {
                         if (request_migration(b)) b.migrate_start_us = now;
                     } else if (reconnects_done_ < opt_.reconnects) {
                         b.reconnect_start_us = now;
+                        b.closing = true;
                         loop_.close(*c);  // the next tick resumes it
                         ++reconnects_done_;
                     }
@@ -1083,6 +1119,7 @@ void Runner::verify() {
         }
         const bool player_same =
             ps->read([&](const game::Player& s) { return b.player_view.read([&](const game::Player& v) { return same_player(s, v); }); });
+        vip_set_ += ps->read([](const game::Player& s) { return s.vip_level != 0; });
         const bool city_same =
             cs->read([&](const game::City& s) { return b.city_view.read([&](const game::City& v) { return same_city(s, v); }); });
         verified_ += player_same && city_same;
@@ -1120,9 +1157,11 @@ void Runner::write_report() {
                 "%llu (%llu bots)\n",
                 ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots));
     for (std::size_t i = 0; i < s.seg_latency.size(); ++i)
-        std::printf("  segment %zu (%.0f cmd/s for %.0f s): completed %llu, p50 %llu us, p99 %llu us\n", i,
-                    opt_.schedule[i].first, opt_.schedule[i].second, ull(s.seg_completed[i]),
-                    ull(s.seg_latency[i].percentile(0.5)), ull(s.seg_latency[i].percentile(0.99)));
+        std::printf("  segment %zu (%.0f cmd/s for %.0f s): completed %llu, p50 %llu us, p99 %llu us, farm upgrade "
+                    "%lld..%lld gold per level\n",
+                    i, opt_.schedule[i].first, opt_.schedule[i].second, ull(s.seg_completed[i]),
+                    ull(s.seg_latency[i].percentile(0.5)), ull(s.seg_latency[i].percentile(0.99)),
+                    static_cast<long long>(s.seg_price_min[i]), static_cast<long long>(s.seg_price_max[i]));
     if (opt_.switch_n)
         std::printf("switch: %u bots logged in through the other gateway; the servers closed %llu first connections "
                     "(%llu said logged in elsewhere)\n",
@@ -1148,8 +1187,10 @@ void Runner::write_report() {
                 ull(s.apply_failures), ull(s.resyncs),
                 ull(s.login_failures[std::size_t(LoginFail::unavailable)] + s.login_failures[std::size_t(LoginFail::full)] +
                     s.login_failures[std::size_t(LoginFail::storage_unavailable)]));
-    std::printf("saves checked against replicas (player and city, every field): %llu of %llu match, %llu missing\n",
-                ull(verified_), ull(verify_checked_), ull(verify_missing_));
+    std::printf("saves checked against replicas (player and city, every field): %llu of %llu match, %llu missing; "
+                "vip_level set in %llu\n",
+                ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(vip_set_));
+    std::printf("connections the servers closed while the bots played: %llu\n", ull(s.drops));
     std::printf("logins: %llu of %u bots in%s\n", ull(logged_in_), opt_.bots,
                 login_all_s_ >= 0 ? (" after " + std::to_string(login_all_s_).substr(0, 5) + " s").c_str() : "");
     std::printf("completion: %llu of a target of %.0f commands (%.1f%%, minimum %.1f%%)\n", ull(s.completed), target_,
@@ -1171,7 +1212,8 @@ void Runner::write_report() {
                  "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"verified\":%llu,\"verify_checked\":%llu,"
                  "\"verify_missing\":%llu,\"logged_in\":%llu,\"login_all_s\":%.2f,\"target\":%.0f,"
                  "\"relogins_seen\":%llu,\"rollback_logins\":%llu,\"rolled_back_bots\":%llu,\"switched\":%u,"
-                 "\"kicked\":%llu,\"slow_started\":%u,\"slow_closed\":%u,\"segments\":[",
+                 "\"kicked\":%llu,\"slow_started\":%u,\"slow_closed\":%u,\"drops\":%llu,\"vip_set\":%llu,"
+                 "\"segments\":[",
                  opt_.bots, opt_.rate, secs, ull(s.sent), ull(s.completed), thr, ull(s.timeouts), ull(s.unresolved),
                  ull(s.latency.percentile(0.5)), ull(s.latency.percentile(0.9)), ull(s.latency.percentile(0.99)),
                  ull(s.latency.percentile(0.999)), ull(s.latency.max()), s.latency.mean(), res(Result::accepted),
@@ -1182,11 +1224,14 @@ void Runner::write_report() {
                  ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(s.errors), ull(s.apply_failures),
                  ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_), login_all_s_, target_,
                  ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots), switched_, ull(s.kicked),
-                 slow_.started.load(), slow_.closed.load());
+                 slow_.started.load(), slow_.closed.load(), ull(s.drops), ull(vip_set_));
     for (std::size_t i = 0; i < s.seg_latency.size(); ++i)
-        std::fprintf(f, "%s{\"rate\":%.1f,\"seconds\":%.1f,\"completed\":%llu,\"p50\":%llu,\"p99\":%llu}",
+        std::fprintf(f,
+                     "%s{\"rate\":%.1f,\"seconds\":%.1f,\"completed\":%llu,\"p50\":%llu,\"p99\":%llu,"
+                     "\"price_min\":%lld,\"price_max\":%lld}",
                      i ? "," : "", opt_.schedule[i].first, opt_.schedule[i].second, ull(s.seg_completed[i]),
-                     ull(s.seg_latency[i].percentile(0.5)), ull(s.seg_latency[i].percentile(0.99)));
+                     ull(s.seg_latency[i].percentile(0.5)), ull(s.seg_latency[i].percentile(0.99)),
+                     static_cast<long long>(s.seg_price_min[i]), static_cast<long long>(s.seg_price_max[i]));
     std::fprintf(f, "]}\n");
     std::fclose(f);
 }
@@ -1209,6 +1254,8 @@ int Runner::run() {
     if (opt_.expect_login_fail >= 0) return expect_refusals(opt_, host_, port_, secret_);
     stats_.seg_latency.resize(opt_.schedule.size());
     stats_.seg_completed.resize(opt_.schedule.size());
+    stats_.seg_price_min.resize(opt_.schedule.size());
+    stats_.seg_price_max.resize(opt_.schedule.size());
     int hostile_failed = 0;
     if (opt_.hostile) hostile_failed = hostile_checks(host_, port_, secret_, opt_.first_player + opt_.bots + 1);
     loop_.on_frame([this](Conn& c, std::uint8_t t, std::string_view b) {
@@ -1221,7 +1268,11 @@ int Runner::run() {
         closed_bytes_in_ += c.bytes_in;
         closed_bytes_out_ += c.bytes_out;
         Bot& b = *static_cast<Bot*>(c.user);
-        if (b.conn == c.id) b.s.disconnected();
+        if (b.conn == c.id) {
+            if (!b.closing && !b.logged_out && phase_ <= draining) ++stats_.drops;
+            b.closing = false;
+            b.s.disconnected();
+        }
         if (b.old_conn == c.id) {  // closed by the servers after a --switch
             ++stats_.kicked;
             b.old_conn = 0;
