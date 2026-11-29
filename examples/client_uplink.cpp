@@ -37,7 +37,7 @@ constexpr std::size_t kOrderLimit = 4096;  // an order is small: refuse anything
 struct Client {
     std::uint64_t player_id;
     TypedXBuffer<MoveOrder> out = TypedXBuffer<MoveOrder>::create(512, XBuffer::maximum_capacity(kOrderLimit));
-    std::string wire;
+    std::string wire{};
 
     const std::string& order(std::uint32_t unit, std::int32_t x, std::int32_t y, int hops) {
         auto o = out.reset();  // the same buffer for every order: no new mapping

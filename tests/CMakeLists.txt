@@ -480,6 +480,18 @@ if(NOT XOFFSET_HARDENED)
         set_tests_properties(${test_name}_hardened PROPERTIES LABELS "reflection;hardened")
     endforeach()
 endif()
+# Warning guard: one translation unit with every public header, a field list,
+# a schema pin and a family, built with -Wall -Wextra -Werror on GCC and Clang
+# (Apple clang included) and /W3 /WX on MSVC, so a header that makes user code
+# warn fails here. clang-cl builds it at its default warning level.
+add_xoffset_test(test_public_headers_warnings basic)
+if(TARGET test_public_headers_warnings)
+    if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(test_public_headers_warnings PRIVATE /W3 /WX)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        target_compile_options(test_public_headers_warnings PRIVATE -Wall -Wextra -Werror)
+    endif()
+endif()
 # A failure without a caller to return it to goes to the fatal handler.
 add_test(NAME test_no_exceptions_fatal COMMAND test_no_exceptions --fatal)
 add_test(NAME test_no_exceptions_noexc_fatal COMMAND test_no_exceptions_noexc --fatal)
