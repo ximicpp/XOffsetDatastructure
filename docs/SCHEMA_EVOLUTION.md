@@ -133,6 +133,12 @@ XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
   (at stats.def)` (C++26; C++20 and MSVC report each rule in its own `static_assert`).
   `schema_family_successor_v<New, Prev>` asks the same question without failing.
 - The versions of one family are one generation: never list two of them in one lineage (section 6).
+- **An optional field from spare.** A field taken from spare bytes may be an `XOptional<T>` whose `T`
+  holds no container (`XOptional<std::int32_t> star;` from `XSpare<8>`). Zero bytes are an absent
+  optional, so data written by an earlier version reads absent, not 0 (section 5, item 1). An
+  `XOptional<XString>` or another container from spare is refused like any container
+  (`a new field taken from XSpare bytes holds a container`). In the signature it is
+  `xoptional[s:<sizeof>,a:<alignof>]<signature of T>`.
 
 ## 4. What follows from the declaration
 
@@ -158,7 +164,9 @@ XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
 ## 5. What the rule cannot check
 
 1. **A new field must mean "unset" at zero**, and must not have a non-zero default member initializer:
-   data written by an earlier version holds zero there, and a later program reads that zero.
+   data written by an earlier version holds zero there, and a later program reads that zero. A field
+   that needs 0 as an ordinary value is an `XOptional<T>` (section 3): zero bytes read absent, and 0 is
+   then a present value like any other.
 2. **An earlier program that replaces a whole record resets the newer fields.** Editing fields of an
    existing record, resending, compacting and relayout keep every byte of the later version; but an
    earlier program that builds a record anew (assigns a default-constructed record, clears and refills a
@@ -307,8 +315,11 @@ record          {name:offset<field>,name:offset<field>}
 array           [element]   (also std::array)
 vector, set     <element>
 map             <key,value>
+optional        ?value      (XOptional<T>: `hp:4?`, `stat:0?{hp:0,mp:4}`)
 scalar, enum, string: empty
 ```
+
+The library's own member names (`head_` and `value_` of `XOptional`) never appear.
 
 ## 9. Tests
 

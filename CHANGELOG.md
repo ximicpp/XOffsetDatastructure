@@ -5,6 +5,16 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- New wire type `XOptional<T>` (`xoffset_containers.hpp`): a value that is present or absent, with one
+  layout on every platform (`alignof(T)` state bytes, then T; 8 bytes for `std::int32_t`, 16 for
+  `XString`). T may be any wire type, containers and records included. Any state byte other than 1
+  reads absent, so no tier checks it; the value is checked as usual whatever the state. Writes go
+  through `emplace` or assignment, `reset()` frees a string's or container's block; `XOptional<int>{5}`
+  and brace elision do not compile (`of(5)` does). Proxies (`has_value`, `value`, `emplace`, `set`,
+  `reset`), JSON `null`, signature token `xoptional[s:,a:]<T>` and name signature `?`. An optional of a
+  type without containers can be taken from `XSpare` bytes in a family (zero bytes read absent), and
+  lineage conversion and the freeze tool handle it. No existing signature, hash, layout or code path
+  changes. `docs/USER_GUIDE.md` section 2.4.
 - Three more header warnings are gone. GCC 13 at `-O3` reported `-Wstringop-overflow` in the shared
   publisher's `XSyncMessage::give` (the hot-stack bound was checked in 32 bits, where `n + k` could
   wrap; it is now checked in `size_t`). Clang (the P2996 toolchain) reported `-Wnontrivial-memcall` when

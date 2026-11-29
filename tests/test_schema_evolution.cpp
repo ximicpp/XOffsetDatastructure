@@ -1,7 +1,7 @@
 // Schema evolution, conversion core (xoffset_evolution.hpp): one case per row
 // of the rule table, hooks and `handles`, enum checks, keyed containers,
-// capacity, the plan text, and that every converted object saves to a wire
-// its own version verifies.
+// optional fields, capacity, the plan text, and that every converted object
+// saves to a wire its own version verifies.
 #include "../xoffset_evolution.hpp"
 
 #include <cstdio>
@@ -123,6 +123,33 @@ XOFFSET_REGISTER_SCHEMA_NAME(swap_b::S, "test.evolution.Swap")
 static_assert(wire_schema_hash_v<swap_a::S>() == wire_schema_hash_v<swap_b::S>());
 static_assert(schema_name_digest_v<swap_a::S> != schema_name_digest_v<swap_b::S>);
 static_assert(!detail::evolve::block_copy<swap_a::S, swap_b::S>());
+
+// Optional fields: the inner record is reordered and extended, the root's
+// fields are reordered and one is added. XOptional is an ordinary record of
+// the library (head_, value_), so it converts by those names.
+namespace opt_a {
+struct Stats { std::int32_t hp; std::int32_t mp; };
+struct Hero {
+    std::int32_t id;
+    XOptional<Stats> stats;
+    XOptional<XString> title;
+    XVector<XOptional<Stats>> history;
+};
+}
+namespace opt_b {
+struct Stats { std::int32_t mp; std::int32_t hp; std::int32_t armor; };
+struct Hero {
+    XOptional<XString> title;
+    std::int32_t id;
+    XOptional<Stats> stats;
+    XVector<XOptional<Stats>> history;
+    std::int64_t added;
+};
+}
+XOFFSET_REGISTER_SCHEMA_NAME(opt_a::Hero, "test.evolution.OptionalHero")
+XOFFSET_REGISTER_SCHEMA_NAME(opt_b::Hero, "test.evolution.OptionalHero")
+static_assert(!detail::evolve::block_copy<XOptional<opt_a::Stats>, XOptional<opt_b::Stats>>());
+static_assert(detail::evolve::block_copy<XOptional<opt_a::Stats>, XOptional<opt_a::Stats>>());
 
 // String keys longer than an inline string (found by fuzz_schema_evolution:
 // a key copied outside every payload could not hold them).
@@ -316,6 +343,44 @@ void long_string_keys() {
     CHECK(back.save_compact() == evolve<keys_a::K>(a).save_compact());
 }
 
+void optional_fields() {
+    auto a = TypedXBuffer<opt_a::Hero>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    const std::string long_title(40, 't');  // a heap block
+    {
+        auto& h = a.plain_root();
+        h.id = 7;
+        h.stats = opt_a::Stats{100, 20};
+        h.title = long_title;
+        h.history.emplace_back();  // absent
+        h.history.emplace_back() = opt_a::Stats{1, 2};
+    }
+    auto b = evolve<opt_b::Hero>(a);
+    {
+        const auto& r = b.plain_root();
+        CHECK(r.id == 7 && r.added == 0);
+        CHECK(r.stats && r.stats->hp == 100 && r.stats->mp == 20 && r.stats->armor == 0);
+        CHECK(r.title && r.title->view() == long_title);
+        CHECK(r.history.size() == 2 && !r.history[0] && r.history[0]->hp == 0);
+        CHECK(r.history[1] && r.history[1]->hp == 1 && r.history[1]->mp == 2 && r.history[1]->armor == 0);
+    }
+    // Back: armor and added are dropped; the same object as an identity copy.
+    CHECK(evolve<opt_a::Hero>(b).save_compact() == evolve<opt_a::Hero>(a).save_compact());
+
+    // Absent fields stay absent and read T{}.
+    a.plain_root().stats.reset();
+    a.plain_root().title.reset();
+    auto c = evolve<opt_b::Hero>(a);
+    CHECK(!c.plain_root().stats && c.plain_root().stats->hp == 0 && !c.plain_root().title);
+    auto saved = TypedXBuffer<opt_b::Hero>::load(c.save_verified());
+    CHECK(!saved.plain_root().stats && saved.plain_root().history.size() == 2);
+
+    const std::string plan = evolve_plan<opt_a::Hero, opt_b::Hero>();
+    std::fputs(plan.c_str(), stdout);
+    CHECK(plan.find("stats: convert") != std::string::npos);
+    CHECK(plan.find("armor: init (added)") != std::string::npos);
+    CHECK(plan.find("added: init (added)") != std::string::npos);
+}
+
 void plan_text() {
     const std::string plan = evolve_plan<v1::Player, v2::Player>();
     std::fputs(plan.c_str(), stdout);
@@ -345,6 +410,7 @@ int main() {
     capacity_limit();
     swapped_fields_by_name();
     long_string_keys();
+    optional_fields();
     plan_text();
     if (failures) {
         std::fprintf(stderr, "test_schema_evolution: %d failure(s)\n", failures);

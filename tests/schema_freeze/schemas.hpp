@@ -33,6 +33,22 @@ struct Player {
 };
 } // namespace game2
 
+// A schema with optional fields, frozen on its own (optional.lock).
+namespace optional1 {
+using namespace XOffsetDatastructure;
+using game1::Rarity;
+struct Stats { std::int32_t hp; std::int32_t mp; };
+struct Hero {
+    std::int32_t id;
+    XOptional<Stats> stats;
+    XOptional<XString> title;
+    XVector<XOptional<std::int64_t>> marks;
+    XOptional<Rarity> rarity;
+    XOptional<XVector<std::uint16_t>> list;
+};
+} // namespace optional1
+
 XOFFSET_REGISTER_SCHEMA_NAME(game1::Player, "test.freeze.Player")
 XOFFSET_REGISTER_SCHEMA_NAME(game2::Player, "test.freeze.Player")
+XOFFSET_REGISTER_SCHEMA_NAME(optional1::Hero, "test.freeze.OptionalHero")
 #endif

@@ -59,6 +59,14 @@ namespace XOffsetDatastructure {
         inline constexpr bool is_spare_v = is_spare<std::remove_cv_t<T>>::value;
 
         template <typename T>
+        struct is_xoptional : std::false_type {};
+        template <typename T>
+        struct is_xoptional<XOptional<T>> : std::true_type {};
+        // XOptional<T>, cv ignored.
+        template <typename T>
+        inline constexpr bool is_xoptional_v = is_xoptional<std::remove_cv_t<T>>::value;
+
+        template <typename T>
         struct is_wire_admitted_impl;
 
         template <typename T, std::size_t N>
@@ -1460,6 +1468,7 @@ namespace XOffsetDatastructure {
     // whose source layout has not been audited against these obligations.
     template<class T> struct StableEraseOrdinaryMembers : std::false_type {};
     template<std::size_t N> struct StableEraseOrdinaryMembers<XSpare<N>> : std::true_type {};
+    template<class T> struct StableEraseOrdinaryMembers<XOptional<T>> : std::true_type {};
 
     // Mechanical part of XOFFSET_ORDINARY_RECORDS. Physical disjointness
     // catches a [[no_unique_address]] member that shares storage, but not one

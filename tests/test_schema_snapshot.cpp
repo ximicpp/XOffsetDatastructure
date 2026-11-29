@@ -4,6 +4,7 @@
 // XOFFSET_RECORD lines are complete, and that the client computes the
 // schema_hash and field-name digest the server's lock file recorded.
 #include "schema_freeze/game_v2.hpp"
+#include "schema_freeze/optional_v1.hpp"
 #include "../xoffset_handshake.hpp"
 
 #include <cstdint>
@@ -25,6 +26,9 @@ int failures = 0;
 // The root lines of tests/schema_freeze/schema.lock (written by a C++26 build).
 constexpr std::uint64_t v1_hash = 0x3a2d14bca3ed4d8cull, v1_digest = 0x38258b0366f6944eull;
 constexpr std::uint64_t v2_hash = 0x3f97b5b93fc5601full, v2_digest = 0xa731926e9a4a8adeull;
+// The root line of tests/schema_freeze/optional.lock (optional fields).
+static_assert(wire_schema_hash_v<optional_v1::Hero>() == 0x131afd90c1274cd3ull);
+static_assert(schema_name_digest_v<optional_v1::Hero> == 0xa512035205e13e28ull);
 
 template <typename Player>
 std::string old_client_message() {
@@ -53,6 +57,23 @@ void round_trip() {
     CHECK(p.notes.size() == 1 && p.seen.size() == 1);
     CHECK(peek_wire_fingerprint(wire).fingerprint == wire_fingerprint_v<Player>);
 }
+
+// The snapshot with optional fields: present and absent values round-trip.
+void optional_round_trip() {
+    auto b = TypedXBuffer<optional_v1::Hero>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    auto& h = b.plain_root();
+    h.id = 4;
+    h.stats = optional_v1::Stats{10, 20};
+    h.title = "a title longer than an inline string";
+    h.marks.emplace_back();
+    h.marks.emplace_back() = std::int64_t{-3};
+    h.rarity = optional_v1::Rarity::legendary;
+    auto back = TypedXBuffer<optional_v1::Hero>::load_verified(b.save_compact(), XBuffer::maximum_capacity(1 << 20));
+    const auto& r = back.plain_root();
+    CHECK(r.id == 4 && r.stats && r.stats->mp == 20 && r.title && r.title->view() == "a title longer than an inline string");
+    CHECK(r.marks.size() == 2 && !r.marks[0] && r.marks[1] && *r.marks[1] == -3);
+    CHECK(r.rarity && *r.rarity == optional_v1::Rarity::legendary && !r.list);
+}
 } // namespace
 
 static_assert(wire_schema_hash_v<game_v1::Player>() == v1_hash);
@@ -63,6 +84,7 @@ static_assert(schema_name_digest_v<game_v2::Player> == v2_digest);
 int main() {
     round_trip<game_v1::Player>();
     round_trip<game_v2::Player>();
+    optional_round_trip();
     // The hello of an old client carries the version the server froze.
     const std::string hello = make_schema_hello<game_v1::Player>("old-client");
     CHECK(!hello.empty() && peek_wire_fingerprint(hello));

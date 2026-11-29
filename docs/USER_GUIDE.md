@@ -45,7 +45,8 @@ XOFFSET_REGISTER_SCHEMA_NAME(Profile, "example.Profile")
   builds with identical wire bytes, and every field gets an accessor of the same name (section 3.5).
   Code compiled only as C++26 may omit it; layout and schema identity then come from P2996 reflection.
 - Members may only be scalars, enums, fixed-size arrays, library containers (`XString`, `XVector`,
-  `XSet`, `XMap`) and structs that recursively satisfy these rules. Raw pointers,
+  `XSet`, `XMap`), optional values (`XOptional`, section 2.4) and structs that recursively satisfy
+  these rules. Raw pointers,
   references, `union`, polymorphic types, `std::string`/`std::vector` and the like are rejected at
   compile time.
 - Register a unique and stable name for each root type with `XOFFSET_REGISTER_SCHEMA_NAME`.
@@ -86,7 +87,8 @@ XOFFSET_RECORD_DERIVED(Player, (Entity), level, items)   // bases in parentheses
   `memmove`.
 - Enums on the wire must have a fixed underlying type (`enum class`, or
   `enum E : std::uint8_t {...}`); otherwise compilation fails with a suggested fix (section 2.2).
-- `XString`, `XVector`, `XSet`, `XMap`, `XKeyValue` and `std::array` come with library field lists.
+- `XString`, `XVector`, `XSet`, `XMap`, `XKeyValue`, `XOptional` and `std::array` come with library
+  field lists.
 - Unions and non-aggregate classes (`std::string`, classes with virtual functions or constructors)
   cannot have a field list. Without reflection the library treats them as opaque: not admitted
   (`is_byte_copy_safe_v` is false), and no "missing field list" error.
@@ -148,6 +150,56 @@ Outside the guarantee: a root type without a schema name (a local buffer; it may
 and its image carries no fingerprint; recursive types, such as a record holding an `XVector` of
 itself, are not supported in any buffer), and `load_unverified` with
 `unsafe_root<T>()` / `unsafe_handle<T>()`, which read raw bytes without the fingerprint check.
+
+### 2.4 Optional fields: `XOptional<T>`
+
+`std::optional` is not a wire type (its layout is the standard library's). `XOptional<T>` is a value
+that is present or absent, with one layout on every platform:
+
+```cpp
+struct Stat { std::int32_t hp{}; std::int32_t mp{}; };
+struct Unit {
+    std::int32_t            id{};
+    XOptional<std::int32_t> hp;     // 8 bytes: the state, 3 zero bytes, the value
+    XOptional<XString>      nick;   // 16 bytes
+    XOptional<Stat>         stat;   // 12 bytes
+};
+XOFFSET_RECORD(Stat, hp, mp)
+XOFFSET_RECORD(Unit, id, hp, nick, stat)
+
+Unit& u = buf.plain_root();
+u.hp = 100;                        // present
+u.stat.emplace().mp = 5;           // present, Stat{0, 5}
+u.nick = "a nickname longer than ten bytes";
+if (u.hp) total += *u.hp;
+const std::int32_t hp = u.hp.value_or(0);
+u.nick.reset();                    // absent; the string's block is freed
+```
+
+- **Layout.** `alignof(T)` state bytes, then the `T`: `sizeof` is `alignof(T) + sizeof(T)`, the
+  alignment is `alignof(T)`, and there is no padding (`std::uint8_t` 2 bytes, `std::int32_t` 8,
+  `std::int64_t` and `double` 16, `XString` and `XVector` 16). An absent optional takes the same bytes
+  as a present one and still holds a `T`: `T{}` after `reset()`, zero bytes in a new object.
+- **State.** The first byte is 1 when present. Every other value reads as absent, so no receive tier
+  checks it. The value is checked as a `T` whether present or absent: a corrupted `bool` or container
+  inside an absent optional is rejected like any other.
+- **T** may be any wire type: scalars, enums, `std::array`, records and containers. Built-in arrays
+  (use `std::array<E, N>`), references, const or volatile types and `XSpare` do not compile.
+- **Writes go through `emplace()`, `emplace(v)` or assignment (`opt = v`).** `*opt` and `opt->` are
+  defined when absent (they read the `T{}`, and never throw), but writing through them does not change
+  the state: `u.hp.emplace() = 5`, not `*u.hp = 5`. `reset()` makes the value a new `T{}` (a string or
+  container frees its block) and the optional absent; `emplace()` does the same and marks it present.
+- **Initialization.** The state is a library enum no value converts to, so `XOptional<int>{5}` and
+  brace elision into a record (`Unit{1, 100}`) do not compile. Use `{}`, assignment, or
+  `XOptional<int>::of(5)`. `of` and `value_or` need a trivially copyable `T`.
+- **Proxies** (section 3.5): the field's proxy (`u.hp()`, `field<&Unit::hp>()`) has `has_value()`,
+  `explicit operator bool` (which means `has_value()`, not "the proxy names an object"), `value()`
+  (the value's proxy; it never changes the state), `emplace()` and `emplace(v)` (they return the value's
+  proxy), `set(v)`, `= v` and `reset()`. A proxy that names nothing reads absent and records its writes
+  as misses, as other proxies do.
+- **JSON** (section 6.3): `null` when absent, otherwise the value.
+- **Schema evolution.** An `XOptional` of a type without containers can be taken from `XSpare`
+  bytes: zero bytes are an absent optional ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md), section 3).
 
 ## 3. Building and modifying
 

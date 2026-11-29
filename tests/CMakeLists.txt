@@ -198,6 +198,7 @@ set(REFLECTION_TESTS
     test_shared_delta_publisher_errors
     test_dump
     test_engine_macros
+    test_xoptional
 )
 
 foreach(test_name ${REFLECTION_TESTS})
@@ -248,6 +249,7 @@ set(XOFFSET_FAMILY_FAIL_CASES
     "LIST|a new field taken from XSpare bytes holds a container"
     "NESTED_PADDING|spare bytes of the previous version became padding"
     "LIST_PADDING|spare bytes of the previous version became padding"
+    "OPTIONAL_CONTAINER|a new field taken from XSpare bytes holds a container"
 )
 foreach(entry ${XOFFSET_FAMILY_FAIL_CASES})
     string(REPLACE "|" ";" parts "${entry}")
@@ -282,6 +284,27 @@ foreach(entry ${XOFFSET_WIRE_FAIL_CASES})
     add_test(NAME wire_admission_${lower}_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target wire_admission_${lower}_fail --config $<CONFIG>)
     set_tests_properties(wire_admission_${lower}_fail PROPERTIES
+        LABELS schema
+        PASS_REGULAR_EXPRESSION "${expected}")
+endforeach()
+
+# XOptional (xoffset_containers.hpp): no user value converts to its state, so
+# XOptional<T>{x} and brace elision into a record do not compile, and a
+# built-in array value is refused.
+foreach(entry
+        "VALUE|XOptionalState"
+        "ELISION|XOptionalState"
+        "ARRAY|T is a built-in array")
+    string(REPLACE "|" ";" parts "${entry}")
+    list(GET parts 0 variant)
+    list(GET parts 1 expected)
+    string(TOLOWER "${variant}" lower)
+    add_executable(xoptional_${lower}_fail EXCLUDE_FROM_ALL xoptional/init_fail.cpp)
+    configure_xoffset_target(xoptional_${lower}_fail)
+    target_compile_definitions(xoptional_${lower}_fail PRIVATE XOPTIONAL_FAIL_${variant}=1)
+    add_test(NAME xoptional_${lower}_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xoptional_${lower}_fail --config $<CONFIG>)
+    set_tests_properties(xoptional_${lower}_fail PROPERTIES
         LABELS schema
         PASS_REGULAR_EXPRESSION "${expected}")
 endforeach()
@@ -445,6 +468,7 @@ set(NO_EXCEPTIONS_TESTS
     test_proxy_fuzz
     test_dump
     test_engine_macros
+    test_xoptional
 )
 foreach(test_name ${NO_EXCEPTIONS_TESTS})
     if(NOT XOFFSET_TESTS_REFLECTION AND test_name IN_LIST XOFFSET_CXX26_ONLY_TESTS)
