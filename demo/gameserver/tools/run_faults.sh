@@ -60,6 +60,29 @@
 #   login-storm    40,000 bots log in at once (2 nodes, 3 gateways): all in
 #                  within 30 s, no heartbeat closes, no shard stall over
 #                  50 ms up to 3 s after the last login
+#   migrate-under-load  200 bots x 10 cmd/s (2,000 cmd/s) and 20 migrations
+#                  a second for 10 s: all 200 complete, every command is
+#                  answered, l_unknown no more often than migrations
+#   migrate-kill   200 migrations from node 0 to node 1 in progress (node 1
+#                  stopped with SIGSTOP), then (a) kill -9 the target, or
+#                  (b) kill -9 the source and SIGCONT the target; the dead
+#                  node starts again. Every player's owner record in Redis
+#                  names one live node, that node holds it, and the bots'
+#                  saves equal their replicas
+#   drain          POST /drain on node 1 under load: no players left on it,
+#                  SIGTERM (exit 0), start again, POST /rebalance on node 0:
+#                  node 1 holds its players again; no bot connection drops
+#   rolling-upgrade  both nodes start as gs_logic_v1 (the previous release,
+#                  no vip_level); under load each one is drained, stopped,
+#                  started as gs_logic and given its players back: no bot
+#                  connection drops, vip_level is set in the saves and the
+#                  replicas (a release-2 rule), every save equals its replica
+#   config-reload  under load a new configuration table (farm upgrades 60
+#                  gold per level instead of 100) is written and POST
+#                  /reload-config sent to both nodes: the bots see the new
+#                  price in every upgrade after it and the old one in every
+#                  upgrade before it, p99 of the window with the reload under
+#                  twice normal (the median of the windows around it)
 #
 # The default topology: 1 Redis (AOF, fsync every second, so a Redis
 # restart tests the nodes and not Redis's own losses), 2 logic nodes with 2
@@ -89,7 +112,7 @@ SECRET=$OUT_ROOT/auth.key
 head -c 32 /dev/urandom > "$SECRET"
 
 ALL_SCENARIOS="baseline node-kill gateway-kill multi-gateway slow-client overload redis-restart redis-down
-redis-down-shutdown fencing capacity login-storm"
+redis-down-shutdown fencing capacity login-storm migrate-under-load migrate-kill drain rolling-upgrade config-reload"
 ALL_SCENARIOS=$(echo $ALL_SCENARIOS)
 REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ')
 
@@ -118,15 +141,20 @@ declare -A PID        # role -> pid (redis, node0, node1, gw1, ...)
 declare -A KILLED     # role -> 1 when the scenario killed it on purpose (and did not restart it)
 declare -A BOT_PID
 declare -A GW_ARGS_BY  # gateway -> extra arguments (one string)
+declare -A NODE_BIN_BY  # node -> its binary (default gs_logic)
 
 start_redis() {
     local mode=${1:-aof}
+    if "$REDIS_CLI" -p "$RP" ping >/dev/null 2>&1; then  # left over from an earlier run: its data would leak in
+        log "$SC: a Redis already answers on port $RP"
+        return 1
+    fi
     local args=(--port "$RP" --bind 127.0.0.1 --save "" --daemonize no --dir "$SC_DIR")
     if [[ $mode == aof ]]; then args+=(--appendonly yes --appendfsync everysec); else args+=(--appendonly no); fi
     "$REDIS_SERVER" "${args[@]}" >>"$SC_DIR/redis.log" 2>&1 &
     PID[redis]=$!
     for _ in $(seq 100); do
-        "$REDIS_CLI" -p "$RP" ping >/dev/null 2>&1 && return 0
+        "$REDIS_CLI" -p "$RP" ping >/dev/null 2>&1 && alive "${PID[redis]}" && return 0
         sleep 0.05
     done
     log "$SC: redis did not start"
@@ -141,7 +169,7 @@ node_list() {
 
 start_node() {
     local i=$1
-    "$BIN/gs_logic" --node "$i" --nodes "$(node_list)" --shards "$SHARDS" --redis "127.0.0.1:$RP" \
+    "$BIN/${NODE_BIN_BY[$i]:-gs_logic}" --node "$i" --nodes "$(node_list)" --shards "$SHARDS" --redis "127.0.0.1:$RP" \
         --admin-port "$(node_admin "$i")" --spill-file "$SC_DIR/node$i.spill" "${NODE_ARGS[@]}" \
         >>"$SC_DIR/logic$i.log" 2>&1 &
     PID[node$i]=$!
@@ -297,7 +325,7 @@ stop_cluster() {
         check "$role exits with 0 after SIGTERM" "$([[ $rc == 0 ]] && echo 1 || echo 0)" \
             "status $rc$([[ $rc == 137 ]] && echo ', killed after 20 s')"
     done
-    kill -9 "${PID[redis]}" 2>/dev/null
+    [[ -n ${PID[redis]:-} ]] && kill -9 "${PID[redis]}" 2>/dev/null
     wait 2>/dev/null
 }
 
@@ -318,6 +346,53 @@ kill9() {
 
 # The players a node holds (all shards).
 node_players() { metric "$(node_admin "$1")" gs_node_players; }
+
+# SIGTERM to logic node I and wait for it (kill -9 after 20 s); STOP_RC is
+# its exit status. The scenario starts it again or leaves it stopped.
+stop_node() {
+    local pid=${PID[node$1]} wd
+    kill -TERM "$pid" 2>/dev/null
+    ( sleep 20; kill -9 "$pid" 2>/dev/null ) &
+    wd=$!
+    wait "$pid" 2>/dev/null
+    STOP_RC=$?
+    kill "$wd" 2>/dev/null
+    wait "$wd" 2>/dev/null
+    KILLED[node$1]=1
+}
+
+# POST to an admin port: ADMIN_CODE is the HTTP status, ADMIN_BODY the body.
+admin_post() {
+    ADMIN_CODE=$(curl -s -o "$SC_DIR/admin.body" -w '%{http_code}' -X POST --max-time 10 "http://127.0.0.1:$1$2" 2>/dev/null)
+    ADMIN_CODE=${ADMIN_CODE:-000}
+    ADMIN_BODY=$(tr -d '\n' < "$SC_DIR/admin.body" 2>/dev/null)
+}
+
+# Both logic nodes have a verified link to each other, and the gateways to both.
+mesh_up() {
+    [[ $(metric "$(node_admin 0)" gs_node_peer_up) == 1 && $(metric "$(node_admin 1)" gs_node_peer_up) == 1 ]] &&
+        gateway_links_up
+}
+
+# The owner records of players FIRST..FIRST+N-1 in Redis: "dead none n0 n1"
+# (records naming an incarnation that is no longer its node's, no record,
+# then the records naming each live node).
+OWNERS_LUA='local first, n, nodes = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+local live, dead, none = {}, 0, 0
+for i = 0, nodes - 1 do live[i] = 0 end
+for id = first, first + n - 1 do
+  local cur = redis.call("GET", "gs:owner:player:" .. id)
+  if not cur then none = none + 1 else
+    local node, inc = string.match(cur, "^(%d+):(%d+):")
+    if node and redis.call("GET", "gs:node:" .. node) == inc then
+      live[tonumber(node)] = live[tonumber(node)] + 1
+    else dead = dead + 1 end
+  end
+end
+local out = {dead, none}
+for i = 0, nodes - 1 do out[#out + 1] = live[i] end
+return out'
+owners() { "$REDIS_CLI" -p "$RP" EVAL "$OWNERS_LUA" 0 "$1" "$2" "$NODES" 2>/dev/null | paste -sd ' '; }
 
 # ---------------------------------------------------------------- scenarios
 
@@ -742,6 +817,208 @@ sc_login_storm() {
     note "40,000 in after $slowest s, longest shard stall ${stall:-NA} s (${stall_end:-NA} s once the bots closed)"
 }
 
+sc_migrate_under_load() {
+    start_cluster || return 1
+    # 200 bots x 10 cmd/s; the bots spread their 200 migrations over 80% of
+    # the 12.5 s: 20 a second for 10 s, through the gateway's POST /migrate.
+    start_bots bots 1 --bots 200 --seconds 12.5 --rate 10 --migrations 200 --hostile 0
+    wait_bots
+    check_bots
+    local out unknown
+    out=$(nodes_sum gs_node_migrations_out_total)
+    unknown=$(nodes_sum gs_node_unknown_total)
+    check "all 200 migrations completed: the target took every player over" "$([[ $out == 200 ]] && echo 1 || echo 0)" \
+        "$out handed over, $(nodes_sum gs_node_migrations_kept_total) kept, $(nodes_sum gs_node_migrations_resolved_total) decided by Redis"
+    check "l_unknown sent no more often than there were migrations" \
+        "$([[ $unknown != NA ]] && ! lt 200 "$unknown" && echo 1 || echo 0)" "$unknown"
+    note "migration (request -> the new owner's key deltas) p50 $(json "$SC_DIR/bots.json" migrate_p50_us) us, l_unknown $unknown, retry_later $(json "$SC_DIR/bots.json" results.retry_later), p99 $(json "$SC_DIR/bots.json" latency_us.p99) us"
+}
+
+# Every bot's player has an owner record naming a live node, and each node
+# holds as many players as the records name it.
+check_owners() {   # LABEL BOTS
+    local dead none l0 l1 p0 p1 settled=0
+    WANT=$2
+    wait_until 15 '[[ $(nodes_sum gs_node_players) == "$WANT" && $(nodes_sum gs_node_migrations_in_progress) == 0 ]]' && settled=1
+    sleep 1
+    read -r dead none l0 l1 <<< "$(owners 100000 "$2")"
+    p0=$(node_players 0)
+    p1=$(node_players 1)
+    check "$1: every owner record names one live node, which holds the player" \
+        "$([[ $settled == 1 && $dead == 0 && $none == 0 && $l0 == "$p0" && $l1 == "$p1" ]] && echo 1 || echo 0)" \
+        "records: node 0 $l0, node 1 $l1, dead incarnation $dead, none $none; held: node 0 $p0, node 1 $p1"
+}
+
+# 200 migrations from node 0 to node 1 in flight: node 1 is stopped, so they
+# wait in its socket.
+migrations_in_flight() {   # LABEL
+    local code inflight
+    kill -STOP "${PID[node1]}"
+    admin_post "$(node_admin 0)" "/migrate?to=1&count=200"
+    code=$ADMIN_CODE
+    sleep 0.5
+    inflight=$(metric "$(node_admin 0)" gs_node_migrations_in_progress)
+    check "$1: 200 migrations from node 0 to node 1 in progress" "$([[ $code == 200 && $inflight == 200 ]] && echo 1 || echo 0)" \
+        "POST /migrate: $code $ADMIN_BODY; in progress $inflight"
+}
+
+sc_migrate_kill() {
+    start_cluster || return 1
+    start_bots bots 1 --bots 600 --seconds 26 --rate 10 --hostile 0 --outage-ms 3000,20000
+    wait_measuring bots || return 1
+    sleep 3
+    # (a) the target dies: node 0 hears no answer, its link to node 1
+    # drops, Redis still names node 0, which serves the 200 again.
+    migrations_in_flight "a"
+    kill -9 "${PID[node1]}" 2>/dev/null
+    wait "${PID[node1]}" 2>/dev/null
+    log "$SC: (a) target node 1 killed with 200 migrations in flight"
+    sleep 1
+    start_node 1
+    check_owners "a" 600
+    local kept resolved
+    kept=$(metric "$(node_admin 0)" gs_node_migrations_kept_total)
+    resolved=$(metric "$(node_admin 0)" gs_node_migrations_resolved_total)
+    check "a: node 0 asked Redis about all 200 and kept them" "$([[ $kept == 200 && $resolved == 200 ]] && echo 1 || echo 0)" \
+        "kept $kept, decided by Redis $resolved, lost $(metric "$(node_admin 0)" gs_node_migrations_lost_total)"
+    wait_until 15 mesh_up
+    sleep 1
+    # (b) the source dies: node 1 takes the 200 over when it runs again
+    # (the owner records still name node 0's old token), the gateway follows
+    # its l_moved; node 0's other players come back when it restarts.
+    migrations_in_flight "b"
+    kill9 node0
+    kill -CONT "${PID[node1]}"
+    log "$SC: (b) source node 0 killed with 200 migrations in flight, node 1 continued"
+    sleep 1
+    start_node 0
+    check_owners "b" 600
+    local in held_b
+    held_b="node 0 $(node_players 0), node 1 $(node_players 1)"
+    in=$(metric "$(node_admin 1)" gs_node_migrations_in_total)
+    check "b: node 1 took the 200 over" "$([[ $in == 200 ]] && echo 1 || echo 0)" "$in"
+    wait_bots
+    check_bots
+    note "players held after (b): $held_b; bots logged in again by the gateway $(json "$SC_DIR/bots.json" relogins_seen)"
+}
+
+sc_drain() {
+    start_cluster || return 1
+    start_bots bots 1 --bots 400 --seconds 20 --rate 10 --hostile 0
+    wait_measuring bots || return 1
+    sleep 3
+    local code t0 drained=0 back=0
+    t0=$(now_ms)
+    admin_post "$(node_admin 1)" /drain
+    code=$ADMIN_CODE
+    wait_until 10 '[[ $(node_players 1) == 0 ]]' && drained=1
+    check "POST /drain: node 1 holds no players within 10 s" "$([[ $code == 202 && $drained == 1 ]] && echo 1 || echo 0)" \
+        "$code $ADMIN_BODY; $(node_players 1) left after $(( $(now_ms) - t0 )) ms, node 0 holds $(node_players 0)"
+    stop_node 1
+    check "node 1 exits with 0 after SIGTERM, drained" "$([[ $STOP_RC == 0 ]] && echo 1 || echo 0)" "status $STOP_RC"
+    start_node 1
+    wait_until 15 mesh_up
+    t0=$(now_ms)
+    admin_post "$(node_admin 0)" /rebalance
+    code=$ADMIN_CODE
+    wait_until 10 '[[ $(node_players 1) == 200 ]]' && back=1
+    check "POST /rebalance on node 0: node 1 holds its 200 players again" "$([[ $code == 202 && $back == 1 ]] && echo 1 || echo 0)" \
+        "node 1 holds $(node_players 1) after $(( $(now_ms) - t0 )) ms"
+    wait_bots
+    check_bots
+    local drops
+    drops=$(json "$SC_DIR/bots.json" drops)
+    check "no bot connection dropped" "$([[ $drops == 0 ]] && echo 1 || echo 0)" "$drops"
+    note "migrations: node 1 out $(metric "$(node_admin 1)" gs_node_migrations_out_total) (restarted), node 0 out $(metric "$(node_admin 0)" gs_node_migrations_out_total); retry_later $(json "$SC_DIR/bots.json" results.retry_later), p99 $(json "$SC_DIR/bots.json" latency_us.p99) us"
+}
+
+# Drain node I, stop it, start it as gs_logic, give it its players back
+# from node O.
+upgrade_node() {
+    local i=$1 o=$2 code drained=0 back=0
+    admin_post "$(node_admin "$i")" /drain
+    code=$ADMIN_CODE
+    wait_until 15 "[[ \$(node_players $i) == 0 ]]" && drained=1
+    check "node $i (gs_logic_v1) drained" "$([[ $code == 202 && $drained == 1 ]] && echo 1 || echo 0)" \
+        "$(node_players "$i") left, node $o holds $(node_players "$o")"
+    stop_node "$i"
+    check "node $i (gs_logic_v1) exits with 0 after SIGTERM" "$([[ $STOP_RC == 0 ]] && echo 1 || echo 0)" "status $STOP_RC"
+    NODE_BIN_BY[$i]=gs_logic
+    start_node "$i"
+    wait_until 15 mesh_up
+    admin_post "$(node_admin "$o")" /rebalance
+    code=$ADMIN_CODE
+    wait_until 15 "[[ \$(node_players $i) == 200 ]]" && back=1
+    check "node $i (gs_logic) holds its 200 players again after /rebalance on node $o" \
+        "$([[ $code == 202 && $back == 1 ]] && echo 1 || echo 0)" "$(node_players "$i")"
+    log "$SC: node $i upgraded"
+}
+
+sc_rolling_upgrade() {
+    NODE_BIN_BY[0]=gs_logic_v1
+    NODE_BIN_BY[1]=gs_logic_v1
+    start_cluster || return 1
+    start_bots bots 1 --bots 400 --seconds 30 --rate 10 --hostile 0
+    wait_measuring bots || return 1
+    sleep 3
+    upgrade_node 1 0
+    upgrade_node 0 1
+    local v1
+    v1=$(grep -c 'release 1' "$SC_DIR/logic0.log" "$SC_DIR/logic1.log" | awk -F: '{ s += $2 } END { print s }')
+    check "both nodes ran gs_logic_v1 first, then gs_logic" \
+        "$([[ $v1 == 2 ]] && grep -q 'release 2' "$SC_DIR/logic0.log" && grep -q 'release 2' "$SC_DIR/logic1.log" && echo 1 || echo 0)"
+    wait_bots
+    check_bots
+    local drops vip
+    drops=$(json "$SC_DIR/bots.json" drops)
+    vip=$(json "$SC_DIR/bots.json" vip_set)
+    check "no bot connection dropped during the upgrade" "$([[ $drops == 0 ]] && echo 1 || echo 0)" "$drops"
+    check "vip_level (release 2) is set in the saves and equal in the replicas" \
+        "$([[ $vip != NA && $vip -gt 0 ]] && echo 1 || echo 0)" "set in $vip of $(json "$SC_DIR/bots.json" verify_checked) saves checked"
+    note "retry_later $(json "$SC_DIR/bots.json" results.retry_later), p99 $(json "$SC_DIR/bots.json" latency_us.p99) us, completed $(json "$SC_DIR/bots.json" completed) of $(json "$SC_DIR/bots.json" target)"
+}
+
+sc_config_reload() {
+    "$BIN/gs_logic" --write-config "$SC_DIR/config.bin" >/dev/null || return 1
+    NODE_ARGS=(--config-file "$SC_DIR/config.bin")
+    start_cluster || return 1
+    # Six 3-second windows; the table changes in the third.
+    start_bots bots 1 --bots 400 --schedule 10:3,10:3,10:3,10:3,10:3,10:3 --hostile 0
+    wait_measuring bots || return 1
+    sleep 7.5
+    "$BIN/gs_logic" --write-config "$SC_DIR/config.bin" --farm-gold-per-level 60 --config-version 2 >/dev/null
+    local i code ok=1 bodies=""
+    for ((i = 0; i < NODES; i++)); do
+        admin_post "$(node_admin "$i")" /reload-config
+        code=$ADMIN_CODE
+        [[ $code == 200 ]] || ok=0
+        bodies+="${bodies:+; }node $i: $code $ADMIN_BODY"
+    done
+    local versions
+    versions=$(nodes_sum gs_node_config_version)
+    check "POST /reload-config: every shard of both nodes uses version 2" \
+        "$([[ $ok == 1 && $versions == $((2 * NODES * SHARDS)) ]] && echo 1 || echo 0)" "$bodies"
+    wait_bots
+    check_bots
+    local before after p
+    before=$(python3 -c 'import json, sys
+s = json.load(open(sys.argv[1]))["segments"]
+print(" ".join("%d..%d" % (x["price_min"], x["price_max"]) for x in s))' "$SC_DIR/bots.json" 2>/dev/null)
+    read -r p0 p1 p2 p3 p4 p5 <<< "$before"
+    check "upgrades before the reload cost 100 gold per level" "$([[ $p0 == 100..100 && $p1 == 100..100 ]] && echo 1 || echo 0)" \
+        "windows 0-1: $p0, $p1"
+    check "upgrades after the reload cost 60 gold per level" \
+        "$([[ $p3 == 60..60 && $p4 == 60..60 && $p5 == 60..60 ]] && echo 1 || echo 0)" "windows 3-5: $p3, $p4, $p5 (the reload's window: $p2)"
+    local reload normal
+    read -r reload normal <<< "$(python3 -c 'import json, statistics, sys
+s = json.load(open(sys.argv[1]))["segments"]
+p = [x["p99"] for x in s]
+print(p[2], statistics.median([p[1], p[3], p[4]]))' "$SC_DIR/bots.json" 2>/dev/null)"
+    check "p99 of the window with the reload stays under twice normal" \
+        "$([[ -n $reload && -n $normal ]] && ! lt "$((2 * ${normal%.*}))" "$reload" && echo 1 || echo 0)" \
+        "$reload us, normal $normal us"
+}
+
 # ---------------------------------------------------------------- driver
 
 printf 'scenario\tresult\trequired\tdetail\n' > "$OUT_ROOT/summary.tsv"
@@ -751,7 +1028,7 @@ for SC in "${scenarios[@]}"; do
     rm -rf "$SC_DIR"
     mkdir -p "$SC_DIR"
     NODES=2 SHARDS=2 GATEWAYS=1
-    NODE_ARGS=() GW_ARGS=() GW_ARGS_BY=()
+    NODE_ARGS=() GW_ARGS=() GW_ARGS_BY=() NODE_BIN_BY=()
     PID=() KILLED=() BOT_PID=() BOT_RC=()
     SC_FAILED=0 NOTES=""
     req=no

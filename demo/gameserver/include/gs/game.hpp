@@ -45,9 +45,12 @@ constexpr std::uint32_t kSlgHeroes = 40;
 constexpr std::uint32_t kSlgItemKinds = 200;
 constexpr std::uint32_t kSlgFirstItem = 1000;
 
-inline void add_slg_profile(TypedXBuffer<game::Player>& p) {
+// PlayerT: game::Player, or game_v1::Player in gs_logic_v1 (the previous
+// release of the server).
+template <typename PlayerT>
+void add_slg_profile(TypedXBuffer<PlayerT>& p) {
     p.edit(
-        [](game::Player& v) {
+        [](PlayerT& v) {
             for (std::uint32_t hero = std::uint32_t(v.heroes.size()) + 1; hero <= kSlgHeroes; ++hero) {
                 game::Hero& h = v.heroes.emplace_back();
                 h.id = hero;
@@ -60,21 +63,23 @@ inline void add_slg_profile(TypedXBuffer<game::Player>& p) {
 }
 
 // collect under the slg profile: one more of an item that rotates with the gold.
-inline void collect_item(TypedXBuffer<game::Player>& p) {
+template <typename PlayerT>
+void collect_item(TypedXBuffer<PlayerT>& p) {
     p.edit(
-        [](game::Player& v) {
+        [](PlayerT& v) {
             const std::uint32_t item = kSlgFirstItem + std::uint32_t((v.gold / 100) % kSlgItemKinds);
             v.items[item] += 1;
         },
         64);
 }
 
-// The static configuration table, as the offline tool would build it.
-inline std::string build_config() {
+// The static configuration table, as the offline tool would build it
+// (gs_logic --write-config writes one to a file, --config-file reads it).
+inline std::string build_config(std::int64_t farm_gold_per_level = kFarmGoldPerLevel, std::uint32_t version = 1) {
     auto t = TypedXBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
-    t.root().version() = 1;
+    t.root().version() = version;
     t.edit(
-        [](game::ConfigTable& c) {
+        [&](game::ConfigTable& c) {
             auto add = [&](game::Building b, std::int32_t max_level, std::int64_t gold) {
                 game::BuildingConfig& e = c.buildings.emplace_back();
                 e.building = std::uint32_t(b);
@@ -82,7 +87,7 @@ inline std::string build_config() {
                 e.gold_per_level = gold;
             };
             add(game::Building::town_hall, 25, 200);
-            add(game::Building::farm, kFarmMaxLevel, kFarmGoldPerLevel);
+            add(game::Building::farm, kFarmMaxLevel, farm_gold_per_level);
             add(game::Building::barracks, 20, 150);
         },
         256);

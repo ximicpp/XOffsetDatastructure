@@ -38,6 +38,14 @@
 //   5. logic nodes never forward player commands to each other: a node that
 //      does not hold the player answers `retry_later` and tells the gateway
 //      (l_unknown), which logs the session in again where the player is.
+//
+// A migration is a two-step handoff between logic nodes (migrate.hpp): the
+// source keeps the player, answers its commands `retry_later` and sends
+// n_migrate; the target loads the images, moves the owner record in Redis
+// (transfer) and only then takes the player over, answers n_migrate_ack and
+// tells the gateway (l_moved). The source drops the player when the ack says
+// ok, serves it again when it says fail, and asks Redis when no ack comes
+// within 2 s or the link drops.
 #ifndef GS_PROTOCOL_HPP
 #define GS_PROTOCOL_HPP
 
@@ -74,7 +82,7 @@ enum Frame : std::uint8_t {
     // logic -> gateway
     l_ack = 60,         // u32 node id, u32 shards, u64 incarnation (new at every start), then a schema ack
     l_downlink = 61,    // u64 player, u8 stream, u8 DeltaFlags, u16 0, u32 seq, delta
-    l_moved = 62,       // u64 player, u32 node now owning it, u32 0
+    l_moved = 62,       // u64 player, u32 node now holding it, u32 node it came from (both ends of a migration send it)
     l_login_ok = 63,    // u64 player, u32 last_seq, u8 LoginFlags, 3 B 0
     l_login_fail = 64,  // u64 player, u8 LoginFail, 3 B 0, u32 node (for redirect)
     l_result = 65,      // u64 player, u32 seq, u8 Result, 3 B 0
@@ -85,9 +93,10 @@ enum Frame : std::uint8_t {
     n_ack = 81,      // u32 node id, u32 0, then a schema ack
     n_join = 82,     // u64 alliance, u64 player, u32 reply node, u32 0
     n_joined = 83,   // u64 player, u64 alliance (0: full; kJoinUnavailable: not loaded now)
-    n_migrate = 84,  // u64 player, u32 gateway, u32 last_seq, u8 dirty, 3 B 0, u32 owner token size,
-                     // u32 player wire size, u32 0, the source's owner token (store.hpp), zero bytes to a
-                     // multiple of 8, player wire, zero bytes to a multiple of 8, city wire
+    n_migrate = 84,  // u64 player, u64 migration, u32 source node, u32 gateway, u32 last_seq, u32 owner token
+                     // size, u32 player wire size, u32 0, the source's owner token (store.hpp), zero bytes to
+                     // a multiple of 8, player wire, zero bytes to a multiple of 8, city wire (migrate.hpp)
+    n_migrate_ack = 85,  // u64 player, u64 migration, u8 1 (taken over) or 0 (refused: the source keeps it), 3 B 0, u32 0
 };
 
 // n_joined: the alliance is not loaded on its node now (its claim is in

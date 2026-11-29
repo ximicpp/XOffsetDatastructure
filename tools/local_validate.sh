@@ -54,11 +54,11 @@
 #             processes over TCP (handshake, snapshots, deltas, write-backs); release and
 #             daily only
 #   gameserver the multi-process game server demo (demo/gameserver), GCC 16 Release (C++26
-#             reflection): gs_logic, gs_gateway, gs_bot and the unit tests, then CTest -L demo:
-#             the unit tests, the end-to-end run and tools/run_faults.sh all (the scenarios in
-#             demo/gameserver/tools/faults_required.txt must pass, the others report). Needs
-#             redis-server and redis-cli on the host (copied with their libraries into the
-#             cache and run in the image); release and daily only
+#             reflection): gs_logic, gs_logic_v1, gs_gateway, gs_bot and the unit tests, then
+#             CTest -L demo: the unit tests, the end-to-end run and tools/run_faults.sh all (the
+#             scenarios in demo/gameserver/tools/faults_required.txt must pass, the others
+#             report). Needs redis-server and redis-cli on the host (copied with their
+#             libraries into the cache and run in the image); release and daily only
 # The C++20/C++23 build matrix (XOFFSET_CXX_STANDARD, XOFFSET_RECORD field lists), each
 # column a Release build + full CTest unless named -asan:
 #   gcc13-c++20          the host's GCC 13         gcc13-c++20-asan    same, Debug + ASan/UBSan
@@ -446,7 +446,7 @@ step_gameserver() {
     in_gcc "cmake -S . -B '$WORK/gameserver' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
             -DXOFFSET_BUILD_GAMESERVER_DEMO=ON -DXOFFSET_BUILD_TESTS=ON -DXOFFSET_BUILD_TOOLS=OFF \
             -DXOFFSET_BUILD_EXAMPLES=OFF '-DGS_REDIS_SERVER=$rb/bin/redis-server' '-DGS_REDIS_CLI=$rb/bin/redis-cli' &&
-        cmake --build '$WORK/gameserver' --target gs_logic gs_gateway gs_bot gs_unit_tests --parallel $JOBS &&
+        cmake --build '$WORK/gameserver' --target gs_logic gs_logic_v1 gs_gateway gs_bot gs_unit_tests --parallel $JOBS &&
         PATH='$rb/bin':\$PATH ctest --test-dir '$WORK/gameserver' -L demo --output-on-failure --timeout 1800"
     local rc=$? sum="$WORK/gameserver/demo/gameserver/faults/summary.tsv"
     [[ -f $sum ]] && awk -F'\t' 'NR > 1 { printf "fault scenario %s: %s (%s)\n", $1, $2, $3 == "yes" ? "required" : "report-only" }' "$sum"
