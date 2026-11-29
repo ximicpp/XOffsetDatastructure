@@ -1126,7 +1126,10 @@ namespace detail {
             std::array<std::unique_ptr<char, Delete>, 5> wires;
             const char* current = nullptr;
         };
-#if defined(_MSC_VER) && !defined(__clang__)
+        // Every compiler on the MSVC ABI (cl, and clang-cl or clang with
+        // --target=*-windows-msvc) ignores the standard spelling and warns
+        // about it; they take only the msvc:: one, so both lay this out alike.
+#if defined(_MSC_VER)
         [[msvc::no_unique_address]]
 #else
         [[no_unique_address]]
