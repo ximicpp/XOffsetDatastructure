@@ -16,7 +16,10 @@ of this file and in the pull requests.
   publisher with `apply_sync`; new test `test_storage_headers_warnings` builds the storage headers as
   C++17 with `-Wall -Wextra -Wpedantic` (MSVC `/W3`), warnings as errors; GCC builds
   `test_shared_delta_publisher` with warnings as errors (the only context that reproduced the GCC 13
-  warning). No change to the wire format or to the generated code of C++20 and later builds.
+  warning). No change to the wire format. The generated code changes only where the bound is checked
+  (two instructions fewer in each `give`; the publisher's D3 send stages measure +0.06% to +0.19% Ir from
+  register allocation around it) and, with Clang, in how `stable_erase_if` splits that inline copy
+  (same instruction count); the Ir gate's stages are unchanged.
 - Hardened builds (`XOFFSET_PIN_QUARANTINE`, set by `XOFFSET_HARDENED`) refuse to save, send or clone
   inside a pin scope: `save`, `save_verified`, `save_verified_into`, `save_delta`, `save_delta_into`
   (string and span), `clone`, `clone_into` and their `try_*` forms, on `XBuffer` and `TypedXBuffer<T>`,
