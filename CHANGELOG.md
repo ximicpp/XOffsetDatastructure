@@ -5,6 +5,15 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Hardened builds (`XOFFSET_PIN_QUARANTINE`, set by `XOFFSET_HARDENED`) refuse to save, send or clone
+  inside a pin scope: `save`, `save_verified`, `save_verified_into`, `save_delta`, `save_delta_into`
+  (string and span), `clone`, `clone_into` and their `try_*` forms, on `XBuffer` and `TypedXBuffer<T>`,
+  throw (or return) `XErrc::borrowed` inside any `edit()`, `read()` or `build()` scope, whether or not
+  a block was freed there; the buffer is not changed, no failure is recorded on it and the output is
+  left empty. Before, such an image, delta or clone held quarantined blocks that full-tier receivers
+  rejected (`invalid_payload`), and the next delta failed with `delta_base_mismatch`. `save_compact`
+  stays allowed. Default builds are unchanged (same instructions). New test `test_pin_scope_emit`
+  (default, `_hardened`, `_noexc`, `_hardened_noexc`).
 - Version macros: new header `xoffset_version.hpp` (included by every library header) defines
   `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`, `XOFFSET_VERSION_PRERELEASE`, `XOFFSET_VERSION_STRING`
   and `XOFFSET_VERSION_AT_LEAST(major, minor, patch)`, so code that does not use CMake can test the

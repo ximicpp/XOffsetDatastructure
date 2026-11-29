@@ -1007,6 +1007,52 @@ namespace XOffsetDatastructure {
                 "); it emits no wire until clear_error()");
         }
 
+        // Pin quarantine builds (XOFFSET_PIN_QUARANTINE, set by
+        // XOFFSET_HARDENED) emit only outside pin scopes: a block retired in
+        // a scope waits in the quarantine, in neither the live set nor the
+        // free directory, so an image, delta or clone made inside one is not
+        // exactly covered and full-tier receivers reject it. The image, delta
+        // and clone entries call this first. Inside any scope (edit, read,
+        // build; blocks retired or not) `out`, when given, is cleared and
+        // XException(borrowed) is thrown; without exceptions the fatal handler
+        // is called (the try_* entries return the error). The buffer is not
+        // changed and no failure is recorded on it. save_compact writes a new
+        // layout and is not refused. Other builds: no code.
+        XOFFSET_DETAIL_INLINE void refuse_pinned_emit(const char* entry, std::string* out = nullptr) const {
+            if constexpr (detail::pin_quarantine) {
+                if (pinned()) [[unlikely]] refuse_pinned_emit_slow(entry, out);
+            } else {
+                (void)entry;
+                (void)out;
+            }
+        }
+        XOFFSET_DETAIL_INLINE detail::vstatus refuse_pinned_emit_v(const char* entry, std::string* out = nullptr) const {
+            if constexpr (detail::pin_quarantine) {
+                if (pinned()) [[unlikely]] return refuse_pinned_emit_v_slow(entry, out);
+            } else {
+                (void)entry;
+                (void)out;
+            }
+            return detail::vok();
+        }
+        static std::string pinned_emit_message(const char* entry) {
+            return std::string(entry) +
+                ": a pin scope (edit, read, build) is open; hardened builds emit only outside scopes";
+        }
+        [[noreturn]] XOFFSET_DETAIL_COLD static void refuse_pinned_emit_slow(const char* entry, std::string* out) {
+            if (out) out->clear();
+            const std::string message = pinned_emit_message(entry);
+#if XOFFSET_NO_EXCEPTIONS
+            detail::fatal(XErrc::borrowed, message.c_str());
+#else
+            throw XException(XErrc::borrowed, message);
+#endif
+        }
+        XOFFSET_DETAIL_COLD static detail::vstatus refuse_pinned_emit_v_slow(const char* entry, std::string* out) {
+            if (out) out->clear();
+            XOFFSET_VFAIL(XException, XErrc::borrowed, pinned_emit_message(entry));
+        }
+
         // Pin scope bracket (XBuffer::read / edit use it; nests). Entering
         // fails only when no control block can be made.
         bool pin_enter() noexcept {

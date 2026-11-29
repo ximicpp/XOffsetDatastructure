@@ -201,7 +201,10 @@
 //   XOFFSET_PIN_QUARANTINE   a block retired inside an edit() / read() scope
 //                            is not reused before the scope closes, so a plain
 //                            reference the operation invalidated still reads
-//                            its old bytes.
+//                            its old bytes. Inside any pin scope the image,
+//                            delta and clone entries refuse with borrowed
+//                            (XBufferCore::refuse_pinned_emit); save_compact
+//                            is allowed.
 //   XOFFSET_SAVE_SELF_CHECK  save_verified(_into) re-checks the arena header
 //                            and that the output does not overlap the source.
 //   XOFFSET_SCRUB_RESET      reset() zeroes the payload it discards. Off: the

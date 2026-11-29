@@ -428,8 +428,9 @@ world.edit([&](View& w) {                  // pinned scope: plain references, as
   `std::vector`): after growth or erasure, earlier references must not be used, and reclaimed blocks
   may be reused by another container right away. When compiled with `XOFFSET_PIN_QUARANTINE=1`
   (the default with `XOFFSET_HARDENED=1`), reclaimed blocks are reused only after the scope ends, so
-  invalidated references still read the old content; in those builds save and send after the scope
-  returns, not inside it (section 3.6). f must not return a pointer, reference, `string_view` or
+  invalidated references still read the old content; in those builds the save, delta and clone calls
+  refuse inside any pin scope with `borrowed`: save, send and clone after the scope returns
+  (section 3.6). f must not return a pointer, reference, `string_view` or
   `span` (checked at compile time). Use it on hot paths and to hand data to existing code that takes
   `T&`.
 - `plain_root()` is the old `root()`: an unprotected plain reference that dangles when the buffer
@@ -454,10 +455,19 @@ touch log.
   behind them (slot storage, the owner lookup, the control-block pool) lock internally. One
   `XBufferPool` and one `XReceiver` can be shared by several threads, each loading into its own
   buffer.
-- With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, do not save or send inside an `edit()`
-  scope (`save_verified`, `save_compact`, `save_delta_into`): blocks freed inside the scope rejoin the
-  free directory only when it ends, and the receiver rejects that wire or delta. Save after the scope
-  returns. Default builds are not affected.
+- With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, save, send and clone outside pin scopes.
+  Blocks freed inside a scope rejoin the free directory only when it ends, so an image, delta or clone
+  made inside one would not be exactly covered by live blocks and holes, and full-tier receivers would
+  reject it. These builds therefore refuse `save`, `save_verified`, `save_verified_into`,
+  `save_delta`, `save_delta_into` (both overloads), `clone`, `clone_into` and their `try_*` forms
+  inside any `edit()`, `read()` or `build()` scope, whether or not a block was freed, on `XBuffer`
+  and `TypedXBuffer<T>` alike: the call throws `XException` with `XErrc::borrowed` (without
+  exceptions the fatal handler runs; the `try_*` forms return the error), the buffer is not changed,
+  no failure is recorded on it and an output string is left empty. An exception that leaves `f`
+  is recorded by `edit()` / `build()` like any failure inside the scope (section 3.5), so catch it
+  there or, better, save after the scope returns; a delta stream simply continues with the next
+  call. `save_compact` writes a new layout and works inside a scope. Default builds are not
+  affected.
 
 Several threads reading one buffer at the same time is not supported in 2.0.0-preview.6.
 
@@ -774,7 +784,7 @@ if (world.relayout_advised()) (void)world.relayout();   // TypedXBuffer<World>
 | --- | --- |
 | Memory allocated by hand (for example `XBuffer::allocator<T>()`, `arena()->allocate_aligned`) that is not reachable from the root must be freed before `save_verified` | The saved wire fails validation on load (the tiling check fails) |
 | One buffer, with its proxies, handles, baselines and scopes, is used by one thread at a time, reads included (section 3.6) | Data race, undefined behavior: a buffer can stay pinned for good (later growth fails with `borrowed`), and a proxy can outlive its buffer |
-| With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, nothing is saved or sent inside an `edit()` scope (section 3.6) | The receiver rejects the wire or delta |
+| With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, nothing is saved, sent or cloned inside a pin scope (`edit`, `read`, `build`; section 3.6); `save_compact` is allowed | The call is refused with `borrowed` (the buffer is unchanged, nothing is recorded on it) |
 | Never move-assign a container into a container in its own subtree (or the other way round, section 3.3) | Undefined behavior in Release builds |
 | The buffer object outlives its `XHandle`s and borrowed spans | Dangling access |
 | All translation units in one executable use the same header version, compile options and toolchain | Inconsistent layout or schema identity; two XOffset versions in one linked image are refused by the configuration check (next row) |
