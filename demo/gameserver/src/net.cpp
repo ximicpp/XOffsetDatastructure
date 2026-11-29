@@ -118,8 +118,8 @@ Loop::~Loop() {
     if (ep_ >= 0) ::close(ep_);
 }
 
-void Loop::listen(int fd, std::size_t max_frame, OnAccept on_accept) {
-    listeners_.push_back(Listener{fd, max_frame, std::move(on_accept)});
+void Loop::listen(int fd, Framing framing, std::size_t max_frame, OnAccept on_accept) {
+    listeners_.push_back(Listener{fd, framing, max_frame, std::move(on_accept)});
 #ifdef __linux__
     epoll_event ev{};
     ev.events = EPOLLIN;
@@ -128,10 +128,11 @@ void Loop::listen(int fd, std::size_t max_frame, OnAccept on_accept) {
 #endif
 }
 
-Conn& Loop::adopt(int fd, std::size_t max_frame) {
+Conn& Loop::adopt(int fd, Framing framing, std::size_t max_frame) {
     auto c = std::make_unique<Conn>();
     c->id = next_id_++;
     c->fd = fd;
+    c->framing = framing;
     c->max_frame = max_frame;
     c->last_recv_us = now_us();
     Conn& ref = *c;
@@ -161,8 +162,10 @@ void Loop::send(Conn& c, std::uint8_t type, std::string_view body) { send(c, typ
 
 void Loop::send(Conn& c, std::uint8_t type, std::string_view head, std::string_view body) {
     if (c.dead || c.closing) return;
-    append_frame(c.out, type, head, body);
-    pending_out_.fetch_add(5 + head.size() + body.size(), std::memory_order_relaxed);
+    const std::size_t before = c.out.size();
+    if (c.framing == Framing::server) append_server_frame(c.out, type, head, body);
+    else append_frame(c.out, type, head, body);
+    pending_out_.fetch_add(c.out.size() - before, std::memory_order_relaxed);
     queue(c);
 }
 
@@ -226,10 +229,12 @@ void Loop::read_ready(Conn& c) {
         return;
     }
     bool bad = false;
-    const std::size_t used = split_frames(c.in, c.max_frame, bad, [&](std::uint8_t type, std::string_view body) {
+    auto handle = [&](std::uint8_t type, std::string_view body) {
         if (on_frame_) on_frame_(c, type, body);
         return !c.dead;
-    });
+    };
+    const std::size_t used = c.framing == Framing::server ? split_server_frames(c.in, c.max_frame, bad, handle)
+                                                          : split_frames(c.in, c.max_frame, bad, handle);
     if (bad) {  // before buffering anything more
         close(c);
         return;
@@ -297,7 +302,7 @@ void Loop::accept_ready(std::size_t i) {
         if (fd < 0) break;
         set_nonblocking(fd);
         set_nodelay(fd);
-        Conn& c = adopt(fd, listeners_[i].max_frame);
+        Conn& c = adopt(fd, listeners_[i].framing, listeners_[i].max_frame);
         if (listeners_[i].on_accept) listeners_[i].on_accept(c);
     }
 }

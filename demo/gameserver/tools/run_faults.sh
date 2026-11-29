@@ -11,12 +11,14 @@
 # faults_required.txt must pass; the others are report-only: their result is
 # printed and written to the summary, the exit status leaves them out.
 #
-# Checks every scenario makes: the bots exit with 0 (no timeouts, completion
-# of the target, a random sample of saves equal to the replicas); no server
-# exits on its own; after SIGTERM every server exits with 0.
+# Checks every scenario makes: the bots exit with 0 (no timeouts, every
+# command answered, completion of the target, a random sample of saves equal
+# to the replicas); no server exits on its own; after SIGTERM every server
+# exits with 0.
 #
 #   baseline       1,000 bots x 10 cmd/s for 20 s with session resumes,
-#                  migrations and the hostile-client checks; no fault
+#                  migrations and the hostile-client checks; no fault. The
+#                  servers count every hostile input they refused
 #   node-kill      kill -9 logic node 1 at second 4, restart it at second 5
 #   gateway-kill   kill -9 the gateway at second 4; the nodes must unload its
 #                  players within the grace period (3 s) + 2 s; the gateway
@@ -26,8 +28,9 @@
 #   login-storm    40,000 bots log in at once (2 nodes, 3 gateways)
 #
 # The default topology: 1 Redis, 2 logic nodes with 2 shards each, 1
-# gateway, 200 bots x 10 cmd/s for 12 s; faults are timed from the start of
-# the bots' measurement.
+# gateway (100 commands per second per session), 200 bots x 10 cmd/s for
+# 12 s; faults are timed from the start of the bots' measurement. Gateways
+# and bots share a new ticket secret (auth.key in OUT_DIR).
 #
 # Env: REDIS_SERVER and REDIS_CLI (default: from PATH), GS_FAULTS_PORT (base
 # port, default 17000; uses the 60 ports above it), OUT_DIR (logs, reports
@@ -46,6 +49,8 @@ P=${GS_FAULTS_PORT:-17000}
 OUT_ROOT=${OUT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/gsfaults.XXXXXX")}
 mkdir -p "$OUT_ROOT"
 OUT_ROOT=$(cd "$OUT_ROOT" && pwd)
+SECRET=$OUT_ROOT/auth.key
+head -c 32 /dev/urandom > "$SECRET"
 
 ALL_SCENARIOS="baseline node-kill gateway-kill redis-restart capacity login-storm"
 REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ')
@@ -106,7 +111,8 @@ start_node() {
 start_gateway() {
     local g=$1
     "$BIN/gs_gateway" --id "$g" --port "$(gw_port "$g")" --nodes "$(node_list)" --redis "127.0.0.1:$RP" \
-        --rate 1000 --admin-port "$(gw_admin "$g")" "${GW_ARGS[@]}" >>"$SC_DIR/gateway$g.log" 2>&1 &
+        --rate 100 --auth-secret-file "$SECRET" --admin-port "$(gw_admin "$g")" "${GW_ARGS[@]}" \
+        >>"$SC_DIR/gateway$g.log" 2>&1 &
     PID[gw$g]=$!
     unset "KILLED[gw$g]"
 }
@@ -163,7 +169,8 @@ start_cluster() {   # [redis mode]
 start_bots() {
     local name=$1 g=$2
     shift 2
-    "$BIN/gs_bot" --gateway "127.0.0.1:$(gw_port "$g")" --redis "127.0.0.1:$RP" --nodes "$NODES" \
+    "$BIN/gs_bot" --gateway "127.0.0.1:$(gw_port "$g")" --gateway-admin "127.0.0.1:$(gw_admin "$g")" \
+        --redis "127.0.0.1:$RP" --nodes "$NODES" --auth-secret-file "$SECRET" \
         --report "$SC_DIR/$name.json" "$@" >"$SC_DIR/$name.out" 2>"$SC_DIR/$name.log" &
     BOT_PID[$name]=$!
 }
@@ -213,7 +220,7 @@ check_bots() {
     for n in $(printf '%s\n' "${!BOT_RC[@]}" | sort); do
         rc=${BOT_RC[$n]}
         check "gs_bot $n exits with 0" "$([[ $rc == 0 ]] && echo 1 || echo 0)" \
-            "$(tail -n 1 "$SC_DIR/$n.out" 2>/dev/null); completed $(json "$SC_DIR/$n.json" completed) of $(json "$SC_DIR/$n.json" target), timeouts $(json "$SC_DIR/$n.json" timeouts), saves $(json "$SC_DIR/$n.json" verified)/$(json "$SC_DIR/$n.json" verify_checked)"
+            "$(tail -n 1 "$SC_DIR/$n.out" 2>/dev/null); completed $(json "$SC_DIR/$n.json" completed) of $(json "$SC_DIR/$n.json" target), timeouts $(json "$SC_DIR/$n.json" timeouts), unanswered $(json "$SC_DIR/$n.json" unresolved), saves $(json "$SC_DIR/$n.json" verified)/$(json "$SC_DIR/$n.json" verify_checked)"
     done
 }
 
@@ -266,12 +273,38 @@ node_players() { metric "$(node_admin "$1")" gs_node_players; }
 
 # ---------------------------------------------------------------- scenarios
 
+# at_least WHAT VALUE MIN: a counter reached MIN.
+at_least() {
+    check "$1" "$([[ $2 != NA ]] && ! lt "$2" "$3" && echo 1 || echo 0)" "$2"
+}
+
+nodes_sum() {   # NAME [FILTER]: a metric summed over the logic nodes
+    local i v t=0
+    for ((i = 0; i < NODES; i++)); do
+        v=$(metric "$(node_admin "$i")" "$1" "${2:-}")
+        [[ $v == NA ]] && { echo NA; return; }
+        t=$(awk -v a="$t" -v b="$v" 'BEGIN { print a + b }')
+    done
+    echo "$t"
+}
+
 sc_baseline() {
     start_cluster || return 1
     start_bots bots 1 --bots 1000 --seconds 20 --rate 10 --reconnects 20 --migrations 20 --hostile 1
     wait_bots
     check_bots
-    note "p50 $(json "$SC_DIR/bots.json" latency_us.p50) us, p99 $(json "$SC_DIR/bots.json" latency_us.p99) us, $(json "$SC_DIR/bots.json" throughput) cmd/s"
+    # The hostile inputs, as the servers counted them.
+    local gw
+    gw=$(gw_admin 1)
+    at_least "the gateway refused 2 hellos (bad schema, other protocol version)" "$(metric "$gw" gs_gateway_refused_hellos_total)" 2
+    at_least "the gateway refused 2 forged tickets (one under another player's id)" \
+        "$(metric "$gw" gs_gateway_refused_logins_total 'reason="bad_ticket"')" 2
+    at_least "the gateway refused 1 expired ticket" "$(metric "$gw" gs_gateway_refused_logins_total 'reason="expired_ticket"')" 1
+    at_least "the gateway answered rate_limited" "$(metric "$gw" gs_gateway_results_total 'code="rate_limited"')" 1
+    at_least "the nodes answered 1 replayed seq with duplicate" "$(nodes_sum gs_node_results_total 'code="duplicate"')" 1
+    at_least "the nodes answered 2 malformed commands" "$(nodes_sum gs_node_results_total 'code="malformed"')" 2
+    at_least "the nodes refused 2 commands (another player, unknown kind)" "$(nodes_sum gs_node_results_total 'code="refused"')" 2
+    note "p50 $(json "$SC_DIR/bots.json" latency_us.p50) us, p99 $(json "$SC_DIR/bots.json" latency_us.p99) us, mean $(json "$SC_DIR/bots.json" latency_us.mean) us, $(json "$SC_DIR/bots.json" throughput) cmd/s"
 }
 
 sc_node_kill() {

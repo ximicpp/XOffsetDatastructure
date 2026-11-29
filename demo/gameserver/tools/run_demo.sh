@@ -5,10 +5,12 @@
 #   demo/gameserver/tools/run_demo.sh BIN_DIR [bots] [seconds] [rate] [nodes] [shards]
 #
 # BIN_DIR holds gs_logic, gs_gateway and gs_bot. Needs redis-server on PATH
-# (or REDIS_SERVER=/path). Ports: REDIS_PORT (6390), GATEWAY_PORT (7100),
+# (or REDIS_SERVER=/path). Ports: REDIS_PORT (6390), GATEWAY_PORT (7100) and
+# GATEWAY_ADMIN_PORT (GATEWAY_PORT + 1),
 # logic nodes from NODE_PORT (7200). Logs and the JSON report go to OUT_DIR
-# (default: a new temporary directory). Exit status: the bots' (0 = every
-# check passed).
+# (default: a new temporary directory). The gateway and the bots share a new
+# ticket secret (OUT_DIR/auth.key). Exit status: the bots' (0 = every check
+# passed).
 set -euo pipefail
 
 BIN=${1:?usage: run_demo.sh BIN_DIR [bots] [seconds] [rate] [nodes] [shards]}
@@ -25,6 +27,8 @@ RECONNECTS=${RECONNECTS:-20}
 MIGRATIONS=${MIGRATIONS:-20}
 OUT_DIR=${OUT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/gsdemo.XXXXXX")}
 mkdir -p "$OUT_DIR"
+head -c 32 /dev/urandom > "$OUT_DIR/auth.key"
+GATEWAY_ADMIN_PORT=${GATEWAY_ADMIN_PORT:-$((GATEWAY_PORT + 1))}
 
 pids=()
 cleanup() {
@@ -52,8 +56,9 @@ for ((i = 0; i < NODES; i++)); do
     pids+=($!)
 done
 sleep 0.5
-"$BIN/gs_gateway" --id 1 --port "$GATEWAY_PORT" --nodes "$node_list" \
-    --redis "127.0.0.1:$REDIS_PORT" --rate 1000 >"$OUT_DIR/gateway.log" 2>&1 &
+"$BIN/gs_gateway" --id 1 --port "$GATEWAY_PORT" --nodes "$node_list" --redis "127.0.0.1:$REDIS_PORT" \
+    --rate 100 --auth-secret-file "$OUT_DIR/auth.key" --admin-port "$GATEWAY_ADMIN_PORT" \
+    >"$OUT_DIR/gateway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do
     [ "$(grep -c verified "$OUT_DIR/gateway.log" || true)" -ge "$NODES" ] && break
@@ -74,7 +79,8 @@ declare -a cpu0
 for i in "${!pids[@]}"; do cpu0[i]=$(cpu_seconds "${pids[i]}"); done
 
 status=0
-"$BIN/gs_bot" --gateway "127.0.0.1:$GATEWAY_PORT" --redis "127.0.0.1:$REDIS_PORT" \
+"$BIN/gs_bot" --gateway "127.0.0.1:$GATEWAY_PORT" --gateway-admin "127.0.0.1:$GATEWAY_ADMIN_PORT" \
+    --redis "127.0.0.1:$REDIS_PORT" --auth-secret-file "$OUT_DIR/auth.key" \
     --bots "$BOTS" --seconds "$SECONDS_" --rate "$RATE" --nodes "$NODES" \
     --reconnects "$RECONNECTS" --migrations "$MIGRATIONS" \
     --report "$OUT_DIR/report.json" 2>"$OUT_DIR/bot.log" || status=$?

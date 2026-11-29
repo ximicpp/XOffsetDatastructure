@@ -9,6 +9,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/resource.h>
@@ -132,6 +133,60 @@ bool parse_admin_request(const std::string& head, AdminRequest& out) {
         }
     }
     return true;
+}
+
+int admin_call(const std::string& host, std::uint16_t port, const std::string& method, const std::string& target,
+               std::string* body, int timeout_ms) {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return -1;
+    const int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd < 0) {
+        freeaddrinfo(res);
+        return -1;
+    }
+    timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    const int rc = ::connect(fd, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+    if (rc != 0) {
+        ::close(fd);
+        return -1;
+    }
+    const std::string req = method + " " + target + " HTTP/1.1\r\nHost: " + host + "\r\nContent-Length: 0\r\n\r\n";
+    std::size_t pos = 0;
+    while (pos < req.size()) {
+        const ssize_t n = ::send(fd, req.data() + pos, req.size() - pos, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            ::close(fd);
+            return -1;
+        }
+        pos += std::size_t(n);
+    }
+    std::string in;
+    char buf[4096];
+    for (;;) {  // the server closes the connection after the answer
+        const ssize_t n = ::recv(fd, buf, sizeof buf, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            ::close(fd);
+            return -1;
+        }
+        if (n == 0 || in.size() > (1u << 24)) break;
+        in.append(buf, std::size_t(n));
+    }
+    ::close(fd);
+    int status = -1;
+    if (in.compare(0, 9, "HTTP/1.1 ") == 0) status = std::atoi(in.c_str() + 9);
+    if (body) {
+        const auto blank = in.find("\r\n\r\n");
+        *body = blank == std::string::npos ? std::string() : in.substr(blank + 4);
+    }
+    return status;
 }
 
 // ---- Server ----------------------------------------------------------------------------

@@ -5,6 +5,23 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: protocol 2. Every command carries a sequence number and gets exactly one answer:
+  the ack flag on its last delta, or `g_result` with a code (`accepted`, `malformed`, `refused`,
+  `rate_limited`, `busy`, `retry_later`, `duplicate`). Logic nodes keep `last_seq` per player, move it
+  with a migration, never run a seq twice, run only commands from the gateway the player is bound to,
+  and no longer forward commands to each other (`l_unknown` makes the gateway log the session in again
+  where the player is). `g_login_ok` waits for the node's `l_login_ok` and carries `last_seq`; key deltas
+  carry it too, with a `rolled_back` flag when the node had to load the player again. Logins need an
+  HMAC-SHA-256 ticket (`gs/sha256.hpp`, tested against RFC 6234 and RFC 4231; `gs_gateway
+  --auth-secret-file`, constant-time check, expiry); `c_hello` carries the protocol version; `c_resync`
+  asks for key deltas without a reconnect; session tokens come from `getrandom`. Server links use an
+  8-byte frame header and pad bodies to 8 bytes, so the XOffset bytes inside arrive 8-byte aligned.
+  `c_gm_migrate` is gone: migrations are `POST /migrate` on the gateway's admin port. `gs_bot` keeps the
+  protocol state apart from the sockets, measures latency from the first send to the answer, resends
+  per the sequence rules, fails a run with an unanswered command or a refused one (unless the player
+  was loaded again while it was in flight), and adds hostile checks
+  (another protocol version, forged, expired and borrowed tickets, a replayed seq, a burst over the rate
+  limit). No library change.
 - `demo/gameserver`: measuring before fixing. `gs_logic` and `gs_gateway` take `--admin-port` (127.0.0.1
   only): `GET /metrics` in the Prometheus text format (sessions, commands, deltas, links, save backlog and
   failures, mailbox depth, the longest loop and shard stalls, CPU, memory and mappings) and `GET /healthz`.

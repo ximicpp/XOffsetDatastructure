@@ -12,7 +12,7 @@ if(WIN32)
     return()
 endif()
 
-add_library(gs_common STATIC src/net.cpp src/redis.cpp src/admin.cpp)
+add_library(gs_common STATIC src/net.cpp src/redis.cpp src/admin.cpp src/auth.cpp)
 target_include_directories(gs_common PUBLIC include "${PROJECT_SOURCE_DIR}/examples")
 target_link_libraries(gs_common PUBLIC xoffset_common)
 
@@ -22,7 +22,8 @@ foreach(program logic gateway bot)
     set_target_properties(gs_${program} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
 endforeach()
 
-# Unit tests of the building blocks (frames, RESP, metrics, admin requests).
+# Unit tests of the building blocks (frames, RESP, metrics, admin requests,
+# SHA-256 and the login tickets).
 if(XOFFSET_BUILD_TESTS)
     add_executable(gs_unit_tests tests/unit_tests.cpp)
     target_link_libraries(gs_unit_tests PRIVATE gs_common)

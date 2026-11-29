@@ -1,7 +1,9 @@
-// Unit tests of the game server demo's building blocks: frame splitting,
-// RESP parsing, the metrics text format, admin requests and the player
-// profiles. CTest gameserver_unit (label demo).
+// Unit tests of the game server demo's building blocks: frame splitting (both
+// framings), RESP parsing, the metrics text format, admin requests, SHA-256,
+// HMAC and the login tickets, and the player profiles. CTest gameserver_unit
+// (label demo).
 #include "gs/admin.hpp"
+#include "gs/auth.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
@@ -104,6 +106,144 @@ void test_frames() {
     CHECK(r.u8() == 0 && !r.ok);
 }
 
+void test_server_frames() {
+    std::string wire;
+    gs::append_server_frame(wire, 42, "headhead", "x");     // 9 bytes: 7 of padding
+    gs::append_server_frame(wire, 43, {}, {});               // empty
+    gs::append_server_frame(wire, 44, {}, std::string(16, 'y'));  // already a multiple of 8
+    CHECK(wire.size() == (8 + 16) + 8 + (8 + 16));
+    CHECK(wire.size() % 8 == 0);
+
+    struct Frame {
+        std::uint8_t type;
+        std::string body;
+        std::size_t offset;  // of the body in the buffer
+    };
+    for (std::size_t step = 1; step <= wire.size(); ++step) {
+        std::string buf;
+        std::vector<Frame> got;
+        bool any_bad = false;
+        for (std::size_t pos = 0; pos < wire.size(); pos += step) {
+            buf.append(wire, pos, step);
+            bool b = false;
+            const std::size_t u = gs::split_server_frames(buf, 1024, b, [&](std::uint8_t t, std::string_view body) {
+                got.push_back(Frame{t, std::string(body), std::size_t(body.data() - buf.data())});
+                return true;
+            });
+            any_bad = any_bad || b;
+            buf.erase(0, u);
+        }
+        CHECK(!any_bad && buf.empty() && got.size() == 3);
+        if (got.size() == 3) {
+            CHECK(got[0].type == 42 && got[0].body == "headheadx" && got[1].type == 43 && got[1].body.empty() &&
+                  got[2].body == std::string(16, 'y'));
+            for (const Frame& f : got) CHECK(f.offset % 8 == 0);  // every body starts 8-byte aligned
+        }
+    }
+
+    // The header must be well-formed before the body is buffered.
+    auto header = [](std::uint32_t len, std::uint8_t pad, std::uint16_t reserved) {
+        std::string h;
+        gs::put_u32(h, len);
+        gs::put_u8(h, 1);
+        gs::put_u8(h, pad);
+        gs::put_u8(h, std::uint8_t(reserved & 0xFF));
+        gs::put_u8(h, std::uint8_t(reserved >> 8));
+        return h;
+    };
+    bool bad = false;
+    auto split = [&](const std::string& in) {
+        return gs::split_server_frames(in, 1024, bad, [](std::uint8_t, std::string_view) { return true; });
+    };
+    split(header(4, 0, 0));
+    CHECK(!bad);  // an empty body
+    split(header(5, 0, 0));
+    CHECK(bad);  // not a multiple of 8
+    split(header(12, 1, 0));
+    CHECK(!bad);  // 8 bytes after the header: 7 of body and 1 of padding
+    split(header(12, 9, 0));
+    CHECK(bad);  // pad over 7
+    split(header(4, 1, 0));
+    CHECK(bad);  // more padding than the frame holds
+    split(header(4, 0, 1));
+    CHECK(bad);  // reserved bytes
+    split(header(1u << 30, 0, 0));
+    CHECK(bad);  // over the limit
+    split(header(1028, 0, 0));
+    CHECK(!bad);  // exactly the limit
+    split(header(1036, 0, 0));
+    CHECK(bad);  // one 8-byte step over it
+}
+
+std::string hex_of(const gs::Digest& d, std::size_t n = 32) {
+    static const char* digits = "0123456789abcdef";
+    std::string s;
+    for (std::size_t i = 0; i < n; ++i) {
+        s += digits[d[i] >> 4];
+        s += digits[d[i] & 15];
+    }
+    return s;
+}
+
+void test_sha256() {
+    // RFC 6234 (FIPS 180-2) vectors.
+    CHECK(hex_of(gs::Sha256::of("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(hex_of(gs::Sha256::of("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(hex_of(gs::Sha256::of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) ==
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    CHECK(hex_of(gs::Sha256::of("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqr"
+                                "lmnopqrsmnopqrstnopqrstu")) ==
+          "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
+    gs::Sha256 h;  // a million 'a', in pieces of an odd size
+    const std::string piece(997, 'a');
+    std::size_t left = 1000000;
+    while (left) {
+        const std::size_t n = std::min(left, piece.size());
+        h.update(piece.data(), n);
+        left -= n;
+    }
+    CHECK(hex_of(h.finish()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    for (std::size_t n = 50; n <= 70; ++n) {  // around the padding boundary: one block or two
+        const std::string m(n, 'q');
+        gs::Sha256 a;
+        for (char ch : m) a.update(&ch, 1);
+        CHECK(a.finish() == gs::Sha256::of(m));
+    }
+
+    // RFC 4231 HMAC-SHA-256 test cases 1-7.
+    CHECK(hex_of(gs::hmac_sha256(std::string(20, '\x0b'), "Hi There")) ==
+          "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+    CHECK(hex_of(gs::hmac_sha256("Jefe", "what do ya want for nothing?")) ==
+          "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    CHECK(hex_of(gs::hmac_sha256(std::string(20, '\xaa'), std::string(50, '\xdd'))) ==
+          "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe");
+    std::string key4;
+    for (int i = 1; i <= 25; ++i) key4 += char(i);
+    CHECK(hex_of(gs::hmac_sha256(key4, std::string(50, '\xcd'))) ==
+          "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b");
+    CHECK(hex_of(gs::hmac_sha256(std::string(20, '\x0c'), "Test With Truncation"), 16) ==
+          "a3b6167473100ee06e0c796c2955552b");
+    CHECK(hex_of(gs::hmac_sha256(std::string(131, '\xaa'), "Test Using Larger Than Block-Size Key - Hash Key First")) ==
+          "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+    CHECK(hex_of(gs::hmac_sha256(std::string(131, '\xaa'),
+                                 "This is a test using a larger than block-size key and a larger than block-size data. "
+                                 "The key needs to be hashed before being used by the HMAC algorithm.")) ==
+          "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2");
+
+    // Tickets: the MAC covers the player and the expiry.
+    const std::string secret = "0123456789abcdef-demo-secret";
+    const gs::Digest mac = gs::sign_ticket(secret, 42, 1000);
+    CHECK(gs::check_ticket(secret, 42, 1000, mac.data(), 999) == gs::TicketCheck::ok);
+    CHECK(gs::check_ticket(secret, 42, 1000, mac.data(), 1001) == gs::TicketCheck::expired);
+    CHECK(gs::check_ticket(secret, 43, 1000, mac.data(), 999) == gs::TicketCheck::forged);
+    CHECK(gs::check_ticket(secret, 42, 2000, mac.data(), 999) == gs::TicketCheck::forged);
+    CHECK(gs::check_ticket("another-secret-of-16", 42, 1000, mac.data(), 999) == gs::TicketCheck::forged);
+    gs::Digest flipped = mac;
+    flipped[31] ^= 1;
+    CHECK(gs::check_ticket(secret, 42, 1000, flipped.data(), 999) == gs::TicketCheck::forged);
+    CHECK(gs::secure_random_u64() != gs::secure_random_u64());
+}
+
 void test_resp() {
     gs::RespValue v;
     CHECK(gs::parse_resp("+OK\r\n", v) == 5 && v.type == gs::RespValue::simple && v.str == "OK");
@@ -170,6 +310,24 @@ void test_admin_request() {
           r.query["note"] == "a b c");
     CHECK(!gs::parse_admin_request("garbage\r\n\r\n", r));
     CHECK(!gs::parse_admin_request("GET metrics HTTP/1.1\r\n\r\n", r));
+
+    // A server and the client side, on a loopback port.
+    gs::AdminServer server;
+    server.route("POST", "/echo", [](const gs::AdminRequest& q) {
+        auto it = q.query.find("x");
+        return gs::AdminResponse{202, it == q.query.end() ? "" : it->second};
+    });
+    std::uint16_t port = 0;
+    for (std::uint16_t p = 18900; p < 18950 && !port; ++p)
+        if (server.start(p)) port = p;
+    CHECK(port != 0);
+    if (port) {
+        std::string body;
+        CHECK(gs::admin_call("127.0.0.1", port, "POST", "/echo?x=hello", &body) == 202 && body == "hello");
+        CHECK(gs::admin_call("127.0.0.1", port, "GET", "/echo", &body) == 405);
+        CHECK(gs::admin_call("127.0.0.1", port, "GET", "/nothing", &body) == 404);
+        server.stop();
+    }
 }
 
 void test_profiles() {
@@ -194,6 +352,8 @@ void test_profiles() {
 
 int main() {
     test_frames();
+    test_server_frames();
+    test_sha256();
     test_resp();
     test_metrics();
     test_admin_request();
