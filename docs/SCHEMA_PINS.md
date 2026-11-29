@@ -1,8 +1,9 @@
 # Pinning user schema signatures (K7)
 
 `XOFFSET_PIN_SCHEMA` pins a type's wire layout to a piece of signature text. When the layout computed by
-any compiler for any target platform differs from that text, **compilation fails** right away, and the
-error message gives the layout that compiler computed. When the builds of both sending and receiving ends
+any compiler for any target platform differs from that text, **compilation fails** right away. In C++26
+builds the error message gives the layout that compiler computed; in C++20/C++23 builds it names the type,
+and `schema_pin<T>()` prints the layout. When the builds of both sending and receiving ends
 (the server and each platform's clients) include the same pin file, object representation mismatches are
 found at build time, rather than at run time when `load_verified` rejects a different schema fingerprint.
 

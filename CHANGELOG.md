@@ -15,6 +15,38 @@ of this file and in the pull requests.
   type without containers can be taken from `XSpare` bytes in a family (zero bytes read absent), and
   lineage conversion and the freeze tool handle it. No existing signature, hash, layout or code path
   changes. `docs/USER_GUIDE.md` section 2.4.
+- Hardened builds (`XOFFSET_PIN_QUARANTINE`, set by `XOFFSET_HARDENED`) refuse to save, send or clone
+  inside a pin scope: `save`, `save_verified`, `save_verified_into`, `save_delta`, `save_delta_into`
+  (string and span), `clone`, `clone_into` and their `try_*` forms, on `XBuffer` and `TypedXBuffer<T>`,
+  throw (or return) `XErrc::borrowed` inside any `edit()`, `read()` or `build()` scope, whether or not
+  a block was freed there; the buffer is not changed, no failure is recorded on it and the output is
+  left empty. Before, such an image, delta or clone held quarantined blocks that full-tier receivers
+  rejected (`invalid_payload`), and the next delta failed with `delta_base_mismatch`. `save_compact`
+  stays allowed. Default builds are unchanged (same instructions). New test `test_pin_scope_emit`
+  (default, `_hardened`, `_noexc`, `_hardened_noexc`).
+- Version macros: new header `xoffset_version.hpp` (included by every library header) defines
+  `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`, `XOFFSET_VERSION_PRERELEASE`, `XOFFSET_VERSION_STRING`
+  and `XOFFSET_VERSION_AT_LEAST(major, minor, patch)`, so code that does not use CMake can test the
+  version. The configuration check now includes the version: a program whose translation units
+  include two XOffset versions does not link (MSVC: `LNK2038` naming `XOFFSET_VERSION`; Apple:
+  aborts before `main`), as for mixed build switches. The ELF duplicate symbol is renamed once to
+  `XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit`; it,
+  the MSVC key `XOFFSET_VERSION` and Apple's `detail::config_first` are frozen from 2.0.0, since two
+  releases are checked against each other only through them (the `config_check_*_fail` tests match the
+  full ELF name and, for the version, the MSVC key). `XOFFSET_VERSION` stays the only source of
+  truth: CMake configure, the `meta` validation step and `tools/prepare_release.py` refuse a tree
+  whose header disagrees. The header ships in the source archive and in both install archives.
+  New tests `test_version` and `config_check_version_fail`. No change to the generated code.
+- The public headers compile without warnings under `-Wall -Wextra`: GCC no longer reports
+  `-Wclass-memaccess` in every translation unit (`xoffset_arena.hpp`), and `XOFFSET_PIN_SCHEMA` uses the
+  computed static_assert message only from C++26, so Clang versions that offer it in C++20/C++23 mode
+  (P2996 Clang 21) no longer warn `-Wc++26-extensions` for every pin (the C++20/C++23 message is the
+  one older compilers already showed). Examples `server_to_server` and `client_uplink` are
+  `-Wextra` clean. New test `test_public_headers_warnings` includes every public header and builds
+  with `-Wall -Wextra` on GCC and Clang and `/W3` on MSVC, warnings as errors through the
+  `COMPILE_WARNING_AS_ERROR` target property (CMake 3.24+; `cmake --compile-no-warning-as-error` turns it
+  off, so a warning a future compiler adds does not break a user's test build). No change to the
+  generated code.
 - `examples/game_server`: a command sent on a session whose login failed (no save, or a refused save)
   no longer loops forever on the shard thread. A shard that does not hold the player forwards the
   frame only when the route names another shard (the player moved away), and drops it otherwise, as
