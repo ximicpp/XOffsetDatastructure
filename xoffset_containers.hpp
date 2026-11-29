@@ -971,6 +971,93 @@ namespace XOffsetDatastructure {
         std::uint8_t bytes[N]{};
     };
 
+    // The state byte of an XOptional. A library enum on purpose: no user
+    // value converts to it, so XOptional<int>{5} and brace elision into an
+    // enclosing record (Unit{1, 100}) do not compile.
+    enum class XOptionalState : std::uint8_t { absent = 0, present = 1 };
+
+    // An optional value of T in place: { head_[alignof(T)], value_ },
+    // sizeof(T) + alignof(T) bytes, alignment alignof(T), no implicit
+    // padding (docs/WIRE_FORMAT.md). head_[0] is the state; every value other
+    // than `present` reads as absent, so the byte needs no validation; the
+    // other head bytes are 0. value_ always holds a valid T: T{} when absent
+    // (all-zero bytes from XSpare or a fresh object, T{} after reset()), and
+    // every walk of the library (validation, delta, compaction, relocation)
+    // walks it whatever the state. All-zero bytes are an absent optional, so
+    // a later version may take an XOptional of a plain type from XSpare bytes.
+    // An aggregate with a library field list: it uses only sizeof and alignof
+    // of T, so a record holding XOptional<T> may be listed after it.
+    // Writes go through emplace() or assignment; writing through operator*
+    // or operator-> does not change the state.
+    template <class T>
+    struct XOptional {
+        static_assert(!std::is_array_v<T>,
+            "XOptional<T>: T is a built-in array; use std::array<E, N>");
+        static_assert(!std::is_reference_v<T>, "XOptional<T>: T cannot be a reference");
+        static_assert(!std::is_const_v<T> && !std::is_volatile_v<T>,
+            "XOptional<T>: T cannot be const or volatile");
+        static_assert(!std::is_same_v<T, XSpare<sizeof(T)>>,
+            "XOptional<T>: T cannot be XSpare (spare bytes are never a value)");
+
+        using value_type = T;
+        XOptionalState head_[alignof(T)]{};   // head_[0] is the state; the other bytes are 0
+        T value_{};
+
+        constexpr bool has_value() const noexcept { return head_[0] == XOptionalState::present; }
+        constexpr explicit operator bool() const noexcept { return has_value(); }
+        // The value; T{} when absent (there is no throwing accessor).
+        constexpr const T& operator*() const noexcept { return value_; }
+        constexpr T& operator*() noexcept { return value_; }
+        constexpr const T* operator->() const noexcept { return &value_; }
+        constexpr T* operator->() noexcept { return &value_; }
+        constexpr T value_or(const T& fallback) const noexcept
+            requires std::is_trivially_copyable_v<T> {
+            return has_value() ? value_ : fallback;
+        }
+        // value_ becomes a fresh T{}; present.
+        T& emplace() {
+            clear_value();
+            head_[0] = XOptionalState::present;
+            return value_;
+        }
+        // value_ = u; present.
+        template <class U>
+            requires std::is_assignable_v<T&, U&&>
+        T& emplace(U&& u) {
+            value_ = std::forward<U>(u);
+            head_[0] = XOptionalState::present;
+            return value_;
+        }
+        template <class U>
+            requires(!std::is_same_v<std::remove_cvref_t<U>, XOptional> && std::is_assignable_v<T&, U &&>)
+        XOptional& operator=(U&& u) {
+            emplace(std::forward<U>(u));
+            return *this;
+        }
+        // value_ becomes a fresh T{} (a container frees its block); absent.
+        void reset() {
+            clear_value();
+            head_[0] = XOptionalState::absent;
+        }
+        static constexpr XOptional of(const T& v) noexcept
+            requires std::is_trivially_copyable_v<T> {
+            XOptional o;
+            o.head_[0] = XOptionalState::present;
+            o.value_ = v;
+            return o;
+        }
+
+    private:
+        void clear_value() {
+            if constexpr (std::is_trivially_copyable_v<T>) {
+                value_ = T{};
+            } else {
+                std::destroy_at(&value_);
+                ::new (static_cast<void*>(&value_)) T{};
+            }
+        }
+    };
+
     // V2.1: a container head is {data_delta, size_, capacity_}, 12 bytes,
     // 4-aligned. It belongs to the payload it lies in: the owner is found from
     // the head's address (detail::OwnerMap), never stored in the head.
@@ -3628,6 +3715,19 @@ namespace XOffsetDatastructure::schema {
     template <std::size_t N> struct description<XSpare<N>>
         : describe_detail::record<XSpare<N>, true, describe_detail::bases<>,
               typename describe_detail::spare_fields<N>::field_bytes> {};
+
+    namespace describe_detail {
+        template <class T>
+        struct optional_fields {
+            using C = XOptional<T>;
+            XOFFSET_SCHEMA_DETAIL_NAMED_FIELD(C, head_)
+            XOFFSET_SCHEMA_DETAIL_NAMED_FIELD(C, value_)
+        };
+    } // namespace describe_detail
+    template <class T> struct description<XOptional<T>>
+        : describe_detail::record<XOptional<T>, true, describe_detail::bases<>,
+              typename describe_detail::optional_fields<T>::field_head_,
+              typename describe_detail::optional_fields<T>::field_value_> {};
 
     // std::array<E, N>: its one member, under the standard library's name.
 #if defined(_LIBCPP_VERSION)

@@ -51,6 +51,16 @@ struct WireCatalogRoot {
     XOffsetDatastructure::XMap<XOffsetDatastructure::XString, std::int32_t> name_to_id;
 };
 
+// Optional values in place (XOptional): a plain record, a scalar, a string
+// and a vector of optionals.
+struct OptionalRecord {
+    XOffsetDatastructure::XOptional<ScalarRecord> stats;
+    std::int32_t id{0};
+    XOffsetDatastructure::XOptional<std::int32_t> level;
+    XOffsetDatastructure::XOptional<XOffsetDatastructure::XString> title;
+    XOffsetDatastructure::XVector<XOffsetDatastructure::XOptional<std::int64_t>> history;
+};
+
 } // namespace xoffset::signature::catalog
 
 namespace xoffset::signature {

@@ -30,6 +30,10 @@
 //                                             it and write the two edited
 //                                             wires to <out> (diff with <ref>)
 //
+// A second root holds optional values (XOptional of scalars, a string, a
+// record and a vector, and vectors of records and of optionals), present and
+// absent, written, reset and written again.
+//
 // Inputs come from std::mt19937_64 raw output only: its sequence is fixed by
 // the standard, while the distributions differ between standard libraries.
 // Each draw is a separate statement, never two arguments of one call.
@@ -88,13 +92,35 @@ struct Root {
     xo::XMap<Rank, xo::XString> ranks;
     xo::XSet<Rank> rank_set;
 };
+
+struct OptUnit {
+    std::int32_t id{};
+    xo::XOptional<std::int32_t> hp;
+    xo::XOptional<xo::XString> nick;
+    xo::XOptional<Vec3> pos;
+};
+struct OptRoot {
+    std::uint64_t epoch{};
+    xo::XOptional<std::int64_t> boss;
+    xo::XOptional<xo::XString> motd;
+    xo::XVector<OptUnit> units;
+    xo::XVector<xo::XOptional<std::uint16_t>> marks;
+    xo::XOptional<xo::XVector<std::int32_t>> list;
+    xo::XOptional<bool> flag;
+    std::uint16_t level{};
+    std::uint32_t tail{};
+};
 } // namespace cw
 XOFFSET_RECORD_DERIVED(cw::Vec3, (), x, y, z)
 XOFFSET_RECORD_DERIVED(cw::Item, (), id, equipped, kind, weight, name, stats)
 XOFFSET_RECORD_DERIVED(cw::Unit, (), hp, pos, slots, tag)
 XOFFSET_RECORD_DERIVED(cw::Root, (), epoch, title, items, units, labels, keys, attrs, ranks, rank_set)
 
+XOFFSET_RECORD(cw::OptUnit, id, hp, nick, pos)
+XOFFSET_RECORD(cw::OptRoot, epoch, boss, motd, units, marks, list, flag, level, tail)
+
 XOFFSET_REGISTER_SCHEMA_NAME(cw::Root, "cross_compiler.v2.root")
+XOFFSET_REGISTER_SCHEMA_NAME(cw::OptRoot, "cross_compiler.v2.optional_root")
 
 namespace {
 using Buffer = xo::TypedXBuffer<cw::Root>;
@@ -193,6 +219,58 @@ void edit(cw::Root& r) {
     r.rank_set.erase(cw::Rank::r1);
 }
 
+void fill(cw::OptRoot& r, Source& in, std::size_t scale) {
+    r.epoch = in.next();
+    if (in.below(2)) r.boss = static_cast<std::int64_t>(in.next());
+    r.motd = in.text(30);
+    for (std::size_t i = 0; i < scale; ++i) {
+        auto& u = r.units.emplace_back();
+        u.id = static_cast<std::int32_t>(in.next());
+        if (in.below(3) != 0) u.hp = static_cast<std::int32_t>(in.next());
+        if (in.below(2)) u.nick = in.text(i % 2 ? 8 : 30);   // inline and heap strings
+        if (in.below(2)) u.pos = cw::Vec3{static_cast<float>(in.below(4096)) / 8.0f, 2.5f, static_cast<float>(i)};
+        if (in.below(2)) {
+            xo::XOptional<std::uint16_t> m;
+            if (in.below(2)) m = static_cast<std::uint16_t>(in.next());
+            r.marks.push_back(m);
+        }
+    }
+    if (in.below(4) != 0) {
+        auto& list = r.list.emplace();
+        for (std::size_t k = 0, n = in.below(20); k < n; ++k) list.push_back(static_cast<std::int32_t>(in.next()));
+    }
+    r.flag = in.below(2) == 1;
+    r.level = static_cast<std::uint16_t>(in.next());
+}
+
+// Resets free blocks and leave holes; writes after a reset reuse them.
+void churn(cw::OptRoot& r, Source& in) {
+    for (auto& u : r.units)
+        if (in.below(3) == 0) u.nick.reset();
+    if (r.units.size() > 3) r.units.erase(r.units.begin() + 1);
+    r.motd.reset();
+    r.list.reset();
+    r.units.reserve(r.units.capacity() * 2 + 1);
+    r.motd = "a message of the day long enough for a heap block";
+}
+
+void edit(cw::OptRoot& r) {
+    Source in(0x5eed0ff0);
+    fill(r, in, 3);
+    r.epoch ^= 0x00ff00ff00ff00ffull;
+    r.boss = std::int64_t{-5};
+    r.flag.reset();
+    if (!r.units.empty()) {
+        auto& first = r.units.front();
+        first.hp.reset();
+        first.nick = "renamed by the receiver to need a heap block";
+        first.pos.emplace().x = 1.25f;
+    }
+    if (r.units.size() > 2) r.units.erase(r.units.begin() + 2);
+    if (!r.marks.empty()) r.marks.pop_back();
+    r.list.emplace().push_back(42);
+}
+
 constexpr xo::XSaveOptions kRuns{.emission = xo::XWireEmission::free_runs};
 constexpr xo::XCompactOptions kTight{.slack_div = 0};
 constexpr xo::XCompactOptions kSlack8{.slack_div = 8};
@@ -202,8 +280,9 @@ struct Edited {
     std::string compact;
 };
 
-Edited edited(const std::string& wire) {
-    auto b = Buffer::load(wire, cap());
+template <class R>
+Edited edited_as(const std::string& wire) {
+    auto b = xo::TypedXBuffer<R>::load(wire, cap());
     edit(b.plain_root());
     return {b.save_verified(kRuns), b.save_compact(kTight)};
 }
@@ -214,9 +293,42 @@ struct Case {
     // Re-save of a loaded wire that must give the same bytes; empty: free-run
     // emission, or zero-run elision for a wire it cannot be.
     std::function<std::string(Buffer&)> resave;
+    // The case's root type: load_verified + the re-save above (false: the
+    // bytes differ), the fixed edits, and a load that throws on rejection.
+    // Empty: cw::Root.
+    std::function<bool(const std::string&)> resaves_identically;
+    std::function<Edited(const std::string&)> edited;
+    std::function<void(const std::string&)> load;
 };
 
+template <class R>
+bool resaves_identically(const std::string& wire, const std::function<std::string(xo::TypedXBuffer<R>&)>& resave) {
+    xo::XWireHeader header{};
+    std::memcpy(&header, wire.data(), sizeof(header));
+    auto loaded = xo::TypedXBuffer<R>::load(wire, cap());
+    if (resave) return resave(loaded) == wire;
+    return loaded.save_verified(kRuns) == wire ||
+           (header.extent_count != 0 &&
+            loaded.save_verified(xo::XSaveOptions{.emission = xo::XWireEmission::zero_runs}) == wire);
+}
+
+// A case of another root type R.
+template <class R>
+Case root_case(const char* name, std::function<std::string()> make,
+               std::function<std::string(xo::TypedXBuffer<R>&)> resave = {}) {
+    Case c{name, std::move(make), {}, {}, {}, {}};
+    c.resaves_identically = [resave](const std::string& wire) { return resaves_identically<R>(wire, resave); };
+    c.edited = [](const std::string& wire) { return edited_as<R>(wire); };
+    c.load = [](const std::string& wire) { (void)xo::TypedXBuffer<R>::load(wire, cap()); };
+    return c;
+}
+
+Edited edited(const Case& c, const std::string& wire) {
+    return c.edited ? c.edited(wire) : edited_as<cw::Root>(wire);
+}
+
 std::vector<Case> cases() {
+    using OptBuffer = xo::TypedXBuffer<cw::OptRoot>;
     return {
         {"empty", [] {
             auto b = Buffer::create(4096, cap());
@@ -288,6 +400,21 @@ std::vector<Case> cases() {
             churn(b.plain_root(), in);
             return b.save_compact(kSlack8);
         }, [](Buffer& b) { return b.save_compact(kSlack8); }},
+        root_case<cw::OptRoot>("optional", [] {
+            Source in(0x5eed0009);
+            auto b = OptBuffer::create(65536, cap());
+            fill(b.plain_root(), in, 40);
+            churn(b.plain_root(), in);
+            fill(b.plain_root(), in, 5);
+            return b.save_verified(kRuns);
+        }),
+        root_case<cw::OptRoot>("optional_compact", [] {
+            Source in(0x5eed000a);
+            auto b = OptBuffer::create(65536, cap());
+            fill(b.plain_root(), in, 60);
+            churn(b.plain_root(), in);
+            return b.save_compact(kTight);
+        }, [](OptBuffer& b) { return b.save_compact(kTight); }),
     };
 }
 
@@ -310,17 +437,9 @@ void require_same(const std::string& name, const std::string& wire, const std::s
 void check_wire(const Case& c, const std::string& wire, const std::string& expected) {
     const std::string name = c.name;
     try {
-        xo::XWireHeader header{};
-        std::memcpy(&header, wire.data(), sizeof(header));
-        auto loaded = Buffer::load(wire, cap());
-        if (c.resave) {
-            if (c.resave(loaded) != wire)
-                fail(name + ": load_verified -> save_compact is not byte-identical");
-        } else if (loaded.save_verified(kRuns) != wire &&
-                   (header.extent_count == 0 ||
-                    loaded.save_verified(xo::XSaveOptions{.emission = xo::XWireEmission::zero_runs}) != wire)) {
-            fail(name + ": load_verified -> save_verified is not byte-identical");
-        }
+        const bool same = c.resaves_identically ? c.resaves_identically(wire)
+                                                : resaves_identically<cw::Root>(wire, c.resave);
+        if (!same) fail(name + ": load_verified -> re-save is not byte-identical");
     } catch (const std::exception& e) {
         fail(name + ": load_verified rejected the wire: " + e.what());
     }
@@ -331,8 +450,13 @@ void check_wire(const Case& c, const std::string& wire, const std::string& expec
 void check_edited(const Case& c, const Edited& got, const Edited& expected) {
     const std::string name = c.name;
     try {
-        (void)Buffer::load(got.verified, cap());
-        (void)Buffer::load(got.compact, cap());
+        if (c.load) {
+            c.load(got.verified);
+            c.load(got.compact);
+        } else {
+            (void)Buffer::load(got.verified, cap());
+            (void)Buffer::load(got.compact, cap());
+        }
     } catch (const std::exception& e) {
         fail(name + ": an edited wire does not load: " + e.what());
     }
@@ -358,7 +482,7 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(dir);
         for (const auto& c : all) {
             const auto wire = c.make();
-            const auto e = edited(wire);
+            const auto e = edited(c, wire);
             write_file(dir / (std::string(c.name) + ".xwire"), wire);
             write_file(edit_path(dir, c, false), e.verified);
             write_file(edit_path(dir, c, true), e.compact);
@@ -372,7 +496,7 @@ int main(int argc, char** argv) {
         for (const auto& c : all) {
             const auto wire = read_file(dir / (std::string(c.name) + ".xwire"));
             check_wire(c, wire, c.make());
-            check_edited(c, edited(wire),
+            check_edited(c, edited(c, wire),
                          {read_file(edit_path(dir, c, false)), read_file(edit_path(dir, c, true))});
             std::cout << c.name << " accepted and byte-identical, edits byte-identical\n";
         }
@@ -382,7 +506,7 @@ int main(int argc, char** argv) {
         const std::filesystem::path ref = argv[2], out = argv[3];
         std::filesystem::create_directories(out);
         for (const auto& c : all) {
-            const auto e = edited(read_file(ref / (std::string(c.name) + ".xwire")));
+            const auto e = edited(c, read_file(ref / (std::string(c.name) + ".xwire")));
             write_file(edit_path(out, c, false), e.verified);
             write_file(edit_path(out, c, true), e.compact);
             std::cout << c.name << " edited " << e.verified.size() << " / compact " << e.compact.size()
@@ -397,8 +521,8 @@ int main(int argc, char** argv) {
         const auto wire = c.make();
         if (wire != c.make()) fail(std::string(c.name) + ": generation is not deterministic");
         check_wire(c, wire, wire);
-        const auto e = edited(wire);
-        check_edited(c, edited(wire), e);
+        const auto e = edited(c, wire);
+        check_edited(c, edited(c, wire), e);
         if (e.verified == wire) fail(std::string(c.name) + ": edit() changed nothing");
         xo::XWireHeader header{};
         std::memcpy(&header, wire.data(), sizeof(header));

@@ -312,6 +312,9 @@ void dump_value(std::string& out, const T& value, const XDumpOptions& opts, std:
             append_indent(out, opts, depth);
             out.push_back(']');
         }
+    } else if constexpr (detail::is_xoptional_v<Raw>) {
+        if (value.has_value()) dump_value(out, *value, opts, depth);
+        else out.append("null");
     } else if constexpr (std::is_class_v<Raw> && !std::is_union_v<Raw>) {
         out.push_back('{');
         bool first = true;

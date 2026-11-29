@@ -102,6 +102,12 @@ struct Hero {
     std::int32_t id{}; std::int32_t level{}; XString name; XVector<Item> bag; XVector<PaddedRune> later;
     std::uint8_t flag{}; std::int32_t power{}; XSpare<16> spare{};
 };
+#elif defined(FAMILY_FAIL_OPTIONAL_CONTAINER) // an optional string taken from spare bytes
+struct Item { std::int32_t id{}; std::int32_t count{}; };
+struct Hero {
+    std::int32_t id{}; std::int32_t level{}; XString name; XVector<Item> bag; XVector<XSpare<16>> later;
+    std::uint8_t flag{}; std::int32_t power{}; XOptional<XString> title;
+};
 #else
 #error "define one FAMILY_FAIL_<CASE>"
 #endif
@@ -135,6 +141,8 @@ XOFFSET_RECORD(next::Hero, level, id, name, bag, later, flag, power, spare)
 XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, spare, extra)
 #elif defined(FAMILY_FAIL_NESTED_PADDING)
 XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, sub, spare)
+#elif defined(FAMILY_FAIL_OPTIONAL_CONTAINER)
+XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, title)
 #else
 XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, spare)
 #endif

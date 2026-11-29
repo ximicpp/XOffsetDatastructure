@@ -76,6 +76,11 @@ namespace XOffsetDatastructure {
                 out += '<';
                 append_signature<typename U::value_type>(out);
                 out += '>';
+            } else if constexpr (is_xoptional_v<U>) {
+                // '?' and the value's names; the library's own member names
+                // (head_, value_) never appear.
+                out += '?';
+                append_signature<typename U::value_type>(out);
             } else if constexpr (std::is_class_v<U>) {
                 static_assert(schema::base_count_v<U> == 0,
                     "schema name signature: wire records have no base classes");
