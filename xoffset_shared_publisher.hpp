@@ -350,7 +350,9 @@ namespace XOffsetDatastructure::xsync {
             for (std::uint32_t i = 0; i < k; ++i) cold_->owner[J][sd_detail::load<std::uint32_t>(p + 4 * i)] = 0;
 #endif
             const std::uint32_t n = c.n[J];
-            if (n + k <= Conn::hot[J] && c.used[J] <= 256) [[likely]] {
+            // In size_t: a 32-bit n + k could wrap, and the compiler then
+            // cannot prove that the loop stays inside stack J.
+            if (std::size_t(n) + k <= Conn::hot[J] && c.used[J] <= 256) [[likely]] {
                 std::uint8_t* dst = c.stack.data() + Conn::at[J] + n;
                 std::size_t i = 0;
                 XOFFSET_DETAIL_NOVECTOR

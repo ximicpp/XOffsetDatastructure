@@ -69,6 +69,25 @@ xoffset_disable_exceptions(test_vm_storage_noexc)
 add_test(NAME test_vm_storage_noexc COMMAND test_vm_storage_noexc)
 set_tests_properties(test_vm_storage_noexc PROPERTIES LABELS "storage;no-exceptions")
 
+# Warning guard for the C++17 OS layer: the headers XOffset::storage ships, as
+# C++17 with warnings as errors (see test_public_headers_warnings below).
+# -Wpedantic makes Clang report C++20 attributes in C++17
+# (-Wc++20-attribute-extensions, MSVC C5051 at /W3).
+add_executable(test_storage_headers_warnings test_storage_headers_warnings.cpp)
+set_target_properties(test_storage_headers_warnings PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>
+    COMPILE_WARNING_AS_ERROR ON)
+target_link_libraries(test_storage_headers_warnings PRIVATE XOffset::storage)
+xoffset_enable_test_assertions(test_storage_headers_warnings)
+if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(test_storage_headers_warnings PRIVATE /W3)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    target_compile_options(test_storage_headers_warnings PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME test_storage_headers_warnings COMMAND test_storage_headers_warnings)
+set_tests_properties(test_storage_headers_warnings PROPERTIES LABELS "storage")
+
 if(XOFFSET_STORAGE_ONLY)
     xoffset_write_test_inventory()
     return()
@@ -522,6 +541,13 @@ if(TARGET test_public_headers_warnings)
         target_compile_options(test_public_headers_warnings PRIVATE -Wall -Wextra)
     endif()
     set_target_properties(test_public_headers_warnings PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+endif()
+# GCC 13 at -O3 reported -Wstringop-overflow inside XSyncMessage::give only
+# where this test's pinned() inlines it (the guard above does not reach that
+# context), so GCC builds this test with warnings as errors too. MSVC is left
+# out: it warns about the test's own code (C4267, C4996).
+if(TARGET test_shared_delta_publisher AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_target_properties(test_shared_delta_publisher PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 endif()
 # A failure without a caller to return it to goes to the fatal handler.
 add_test(NAME test_no_exceptions_fatal COMMAND test_no_exceptions --fatal)
