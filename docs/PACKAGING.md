@@ -15,9 +15,9 @@ wires; save/load copy bytes into a working buffer rather than borrowing unaligne
 
 | Deliverable | Contents | Environment inputs not included |
 | --- | --- | --- |
-| `xoffsetdatastructure-<VERSION>.tar.gz` source archive | All 30 `xoffset*.hpp` library headers, CMake, tests/examples, required tools, every current document (`docs/*.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`) and the benchmark and demo reports they link to, plus the 851 pinned Boost/TypeLayout headers and their licenses for C++26 reflection builds | Compiler, libc++/system runtime, SDK, build outputs, experiment directories and large historical evidence |
-| `xoffsetdatastructure-<VERSION>-full.tar.gz` install archive | All 30 `xoffset*.hpp` headers, `XOffset::xoffset` and `XOffset::storage`, CMake config, version/compatibility documents and licenses (C++20/C++23 installs have zero third-party headers; C++26 installs also include the 851 private dependency headers under `include/xoffset-deps/`) | Compiler, SDK, runtime, native program binaries |
-| `xoffsetdatastructure-<VERSION>-storage.tar.gz` install archive | The OS storage headers (`xoffset_virtual_memory.hpp`, `xoffset_slot_storage.hpp`, `xoffset_error.hpp`, `xoffset_config.hpp`), `XOffset::storage`, CMake config, version/compatibility documents and the project license | Full XBuffer/container headers, Boost, TypeLayout, compiler, SDK, runtime |
+| `xoffsetdatastructure-<VERSION>.tar.gz` source archive | All 32 `xoffset*.hpp` library headers, CMake, tests/examples, required tools, every current document (`docs/*.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`) and the benchmark and demo reports they link to, plus the 851 pinned Boost/TypeLayout headers and their licenses for C++26 reflection builds | Compiler, libc++/system runtime, SDK, build outputs, experiment directories and large historical evidence |
+| `xoffsetdatastructure-<VERSION>-full.tar.gz` install archive | All 32 `xoffset*.hpp` headers, `XOffset::xoffset` and `XOffset::storage`, CMake config, version/compatibility documents and licenses (C++20/C++23 installs have zero third-party headers; C++26 installs also include the 851 private dependency headers under `include/xoffset-deps/`) | Compiler, SDK, runtime, native program binaries |
+| `xoffsetdatastructure-<VERSION>-storage.tar.gz` install archive | The OS storage headers (`xoffset_virtual_memory.hpp`, `xoffset_slot_storage.hpp`, `xoffset_error.hpp`, `xoffset_config.hpp`, `xoffset_version.hpp`), `XOffset::storage`, CMake config, version/compatibility documents and the project license | Full XBuffer/container headers, Boost, TypeLayout, compiler, SDK, runtime |
 
 The source archive's dependency closure can be checked by content lock in an extracted directory with
 no `.git`. Every relative link in a Markdown file of the archive resolves inside it: `prepare_release.py`
@@ -197,6 +197,15 @@ full is requested. The install config exposes `XOffsetDatastructure_VERSION` (fr
 `EXACT` and range requests** (`exact-full-version-only`) so CMake never takes a prerelease for a
 stable version (find unversioned and compare `XOffsetDatastructure_VERSION` with `STREQUAL`).
 
+Code that does not go through CMake reads the same version from the headers: `xoffset_version.hpp`
+(included by every library header, storage included) defines `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
+`XOFFSET_VERSION_PRERELEASE`, `XOFFSET_VERSION_STRING` and `XOFFSET_VERSION_AT_LEAST(major, minor, patch)`
+([USER_GUIDE.md section 8](USER_GUIDE.md#8-core-guarantees-and-api-stability)). CMake configure, the
+packaging tools and the `meta` validation step refuse a tree whose header disagrees with
+`XOFFSET_VERSION`. One linked image (an executable or a shared library) cannot mix XOffset versions: the
+configuration check of `xoffset_config.hpp` includes the version, so such a program does not link (Apple:
+it aborts before `main`), the same as for mixed build switches.
+
 Source consumption via `FetchContent` (recommended for C++20/C++23 projects):
 
 ```cmake
@@ -204,7 +213,7 @@ include(FetchContent)
 FetchContent_Declare(
     xoffsetdatastructure
     # The release's source archive (about 3 MB): no Git history, no submodules.
-    URL https://github.com/ximicpp/XOffsetDatastructure/archive/refs/tags/v2.0.0-preview.6.tar.gz
+    URL https://github.com/ximicpp/XOffsetDatastructure/archive/refs/tags/v2.0.0-preview.7.tar.gz
 )
 set(XOFFSET_CXX_STANDARD 20 CACHE STRING "" FORCE)
 FetchContent_MakeAvailable(xoffsetdatastructure)

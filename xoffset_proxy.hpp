@@ -387,7 +387,7 @@ namespace proxy_detail {
         ArrayPath copy() const noexcept { return {parent.copy(), index, sub}; }
     };
 
-    enum class Kind { value, record, string, vector, set, map, array };
+    enum class Kind { value, record, string, vector, set, map, array, optional, variant };
 
     template <class E> std::true_type is_vec_test(const XVectorCore<E>*);
     std::false_type is_vec_test(...);
@@ -402,6 +402,8 @@ namespace proxy_detail {
         else if constexpr (decltype(is_map_test(static_cast<T*>(nullptr)))::value) return Kind::map;
         else if constexpr (decltype(is_set_test(static_cast<T*>(nullptr)))::value) return Kind::set;
         else if constexpr (decltype(is_vec_test(static_cast<T*>(nullptr)))::value) return Kind::vector;
+        else if constexpr (detail::is_xoptional_v<T>) return Kind::optional;
+        else if constexpr (detail::is_xvariant_v<T>) return Kind::variant;
         else if constexpr (std::is_class_v<T> && schema::is_described_v<T>) return Kind::record;
         else if constexpr (std::is_array_v<T> && std::extent_v<T> != 0) return Kind::array;
         else return Kind::value;
@@ -656,6 +658,146 @@ public:
         }
         Base::a.miss();
         return false;
+    }
+};
+
+// ---- XOptional ----------------------------------------------------------------
+// has_value() and `if (proxy)` read the state; value() is the proxy of the
+// value (T{} when absent) and never changes the state. emplace() makes the
+// optional present with a fresh T{} and returns the value's proxy; emplace(v),
+// set(v) and `= v` are emplace() followed by the value proxy's assignment.
+// The optional proxy itself never allocates: what can grow the buffer (a
+// string or container value) is done by the value proxy, which handles a move
+// of the buffer as usual. A proxy that names nothing reports has_value() ==
+// false, and its writes record the miss.
+template <class T, class Path>
+class XRef<T, Path, proxy_detail::Kind::optional> : public proxy_detail::RefBase<T, Path> {
+    using Base = proxy_detail::RefBase<T, Path>;
+    using V = typename T::value_type;
+    // offsetof(XOptional<V>, value_): the head is alignof(V) bytes.
+    static constexpr std::uint32_t value_offset = static_cast<std::uint32_t>(alignof(V));
+
+    template <class R, class U>
+    static bool assign_value(R& value, U&& u) noexcept {
+        if constexpr (requires { { value.set(std::forward<U>(u)) } -> std::same_as<bool>; }) {
+            return value.set(std::forward<U>(u));
+        } else if constexpr (requires { { value.assign(std::forward<U>(u)) } -> std::same_as<bool>; }) {
+            return value.assign(std::forward<U>(u));
+        } else {
+            static_assert(sizeof(U) == 0,
+                "XRef<XOptional<T>>: this value cannot be assigned in one step; call emplace() and "
+                "write through the returned value proxy");
+            return false;
+        }
+    }
+
+public:
+    using value_type = T;
+    using value_ref = XRef<V, Path>;
+    using Base::Base;
+    XRef(const XRef&) noexcept = default;
+
+    bool has_value() const noexcept {
+        const T* p = Base::get_ptr();
+        return p && p->has_value();
+    }
+    // The state, not whether the proxy names an object (that is valid()).
+    explicit operator bool() const noexcept { return has_value(); }
+    // The value (T{} when absent); never changes the state.
+    XOFFSET_DETAIL_INLINE value_ref value() const noexcept {
+        return Base::template member_at<V>(value_offset);
+    }
+    // Present with a fresh T{}: the value's proxy.
+    value_ref emplace() noexcept {
+        if (T* p = Base::get_ptr()) [[likely]] {
+            p->emplace();
+        } else {
+            Base::a.miss();
+        }
+        return value();
+    }
+    template <class U>
+        requires(!std::is_base_of_v<proxy_detail::RefBase<T, Path>, std::remove_cvref_t<U>>)
+    value_ref emplace(U&& u) noexcept {
+        value_ref v = emplace();
+        (void)assign_value(v, std::forward<U>(u));
+        return v;
+    }
+    // emplace(u): false (no effect on the value, error recorded) when the
+    // proxy names nothing or the value cannot be written.
+    template <class U>
+        requires(!std::is_base_of_v<proxy_detail::RefBase<T, Path>, std::remove_cvref_t<U>>)
+    bool set(U&& u) noexcept {
+        if (!Base::get_ptr()) [[unlikely]] {
+            Base::a.miss();
+            return false;
+        }
+        value_ref v = emplace();
+        return assign_value(v, std::forward<U>(u));
+    }
+    template <class U>
+        requires(!std::is_base_of_v<proxy_detail::RefBase<T, Path>, std::remove_cvref_t<U>>)
+    XRef& operator=(U&& u) noexcept {
+        (void)set(std::forward<U>(u));
+        return *this;
+    }
+    // Absent, the value a fresh T{} (a container frees its block).
+    void reset() noexcept {
+        if (T* p = Base::get_ptr()) [[likely]] p->reset();
+        else Base::a.miss();
+    }
+};
+
+// ---- XVariant -----------------------------------------------------------------
+// index(), empty() and holds<A>() read the index; get<A>() is the
+// proxy of the alternative A at the start of the storage when A is held, and
+// a proxy that names nothing otherwise (as a missing map key). emplace<A>()
+// holds A{args...} and returns its proxy; reset() empties it. An XVariant
+// owns no block, so none of these allocates or moves the buffer.
+template <class T, class Path>
+class XRef<T, Path, proxy_detail::Kind::variant> : public proxy_detail::RefBase<T, Path> {
+    using Base = proxy_detail::RefBase<T, Path>;
+
+public:
+    using value_type = T;
+    template <class A>
+    using alternative_ref = XRef<A, Path>;
+    using Base::Base;
+    XRef(const XRef&) noexcept = default;
+
+    // 0 when empty or when the proxy names nothing.
+    std::uint8_t index() const noexcept {
+        const T* p = Base::get_ptr();
+        return p ? p->index() : std::uint8_t{0};
+    }
+    bool empty() const noexcept { return index() == 0; }
+    template <class A>
+    bool holds() const noexcept {
+        const T* p = Base::get_ptr();
+        return p && p->template holds<A>();
+    }
+    // The alternative A, or a proxy that names nothing when A is not held.
+    template <class A>
+    alternative_ref<A> get() const noexcept {
+        const T* p = Base::get_ptr();
+        if (!p || !p->template holds<A>()) return alternative_ref<A>();
+        return Base::template member_at<A>(0);
+    }
+    // Holds A{args...}: its proxy (one that names nothing, with the miss
+    // recorded, when this proxy names nothing).
+    template <class A, class... Args>
+    alternative_ref<A> emplace(Args&&... args) noexcept {
+        if (T* p = Base::get_ptr()) [[likely]] {
+            p->template emplace<A>(std::forward<Args>(args)...);
+            return Base::template member_at<A>(0);
+        }
+        Base::a.miss();
+        return alternative_ref<A>();
+    }
+    // Empty: every byte 0.
+    void reset() noexcept {
+        if (T* p = Base::get_ptr()) [[likely]] p->reset();
+        else Base::a.miss();
     }
 };
 

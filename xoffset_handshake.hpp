@@ -4,7 +4,7 @@
 // Schema handshake (both ends; no evolution code). Usage, verdicts and
 // release rules: docs/SCHEMA_EVOLUTION.md.
 //
-// XSchemaHello and XSchemaHelloAck are ordinary wire 2.1 payloads of fixed
+// XSchemaHello and XSchemaHelloAck are ordinary wire 3.0 payloads of fixed
 // library types, checked by the same validator as every message; their schema
 // names ("xoffset.hello", "xoffset.hello.ack") never change. The library does
 // not frame them. Two programs talk when they work in one generation of each

@@ -1,0 +1,7 @@
+# XOffset schema lock (tools/schema_freeze). Released versions, oldest first. Do not edit.
+version	v1	variant_v1	tests/schema_freeze/variant_v1.hpp
+root	test.freeze.VariantHero	variant_v1::Hero	0x056c6972e37f9821	0x3aab851118544185	record[s:72,a:8]{@0:i64,@8:xvariant[s:24,a:8,n:16]<record[s:8,a:4]{@0:i32,@4:i32}|record[s:4,a:2]{@0:i16,@2:i16}|i64|enum<u8char>>,@32:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<xvariant[s:6,a:2,n:4]<u16|record[s:4,a:2]{@0:i16,@2:i16}>>,@44:xoptional[s:16,a:4]<xvariant[s:12,a:4,n:8]<i32|record[s:8,a:4]{@0:i32,@4:i32}>>,@60:xvariant[s:8,a:2,n:6]<xvariant[s:2,a:1,n:1]<u8char|enum<u8char>>|record[s:6,a:2]{@0:array[3]<u16>}>}
+record	variant_v1::Hit	Hit	record[s:8,a:4]{@0:i32,@4:i32}	{amount:0,source:4}
+record	variant_v1::Move	Move	record[s:4,a:2]{@0:i16,@2:i16}	{dx:0,dy:2}
+enum	variant_v1::Rarity	Rarity	enum class Rarity : std::uint8_t { common = 0, rare = 1, legendary = 9 };
+record	variant_v1::Hero	Hero	record[s:72,a:8]{@0:i64,@8:xvariant[s:24,a:8,n:16]<record[s:8,a:4]{@0:i32,@4:i32}|record[s:4,a:2]{@0:i16,@2:i16}|i64|enum<u8char>>,@32:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<xvariant[s:6,a:2,n:4]<u16|record[s:4,a:2]{@0:i16,@2:i16}>>,@44:xoptional[s:16,a:4]<xvariant[s:12,a:4,n:8]<i32|record[s:8,a:4]{@0:i32,@4:i32}>>,@60:xvariant[s:8,a:2,n:6]<xvariant[s:2,a:1,n:1]<u8char|enum<u8char>>|record[s:6,a:2]{@0:array[3]<u16>}>}	{id:0,ev:8({amount:0,source:4}|{dx:0,dy:2}||),log:32<(|{dx:0,dy:2})>,last:44?(|{amount:0,source:4}),nested:60((|)|[])}
