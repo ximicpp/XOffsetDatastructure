@@ -6,6 +6,7 @@
 //
 //   GET /metrics   Prometheus text format (metrics.hpp)
 //   GET /healthz   200 "ok", or 503 with the reason
+//   POST /migrate  the gateway: ?player=ID&to=NODE moves a player
 //
 // Handlers run on the admin thread: they read atomics, or post work to the
 // thread that owns the state and wait for it.
@@ -37,6 +38,12 @@ struct AdminResponse {
 // Parses the request line and the query string of `head` (the bytes up to
 // the blank line). False when it is not an HTTP request line.
 bool parse_admin_request(const std::string& head, AdminRequest& out);
+
+// The client side, for tools and the bots: one request to an admin port.
+// Returns the status code (the body in `body`), or -1 when the server does
+// not answer within timeout_ms.
+int admin_call(const std::string& host, std::uint16_t port, const std::string& method, const std::string& target,
+               std::string* body = nullptr, int timeout_ms = 2000);
 
 class AdminServer {
 public:

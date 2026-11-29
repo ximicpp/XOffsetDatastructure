@@ -1,9 +1,13 @@
 // Game server demo: TCP framing and a poll() event loop (POSIX: Linux, macOS).
 //
-// Every frame on every link is
-//     u32 length (little-endian, of what follows)  u8 type  body
-// The receiver checks the length against the connection's limit before it
-// buffers the body, so a peer cannot make it allocate more than the limit.
+// Two framings (protocol.hpp):
+//   client links  u32 length (of what follows) | u8 type | body
+//   server links  u32 length (of what follows) | u8 type | u8 pad | u16 0 |
+//                 body | pad zero bytes
+// A server frame is a multiple of 8 bytes, so each body starts 8-byte
+// aligned in the receive buffer. The receiver checks the length against the
+// connection's limit before it buffers the body, so a peer cannot make it
+// allocate more than the limit.
 //
 // Linux waits with epoll, so a wakeup costs the ready sockets, not all of
 // them; other systems use poll().
@@ -62,6 +66,7 @@ struct Reader {
         return v;
     }
     std::uint8_t u8() { return std::uint8_t(uint(1)); }
+    std::uint16_t u16() { return std::uint16_t(uint(2)); }
     std::uint32_t u32() { return std::uint32_t(uint(4)); }
     std::uint64_t u64() { return uint(8); }
     std::string_view rest() {
@@ -106,6 +111,51 @@ std::size_t split_frames(std::string_view in, std::size_t max_frame, bool& bad, 
     return pos;
 }
 
+enum class Framing : std::uint8_t { client, server };
+
+constexpr std::size_t server_pad(std::size_t n) { return (8 - n % 8) % 8; }
+
+// Appends one server frame to `out`: u32 length | u8 type | u8 pad | u16 0 |
+// head | body | pad zero bytes.
+inline void append_server_frame(std::string& out, std::uint8_t type, std::string_view head, std::string_view body) {
+    const std::size_t n = head.size() + body.size();
+    const std::size_t pad = server_pad(n);
+    put_u32(out, std::uint32_t(4 + n + pad));
+    put_u8(out, type);
+    put_u8(out, std::uint8_t(pad));
+    put_u8(out, 0);
+    put_u8(out, 0);
+    out.append(head);
+    out.append(body);
+    out.append(pad, '\0');
+}
+
+// split_frames for server frames. A header with a length that is not a
+// multiple of 8 (with the length field), a body over max_frame, a pad over 7
+// or longer than the frame, or nonzero reserved bytes sets `bad`.
+template <typename OnFrame>
+std::size_t split_server_frames(std::string_view in, std::size_t max_frame, bool& bad, OnFrame&& on_frame) {
+    std::size_t pos = 0;
+    bad = false;
+    while (in.size() - pos >= 8) {
+        Reader r{in.substr(pos, 8)};
+        const std::uint32_t len = r.u32();
+        const std::uint8_t type = r.u8();
+        const std::uint8_t pad = r.u8();
+        const std::uint16_t reserved = r.u16();
+        if (len < 4 || (std::size_t(len) + 4) % 8 != 0 || pad > 7 || pad > len - 4 ||
+            std::size_t(len - 4 - pad) > max_frame || reserved != 0) {
+            bad = true;
+            return pos;
+        }
+        if (in.size() - pos - 4 < len) break;
+        const std::string_view body = in.substr(pos + 8, len - 4 - pad);
+        pos += 4 + std::size_t(len);
+        if (!on_frame(type, body)) break;
+    }
+    return pos;
+}
+
 // ---- Sockets -------------------------------------------------------------------
 
 int listen_tcp(std::uint16_t port);                                     // -1 on failure
@@ -117,7 +167,8 @@ bool parse_host_port(const std::string& text, std::string& host, std::uint16_t& 
 struct Conn {
     std::uint64_t id = 0;
     int fd = -1;
-    std::size_t max_frame = 1 << 20;  // the largest frame this peer may send
+    Framing framing = Framing::client;
+    std::size_t max_frame = 1 << 20;  // the largest frame body this peer may send
     std::string in;
     std::string out;
     std::size_t out_pos = 0;
@@ -142,8 +193,8 @@ public:
     Loop(const Loop&) = delete;
     Loop& operator=(const Loop&) = delete;
 
-    void listen(int fd, std::size_t max_frame, OnAccept on_accept);
-    Conn& adopt(int fd, std::size_t max_frame);  // an outgoing connection
+    void listen(int fd, Framing framing, std::size_t max_frame, OnAccept on_accept);
+    Conn& adopt(int fd, Framing framing, std::size_t max_frame);  // an outgoing connection
     void on_frame(OnFrame f) { on_frame_ = std::move(f); }
     void on_close(OnClose f) { on_close_ = std::move(f); }
 
@@ -183,6 +234,7 @@ private:
 
     struct Listener {
         int fd;
+        Framing framing;
         std::size_t max_frame;
         OnAccept on_accept;
     };
