@@ -1163,13 +1163,30 @@ sc_soak() {
         while :; do
             local t i
             t=$(( ($(now_ms) - t0) / 1000 ))
-            for i in 0 1; do echo "$t node$i $(metric "$(node_admin $i)" process_resident_memory_bytes)"; done
+            for i in 0 1; do
+                echo "$t node$i $(metric "$(node_admin $i)" process_resident_memory_bytes)"
+                # The library's slot storage: bytes handed out as slots, dirty bytes of the free ones.
+                echo "$t node$i.slot_carved $(metric "$(node_admin $i)" gs_slot_carved_bytes)"
+                echo "$t node$i.slot_free_dirty $(metric "$(node_admin $i)" gs_slot_free_dirty_bytes)"
+            done
             echo "$t gw1 $(metric "$(gw_admin 1)" process_resident_memory_bytes)"
             echo "$t redis $("$REDIS_CLI" -p "$RP" info memory 2>/dev/null | tr -d '\r' | awk -F: '/^used_memory_rss:/ {print $2}')"
             sleep 10
         done
     ) > "$SC_DIR/rss.tsv" 2>/dev/null &
     local sampler=$!
+    # Before the reference point (minute 5), one migration round each way: the library keeps a
+    # node's slot chunks and free slots for reuse, so the first intake of migrated players is a
+    # step up to the node's working set, not growth.
+    local w
+    for w in 0 1; do
+        while (( $(elapsed) < total * (w + 1) / 30 )); do sleep 1; done
+        log "$SC: $(elapsed) s: warm-up, 100 players from node $w to node $((1 - w)), then back"
+        admin_post "$(node_admin "$w")" "/migrate?to=$((1 - w))&count=100"
+        sleep 5
+        admin_post "$(node_admin "$((1 - w))")" /rebalance
+        wait_until 30 mesh_up || log "$SC: links not up 30 s after the warm-up round"
+    done
     RANDOM=${GS_SOAK_SEED:-7}
     local next=$((total / 5 + RANDOM % 60)) last=$((total * 9 / 10)) kind n events="" i j t
     local -a counts=(0 0 0 0) deck=()
@@ -1217,7 +1234,7 @@ sc_soak() {
     check_bots
     note "faults: ${counts[0]} node kills, ${counts[1]} node restarts (SIGTERM), ${counts[2]} redis kills, ${counts[3]} migration rounds; $(json "$SC_DIR/bots.json" resumes) session resumes"
     local role growth
-    for role in node0 node1 gw1 redis; do
+    for role in node0 node1 gw1 redis node0.slot_carved node1.slot_carved; do
         growth=$(python3 -c 'import statistics, sys
 role, ref, end = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 pts = []
@@ -1235,6 +1252,8 @@ else:
         read -r pct from to <<< "$growth"
         if [[ $role == redis ]]; then
             note "redis RSS $from -> $to MiB ($pct%) from minute 5 to the end"
+        elif [[ $role == *.slot_carved ]]; then
+            note "${role%.*} slot storage handed out $from -> $to MiB from minute 5 to the end"
         else
             check "$role RSS grows less than 5% from minute 5 to the end" \
                 "$([[ $pct != NA ]] && lt "$pct" 5 && echo 1 || echo 0)" "$from -> $to MiB, $pct%"

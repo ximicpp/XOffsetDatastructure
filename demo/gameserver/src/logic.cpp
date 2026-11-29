@@ -2034,6 +2034,18 @@ std::string Node::metrics() {
             double(loop_.pending_out()), node_label);
     m.gauge("gs_loop_connections", "Open connections of the IO loop (the other nodes, gateway links before their hello).",
             double(loop_.open_connections()), node_label);
+    // The library's slot storage, process-wide: its chunks stay mapped and free slots are kept for
+    // reuse, so a node's memory after its first intake of migrated players is a high-water mark.
+    const XSlotStorageStats slots = XBuffer::slot_storage_stats();
+    m.gauge("gs_slot_chunks", "4 MiB chunks mapped by the library's slot storage (never unmapped).",
+            double(slots.chunks), node_label);
+    m.gauge("gs_slot_carved_bytes", "Bytes of those chunks handed out as slots so far.", double(slots.carved_bytes),
+            node_label);
+    m.gauge("gs_slot_free_slots", "Free slots kept for reuse in the slot storage's global lists.",
+            double(slots.global_free_slots), node_label);
+    m.gauge("gs_slot_free_dirty_bytes",
+            "Dirtied bytes of those free slots; pages above XOFFSET_SLOT_RETAIN_BYTES are discarded.",
+            double(slots.global_free_dirty_bytes), node_label);
     process_metrics(m);
     return m.str();
 }
