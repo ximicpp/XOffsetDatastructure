@@ -23,7 +23,11 @@
 #   meta      the library's own files (top-level *.hpp, *.cpp) use reflection (std::meta, ^^)
 #             only in xoffset_schema_reflect.hpp; every other walk goes through the schema
 #             interface (xoffset_schema.hpp), so the field-list builds see the same code;
-#             and no tracked text file has CJK characters (tools/check_no_cjk.py)
+#             no tracked text file has CJK characters (tools/check_no_cjk.py); and the
+#             tracked files pass the release packaging closure (tools/prepare_release.py
+#             check-closure, no submodules needed): every REQUIRED_FILES entry exists, every
+#             literal local include and CMake input ships, every relative link of a shipped
+#             Markdown file resolves inside the archive
 #   gcc       GCC 16 Release: build + full CTest
 #   asan      GCC 16 Debug, -fsanitize=address,undefined -fno-sanitize-recover=undefined
 #             (no exclusions): build + full CTest
@@ -268,7 +272,16 @@ checked = sum(1 for f in files if "/" not in f)
 print(f"reflection outside the backend: {bad} lines in {checked} library files")
 sys.exit(1 if bad else 0)
 PY
-    python3 "$REPO/tools/check_no_cjk.py" "$REPO"
+    python3 "$REPO/tools/check_no_cjk.py" "$REPO" || return 1
+    git -C "$REPO" ls-files -z |
+        python3 "$REPO/tools/prepare_release.py" check-closure --source-dir "$REPO" --names-from - |
+        python3 -c 'import json, sys
+r = json.load(sys.stdin)
+errors = r.get("errors", [r["reason"]] if "reason" in r else [])
+for e in errors:
+    print("packaging closure: " + e)
+print("packaging closure: %d problems in %s tracked release files" % (len(errors), r.get("file_count", "?")))
+sys.exit(0 if r.get("status") == "passed" else 1)'
 }
 
 step_gcc() {
@@ -567,7 +580,7 @@ print(f"{n} C++26-only tests/tools not built")' "$WORK/m-$s/test-inventory.json"
         p2996) { ctest_line "$f"; grep -m1 -E 'type signatures changed|completed successfully' "$f"; } | paste -sd ';' ;;
         fuzz) grep -E '^test_v2_fuzz: seed=' "$f" | sed -E 's/.*seed=([0-9]+).* cases=([0-9]+).*inconsistencies=([0-9]+).*/seed \1: \2 cases, \3 inconsistencies/' | paste -sd ';' ;;
         diff) grep -E '^seed [0-9]+:' "$f" | paste -sd ';' ;;
-        meta) tail -n 2 "$f" | paste -sd ';' ;;
+        meta) grep -E '^(reflection outside the backend|CJK characters|packaging closure): [0-9]' "$f" | paste -sd ';' ;;
         smoke) grep -E 'bench smoke passed|input wire' "$f" | tail -n 1 ;;
         demo) grep -E '^summarize: |^(selftest|schema lock check|evil): ' "$f" | paste -sd ';' ;;
         asm) for c in gcc16 p2996; do [[ -f $WORK/asm-$c.json ]] && python3 -c 'import json, sys

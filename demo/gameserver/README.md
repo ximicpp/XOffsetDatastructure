@@ -87,7 +87,7 @@ services, and the in-house stacks they inspired):
 ## 3. Frames
 
 Every link uses `u32 length | u8 type | body` (little-endian). The full list is in
-[`include/gs/protocol.hpp`](include/gs/protocol.hpp). Limits close a connection before its body is
+`include/gs/protocol.hpp`. Limits close a connection before its body is
 buffered: 4 KiB on client connections, 1 MiB on server links.
 
 | Flow | Frames |
@@ -102,7 +102,8 @@ buffered: 4 KiB on client connections, 1 MiB on server links.
 
 ## 4. Build and run
 
-Linux or macOS, with Redis (`redis-server`, `redis-cli`) installed:
+The demo sources are in the Git repository, not in the release source archive (which ships only this
+README); build from a checkout. Linux or macOS, with Redis (`redis-server`, `redis-cli`) installed:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_GAMESERVER_DEMO=ON
