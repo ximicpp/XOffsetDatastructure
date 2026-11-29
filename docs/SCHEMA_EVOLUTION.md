@@ -243,7 +243,7 @@ order:
 | Set / map keys | Inserted directly for the same type; enum keys checked by value; duplicate keys after conversion fail |
 | Container kind, array length, string to/from other types | Compile error unless a hook handles it |
 | `XSpare<N>` bytes | Never copied: spare members of the target stay zero, and a field of the target that was spare in the source starts at its initial value |
-| `XVariant` field | Not supported yet: a lineage step over a type that holds one does not compile |
+| `XVariant` field | Same type: copied as it is (an unknown index included). Otherwise by position: empty stays empty, alternative K converts into alternative K of the target by these rules (the index is written at the target's storage size, the rest of the storage is zero); an alternative the target lacks, or an index the source does not know, fails the conversion. Alternatives that do not convert by position (reordered, another scalar type) fail to compile unless a hook `xevolve<OldVariant, NewVariant>` converts the value |
 
 Fields the default rules cannot handle get a hook, one per pair of adjacent generations:
 
@@ -261,7 +261,8 @@ The default copy runs first, skipping the fields in `handles`, then the hook is 
 `handles` that neither version has fails to compile. Nested records can have their own hooks too; a hook
 may also define `downgrade`, which only `evolve<Older>` uses. Commit the output of
 `evolve_plan<game_g2::Player, game::Player>()` (for each field: copy, convert, enum (checked), init
-(added), drop (removed), hook, spare (not copied)) with the new generation, so reviewers see which values a
+(added), drop (removed), hook, spare (not copied); for an `XVariant`, convert (index checked) and a row
+per alternative of the source, `fail (no counterpart)` for one the target lacks) with the new generation, so reviewers see which values a
 step drops.
 
 `evolve<To>(buffer, options)` converts an already verified buffer to another version on its own (offline
@@ -303,7 +304,8 @@ int main(int argc, char** argv) {
   changed since the last frozen version while it declares neither a family with that version
   (`XOFFSET_SCHEMA_FAMILY`) nor a new generation after it (`XOFFSET_SCHEMA_LINEAGE`). It reports each root
   as equal to, adding fields to, or a new generation after the last frozen version.
-- A type that holds an `XVariant` cannot be frozen yet: the tool refuses it at compile time.
+- An `XVariant` field is written with every alternative and every `XVariantSpare<N, A>` reserve, in the
+  declared order, so the snapshot has the same signature.
 
 Paths in the lock file and the `#include` lines of snapshots are written as given on the command line: run
 the tool from the directory the project's include paths start at. The lock file is text, one line per
@@ -357,7 +359,7 @@ appear.
 | `schema_family_<rule>_fail` | One declaration per rule that must not compile, and its message |
 | `test_xvariant` | `XVariant` in a family: an appended alternative both ways, one appended into a reserve, one taken from spare, unknown indexes relayed; `xvariant_family_<rule>_fail` for reorder, remove, replace and a changed storage size |
 | `test_schema_handshake` | Hello / ack encoding and decoding, every verdict (the retired `convert` read as a rejection), malformed input |
-| `test_schema_evolution` | Default rules, hooks, enums, containers, capacity limits, `evolve_plan` |
+| `test_schema_evolution` | Default rules, hooks, enums, containers, optional and one-of fields (an index that moves, empty, no counterpart, unknown, a hook), capacity limits, `evolve_plan` |
 | `test_schema_lineage` | Stored data of every generation (each with an add-only family inside) loaded as the working one, spare bytes never copied, rejections, capacity, handshake verdicts across generations, plans |
 | `test_schema_freeze` | The freeze tool's snapshots and lock files are byte-identical to the committed versions; every failure of check and its text |
 | `tests/schema_evolution/*_fail.cpp` | Code that must fail to compile, and its error messages |

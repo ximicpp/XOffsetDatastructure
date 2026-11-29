@@ -162,17 +162,14 @@ namespace XOffsetDatastructure {
     };
 
     namespace detail::evolve {
-        enum class Kind { scalar, enumeration, array, string, vector, set, map, record, spare, other };
+        enum class Kind { scalar, enumeration, array, string, vector, set, map, record, spare, variant, other };
 
         template <typename T>
         consteval Kind kind_of() {
             using U = std::remove_cv_t<T>;
             if constexpr (is_spare_v<U>) return Kind::spare;
-            else if constexpr (is_xvariant_v<U>) {
-                static_assert(sizeof(U) == 0,
-                    "evolve: XVariant in lineage tools arrives with the next change");
-                return Kind::other;
-            } else if constexpr (fixed_size_scalar<U>) return Kind::scalar;
+            else if constexpr (is_xvariant_v<U>) return Kind::variant;
+            else if constexpr (fixed_size_scalar<U>) return Kind::scalar;
             else if constexpr (std::is_enum_v<U>) return Kind::enumeration;
             else if constexpr (std::is_array_v<U>) return Kind::array;
             else if constexpr (is_fixed_string_v<U>) return Kind::string;
@@ -184,6 +181,27 @@ namespace XOffsetDatastructure {
         }
 
         inline constexpr std::size_t npos = static_cast<std::size_t>(-1);
+
+        // ---- XVariant alternatives ----------------------------------------------
+
+        // The alternatives of an XVariant without its reserves, in declared
+        // order: alternative K (0-based) has index K + 1.
+        template <typename L>
+        struct variant_alternatives;
+        template <typename... Ts>
+        struct variant_alternatives<variant_detail::list<Ts...>> {
+            using type = decltype(std::tuple_cat(
+                std::declval<std::conditional_t<variant_detail::is_reserve<Ts>::value, std::tuple<>, std::tuple<Ts>>>()...));
+        };
+        template <typename V>
+        using variant_alternatives_t = typename variant_alternatives<typename V::alternatives>::type;
+        template <typename V, std::size_t K>
+        using variant_alternative_t = std::tuple_element_t<K, variant_alternatives_t<V>>;
+
+        // Alternatives that both versions have: the first min(count) of each.
+        template <typename F, typename T>
+        inline constexpr std::size_t variant_common =
+            F::alternative_count < T::alternative_count ? F::alternative_count : T::alternative_count;
 
         // ---- record fields (schema field interface) ----------------------------
 
@@ -312,6 +330,26 @@ namespace XOffsetDatastructure {
         template <typename T>
         consteval bool has_enum();
 
+        template <typename From, typename To>
+        consteval bool convertible();
+
+        template <typename Old, typename New>
+        concept has_variant_hook = has_hook<Old, New> || has_hook<New, Old>;
+
+        // Two XVariants convert position by position: alternative K of From
+        // into alternative K of To, for every K both have. A hook for the
+        // pair replaces the default.
+        template <typename F, typename T>
+        consteval bool variant_convertible() {
+            if constexpr (has_variant_hook<F, T>) {
+                return true;
+            } else {
+                return []<std::size_t... Ks>(std::index_sequence<Ks...>) {
+                    return (true && ... && convertible<variant_alternative_t<F, Ks>, variant_alternative_t<T, Ks>>());
+                }(std::make_index_sequence<variant_common<F, T>>{});
+            }
+        }
+
         // Whether a value of type From converts into To by the default rules.
         // Records always do at this level: their fields are checked when the
         // record conversion is instantiated, so the error names the field.
@@ -339,6 +377,8 @@ namespace XOffsetDatastructure {
                        convertible<typename F::value_type, typename T::value_type>();
             } else if constexpr (kf == Kind::set) {
                 return key_convertible<typename F::value_type, typename T::value_type>();
+            } else if constexpr (kf == Kind::variant) {
+                return variant_convertible<F, T>();
             } else {
                 return key_convertible<typename F::key_type, typename T::key_type>() &&
                        convertible<typename F::mapped_type, typename T::mapped_type>();
@@ -377,6 +417,13 @@ namespace XOffsetDatastructure {
                 return []<std::size_t... Is>(std::index_sequence<Is...>) {
                     return (false || ... || has_enum<field_t<U, Is>>());
                 }(std::make_index_sequence<field_count<U>()>{});
+            } else if constexpr (kind_of<U>() == Kind::variant) {
+                // The signature of an enum does not list its enumerators, so
+                // a record whose variant holds one is never copied as bytes
+                // between two versions.
+                return []<std::size_t... Ks>(std::index_sequence<Ks...>) {
+                    return (false || ... || has_enum<variant_alternative_t<U, Ks>>());
+                }(std::make_index_sequence<U::alternative_count>{});
             } else return false;
         }
 
@@ -541,6 +588,44 @@ namespace XOffsetDatastructure {
             hook_for<From, To>::call(from, to, ctx);
         }
 
+        // ---- XVariants -------------------------------------------------------
+
+        template <typename From, typename To, std::size_t K>
+        bool convert_alternative(const From& from, To& to, std::uint8_t index, XEvolveContext& ctx) {
+            if (index != K + 1) return false;
+            using FA = variant_alternative_t<From, K>;
+            using TA = variant_alternative_t<To, K>;
+            const FA& value = *from.template get_if<FA>();
+            TA& target = to.template emplace<TA>();
+            convert(value, target, ctx);
+            return true;
+        }
+
+        // Empty to empty; alternative K into alternative K of the target, its
+        // index written at the target's storage size (the target holds TA{}
+        // first, then the value converted into it); an index without a
+        // counterpart in the target, or unknown to the source, fails.
+        template <typename From, typename To>
+        void convert_variant(const From& from, To& to, XEvolveContext& ctx) {
+            if constexpr (hook_for<From, To>::present) {
+                to.reset();
+                hook_for<From, To>::call(from, to, ctx);
+            } else {
+                const std::uint8_t index = from.index();
+                if (index == 0) {
+                    to.reset();
+                } else if (index > From::alternative_count) {
+                    ctx.fail("XVariant index unknown to the source version");
+                } else if (index > To::alternative_count) {
+                    ctx.fail("XVariant alternative has no counterpart in the target version");
+                } else {
+                    [&]<std::size_t... Ks>(std::index_sequence<Ks...>) {
+                        (convert_alternative<From, To, Ks>(from, to, index, ctx) || ...);
+                    }(std::make_index_sequence<variant_common<From, To>>{});
+                }
+            }
+        }
+
         template <typename From, typename To>
         void convert(const From& from, To& to, XEvolveContext& ctx) {
             using F = std::remove_cv_t<From>;
@@ -567,6 +652,8 @@ namespace XOffsetDatastructure {
                 convert_set(from, to, ctx);
             } else if constexpr (kind == Kind::map) {
                 convert_map(from, to, ctx);
+            } else if constexpr (kind == Kind::variant) {
+                convert_variant(from, to, ctx);
             } else {
                 convert_record(from, to, ctx);
             }
@@ -590,7 +677,38 @@ namespace XOffsetDatastructure {
                 return needs_walk<typename F::value_type, typename T::value_type>();
             else if constexpr (kind_of<T>() == Kind::map)
                 return needs_walk<typename F::mapped_type, typename T::mapped_type>();
+            else if constexpr (kind_of<T>() == Kind::variant) return true;
             else return false;
+        }
+
+        template <typename From, typename To>
+        std::string_view action();
+
+        template <typename From, typename To>
+        void describe_value(std::string& out, std::string_view indent);
+
+        // One row per alternative of the source, by index: what converts it,
+        // or that it fails (no counterpart in the target).
+        template <typename F, typename T>
+        void describe_variant(std::string& out, std::string_view indent) {
+            const std::string inner = std::string(indent) + "  ";
+            [&]<std::size_t... Ks>(std::index_sequence<Ks...>) {
+                auto one = [&]<std::size_t K>() {
+                    out += indent;
+                    out += std::to_string(K + 1);
+                    if constexpr (K < T::alternative_count) {
+                        using FA = variant_alternative_t<F, K>;
+                        using TA = variant_alternative_t<T, K>;
+                        out += ": ";
+                        out += action<FA, TA>();
+                        out += '\n';
+                        describe_value<FA, TA>(out, inner);
+                    } else {
+                        out += ": fail (no counterpart)\n";
+                    }
+                };
+                (one.template operator()<Ks>(), ...);
+            }(std::make_index_sequence<F::alternative_count>{});
         }
 
         template <typename From, typename To>
@@ -605,6 +723,9 @@ namespace XOffsetDatastructure {
                 describe_value<typename F::value_type, typename T::value_type>(out, indent);
             } else if constexpr (kind_of<T>() == Kind::map) {
                 describe_value<typename F::mapped_type, typename T::mapped_type>(out, indent);
+            } else if constexpr (kind_of<T>() == Kind::variant && !std::is_same_v<F, T> &&
+                                 !hook_for<F, T>::present) {
+                describe_variant<F, T>(out, indent);
             }
         }
 
@@ -614,6 +735,11 @@ namespace XOffsetDatastructure {
             using T = std::remove_cv_t<To>;
             if constexpr (block_copy<F, T>() && !hook_for<F, T>::present) return "copy";
             else if constexpr (kind_of<T>() == Kind::enumeration && !std::is_same_v<F, T>) return "enum (checked)";
+            else if constexpr (kind_of<T>() == Kind::variant) {
+                if constexpr (hook_for<F, T>::up) return "xevolve::upgrade";
+                else if constexpr (hook_for<F, T>::down) return "xevolve::downgrade";
+                else return "convert (index checked)";
+            }
             else if constexpr (kind_of<T>() == Kind::set) {
                 if constexpr (!std::is_same_v<typename F::value_type, typename T::value_type>) return "convert (keys checked)";
                 else return "copy";

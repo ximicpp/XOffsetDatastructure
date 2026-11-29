@@ -258,8 +258,9 @@ e.what.reset();                          // empty
 - **JSON** (section 6.3): `null` when empty, `{"index":i,"value":...}` when held, `{"index":i}` when
   unknown.
 - **Schema evolution.** Alternatives can be appended in a later version of a family, and an `XVariant`
-  can be taken from `XSpare` bytes (zero bytes are empty). The lineage tools (`evolve`, the freeze tool)
-  do not take an `XVariant` yet: they refuse it at compile time.
+  can be taken from `XSpare` bytes (zero bytes are empty). Across generations, `evolve` converts it
+  alternative by alternative, by position, and the freeze tool writes it with its alternatives and
+  reserves ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md), sections 6 and 7).
 
 ## 3. Building and modifying
 
