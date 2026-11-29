@@ -241,6 +241,23 @@ namespace XOffsetDatastructure {
             s.items.push_back({"", "record", s.ns + "::" + name, name, sig, names});
         }
 
+        // Every alternative of an XVariant and every XVariantSpare<N, A>
+        // reserve, in the declared order.
+        template <typename A>
+        std::string spell_alternative(Snapshot& s) {
+            if constexpr (variant_detail::is_reserve<A>::value)
+                return "XOffsetDatastructure::XVariantSpare<" + std::to_string(variant_detail::storage_of<A>::size) +
+                       ", " + std::to_string(variant_detail::storage_of<A>::align) + ">";
+            else
+                return spell<A>(s);
+        }
+        template <typename... As>
+        std::string spell_alternatives(Snapshot& s, variant_detail::list<As...>) {
+            std::string out;
+            ((out += (out.empty() ? "" : ", ") + spell_alternative<As>(s)), ...);
+            return out;
+        }
+
         template <typename T>
         std::string spell(Snapshot& s) {
             using U = std::remove_cv_t<T>;
@@ -264,6 +281,10 @@ namespace XOffsetDatastructure {
             else if constexpr (container<U>::known) return container<U>::spell(s);
             else if constexpr (detail::is_spare_v<U>)
                 return "XOffsetDatastructure::XSpare<" + std::to_string(sizeof(U)) + ">";
+            else if constexpr (detail::is_xoptional_v<U>)
+                return "XOffsetDatastructure::XOptional<" + spell<typename U::value_type>(s) + ">";
+            else if constexpr (detail::is_xvariant_v<U>)
+                return "XOffsetDatastructure::XVariant<" + spell_alternatives(s, typename U::alternatives{}) + ">";
             else if constexpr (detail::schema_names::is_std_array<U>::value) {
                 return "std::array<" + spell<typename U::value_type>(s) + ", " + std::to_string(std::tuple_size_v<U>) + ">";
             } else if constexpr (ev::kind_of<U>() == ev::Kind::record) {

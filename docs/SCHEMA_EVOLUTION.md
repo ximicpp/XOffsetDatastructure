@@ -133,6 +133,29 @@ XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
   (at stats.def)` (C++26; C++20 and MSVC report each rule in its own `static_assert`).
   `schema_family_successor_v<New, Prev>` asks the same question without failing.
 - The versions of one family are one generation: never list two of them in one lineage (section 6).
+- **An optional field from spare.** A field taken from spare bytes may be an `XOptional<T>` whose `T`
+  holds no container (`XOptional<std::int32_t> star;` from `XSpare<8>`). Zero bytes are an absent
+  optional, so data written by an earlier version reads absent, not 0 (section 5, item 1). An
+  `XOptional<XString>` or another container from spare is refused like any container
+  (`a new field taken from XSpare bytes holds a container`). In the signature it is
+  `xoptional[s:<sizeof>,a:<alignof>]<signature of T>`.
+- **An appended alternative.** A later version may append alternatives to an `XVariant` field. Its size,
+  alignment and storage size stay the same, so reserve the room a later alternative needs with
+  `XVariantSpare<N>` (N bytes of storage, no index):
+
+  ```cpp
+  XVariant<Damage, Heal, XVariantSpare<16>> ev;      // released: room for 16 bytes
+  XVariant<Damage, Heal, Teleport> ev;               // the next version: Teleport is 16 bytes
+  ```
+
+  The earlier alternatives stay in their places, in their order, and each is the same type or a later
+  version of it under the rules of this section. Reordering, removing or replacing an alternative, or a
+  changed storage size, does not compile (`XVariant alternatives can only be appended, and the storage
+  size and alignment must stay the same; reserve room with XVariantSpare<N>`). The signature lists the
+  alternatives (`xvariant[s:<sizeof>,a:<alignof>,n:<storage>]<a|b|...>`, reserves not listed), so an
+  appended alternative needs the family declaration, as a field from spare does. An `XVariant` can also be
+  taken from spare bytes: zero bytes are an empty variant. A program of an earlier version reads the
+  index of an appended alternative as unknown (`unknown()`, section 5, item 4).
 
 ## 4. What follows from the declaration
 
@@ -158,7 +181,9 @@ XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
 ## 5. What the rule cannot check
 
 1. **A new field must mean "unset" at zero**, and must not have a non-zero default member initializer:
-   data written by an earlier version holds zero there, and a later program reads that zero.
+   data written by an earlier version holds zero there, and a later program reads that zero. A field
+   that needs 0 as an ordinary value is an `XOptional<T>` (section 3): zero bytes read absent, and 0 is
+   then a present value like any other.
 2. **An earlier program that replaces a whole record resets the newer fields.** Editing fields of an
    existing record, resending, compacting and relayout keep every byte of the later version; but an
    earlier program that builds a record anew (assigns a default-constructed record, clears and refills a
@@ -169,6 +194,11 @@ XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
    version's, and the handshake knows earlier versions by their field names: dropping a declaration (or
    the first version's types) changes the fingerprint or refuses the peers still on that version, which
    is a new generation.
+4. **An earlier program must handle an alternative it does not know.** An `XVariant` index above
+   `alternative_count` is accepted on every tier as opaque bytes: `unknown()` is true, `holds`, `get_if`
+   and `visit` miss, and resending, compacting and relayout keep the bytes. What the program does with
+   such a value (skip it, ignore the record, ask for an update) is its own decision; a `switch` over the
+   alternatives needs that branch. Assigning a known alternative over it replaces the later value.
 
 ## 6. A new generation
 
@@ -213,6 +243,7 @@ order:
 | Set / map keys | Inserted directly for the same type; enum keys checked by value; duplicate keys after conversion fail |
 | Container kind, array length, string to/from other types | Compile error unless a hook handles it |
 | `XSpare<N>` bytes | Never copied: spare members of the target stay zero, and a field of the target that was spare in the source starts at its initial value |
+| `XVariant` field | Same type: copied as it is (an unknown index included). Otherwise by position: empty stays empty, alternative K converts into alternative K of the target by these rules (the index is written at the target's storage size, the rest of the storage is zero); an alternative the target lacks, or an index the source does not know, fails the conversion. Alternatives that do not convert by position (reordered, another scalar type) fail to compile unless a hook `xevolve<OldVariant, NewVariant>` converts the value |
 
 Fields the default rules cannot handle get a hook, one per pair of adjacent generations:
 
@@ -230,7 +261,8 @@ The default copy runs first, skipping the fields in `handles`, then the hook is 
 `handles` that neither version has fails to compile. Nested records can have their own hooks too; a hook
 may also define `downgrade`, which only `evolve<Older>` uses. Commit the output of
 `evolve_plan<game_g2::Player, game::Player>()` (for each field: copy, convert, enum (checked), init
-(added), drop (removed), hook, spare (not copied)) with the new generation, so reviewers see which values a
+(added), drop (removed), hook, spare (not copied); for an `XVariant`, convert (index checked) and a row
+per alternative of the source, `fail (no counterpart)` for one the target lacks) with the new generation, so reviewers see which values a
 step drops.
 
 `evolve<To>(buffer, options)` converts an already verified buffer to another version on its own (offline
@@ -272,6 +304,8 @@ int main(int argc, char** argv) {
   changed since the last frozen version while it declares neither a family with that version
   (`XOFFSET_SCHEMA_FAMILY`) nor a new generation after it (`XOFFSET_SCHEMA_LINEAGE`). It reports each root
   as equal to, adding fields to, or a new generation after the last frozen version.
+- An `XVariant` field is written with every alternative and every `XVariantSpare<N, A>` reserve, in the
+  declared order, so the snapshot has the same signature.
 
 Paths in the lock file and the `#include` lines of snapshots are written as given on the command line: run
 the tool from the directory the project's include paths start at. The lock file is text, one line per
@@ -307,8 +341,13 @@ record          {name:offset<field>,name:offset<field>}
 array           [element]   (also std::array)
 vector, set     <element>
 map             <key,value>
+optional        ?value      (XOptional<T>: `hp:4?`, `stat:0?{hp:0,mp:4}`)
+variant         (a|b|...)   (XVariant<Ts...>, reserves not listed: `ev:8({amount:0,source:4}|{amount:0})`)
 scalar, enum, string: empty
 ```
+
+The library's own member names (`head_` and `value_` of `XOptional`, `bytes_` of `XVariant`) never
+appear.
 
 ## 9. Tests
 
@@ -318,8 +357,9 @@ scalar, enum, string: empty
 | `test_schema_family` | Three versions of one type tree and a branch, every pair both ways: whole wires (full check and admit, every emission), an earlier program's edits and resends (compact, relayout), image deltas (byte-identical), stored images, handshake verdicts, the freeze check |
 | `test_schema_family_xs` | Shared deltas between three versions: whole and change bodies byte-identical both ways, own-numbered masks, bool checks per version, diff ops, whole key and delta messages on clients of every version (full and admit) |
 | `schema_family_<rule>_fail` | One declaration per rule that must not compile, and its message |
+| `test_xvariant` | `XVariant` in a family: an appended alternative both ways, one appended into a reserve, one taken from spare, unknown indexes relayed; `xvariant_family_<rule>_fail` for reorder, remove, replace and a changed storage size |
 | `test_schema_handshake` | Hello / ack encoding and decoding, every verdict (the retired `convert` read as a rejection), malformed input |
-| `test_schema_evolution` | Default rules, hooks, enums, containers, capacity limits, `evolve_plan` |
+| `test_schema_evolution` | Default rules, hooks, enums, containers, optional and one-of fields (an index that moves, empty, no counterpart, unknown, a hook), capacity limits, `evolve_plan` |
 | `test_schema_lineage` | Stored data of every generation (each with an add-only family inside) loaded as the working one, spare bytes never copied, rejections, capacity, handshake verdicts across generations, plans |
 | `test_schema_freeze` | The freeze tool's snapshots and lock files are byte-identical to the committed versions; every failure of check and its text |
 | `tests/schema_evolution/*_fail.cpp` | Code that must fail to compile, and its error messages |

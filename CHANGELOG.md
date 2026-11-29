@@ -34,6 +34,87 @@ of this file and in the pull requests.
   of the frames, RESP replies and metrics format (CTest `gameserver_unit`, `gameserver_faults`). New step
   `gameserver` in `tools/local_validate.sh` (daily and release tiers): the GCC 16 build of the demo and
   `ctest -L demo`. No library change.
+
+## 2.0.0-preview.7: XOptional and XVariant, version macros, pin scopes refuse to emit in hardened builds
+
+Seventh preview of 2.0.0: the API, the wire format and the delta format may still change until the
+final 2.0.0. Wire 3.0 and Delta 2.0 are unchanged and no existing signature, hash or layout changes,
+so 2.0.0-preview.7 interoperates with the earlier previews for schemas that do not use the new types;
+use the same schemas on both ends. Published without the full release gate and the fuzz run, as for
+every preview; GCC 16 and P2996 ran again on the release commit.
+
+- New wire type `XVariant<Ts...>` (`xoffset_containers.hpp`): one of its alternatives or nothing, with
+  one layout on every platform (the largest alternative's bytes, then the index byte, rounded up to the
+  largest alignment). Alternatives are types every byte pattern of which is valid and that own no block:
+  scalars, enums, `std::array`, records of those, `XOptional` of such a type and nested `XVariant`;
+  `bool` and containers at any depth do not compile, with a message that names the alternative. No tier
+  checks the index or the storage, and no walk needs to know which alternative is held. An index a
+  later version appended is accepted as opaque bytes (`unknown()`), so alternatives can be appended in a
+  family; `XVariantSpare<N>` reserves storage for them. Members `holds`, `get_if`, `emplace`,
+  assignment, `reset`, `visit`; proxies (`index`, `holds`, `get`, `emplace`, `reset`); JSON `null` or
+  `{"index":i,"value":...}`; signature token `xvariant[s:,a:,n:]<a|b>` and name signature `(a|b)`.
+  Across generations `evolve` converts it by position (alternative K into alternative K, the index
+  written at the target's storage size; an alternative the target lacks, or an index the source does
+  not know, fails the conversion; a hook `xevolve<OldVariant, NewVariant>` replaces the default), and
+  the freeze tool writes it with its alternatives and `XVariantSpare` reserves. No existing signature,
+  hash, layout or code path changes. `docs/USER_GUIDE.md` section 2.5.
+- New wire type `XOptional<T>` (`xoffset_containers.hpp`): a value that is present or absent, with one
+  layout on every platform (`alignof(T)` state bytes, then T; 8 bytes for `std::int32_t`, 16 for
+  `XString`). T may be any wire type, containers and records included. Any state byte other than 1
+  reads absent, so no tier checks it; the value is checked as usual whatever the state. Writes go
+  through `emplace` or assignment, `reset()` frees a string's or container's block; `XOptional<int>{5}`
+  and brace elision do not compile (`of(5)` does). Proxies (`has_value`, `value`, `emplace`, `set`,
+  `reset`), JSON `null`, signature token `xoptional[s:,a:]<T>` and name signature `?`. An optional of a
+  type without containers can be taken from `XSpare` bytes in a family (zero bytes read absent), and
+  lineage conversion and the freeze tool handle it. No existing signature, hash, layout or code path
+  changes. `docs/USER_GUIDE.md` section 2.4.
+- Three more header warnings are gone. GCC 13 at `-O3` reported `-Wstringop-overflow` in the shared
+  publisher's `XSyncMessage::give` (the hot-stack bound was checked in 32 bits, where `n + k` could
+  wrap; it is now checked in `size_t`). Clang (the P2996 toolchain) reported `-Wnontrivial-memcall` when
+  `stable_erase_if` moved a record that is not trivially copyable (an `XString` member, for example);
+  the deliberate raw copy now goes through `void*`. The C++17 OS layer (`XOffset::storage`) used the
+  C++20 attributes `[[likely]]`/`[[unlikely]]` (MSVC C5051, Clang `-Wpedantic`); it now spells them
+  through `XOFFSET_DETAIL_LIKELY`/`XOFFSET_DETAIL_UNLIKELY`, which are empty before C++20.
+  `test_public_headers_warnings` now also calls `stable_erase_if` on such a record and runs the shared
+  publisher with `apply_sync`; new test `test_storage_headers_warnings` builds the storage headers as
+  C++17 with `-Wall -Wextra -Wpedantic` (MSVC `/W3`), warnings as errors; GCC builds
+  `test_shared_delta_publisher` with warnings as errors (the only context that reproduced the GCC 13
+  warning). No change to the wire format. The generated code changes only where the bound is checked
+  (two instructions fewer in each `give`; the publisher's D3 send stages measure +0.06% to +0.19% Ir from
+  register allocation around it) and, with Clang, in how `stable_erase_if` splits that inline copy
+  (same instruction count); the Ir gate's stages are unchanged.
+- Hardened builds (`XOFFSET_PIN_QUARANTINE`, set by `XOFFSET_HARDENED`) refuse to save, send or clone
+  inside a pin scope: `save`, `save_verified`, `save_verified_into`, `save_delta`, `save_delta_into`
+  (string and span), `clone`, `clone_into` and their `try_*` forms, on `XBuffer` and `TypedXBuffer<T>`,
+  throw (or return) `XErrc::borrowed` inside any `edit()`, `read()` or `build()` scope, whether or not
+  a block was freed there; the buffer is not changed, no failure is recorded on it and the output is
+  left empty. Before, such an image, delta or clone held quarantined blocks that full-tier receivers
+  rejected (`invalid_payload`), and the next delta failed with `delta_base_mismatch`. `save_compact`
+  stays allowed. Default builds are unchanged (same instructions). New test `test_pin_scope_emit`
+  (default, `_hardened`, `_noexc`, `_hardened_noexc`).
+- Version macros: new header `xoffset_version.hpp` (included by every library header) defines
+  `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`, `XOFFSET_VERSION_PRERELEASE`, `XOFFSET_VERSION_STRING`
+  and `XOFFSET_VERSION_AT_LEAST(major, minor, patch)`, so code that does not use CMake can test the
+  version. The configuration check now includes the version: a program whose translation units
+  include two XOffset versions does not link (MSVC: `LNK2038` naming `XOFFSET_VERSION`; Apple:
+  aborts before `main`), as for mixed build switches. The ELF duplicate symbol is renamed once to
+  `XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit`; it,
+  the MSVC key `XOFFSET_VERSION` and Apple's `detail::config_first` are frozen from 2.0.0, since two
+  releases are checked against each other only through them (the `config_check_*_fail` tests match the
+  full ELF name and, for the version, the MSVC key). `XOFFSET_VERSION` stays the only source of
+  truth: CMake configure, the `meta` validation step and `tools/prepare_release.py` refuse a tree
+  whose header disagrees. The header ships in the source archive and in both install archives.
+  New tests `test_version` and `config_check_version_fail`. No change to the generated code.
+- The public headers compile without warnings under `-Wall -Wextra`: GCC no longer reports
+  `-Wclass-memaccess` in every translation unit (`xoffset_arena.hpp`), and `XOFFSET_PIN_SCHEMA` uses the
+  computed static_assert message only from C++26, so Clang versions that offer it in C++20/C++23 mode
+  (P2996 Clang 21) no longer warn `-Wc++26-extensions` for every pin (the C++20/C++23 message is the
+  one older compilers already showed). Examples `server_to_server` and `client_uplink` are
+  `-Wextra` clean. New test `test_public_headers_warnings` includes every public header and builds
+  with `-Wall -Wextra` on GCC and Clang and `/W3` on MSVC, warnings as errors through the
+  `COMPILE_WARNING_AS_ERROR` target property (CMake 3.24+; `cmake --compile-no-warning-as-error` turns it
+  off, so a warning a future compiler adds does not break a user's test build). No change to the
+  generated code.
 - `examples/game_server`: a command sent on a session whose login failed (no save, or a refused save)
   no longer loops forever on the shard thread. A shard that does not hold the player forwards the
   frame only when the route names another shard (the player moved away), and drops it otherwise, as
