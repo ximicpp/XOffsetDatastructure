@@ -3,12 +3,19 @@
 // older generations v1 and v2 (its lineage). The first input byte picks the
 // mode, the rest is its input:
 //
+// v2 adds one-of fields; v3 extends the record alternative (so the storage
+// grows and the index byte moves) and appends an alternative, which v2
+// cannot hold.
+//
 //   0  load: the rest is a stored image. evolve_load_verified<v3> must accept
 //      it exactly when load_verified of the generation its header names
 //      accepts it and the upgrade succeeds; an accepted result must verify as
 //      v3 and re-save byte-identically, and converting it back down to the
 //      image's generation must give the image's object (compared in a
-//      canonical layout: both sides rebuilt by the conversion).
+//      canonical layout: both sides rebuilt by the conversion, and each
+//      one-of value written again on both, since a conversion writes zero
+//      bytes after a value it converts, copies a value of the same type as
+//      it is, and an image may hold other bytes there).
 //   1  convert: the rest seeds a random v3 object. Converted down to every
 //      generation with evolve (what a caller does that still writes an older
 //      image), it must load_verified as that generation, or the conversion
@@ -47,6 +54,8 @@ struct Player {
     xo::XVector<Item> items;
     xo::XSet<std::int32_t> tags;
     xo::XMap<xo::XString, std::int32_t> stats;
+    xo::XVariant<std::int32_t, Item, Rarity> last;
+    xo::XVector<xo::XVariant<std::int16_t, Rarity>> marks;
 };
 } // namespace v2
 namespace v3 {
@@ -61,7 +70,10 @@ struct Player {
     xo::XSet<std::int32_t> tags;
     xo::XMap<xo::XString, std::int32_t> stats;
     xo::XMap<std::int32_t, xo::XVector<Rarity>> drops;
+    xo::XVariant<std::int32_t, Item, Rarity, std::int64_t> last;
+    xo::XVector<xo::XVariant<std::int16_t, Rarity>> marks;
 };
+static_assert(sizeof(v3::Item) > sizeof(v2::Item));
 } // namespace v3
 } // namespace ev
 
@@ -127,6 +139,25 @@ void for_versions(F&& f) {
 
 // ---- mode 0: receive ----
 
+// A one-of value written again: an empty one as zero bytes, a held one as
+// the value, then zero bytes. Nothing checks the unused bytes of a stored
+// XVariant; the conversion writes zeros.
+template <typename V>
+void tidy(V& v) {
+    if (v.empty()) v.reset();
+    v.visit([&](auto& held) {
+        const auto value = held;
+        v = value;
+    });
+}
+template <typename P>
+void tidy_root(P& p) {
+    if constexpr (requires { p.last; }) {
+        tidy(p.last);
+        for (auto& m : p.marks) tidy(m);
+    }
+}
+
 void check_receive(const std::string& wire) {
     const auto peek = xo::peek_wire_fingerprint(wire);
     const std::size_t index = peek ? xe::find_version<W>(peek.fingerprint.schema_hash) : xe::npos;
@@ -168,6 +199,8 @@ void check_receive(const std::string& wire) {
             // Everything an old version can hold survives the round trip.
             auto sent_again = typed_load<Sent>(wire);
             auto down = xe::chain<W, xe::working_index<W>, I()>(*got, {});
+            tidy_root(sent_again->plain_root());
+            tidy_root(down.plain_root());
             if (canonical(down) != canonical(*sent_again))
                 fail("downgrading an upgraded object did not give the sender's object back");
         }
@@ -179,23 +212,40 @@ void check_receive(const std::string& wire) {
 
 std::string text(std::mt19937_64& rng) { return random_text(rng, 24); }
 
+ev::v3::Item random_item(std::mt19937_64& rng) {
+    ev::v3::Item it{};
+    it.id = std::int32_t(rng() % 1000);
+    it.n = std::int32_t(rng() % 50);
+    it.quality = std::int32_t(rng() % 5);
+    it.rarity = ev::v3::Rarity(rng() % 8 == 0 ? 2 : rng() % 2);
+    return it;
+}
+
 void edit(W& p, std::mt19937_64& rng) {
-    switch (rng() % 8) {
+    switch (rng() % 10) {
     case 0: p.nick = text(rng); break;
     case 1: p.hp = rng() % 4 == 0 ? std::int64_t(rng()) : std::int64_t(rng() % 1000); break;
     case 2: p.mp = std::int32_t(rng()); p.level = std::int32_t(rng() % 100); break;
-    case 3: {
-        auto& it = p.items.emplace_back();
-        it.id = std::int32_t(rng() % 1000);
-        it.n = std::int32_t(rng() % 50);
-        it.quality = std::int32_t(rng() % 5);
-        it.rarity = ev::v3::Rarity(rng() % 8 == 0 ? 2 : rng() % 2);
-        break;
-    }
+    case 3: p.items.emplace_back() = random_item(rng); break;
     case 4: if (!p.items.empty()) p.items.pop_back(); break;
     case 5: p.tags.insert(std::int32_t(rng() % 64)); break;
     case 6: p.stats[text(rng)] = std::int32_t(rng()); break;
-    default: p.drops[std::int32_t(rng() % 8)].push_back(ev::v3::Rarity(rng() % 3)); break;
+    case 7: p.drops[std::int32_t(rng() % 8)].push_back(ev::v3::Rarity(rng() % 3)); break;
+    case 8:
+        switch (rng() % 5) {
+        case 0: p.last.reset(); break;
+        case 1: p.last = std::int32_t(rng()); break;
+        case 2: p.last = random_item(rng); break;
+        case 3: p.last = ev::v3::Rarity(rng() % 3); break;
+        default: p.last = std::int64_t(rng()); break;  // v2 has no counterpart
+        }
+        break;
+    default: {
+        auto& m = p.marks.emplace_back();
+        if (rng() % 2) m = std::int16_t(rng());
+        else m = ev::v3::Rarity(rng() % 3);
+        break;
+    }
     }
 }
 
@@ -224,10 +274,11 @@ void check_convert(std::mt19937_64& rng) {
         std::string wire, why;
         const bool failed = throws_xexception([&] { wire = image_in<I()>(object); }, &why);
         if (failed) {
-            // Only a value an old version cannot hold fails: hp out of int32 or
-            // an epic item for v1.
+            // Only a value an old version cannot hold fails: hp out of int32,
+            // an epic item for v1, the appended alternative for v2 (and so
+            // for v1, which is reached through v2).
             const auto& p = object.plain_root();
-            bool lossy = p.hp < INT32_MIN || p.hp > INT32_MAX;
+            bool lossy = p.hp < INT32_MIN || p.hp > INT32_MAX || p.last.holds<std::int64_t>();
             if constexpr (I() == 0) {
                 for (const auto& it : p.items) lossy |= it.rarity == ev::v3::Rarity::epic;
             }
@@ -273,6 +324,7 @@ std::string old_wire(std::mt19937_64& rng) {
     auto object = random_player(rng);
     object.plain_root().hp = std::int64_t(rng() % 1000);
     for (auto& it : object.plain_root().items) it.rarity = ev::v3::Rarity(rng() % 2);
+    if (object.plain_root().last.holds<std::int64_t>()) object.plain_root().last = std::int32_t(7);
     return image_in<I>(object);
 }
 

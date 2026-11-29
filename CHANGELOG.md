@@ -15,8 +15,11 @@ of this file and in the pull requests.
   family; `XVariantSpare<N>` reserves storage for them. Members `holds`, `get_if`, `emplace`,
   assignment, `reset`, `visit`; proxies (`index`, `holds`, `get`, `emplace`, `reset`); JSON `null` or
   `{"index":i,"value":...}`; signature token `xvariant[s:,a:,n:]<a|b>` and name signature `(a|b)`.
-  `evolve` and the freeze tool refuse it for now. No existing signature, hash, layout or code path
-  changes. `docs/USER_GUIDE.md` section 2.5.
+  Across generations `evolve` converts it by position (alternative K into alternative K, the index
+  written at the target's storage size; an alternative the target lacks, or an index the source does
+  not know, fails the conversion; a hook `xevolve<OldVariant, NewVariant>` replaces the default), and
+  the freeze tool writes it with its alternatives and `XVariantSpare` reserves. No existing signature,
+  hash, layout or code path changes. `docs/USER_GUIDE.md` section 2.5.
 - New wire type `XOptional<T>` (`xoffset_containers.hpp`): a value that is present or absent, with one
   layout on every platform (`alignof(T)` state bytes, then T; 8 bytes for `std::int32_t`, 16 for
   `XString`). T may be any wire type, containers and records included. Any state byte other than 1

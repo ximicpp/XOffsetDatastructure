@@ -419,26 +419,21 @@ if(XOFFSET_TESTS_REFLECTION)
     set_tests_properties(schema_evolution_lineage_same_hash_fail PROPERTIES
         LABELS "reflection;evolution"
         PASS_REGULAR_EXPRESSION "v1::Stats and v2::Stats have the same schema_hash")
-    # The lineage tools refuse an XVariant until they convert and spell one.
-    foreach(variant EVOLVE FREEZE)
-        string(TOLOWER "${variant}" lower)
-        add_executable(xvariant_lineage_${lower}_fail EXCLUDE_FROM_ALL xvariant/lineage_fail.cpp)
-        configure_xoffset_target(xvariant_lineage_${lower}_fail)
-        target_compile_definitions(xvariant_lineage_${lower}_fail PRIVATE XVARIANT_LINEAGE_FAIL_${variant}=1)
-        add_test(NAME xvariant_lineage_${lower}_fail
-            COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_lineage_${lower}_fail --config $<CONFIG>)
-        set_tests_properties(xvariant_lineage_${lower}_fail PROPERTIES
-            LABELS "reflection;evolution"
-            PASS_REGULAR_EXPRESSION "XVariant in lineage tools arrives with the next change")
-    endforeach()
+    # XVariant alternatives convert by position: reordered scalar alternatives
+    # need a hook, and the message names the field.
+    add_executable(xvariant_lineage_reorder_fail EXCLUDE_FROM_ALL xvariant/lineage_fail.cpp)
+    configure_xoffset_target(xvariant_lineage_reorder_fail)
+    add_test(NAME xvariant_lineage_reorder_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_lineage_reorder_fail --config $<CONFIG>)
+    set_tests_properties(xvariant_lineage_reorder_fail PROPERTIES
+        LABELS "reflection;evolution"
+        PASS_REGULAR_EXPRESSION "field 'ev' changed type from")
 else()
     xoffset_cxx26_only(test_schema_freeze)
     foreach(variant type_change container_kind unknown_handle lineage_same_hash)
         xoffset_cxx26_only(schema_evolution_${variant}_fail)
     endforeach()
-    foreach(variant evolve freeze)
-        xoffset_cxx26_only(xvariant_lineage_${variant}_fail)
-    endforeach()
+    xoffset_cxx26_only(xvariant_lineage_reorder_fail)
 endif()
 
 # SC-8: the library without exceptions. test_no_exceptions checks the

@@ -48,7 +48,23 @@ struct Hero {
 };
 } // namespace optional1
 
+// A schema with one-of fields and a reserve, frozen on its own (variant.lock).
+namespace variant1 {
+using namespace XOffsetDatastructure;
+using game1::Rarity;
+struct Hit { std::int32_t amount; std::int32_t source; };
+struct Move { std::int16_t dx; std::int16_t dy; };
+struct Hero {
+    std::int64_t id;
+    XVariant<Hit, Move, std::int64_t, Rarity, XVariantSpare<16, 8>> ev;
+    XVector<XVariant<std::uint16_t, Move>> log;
+    XOptional<XVariant<std::int32_t, Hit>> last;
+    XVariant<XVariant<std::uint8_t, Rarity>, std::array<std::uint16_t, 3>, XVariantSpare<4, 2>> nested;
+};
+} // namespace variant1
+
 XOFFSET_REGISTER_SCHEMA_NAME(game1::Player, "test.freeze.Player")
 XOFFSET_REGISTER_SCHEMA_NAME(game2::Player, "test.freeze.Player")
 XOFFSET_REGISTER_SCHEMA_NAME(optional1::Hero, "test.freeze.OptionalHero")
+XOFFSET_REGISTER_SCHEMA_NAME(variant1::Hero, "test.freeze.VariantHero")
 #endif
