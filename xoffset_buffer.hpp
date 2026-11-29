@@ -674,6 +674,7 @@ namespace XOffsetDatastructure {
         // Serialize with normalized transport semantics: preserve the live object graph,
         // but compact away spare tail capacity before emitting bytes.
         std::string save() {
+            this->refuse_pinned_emit("save()");
             this->shrink_to_fit();
             const char* base = static_cast<const char*>(this->get_address());
             std::size_t exact_size = this->get_size();
@@ -682,6 +683,7 @@ namespace XOffsetDatastructure {
 
         template <typename T>
         void save_verified_into(std::string& out, XSaveOptions options = {}) {
+            this->refuse_pinned_emit("save_verified<T>()", &out);
             if (refuse_failed_emit(out)) return;
             detail::VerifiedPathsAccess::save_into<T>(*this, out, options);
         }
@@ -690,6 +692,7 @@ namespace XOffsetDatastructure {
         template <typename T>
         XStatus try_save_verified_into(std::string& out, XSaveOptions options = {}) {
             return detail::try_v([&]() -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out));
                 XOFFSET_VTRY(refuse_failed_emit_v(out));
                 return detail::VerifiedPathsAccess::save_into_v<T>(*this, out, options);
             });
@@ -700,6 +703,7 @@ namespace XOffsetDatastructure {
         XResult<std::string> try_save_verified(XSaveOptions options = {}) {
             std::string out;
             return detail::try_v_into(out, [&]() -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out));
                 XOFFSET_VTRY(refuse_failed_emit_v(out));
                 return detail::VerifiedPathsAccess::save_into_v<T>(*this, out, options);
             });
@@ -810,6 +814,7 @@ namespace XOffsetDatastructure {
             static_assert(!has_implicit_padding_v<T>,
                 "XOFFSET_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
+            this->refuse_pinned_emit("save_verified<T>()");
             if (!this->emit_failed() && this->template root_is<T>() && this->send_flags_clear()) [[likely]] {
                 const auto* image = static_cast<const char*>(this->get_address());
                 const auto* arena = std::launder(reinterpret_cast<const arena_header*>(image));
@@ -1295,6 +1300,7 @@ namespace XOffsetDatastructure {
         /// XException when this buffer has no arena and XBadAlloc when the new
         /// owner cannot be created; this buffer is never modified.
         XBuffer clone() const {
+            this->refuse_pinned_emit("clone()");
             const auto* sm = this->arena();
             if (!sm) XOFFSET_THROW(XException(XErrc::invalid_state, "clone(): buffer has no arena"));
             XBuffer out(reinterpret_cast<const char*>(sm), static_cast<std::size_t>(sm->used_end),
@@ -1313,6 +1319,7 @@ namespace XOffsetDatastructure {
         /// the self copy dst is left an empty arena without a root, as after a
         /// failed reload_verified.
         void clone_into(XBuffer& dst) const {
+            this->refuse_pinned_emit("clone_into()");
             dst.clone_state_from(*this);
         }
 
@@ -1320,6 +1327,7 @@ namespace XOffsetDatastructure {
         XResult<XBuffer> try_clone() const {
             XBuffer out;
             return detail::try_v_into(out, [&]() -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("clone()"));
                 const auto* sm = this->arena();
                 if (!sm) XOFFSET_VFAIL(XException, XErrc::invalid_state, "clone(): buffer has no arena");
                 XOFFSET_VTRY(out.init_bytes_v(reinterpret_cast<const char*>(sm),
@@ -1330,7 +1338,10 @@ namespace XOffsetDatastructure {
         }
 
         XStatus try_clone_into(XBuffer& dst) const {
-            return detail::try_v([&] { return dst.clone_state_from_v(*this); });
+            return detail::try_v([&]() -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("clone_into()"));
+                return dst.clone_state_from_v(*this);
+            });
         }
 
         /// Relayout of a sender that edits its content in place across ticks:

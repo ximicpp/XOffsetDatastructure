@@ -18,7 +18,12 @@
 //     these rules, recursively;
 //   - every other field of New is plain (no container anywhere inside) and
 //     lies wholly inside spare bytes of Prev;
-//   - every spare byte of Prev is a field or spare in New, never padding.
+//   - every spare byte of Prev is a field or spare in New, never padding;
+//   - an XVariant keeps its sizeof, alignment and storage size, and its
+//     alternatives only grow at the end: Prev's are a prefix of New's, each
+//     pair related by these rules (reserves, XVariantSpare, do not count). An
+//     XVariant is plain (all its bytes valid, no block), so it may be taken
+//     from spare bytes: all-zero bytes are an empty one.
 // The relation asks the schema field interface only, so it is the same under
 // the reflection backend and the XOFFSET_RECORD field lists (clients too).
 
@@ -46,6 +51,7 @@ namespace XOffsetDatastructure {
             outside_spare,         // a new field is not inside Prev's spare bytes
             container_from_spare,  // a new field taken from spare bytes holds a container
             spare_to_padding,      // a spare byte of Prev is padding in New
+            variant_changed,       // an XVariant's alternatives were not only appended, or its storage changed
         };
 
         inline constexpr std::string_view error_text[] = {
@@ -63,14 +69,17 @@ namespace XOffsetDatastructure {
             "a new field taken from XSpare bytes holds a container; spare bytes only become "
             "plain fields (scalars, enums, and arrays and records of them)",
             "spare bytes of the previous version became padding; keep them as fields or XSpare",
+            "XVariant alternatives can only be appended, and the storage size and alignment must "
+            "stay the same; reserve room with XVariantSpare<N>",
         };
 
-        enum class Kind : std::uint8_t { scalar, enumeration, array, string, vector, set, map, spare, record, other };
+        enum class Kind : std::uint8_t { scalar, enumeration, array, string, vector, set, map, spare, record, other, variant };
 
         template <typename T>
         consteval Kind kind_of() {
             using U = std::remove_cv_t<T>;
             if constexpr (is_spare_v<U>) return Kind::spare;
+            else if constexpr (is_xvariant_v<U>) return Kind::variant;
             else if constexpr (fixed_size_scalar<U>) return Kind::scalar;
             else if constexpr (std::is_enum_v<U>) return Kind::enumeration;
             else if constexpr (std::is_array_v<U>) return Kind::array;
@@ -102,7 +111,8 @@ namespace XOffsetDatastructure {
         consteval bool plain() {
             using U = std::remove_cv_t<T>;
             constexpr Kind k = kind_of<U>();
-            if constexpr (k == Kind::scalar || k == Kind::enumeration || k == Kind::spare) return true;
+            if constexpr (k == Kind::scalar || k == Kind::enumeration || k == Kind::spare || k == Kind::variant)
+                return true;
             else if constexpr (k == Kind::array) return plain<std::remove_extent_t<U>>();
             else if constexpr (k == Kind::record) {
                 return []<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -119,7 +129,7 @@ namespace XOffsetDatastructure {
         constexpr void mark_plain_bytes(std::size_t base, std::vector<char>& taken) {
             using U = std::remove_cv_t<T>;
             constexpr Kind k = kind_of<U>();
-            if constexpr (k == Kind::scalar || k == Kind::enumeration || k == Kind::spare) {
+            if constexpr (k == Kind::scalar || k == Kind::enumeration || k == Kind::spare || k == Kind::variant) {
                 for (std::size_t b = 0; b < sizeof(U); ++b) taken[base + b] = 1;
             } else if constexpr (k == Kind::array) {
                 using E = std::remove_extent_t<U>;
@@ -244,6 +254,63 @@ namespace XOffsetDatastructure {
             return true;
         }
 
+        // The alternatives of an XVariant without its reserves.
+        template <typename... Ts>
+        struct alternative_list {};
+        template <typename L, typename... Ts>
+        struct drop_reserves;
+        template <typename... Done>
+        struct drop_reserves<alternative_list<Done...>> {
+            using type = alternative_list<Done...>;
+        };
+        template <typename... Done, typename T, typename... Rest>
+        struct drop_reserves<alternative_list<Done...>, T, Rest...>
+            : drop_reserves<std::conditional_t<is_xvariant_spare_v<T>, alternative_list<Done...>,
+                                               alternative_list<Done..., T>>,
+                            Rest...> {};
+        template <typename L>
+        struct alternatives_of;
+        template <typename... Ts>
+        struct alternatives_of<variant_detail::list<Ts...>> : drop_reserves<alternative_list<>, Ts...> {};
+        template <typename V>
+        using alternatives_t = typename alternatives_of<typename V::alternatives>::type;
+
+        // Prev's alternatives a prefix of New's, each pair related; any other
+        // change (removed, reordered, replaced) is variant_changed.
+        template <typename PL, typename NL>
+        struct alternatives_prefix;
+        template <typename... Ns>
+        struct alternatives_prefix<alternative_list<>, alternative_list<Ns...>> {
+            static constexpr bool holds(Walk&, const std::string&) { return true; }
+        };
+        template <typename P0, typename... Ps>
+        struct alternatives_prefix<alternative_list<P0, Ps...>, alternative_list<>> {
+            static constexpr bool holds(Walk& w, const std::string& at) { return w.fail(Error::variant_changed, at); }
+        };
+        template <typename P0, typename... Ps, typename N0, typename... Ns>
+        struct alternatives_prefix<alternative_list<P0, Ps...>, alternative_list<N0, Ns...>> {
+            static constexpr bool holds(Walk& w, const std::string& at) {
+                if constexpr (kind_of<P0>() != kind_of<N0>() || sizeof(P0) != sizeof(N0)) {
+                    return w.fail(Error::variant_changed, at);
+                } else {
+                    Walk pair;
+                    if (!related<P0, N0>(pair, at)) return w.fail(Error::variant_changed, at);
+                    return alternatives_prefix<alternative_list<Ps...>, alternative_list<Ns...>>::holds(w, at);
+                }
+            }
+        };
+
+        // Previous and next XVariant: same size, alignment and storage size;
+        // the previous alternatives a prefix of the next ones, pairwise related.
+        template <typename P, typename N>
+        constexpr bool variant_related(Walk& w, const std::string& at) {
+            if constexpr (sizeof(P) != sizeof(N) || alignof(P) != alignof(N) || P::storage_size != N::storage_size) {
+                return w.fail(Error::variant_changed, at);
+            } else {
+                return alternatives_prefix<alternatives_t<P>, alternatives_t<N>>::holds(w, at);
+            }
+        }
+
         template <typename P, typename N>
         constexpr bool record_related(Walk& w, const std::string& at) {
             if constexpr (sizeof(P) != sizeof(N)) {
@@ -303,6 +370,8 @@ namespace XOffsetDatastructure {
                 return sizeof(X) == sizeof(Y) || w.fail(Error::size_changed, at);
             } else if constexpr (kp == Kind::record) {
                 return record_related<X, Y>(w, at);
+            } else if constexpr (kp == Kind::variant) {
+                return variant_related<X, Y>(w, at);
             } else {
                 return w.fail(Error::type_changed, at);
             }
@@ -419,7 +488,10 @@ namespace XOffsetDatastructure {
         "of them)");                                                           \
     static_assert(XOFFSET_SCHEMA_FAMILY_DETAIL_IS(New, Prev, spare_to_padding), \
         "XOFFSET_SCHEMA_FAMILY(" #New ", " #Prev "): spare bytes of the previous version became " \
-        "padding; keep them as fields or XSpare");
+        "padding; keep them as fields or XSpare");                            \
+    static_assert(XOFFSET_SCHEMA_FAMILY_DETAIL_IS(New, Prev, variant_changed), \
+        "XOFFSET_SCHEMA_FAMILY(" #New ", " #Prev "): XVariant alternatives can only be appended, " \
+        "and the storage size and alignment must stay the same; reserve room with XVariantSpare<N>");
 #endif
 
 #endif // X_OFFSET_SCHEMA_FAMILY_HPP
