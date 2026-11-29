@@ -5,6 +5,21 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: a client core and a Windows client. `include/gs/client_core.hpp` holds the
+  protocol side of a game client with no socket and no exception (handshake, ticket login, resume with
+  the token, the player and city replicas, the commands in flight under the sequence rules, one outcome
+  per command); it uses only `try_*` entries, `XStatus` / `XResult` and `edit()`. `ClientCore<PlayerT>`
+  takes `game::Player` or the previous release's `game_v1::Player`. `gs_bot` is built on it, and
+  `--v1-share F` makes that share of the bots previous-release clients (0.3 in every fault scenario);
+  `gs_bot --check-replica DIR` compares a client's replicas with the saves. New `gs_client`, a console
+  client over POSIX sockets or Winsock (login, commands, a dropped connection and a resume, logout,
+  `--replica-out`), and `gs_client_noexc`, the same without exceptions; on Windows CMake builds only
+  `gs_client_noexc` and the client core's unit tests (`gameserver_client`, `gameserver_client_noexc`:
+  an in-memory gateway). `demo/gameserver/tools/windows_client.sh` builds them with MSVC C++20
+  `/EHs-c-` under wine and runs the new required fault scenario `windows-client` with that `.exe`
+  against the Linux servers. `rolling-upgrade` also checks that the current-release bots see
+  `vip_level` and that every previous-release bot's save equals its replica. The byte helpers moved
+  to `include/gs/wire.hpp`. No library change.
 - `demo/gameserver`: migration handoff, drain and rolling upgrades. A migration is a two-step handoff:
   the source keeps the player (its commands get `retry_later`) and sends `n_migrate` with a migration
   id; the target moves the owner record (`transfer`), takes the player over and answers the new

@@ -18,3 +18,4 @@ migrate-kill
 drain
 rolling-upgrade
 config-reload
+windows-client

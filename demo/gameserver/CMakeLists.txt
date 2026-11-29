@@ -1,18 +1,57 @@
 # Game server demo (demo/gameserver/README.md). Built only with
-# -DXOFFSET_BUILD_GAMESERVER_DEMO=ON. POSIX sockets: epoll on Linux, poll() elsewhere.
+# -DXOFFSET_BUILD_GAMESERVER_DEMO=ON. The servers use POSIX sockets: epoll on
+# Linux, poll() elsewhere. On Windows only the client builds.
 #
 #   gs_logic    a logic node: IO thread, shard threads, write-behind saves to Redis
 #   gs_logic_v1 the same source as the previous release (game_v1::Player), for
 #               the rolling-upgrade scenario
 #   gs_gateway  client connections, handshake, sessions, routing
-#   gs_bot      load generator and end-to-end checks
+#   gs_bot      load generator and end-to-end checks, on the client core
+#   gs_client   a console game client on the client core (client_core.hpp):
+#               POSIX or Winsock; gs_client_noexc builds it without exceptions
+#               (-fno-exceptions, MSVC /EHs-c-)
 #
 # The schema is examples/game_server/game_schema.hpp.
 
+# The client and the client core's unit tests: they compile auth.cpp and a
+# transport themselves instead of linking gs_common, so the no-exception
+# builds share no object with the servers' build (the library's configuration
+# check refuses a mix of XOFFSET_NO_EXCEPTIONS values in one program).
+function(gs_client_targets suffix)
+    if(WIN32)
+        set(transport src/transport_winsock.cpp)
+    else()
+        set(transport src/transport_posix.cpp)
+    endif()
+    add_executable(gs_client${suffix} src/client.cpp src/auth.cpp ${transport})
+    add_executable(gs_client_tests${suffix} tests/client_tests.cpp src/auth.cpp)
+    foreach(t gs_client${suffix} gs_client_tests${suffix})
+        target_include_directories(${t} PRIVATE include "${PROJECT_SOURCE_DIR}/examples")
+        target_link_libraries(${t} PRIVATE xoffset_common)
+        if(WIN32)
+            target_link_libraries(${t} PRIVATE ws2_32)
+            target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        endif()
+        if(suffix STREQUAL "_noexc")
+            xoffset_disable_exceptions(${t})
+        endif()
+        set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
+    endforeach()
+    if(XOFFSET_BUILD_TESTS)
+        add_test(NAME gameserver_client${suffix} COMMAND gs_client_tests${suffix})
+        set_tests_properties(gameserver_client${suffix} PROPERTIES LABELS "demo")
+    endif()
+endfunction()
+
 if(WIN32)
-    message(STATUS "gameserver demo: POSIX only, skipped on Windows")
+    # The game engine's build: no exceptions (tools/windows_client.sh).
+    gs_client_targets(_noexc)
+    message(STATUS "gameserver demo: Windows builds only gs_client_noexc and its unit tests")
     return()
 endif()
+
+gs_client_targets("")
+gs_client_targets(_noexc)
 
 add_library(gs_common STATIC src/net.cpp src/redis.cpp src/store.cpp src/admin.cpp src/auth.cpp)
 target_include_directories(gs_common PUBLIC include "${PROJECT_SOURCE_DIR}/examples")
