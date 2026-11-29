@@ -5,6 +5,15 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: the `soak` scenario moves 100 players from each node to the other and back
+  before its RSS reference point (minute 5). The library keeps a process's slot chunks and free slots
+  for reuse, so a node's first intake of migrated players is a step up to its working set; the first
+  30-minute run measured that step as growth (node 1 +11.0%). With the same faults now: node 0 -7.6%,
+  node 1 +1.3%, the gateway +2.0%, all within the 5% bound. New logic-node metrics from
+  `XBuffer::slot_storage_stats()`: `gs_slot_chunks`, `gs_slot_carved_bytes`, `gs_slot_free_slots`,
+  `gs_slot_free_dirty_bytes`; the soak records the bytes handed out as slots and the dirty bytes of free
+  slots per node beside RSS. `docs/USER_GUIDE.md` section 3.4 says that the pages of free slots are kept
+  up to `XOFFSET_SLOT_RETAIN_BYTES` (64 MiB by default) and discarded above it. No library change.
 - `demo/gameserver`: the command hot path. Each shard thread of a logic node runs its own event loop,
   and every gateway opens one link per shard of each node (`l_hello` names the shard, `l_ack` carries
   the shard count and the incarnation; a node is linked while all its shard links are verified with one

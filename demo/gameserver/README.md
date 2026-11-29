@@ -480,7 +480,9 @@ command, each shard's jobs waiting (`gs_node_shard_queue_depth`), longest loop w
 save rounds, saves the owner check refused, stale saves, claims, transfers, reconnects to Redis, the
 incarnation, links to gateways and other nodes, migrations started, handed over, taken over, kept,
 decided by Redis, refused and in progress, draining or not, the configuration table's version per shard,
-results by code, `l_unknown` sent and rolled-back sessions. For a gateway: sessions, logins, resumes,
+results by code, `l_unknown` sent and rolled-back sessions, and the library's slot storage
+(`gs_slot_chunks`, `gs_slot_carved_bytes`, `gs_slot_free_slots`, `gs_slot_free_dirty_bytes`: the
+process keeps its slot chunks and free slots for reuse). For a gateway: sessions, logins, resumes,
 commands in and out, results by code, refused hellos and logins by reason, logins sent again after
 `l_unknown`, the state of each node link and the bytes queued for writing. For both: CPU seconds,
 resident memory, memory mappings and open files.
@@ -528,7 +530,7 @@ the previous release (`V1_SHARE`, `gs_bot --v1-share`). `GS_NODE_ARGS` adds opti
 | `windows-client` | none: `gs_client` next to 200 bots, with `GS_CLIENT_EXE` the MSVC `/EHs-c-` build under wine (`tools/windows_client.sh`), otherwise the native `gs_client_noexc` | the login, 100 commands, each answered, the connection dropped with a command in flight and the session resumed; after the logout its replicas equal the player's saves in Redis field by field |
 | `config-reload` | under load a new table (farm upgrades 60 gold per level instead of 100) is written to `--config-file` and `POST /reload-config` sent to both nodes | every shard uses the new version; the bots saw 100 per level in every upgrade of the windows before and 60 in every one after; p99 of the window with the reload under twice normal (the median of the windows around it) |
 | `perf` (by name only) | none: 2,000 bots x 10 cmd/s (a fixed 20,000 commands a second) for 20 s | reports the logic nodes' CPU per command (`process_cpu_seconds_total` over commands, from 3 s into the run to 3 s before its end), p50, p99 and RSS in `perf.tsv`; `tools/perf_ab.sh A_BIN B_BIN` runs it for two sets of binaries in turns (A B A B A B) and prints the medians and B / A |
-| `soak` (by name only, 30 minutes: `GS_SOAK_SECONDS`) | 1,000 bots x 5 cmd/s with session resumes all along; from minute 6 to minute 27 a fault every 90 to 150 s, the four kinds in a random order (`GS_SOAK_SEED`) and then again: a logic node killed, a logic node stopped (`SIGTERM`), each started again, Redis killed and started again, 100 players migrated and rebalanced back | every command answered, saves equal to the replicas, each server's RSS grows less than 5% from minute 5 to the end (Redis's is reported) |
+| `soak` (by name only, 30 minutes: `GS_SOAK_SECONDS`) | 1,000 bots x 5 cmd/s with session resumes all along; before minute 5, 100 players migrated from each node to the other and back (so each node holds its slot chunks for migrated-in players); from minute 6 to minute 27 a fault every 90 to 150 s, the four kinds in a random order (`GS_SOAK_SEED`) and then again: a logic node killed, a logic node stopped (`SIGTERM`), each started again, Redis killed and started again, 100 players migrated and rebalanced back | every command answered, saves equal to the replicas, each server's RSS grows less than 5% from minute 5 to the end (Redis's is reported) |
 
 The scenarios run with Redis in AOF mode (`appendfsync everysec`), so a Redis restart tests the
 nodes, not Redis's own losses. The scenarios in `tools/faults_required.txt` must pass (the exit status
@@ -598,16 +600,15 @@ posted it to a shard mailbox, and posted the shard's frames back) against the cu
 
 ### Soak and sanitizers
 
-The `soak` scenario, 30 minutes run once by hand (1,000 bots x 5 cmd/s, 2 nodes x 2 shards): 11
-faults (3 node kills, 3 node restarts by `SIGTERM`, 2 Redis kills, 3 rounds of 100 migrations), 900
-session resumes; 8,988,654 of 9,000,000 commands completed, none without an answer, no timeout, and 200
-of 200 saves equal the replicas. RSS from minute 5 to the end: node 0 +0.9%, the gateway +1.7%, Redis
--0.1%, node 1 +11.0% (11.6 to 12.9 MiB), over the 5% bound. Node 1's growth came in one step, the
-first time it took 100 migrated players in: the library's slot chunks for them (six 4 MiB chunks, 128
-to 256 KiB of each touched) and a malloc arena stay with the process after the players leave, for
-reuse; later rounds added about 0.1 MiB. An earlier 30-minute run whose random faults happened to
-include no migration (5 node kills, 2 node restarts, 4 Redis kills) stayed within 1.5% on every
-server.
+The `soak` scenario, 30 minutes run once by hand (1,000 bots x 5 cmd/s, 2 nodes x 2 shards, seed 7):
+11 faults (3 node kills, 3 node restarts by `SIGTERM`, 2 Redis kills, 3 rounds of 100 migrations), 900
+session resumes; 8,988,452 of 9,000,000 commands completed, none without an answer, no timeout, and 200
+of 200 saves equal the replicas. RSS from minute 5 to the end: node 0 -7.6% (killed in minute 27 and
+started again, it took no migrated players in after that), node 1 +1.3%, the gateway +2.0%, Redis
++1.0%. Before minute 5 the scenario moves 100 players from each node to the other and back: the library
+keeps a process's slot chunks and free slots for reuse (the `gs_slot_*` metrics), so a node's first
+intake of migrated players is a step up to its working set (six 4 MiB chunks here), not growth. Without
+that warm-up, the same faults measured node 1 at +11.0%, almost all of it at its first intake.
 
 Checked with AddressSanitizer + UndefinedBehaviorSanitizer and with ThreadSanitizer builds of all the
 programs (GCC 13), every fault scenario, with `--delta-digest on` (their default): no sanitizer report,

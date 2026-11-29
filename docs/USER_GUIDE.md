@@ -480,7 +480,8 @@ parameters; `storage_kind()` reports it:
   `stable_erase_if`).
 - Released slots stay in the process for the next buffer to reuse (zeroed before being exposed
   again) and count toward resident memory like a pool; `XBuffer::trim_slot_storage()` drops the
-  pages of free slots and `XBuffer::slot_storage_stats()` reports usage.
+  pages of free slots and `XBuffer::slot_storage_stats()` reports usage. The pages of free slots
+  are kept up to `XOFFSET_SLOT_RETAIN_BYTES` (64 MiB by default) and discarded above it.
 - The slot free list, the host free list and the owner lookup each have a per-thread cache. When
   GCC targets MinGW/Cygwin, TLS is emulated (emutls) and caches may be freed before destructors
   run at thread exit, so on those targets the caches are off and everything uses the global
