@@ -7,4 +7,9 @@ gateway-kill
 multi-gateway
 slow-client
 overload
+redis-restart
+redis-down
+redis-down-shutdown
+fencing
 capacity
+login-storm

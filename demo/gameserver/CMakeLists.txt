@@ -12,7 +12,7 @@ if(WIN32)
     return()
 endif()
 
-add_library(gs_common STATIC src/net.cpp src/redis.cpp src/admin.cpp src/auth.cpp)
+add_library(gs_common STATIC src/net.cpp src/redis.cpp src/store.cpp src/admin.cpp src/auth.cpp)
 target_include_directories(gs_common PUBLIC include "${PROJECT_SOURCE_DIR}/examples")
 target_link_libraries(gs_common PUBLIC xoffset_common)
 

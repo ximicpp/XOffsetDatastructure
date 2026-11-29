@@ -19,16 +19,16 @@
 // client that does not read (256 KiB unsent, over a fixed 64 KiB kernel send
 // buffer) is closed and keeps its session; a node link with 4 MiB unsent turns new commands away with busy,
 // at 64 MiB it is closed like a failed link.
-// Routes every command to the logic node that owns the player (the
-// directory in Redis, else the player's home node) and never parses a
-// command: the logic node reads the client's bytes with
-// XReceiver<XLink::from_client>.
+// Routes a login to the player's home node (id % nodes); a node that does
+// not hold the player answers redirect with the node that does (Redis owner
+// records, which only the logic nodes read), and a migration moves the
+// session with l_moved. The gateway never parses a command: the logic node
+// reads the client's bytes with XReceiver<XLink::from_client>.
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
-#include "gs/redis.hpp"
 #include "xoffset_handshake.hpp"
 
 #include <algorithm>
@@ -57,7 +57,6 @@ struct Options {
     std::uint32_t id = 1;
     std::uint16_t port = 7000;
     std::vector<std::string> nodes;
-    std::string redis = "127.0.0.1:6379";
     int heartbeat_ms = 10000;      // a connection silent this long is closed
     int grace_ms = 15000;          // a session without a connection this long logs out
     int login_timeout_ms = 5000;   // a login the logic node does not answer in time fails
@@ -142,7 +141,6 @@ private:
     Options opt_;
     std::string secret_;
     Loop loop_;
-    Redis redis_;
     std::unordered_map<std::uint64_t, std::unique_ptr<Peer>> peers_;  // conn id -> peer
     std::unordered_map<std::uint64_t, Session> sessions_;            // player -> session
     std::vector<NodeLink> links_;                                    // node -> link
@@ -293,13 +291,7 @@ Conn* Gateway::client_of(const Session& s, Peer::Stage stage) {
     return c && peer(*c).stage == stage ? c : nullptr;
 }
 
-std::uint32_t Gateway::route(std::uint64_t player) {
-    if (auto v = redis_.get(route_key(player))) {
-        const unsigned long n = std::strtoul(v->c_str(), nullptr, 10);
-        if (n < nodes()) return std::uint32_t(n);
-    }
-    return home_node(player, nodes());
-}
+std::uint32_t Gateway::route(std::uint64_t player) { return home_node(player, nodes()); }
 
 void Gateway::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
     Peer& p = peer(c);
@@ -852,12 +844,6 @@ int Gateway::run() {
         std::fprintf(stderr, "gs_gateway: %s\n", error.c_str());
         return 2;
     }
-    std::string host;
-    std::uint16_t port = 0;
-    if (!parse_host_port(opt_.redis, host, port) || !redis_.connect(host, port)) {
-        std::fprintf(stderr, "gs_gateway: cannot connect to redis %s\n", opt_.redis.c_str());
-        return 1;
-    }
     const int lfd = listen_tcp(opt_.port);
     if (lfd < 0) {
         std::fprintf(stderr, "gs_gateway: cannot listen on %u\n", opt_.port);
@@ -912,7 +898,7 @@ std::vector<std::string> split(const std::string& s) {
 }
 
 const char* const kUsage =
-    "usage: gs_gateway --port P --nodes h:p,h:p --auth-secret-file FILE [--id N] [--redis h:p]\n"
+    "usage: gs_gateway --port P --nodes h:p,h:p --auth-secret-file FILE [--id N]\n"
     "                  [--heartbeat-ms MS] [--grace-ms MS] [--login-timeout-ms MS] [--rate CMDS]\n"
     "                  [--login-rate LOGINS] [--max-connections N] [--admin-port P]\n";
 
@@ -926,7 +912,6 @@ int main(int argc, char** argv) {
         if (k == "--id") o.id = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--port") o.port = std::uint16_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--nodes") o.nodes = gs::split(v);
-        else if (k == "--redis") o.redis = v;
         else if (k == "--heartbeat-ms") o.heartbeat_ms = std::atoi(v.c_str());
         else if (k == "--grace-ms") o.grace_ms = std::atoi(v.c_str());
         else if (k == "--login-timeout-ms") o.login_timeout_ms = std::atoi(v.c_str());
