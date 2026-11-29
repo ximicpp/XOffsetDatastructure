@@ -5,6 +5,11 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `examples/game_server`: a command sent on a session whose login failed (no save, or a refused save)
+  no longer loops forever on the shard thread. A shard that does not hold the player forwards the
+  frame only when the route names another shard (the player moved away), and drops it otherwise, as
+  `demo/gameserver` does. A migration now posts the arrival before it changes the route, so no frame
+  is dropped while a player moves. The example runs the failed-login case. No library change.
 - Release packaging: the source archive ships `docs/GAME_SERVER_ARCHITECTURE.md` and
   `demo/gameserver/README.md` (the demo sources stay in the Git repository, as for `demo/mapstate`), so
   `tools/prepare_release.py create` passes its closure checks again. New `prepare_release.py

@@ -28,13 +28,15 @@
 //     servers.
 //
 // The flows: login, commands, a cross-shard request (joining an alliance),
-// hostile uplink frames, a lost delta and its key-delta resync, a periodic
-// save of dirty entities, a migration to another shard (the same as moving a
-// player to another server), logout, and a GM inspecting a save.
+// hostile uplink frames, a command after a failed login, a lost delta and its
+// key-delta resync, a periodic save of dirty entities, a migration to another
+// shard (the same as moving a player to another server), logout, and a GM
+// inspecting a save.
 #include "game_schema.hpp"
 #include "../../xoffset_handshake.hpp"
 #include "../../xoffset_receiver.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstddef>
@@ -178,6 +180,7 @@ struct Cluster {
     Quiescence quiescence;
     std::vector<std::unique_ptr<Shard>> shards;
     Gateway* gateway = nullptr;
+    std::atomic<std::size_t> dropped_frames{0};  // uplink frames for a player no shard has loaded
 
     Shard& shard(int i) { return *shards[std::size_t(i)]; }
     // An alliance lives on a fixed shard; players start on one and may move.
@@ -627,8 +630,19 @@ private:
 
 void Shard::on_command(std::uint64_t session_player, const std::string& wire) {
     OwnedPlayer* e = find(session_player);
-    if (!e) {  // the player moved away after the gateway routed this frame
-        cluster_.gateway->uplink(session_player, wire);
+    if (!e) {
+        // Forward the frame only when the player moved away after the gateway
+        // routed it (the route now names another shard). Otherwise this shard
+        // is still the owner but the player is not loaded (its login failed,
+        // or it logged out): forwarding would post the frame back here
+        // forever, so drop it.
+        const int owner = cluster_.gateway->route(session_player);
+        if (owner >= 0 && owner != id_) {
+            cluster_.gateway->uplink(session_player, wire);
+            return;
+        }
+        cluster_.dropped_frames.fetch_add(1, std::memory_order_relaxed);
+        log("shard %d: frame from %llu dropped: the player is not loaded here\n", id_, ull(session_player));
         return;
     }
     // Bounds tier: no read leaves the frame; the values can still be
@@ -691,11 +705,13 @@ void Shard::migrate_out(std::uint64_t player_id, int to) {
     ClientLink* link = e.link;
     const bool dirty = e.dirty;
     players_.erase(it);
-    cluster_.gateway->set_route(player_id, to);  // new frames go to the new owner
     log("shard %d: player %llu leaves for shard %d\n", id_, ull(player_id), to);
     cluster_.shard(to).post([player_id, pw = std::move(player_wire), cw = std::move(city_wire), link, dirty](Shard& s) {
         s.migrate_in(player_id, pw, cw, link, dirty);
     });
+    // Then route new frames to the new owner: they queue behind the arrival.
+    // Frames already queued here see the new route and are forwarded.
+    cluster_.gateway->set_route(player_id, to);
 }
 
 // ---- Client: a replica of its player and city, and a command buffer ------------
@@ -914,6 +930,22 @@ int main() {
         gateway.uplink(alice, std::string(kCommandLimit + 1, '\0'));            // oversized: the gateway drops it
         cluster.quiescence.wait();
         expect(a.pump(gateway), "nothing sent for refused commands");
+    }
+
+    log("\n== a login that fails, then a command on that session ==\n");
+    {
+        constexpr std::uint64_t dave = 1004;  // no account: the shard has no save to load
+        GameClient<game::Player> d("client-2.0 (Dave)", dave);
+        expect(d.connect(gateway), "v2 client handshake (Dave)");
+        gateway.login(dave, &d.link());
+        cluster.quiescence.wait();
+        const std::size_t dropped_before = cluster.dropped_frames.load();
+        gateway.uplink(dave, d.command(CommandKind::collect));
+        cluster.quiescence.wait();  // returns: the frame is dropped, not posted back to the shard
+        expect(cluster.dropped_frames.load() == dropped_before + 1, "command of a player not loaded is dropped");
+        expect(d.link().drain().empty(), "nothing sent to a session whose login failed");
+        gateway.logout(dave);
+        cluster.quiescence.wait();
     }
 
     log("\n== an older client against the new server ==\n");
