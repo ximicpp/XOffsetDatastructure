@@ -5,6 +5,15 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Version macros: new header `xoffset_version.hpp` (included by every library header) defines
+  `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`, `XOFFSET_VERSION_PRERELEASE`, `XOFFSET_VERSION_STRING`
+  and `XOFFSET_VERSION_AT_LEAST(major, minor, patch)`, so code that does not use CMake can test the
+  version. The configuration check now includes the version: a program whose translation units
+  include two XOffset versions does not link (MSVC: `LNK2038` naming `XOFFSET_VERSION`; Apple:
+  aborts before `main`), as for mixed build switches. `XOFFSET_VERSION` stays the only source of
+  truth: CMake configure, the `meta` validation step and `tools/prepare_release.py` refuse a tree
+  whose header disagrees. The header ships in the source archive and in both install archives.
+  New tests `test_version` and `config_check_version_fail`. No change to the generated code.
 - The public headers compile without warnings under `-Wall -Wextra`: GCC no longer reports
   `-Wclass-memaccess` in every translation unit (`xoffset_arena.hpp`), and `XOFFSET_PIN_SCHEMA` uses the
   computed static_assert message only from C++26, so Clang versions that offer it in C++20/C++23 mode

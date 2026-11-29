@@ -1,7 +1,8 @@
 #pragma once
 // Compiler and platform detection, the attribute macros and the build
 // switches with their defaults: every XOffset header takes them from here.
-// C++17; includes no other XOffset header.
+// C++17; includes only xoffset_version.hpp (the version macros).
+#include "xoffset_version.hpp"
 
 // ---- Platform ---------------------------------------------------------------
 // 64-bit little-endian only, with the scalar representation every supported ABI
@@ -429,8 +430,11 @@ inline constexpr bool check_sorted = XOFFSET_CHECK_SORTED != 0;
 // storage they share, so every translation unit of a program must see the same
 // values: when two disagree, the linker keeps one copy of each inline function
 // and the other unit silently runs code built for the other configuration (a
-// scrub it asked for skipped, a slot freed to the wrong class). A program whose
-// units disagree on any of these is refused:
+// scrub it asked for skipped, a slot freed to the wrong class). The same holds
+// for two XOffset versions in one program (an ODR violation: the headers of two
+// versions define the same inline functions differently), so the version
+// (xoffset_version.hpp: major, minor, patch and the prerelease) is one of the
+// values. A program whose units disagree on any of these is refused:
 //   ELF (Linux, Android), GCC and Clang: it does not link. Each unit
 //     instantiates config_guard<values...>, which defines the hidden symbol
 //     XOFFSET_CONFIG_MISMATCH__define_XOFFSET_switches_identically_in_every_translation_unit
@@ -440,13 +444,16 @@ inline constexpr bool check_sorted = XOFFSET_CHECK_SORTED != 0;
 //     already defined). The values are template arguments, so 262144u and
 //     (256u * 1024u) agree. Costs a one-instruction function and a pointer.
 //   MSVC and clang-cl: it does not link. #pragma detect_mismatch, linker
-//     error LNK2038 naming the setting. It compares the macro text, so spell
-//     a value the same way in every unit. Costs nothing.
+//     error LNK2038 naming the setting (XOFFSET_VERSION for the version). It
+//     compares the macro text, so spell a value the same way in every unit.
+//     Costs nothing.
 //   Mach-O (Apple), whose linker has no COMDAT groups: it stops at startup.
 //     Each unit runs one static initializer that compares the address of
 //     config_tag<values...>::id with the first unit's and, when they differ,
 //     writes "XOffset configuration mismatch" to stderr and aborts before
 //     main.
+// Mixed versions are found the same way and with the same message (on ELF:
+// the same duplicate symbol).
 // Nothing on any data path changes. The check is per linked image (hidden
 // symbols): a shared library may use a configuration of its own as long as no
 // XOffset object crosses its boundary. NDEBUG-only checks
@@ -468,7 +475,9 @@ inline constexpr bool check_sorted = XOFFSET_CHECK_SORTED != 0;
     XOFFSET_PIN_QUARANTINE != 0, XOFFSET_SAVE_SELF_CHECK != 0, XOFFSET_SCRUB_RESET != 0,     \
     XOFFSET_CHECK_UPLINK != 0, XOFFSET_USE_PMR != 0, XOFFSET_NO_EXCEPTIONS != 0,             \
     XOFFSET_THREAD_CACHES != 0, XOFFSET_SLOT_MAX_BYTES, XOFFSET_RELOCATING_RESERVE_BYTES,    \
-    XOFFSET_RELOCATE_STEP_BYTES, XOFFSET_SLOT_RETAIN_BYTES, XOFFSET_RETIRE_DISCARD_BYTES
+    XOFFSET_RELOCATE_STEP_BYTES, XOFFSET_SLOT_RETAIN_BYTES, XOFFSET_RETIRE_DISCARD_BYTES,    \
+    XOFFSET_VERSION_MAJOR, XOFFSET_VERSION_MINOR, XOFFSET_VERSION_PATCH,                    \
+    XOFFSET_DETAIL_VERSION_PRERELEASE_CODE
 #if !XOFFSET_NO_CONFIG_CHECK
 #  if defined(_MSC_VER)
 #    pragma detect_mismatch("XOFFSET_SCRUB_POPPED", XOFFSET_DETAIL_STR(XOFFSET_SCRUB_POPPED))
@@ -486,6 +495,7 @@ inline constexpr bool check_sorted = XOFFSET_CHECK_SORTED != 0;
 #    pragma detect_mismatch("XOFFSET_RELOCATE_STEP_BYTES", XOFFSET_DETAIL_STR(XOFFSET_RELOCATE_STEP_BYTES))
 #    pragma detect_mismatch("XOFFSET_SLOT_RETAIN_BYTES", XOFFSET_DETAIL_STR(XOFFSET_SLOT_RETAIN_BYTES))
 #    pragma detect_mismatch("XOFFSET_RETIRE_DISCARD_BYTES", XOFFSET_DETAIL_STR(XOFFSET_RETIRE_DISCARD_BYTES))
+#    pragma detect_mismatch("XOFFSET_VERSION", XOFFSET_VERSION_STRING)
 #  elif defined(__APPLE__) && (defined(__GNUC__) || defined(__clang__))
 #    include <cstdio>
 #    include <cstdlib>
@@ -501,8 +511,8 @@ struct config_check {
             config_first = tag;
         } else if (config_first != tag) {
             std::fputs("XOffset configuration mismatch: translation units of this program set the "
-                       "XOFFSET_ switches or storage sizes differently (xoffset_config.hpp, "
-                       "\"Configuration check\")\n", stderr);
+                       "XOFFSET_ switches or storage sizes differently, or use different XOffset "
+                       "versions (xoffset_config.hpp, \"Configuration check\")\n", stderr);
             std::abort();
         }
     }

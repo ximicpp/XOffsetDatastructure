@@ -15,6 +15,18 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
+def write_version(source, full):
+    """XOFFSET_VERSION and the xoffset_version.hpp that agrees with it (CMake configure checks both)."""
+    (source / "XOFFSET_VERSION").write_text(full + "\n", encoding="utf-8", newline="\n")
+    major, minor, patch, kind, number = MODULE.VERSION_PATTERN.fullmatch(full).groups()
+    code = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4}[kind] * 1000000 + int(number) if kind else 9000000
+    (source / "xoffset_version.hpp").write_text(
+        "#define XOFFSET_VERSION_MAJOR " + major + "\n#define XOFFSET_VERSION_MINOR " + minor +
+        "\n#define XOFFSET_VERSION_PATCH " + patch + '\n#define XOFFSET_VERSION_PRERELEASE "' +
+        (kind + "." + number if kind else "") + '"\n#define XOFFSET_VERSION_STRING "' + full +
+        '"\n#define XOFFSET_DETAIL_VERSION_PRERELEASE_CODE ' + str(code) + "\n", encoding="utf-8", newline="\n")
+
+
 class PackageAuditTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -25,7 +37,7 @@ class PackageAuditTests(unittest.TestCase):
         self.source.mkdir()
         (self.source / "cmake").mkdir()
         (self.source / "docs").mkdir()
-        (self.source / "XOFFSET_VERSION").write_text("0.1.0-alpha.1\n", encoding="utf-8", newline="\n")
+        write_version(self.source, "0.1.0-alpha.1")
         (self.source / "CHANGELOG.md").write_text("alpha release notes\n", encoding="utf-8", newline="\n")
         (self.source / "docs/ALPHA_COMPATIBILITY.md").write_text("no cross-release compatibility promise\n", encoding="utf-8", newline="\n")
         self.project = Path(__file__).resolve().parents[2]
@@ -47,6 +59,7 @@ class PackageAuditTests(unittest.TestCase):
                  "include/xoffset_slot_storage.hpp": "test slot header",
                  "include/xoffset_error.hpp": "test error header",
                  "include/xoffset_config.hpp": "test config header",
+                 "include/xoffset_version.hpp": (self.source / "xoffset_version.hpp").read_text(encoding="utf-8"),
                  "share/XOffsetDatastructure/licenses/LICENSE": "test license",
                  "share/XOffsetDatastructure/VERSION": (self.source / "XOFFSET_VERSION").read_text(encoding="utf-8"),
                  "share/XOffsetDatastructure/CHANGELOG.md": (self.source / "CHANGELOG.md").read_text(encoding="utf-8"),
@@ -67,7 +80,7 @@ class PackageAuditTests(unittest.TestCase):
 
     def test_complete_storage_package(self):
         audit = self.audit()
-        self.assertEqual(audit["file_count"], 11)
+        self.assertEqual(audit["file_count"], 12)
         self.assertEqual(audit["version"], self.version)
 
     def test_required_release_metadata_is_exact(self):
@@ -149,7 +162,7 @@ class PackageAuditTests(unittest.TestCase):
              ("1.0", "3.0", "2.0.0;EXACT", "2.0;EXACT", "2.1.1", "2.2.0", "2.0...<2.1", "2.2...<3.0")),
         ):
             with self.subTest(installed=installed):
-                (self.source / "XOFFSET_VERSION").write_text(installed + "\n", encoding="utf-8", newline="\n")
+                write_version(self.source, installed)
                 ver = MODULE.read_version(self.source)
                 package = self.root / ("stable-pkg-" + installed)
                 package.mkdir()
@@ -194,12 +207,12 @@ class PackageAuditTests(unittest.TestCase):
         valid = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
         self.assertIn("0.1.0-alpha.1|0.1.0|alpha.1", valid.stdout)
-        (self.source / "XOFFSET_VERSION").write_text("1.0.0\n", encoding="utf-8")
+        write_version(self.source, "1.0.0")
         self.assertEqual(MODULE.read_version(self.source), {"full": "1.0.0", "numeric": "1.0.0", "prerelease": ""})
         release = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
         self.assertEqual(release.returncode, 0, release.stdout + release.stderr)
         self.assertIn("1.0.0|1.0.0|\n", release.stdout + "\n")
-        (self.source / "XOFFSET_VERSION").write_text("2.0.0-preview.1\n", encoding="utf-8")
+        write_version(self.source, "2.0.0-preview.1")
         self.assertEqual(MODULE.read_version(self.source),
                          {"full": "2.0.0-preview.1", "numeric": "2.0.0", "prerelease": "preview.1"})
         preview = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
