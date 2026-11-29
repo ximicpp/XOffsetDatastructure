@@ -139,6 +139,23 @@ XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
   `XOptional<XString>` or another container from spare is refused like any container
   (`a new field taken from XSpare bytes holds a container`). In the signature it is
   `xoptional[s:<sizeof>,a:<alignof>]<signature of T>`.
+- **An appended alternative.** A later version may append alternatives to an `XVariant` field. Its size,
+  alignment and storage size stay the same, so reserve the room a later alternative needs with
+  `XVariantSpare<N>` (N bytes of storage, no index):
+
+  ```cpp
+  XVariant<Damage, Heal, XVariantSpare<16>> ev;      // released: room for 16 bytes
+  XVariant<Damage, Heal, Teleport> ev;               // the next version: Teleport is 16 bytes
+  ```
+
+  The earlier alternatives stay in their places, in their order, and each is the same type or a later
+  version of it under the rules of this section. Reordering, removing or replacing an alternative, or a
+  changed storage size, does not compile (`XVariant alternatives can only be appended, and the storage
+  size and alignment must stay the same; reserve room with XVariantSpare<N>`). The signature lists the
+  alternatives (`xvariant[s:<sizeof>,a:<alignof>,n:<storage>]<a|b|...>`, reserves not listed), so an
+  appended alternative needs the family declaration, as a field from spare does. An `XVariant` can also be
+  taken from spare bytes: zero bytes are an empty variant. A program of an earlier version reads the
+  index of an appended alternative as unknown (`unknown()`, section 5, item 4).
 
 ## 4. What follows from the declaration
 
@@ -177,6 +194,11 @@ XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
    version's, and the handshake knows earlier versions by their field names: dropping a declaration (or
    the first version's types) changes the fingerprint or refuses the peers still on that version, which
    is a new generation.
+4. **An earlier program must handle an alternative it does not know.** An `XVariant` index above
+   `alternative_count` is accepted on every tier as opaque bytes: `unknown()` is true, `holds`, `get_if`
+   and `visit` miss, and resending, compacting and relayout keep the bytes. What the program does with
+   such a value (skip it, ignore the record, ask for an update) is its own decision; a `switch` over the
+   alternatives needs that branch. Assigning a known alternative over it replaces the later value.
 
 ## 6. A new generation
 
@@ -221,6 +243,7 @@ order:
 | Set / map keys | Inserted directly for the same type; enum keys checked by value; duplicate keys after conversion fail |
 | Container kind, array length, string to/from other types | Compile error unless a hook handles it |
 | `XSpare<N>` bytes | Never copied: spare members of the target stay zero, and a field of the target that was spare in the source starts at its initial value |
+| `XVariant` field | Not supported yet: a lineage step over a type that holds one does not compile |
 
 Fields the default rules cannot handle get a hook, one per pair of adjacent generations:
 
@@ -280,6 +303,7 @@ int main(int argc, char** argv) {
   changed since the last frozen version while it declares neither a family with that version
   (`XOFFSET_SCHEMA_FAMILY`) nor a new generation after it (`XOFFSET_SCHEMA_LINEAGE`). It reports each root
   as equal to, adding fields to, or a new generation after the last frozen version.
+- A type that holds an `XVariant` cannot be frozen yet: the tool refuses it at compile time.
 
 Paths in the lock file and the `#include` lines of snapshots are written as given on the command line: run
 the tool from the directory the project's include paths start at. The lock file is text, one line per
@@ -316,10 +340,12 @@ array           [element]   (also std::array)
 vector, set     <element>
 map             <key,value>
 optional        ?value      (XOptional<T>: `hp:4?`, `stat:0?{hp:0,mp:4}`)
+variant         (a|b|...)   (XVariant<Ts...>, reserves not listed: `ev:8({amount:0,source:4}|{amount:0})`)
 scalar, enum, string: empty
 ```
 
-The library's own member names (`head_` and `value_` of `XOptional`) never appear.
+The library's own member names (`head_` and `value_` of `XOptional`, `bytes_` of `XVariant`) never
+appear.
 
 ## 9. Tests
 
@@ -329,6 +355,7 @@ The library's own member names (`head_` and `value_` of `XOptional`) never appea
 | `test_schema_family` | Three versions of one type tree and a branch, every pair both ways: whole wires (full check and admit, every emission), an earlier program's edits and resends (compact, relayout), image deltas (byte-identical), stored images, handshake verdicts, the freeze check |
 | `test_schema_family_xs` | Shared deltas between three versions: whole and change bodies byte-identical both ways, own-numbered masks, bool checks per version, diff ops, whole key and delta messages on clients of every version (full and admit) |
 | `schema_family_<rule>_fail` | One declaration per rule that must not compile, and its message |
+| `test_xvariant` | `XVariant` in a family: an appended alternative both ways, one appended into a reserve, one taken from spare, unknown indexes relayed; `xvariant_family_<rule>_fail` for reorder, remove, replace and a changed storage size |
 | `test_schema_handshake` | Hello / ack encoding and decoding, every verdict (the retired `convert` read as a rejection), malformed input |
 | `test_schema_evolution` | Default rules, hooks, enums, containers, capacity limits, `evolve_plan` |
 | `test_schema_lineage` | Stored data of every generation (each with an add-only family inside) loaded as the working one, spare bytes never copied, rejections, capacity, handshake verdicts across generations, plans |

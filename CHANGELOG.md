@@ -5,6 +5,18 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- New wire type `XVariant<Ts...>` (`xoffset_containers.hpp`): one of its alternatives or nothing, with
+  one layout on every platform (the largest alternative's bytes, then the index byte, rounded up to the
+  largest alignment). Alternatives are types every byte pattern of which is valid and that own no block:
+  scalars, enums, `std::array`, records of those, `XOptional` of such a type and nested `XVariant`;
+  `bool` and containers at any depth do not compile, with a message that names the alternative. No tier
+  checks the index or the storage, and no walk needs to know which alternative is held. An index a
+  later version appended is accepted as opaque bytes (`unknown()`), so alternatives can be appended in a
+  family; `XVariantSpare<N>` reserves storage for them. Members `holds`, `get_if`, `emplace`,
+  assignment, `reset`, `visit`; proxies (`index`, `holds`, `get`, `emplace`, `reset`); JSON `null` or
+  `{"index":i,"value":...}`; signature token `xvariant[s:,a:,n:]<a|b>` and name signature `(a|b)`.
+  `evolve` and the freeze tool refuse it for now. No existing signature, hash, layout or code path
+  changes. `docs/USER_GUIDE.md` section 2.5.
 - New wire type `XOptional<T>` (`xoffset_containers.hpp`): a value that is present or absent, with one
   layout on every platform (`alignof(T)` state bytes, then T; 8 bytes for `std::int32_t`, 16 for
   `XString`). T may be any wire type, containers and records included. Any state byte other than 1

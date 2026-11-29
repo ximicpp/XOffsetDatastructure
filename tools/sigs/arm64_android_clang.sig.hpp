@@ -46,6 +46,11 @@ inline constexpr const char catalog_OptionalRecord_layout[] =
     "record[s:72,a:8]{@0:xoptional[s:32,a:8]<record[s:24,a:8]{@0:i32,@8:u64,@16:f64}>,@32:i32,@36:xoptional[s:8,a:4]<i32>,@44:xoptional[s:16,a:4]<xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}>,@60:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<xoptional[s:16,a:8]<i64>>}";
 inline constexpr bool catalog_OptionalRecord_byte_copy_safe = true;
 
+// --- catalog.VariantRecord ---
+inline constexpr const char catalog_VariantRecord_layout[] =
+    "record[s:80,a:8]{@0:i64,@8:xvariant[s:32,a:8,n:24]<record[s:24,a:8]{@0:i32,@8:u64,@16:f64}|i32|enum<u8char>>,@40:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<xvariant[s:16,a:8,n:8]<i16|f64>>,@56:xoptional[s:24,a:8]<xvariant[s:16,a:8,n:8]<u8char|i64>>}";
+inline constexpr bool catalog_VariantRecord_byte_copy_safe = true;
+
 // ---- Type Registry ----
 
 inline constexpr ::boost::typelayout::TypeEntry types[] = {
@@ -53,9 +58,10 @@ inline constexpr ::boost::typelayout::TypeEntry types[] = {
     {"catalog.NestedValue", catalog_NestedValue_layout, catalog_NestedValue_byte_copy_safe},
     {"catalog.WireCatalogRoot", catalog_WireCatalogRoot_layout, catalog_WireCatalogRoot_byte_copy_safe},
     {"catalog.OptionalRecord", catalog_OptionalRecord_layout, catalog_OptionalRecord_byte_copy_safe},
+    {"catalog.VariantRecord", catalog_VariantRecord_layout, catalog_VariantRecord_byte_copy_safe},
 };
 
-inline constexpr std::size_t type_count = 4;
+inline constexpr std::size_t type_count = 5;
 
 // ---- Platform Info Accessor ----
 

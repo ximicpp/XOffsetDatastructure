@@ -45,6 +45,21 @@ namespace XOffsetDatastructure {
             append_signature<typename member::type>(out);
         }
 
+        template <typename A>
+        consteval void append_alternative(std::string& out, bool& first) {
+            if constexpr (!is_xvariant_spare_v<A>) {
+                if (!first) out += '|';
+                first = false;
+                append_signature<A>(out);
+            }
+        }
+
+        template <typename... As>
+        consteval void append_alternatives(std::string& out, variant_detail::list<As...>*) {
+            bool first = true;
+            (append_alternative<As>(out, first), ...);
+        }
+
         template <typename U, std::size_t... Is>
         consteval void append_record(std::string& out, std::index_sequence<Is...>) {
             out += '{';
@@ -81,6 +96,12 @@ namespace XOffsetDatastructure {
                 // (head_, value_) never appear.
                 out += '?';
                 append_signature<typename U::value_type>(out);
+            } else if constexpr (is_xvariant_v<U>) {
+                // The alternatives' names in '(' a | b ')'; reserves and the
+                // library's member name (bytes_) never appear.
+                out += '(';
+                append_alternatives(out, static_cast<typename U::alternatives*>(nullptr));
+                out += ')';
             } else if constexpr (std::is_class_v<U>) {
                 static_assert(schema::base_count_v<U> == 0,
                     "schema name signature: wire records have no base classes");

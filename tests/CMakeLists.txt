@@ -179,6 +179,7 @@ set(REFLECTION_TESTS
     test_dump
     test_engine_macros
     test_xoptional
+    test_xvariant
 )
 
 foreach(test_name ${REFLECTION_TESTS})
@@ -289,6 +290,41 @@ foreach(entry
         PASS_REGULAR_EXPRESSION "${expected}")
 endforeach()
 
+# XVariant (xoffset_containers.hpp, xoffset_wire.hpp): an alternative outside
+# the scope rule (every byte pattern valid, no block), a duplicate alternative
+# and a value put straight into the bytes do not compile; an XVariant whose
+# alternatives change other than by appending breaks the family.
+foreach(entry
+        "BOOL|an XVariant alternative must be a type every byte pattern of which is valid"
+        "RECORD_BOOL|an XVariant alternative must be a type every byte pattern of which is valid"
+        "CONTAINER|owns no block"
+        "DUPLICATE|an alternative is listed twice"
+        "INIT|std::byte")
+    string(REPLACE "|" ";" parts "${entry}")
+    list(GET parts 0 variant)
+    list(GET parts 1 expected)
+    string(TOLOWER "${variant}" lower)
+    add_executable(xvariant_${lower}_fail EXCLUDE_FROM_ALL xvariant/scope_fail.cpp)
+    configure_xoffset_target(xvariant_${lower}_fail)
+    target_compile_definitions(xvariant_${lower}_fail PRIVATE XVARIANT_FAIL_${variant}=1)
+    add_test(NAME xvariant_${lower}_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_${lower}_fail --config $<CONFIG>)
+    set_tests_properties(xvariant_${lower}_fail PROPERTIES
+        LABELS schema
+        PASS_REGULAR_EXPRESSION "${expected}")
+endforeach()
+foreach(variant REORDER REMOVE REPLACE STORAGE)
+    string(TOLOWER "${variant}" lower)
+    add_executable(xvariant_family_${lower}_fail EXCLUDE_FROM_ALL xvariant/family_fail.cpp)
+    configure_xoffset_target(xvariant_family_${lower}_fail)
+    target_compile_definitions(xvariant_family_${lower}_fail PRIVATE XVARIANT_FAMILY_FAIL_${variant}=1)
+    add_test(NAME xvariant_family_${lower}_fail
+        COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_family_${lower}_fail --config $<CONFIG>)
+    set_tests_properties(xvariant_family_${lower}_fail PROPERTIES
+        LABELS evolution
+        PASS_REGULAR_EXPRESSION "XVariant alternatives can only be appended")
+endforeach()
+
 # Trust tiers by link type (xoffset_receiver.hpp): XReceiver admit against
 # the full check, the forced full check, and the client uplink refusing admit
 # at compile time. A build with XOFFSET_CHECK_UPLINK=0 gives a client link
@@ -383,10 +419,25 @@ if(XOFFSET_TESTS_REFLECTION)
     set_tests_properties(schema_evolution_lineage_same_hash_fail PROPERTIES
         LABELS "reflection;evolution"
         PASS_REGULAR_EXPRESSION "v1::Stats and v2::Stats have the same schema_hash")
+    # The lineage tools refuse an XVariant until they convert and spell one.
+    foreach(variant EVOLVE FREEZE)
+        string(TOLOWER "${variant}" lower)
+        add_executable(xvariant_lineage_${lower}_fail EXCLUDE_FROM_ALL xvariant/lineage_fail.cpp)
+        configure_xoffset_target(xvariant_lineage_${lower}_fail)
+        target_compile_definitions(xvariant_lineage_${lower}_fail PRIVATE XVARIANT_LINEAGE_FAIL_${variant}=1)
+        add_test(NAME xvariant_lineage_${lower}_fail
+            COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_lineage_${lower}_fail --config $<CONFIG>)
+        set_tests_properties(xvariant_lineage_${lower}_fail PROPERTIES
+            LABELS "reflection;evolution"
+            PASS_REGULAR_EXPRESSION "XVariant in lineage tools arrives with the next change")
+    endforeach()
 else()
     xoffset_cxx26_only(test_schema_freeze)
     foreach(variant type_change container_kind unknown_handle lineage_same_hash)
         xoffset_cxx26_only(schema_evolution_${variant}_fail)
+    endforeach()
+    foreach(variant evolve freeze)
+        xoffset_cxx26_only(xvariant_lineage_${variant}_fail)
     endforeach()
 endif()
 
@@ -448,6 +499,7 @@ set(NO_EXCEPTIONS_TESTS
     test_dump
     test_engine_macros
     test_xoptional
+    test_xvariant
 )
 foreach(test_name ${NO_EXCEPTIONS_TESTS})
     if(NOT XOFFSET_TESTS_REFLECTION AND test_name IN_LIST XOFFSET_CXX26_ONLY_TESTS)

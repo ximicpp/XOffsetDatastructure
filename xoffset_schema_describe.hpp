@@ -205,7 +205,7 @@ namespace XOffsetDatastructure::schema {
                 "std::optional; use XOffsetDatastructure::XOptional<T>");
             static_assert(H != member_hint::variant,
                 "XOffset: the member named in fields<Record>::field_<member> above is a "
-                "std::variant, which is not supported; use a kind tag and one member per alternative");
+                "std::variant; use XOffsetDatastructure::XVariant<...>");
             static constexpr bool value = H == member_hint::none;
         };
 

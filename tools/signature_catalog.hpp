@@ -61,6 +61,16 @@ struct OptionalRecord {
     XOffsetDatastructure::XVector<XOffsetDatastructure::XOptional<std::int64_t>> history;
 };
 
+// One of several plain alternatives in place (XVariant): a record, a
+// scalar, an enum, a reserve, and a vector and an optional of variants.
+enum class VariantKind : std::uint8_t { none = 0, small = 1, large = 2 };
+struct VariantRecord {
+    std::int64_t seq{0};
+    XOffsetDatastructure::XVariant<ScalarRecord, std::int32_t, VariantKind, XOffsetDatastructure::XVariantSpare<24, 8>> event;
+    XOffsetDatastructure::XVector<XOffsetDatastructure::XVariant<std::int16_t, double>> log;
+    XOffsetDatastructure::XOptional<XOffsetDatastructure::XVariant<std::uint8_t, std::int64_t>> last;
+};
+
 } // namespace xoffset::signature::catalog
 
 namespace xoffset::signature {
