@@ -5,6 +5,16 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- The public headers compile without warnings under `-Wall -Wextra`: GCC no longer reports
+  `-Wclass-memaccess` in every translation unit (`xoffset_arena.hpp`), and `XOFFSET_PIN_SCHEMA` uses the
+  computed static_assert message only from C++26, so Clang versions that offer it in C++20/C++23 mode
+  (P2996 Clang 21) no longer warn `-Wc++26-extensions` for every pin (the C++20/C++23 message is the
+  one older compilers already showed). Examples `server_to_server` and `client_uplink` are
+  `-Wextra` clean. New test `test_public_headers_warnings` includes every public header and builds
+  with `-Wall -Wextra` on GCC and Clang and `/W3` on MSVC, warnings as errors through the
+  `COMPILE_WARNING_AS_ERROR` target property (CMake 3.24+; `cmake --compile-no-warning-as-error` turns it
+  off, so a warning a future compiler adds does not break a user's test build). No change to the
+  generated code.
 - `examples/game_server`: a command sent on a session whose login failed (no save, or a refused save)
   no longer loops forever on the shard thread. A shard that does not hold the player forwards the
   frame only when the route names another shard (the player moved away), and drops it otherwise, as

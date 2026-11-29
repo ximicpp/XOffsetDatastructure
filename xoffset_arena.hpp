@@ -1108,7 +1108,7 @@ namespace XOffsetDatastructure {
             std::memcpy(&bits, &packed_, sizeof(bits));
             return bits;
         }
-        void set_packed_bits(std::uint64_t bits) noexcept { std::memcpy(&packed_, &bits, sizeof(bits)); }
+        void set_packed_bits(std::uint64_t bits) noexcept { std::memcpy(static_cast<void*>(&packed_), &bits, sizeof(bits)); }
         // Packed's first four bytes (policy, pinned, blocked, quarantined)
         // as one little-endian word, and its blocked and quarantined bytes.
         std::uint32_t packed_low_word() const noexcept {
