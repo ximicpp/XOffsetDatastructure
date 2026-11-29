@@ -1,0 +1,6 @@
+# XOffset schema lock (tools/schema_freeze). Released versions, oldest first. Do not edit.
+version	v1	optional_v1	tests/schema_freeze/optional_v1.hpp
+root	test.freeze.OptionalHero	optional_v1::Hero	0x131afd90c1274cd3	0xa512035205e13e28	record[s:64,a:4]{@0:i32,@4:xoptional[s:12,a:4]<record[s:8,a:4]{@0:i32,@4:i32}>,@16:xoptional[s:16,a:4]<xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}>,@32:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<xoptional[s:16,a:8]<i64>>,@44:xoptional[s:2,a:1]<enum<u8char>>,@48:xoptional[s:16,a:4]<xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<u16>>}
+record	optional_v1::Stats	Stats	record[s:8,a:4]{@0:i32,@4:i32}	{hp:0,mp:4}
+enum	optional_v1::Rarity	Rarity	enum class Rarity : std::uint8_t { common = 0, rare = 1, legendary = 9 };
+record	optional_v1::Hero	Hero	record[s:64,a:4]{@0:i32,@4:xoptional[s:12,a:4]<record[s:8,a:4]{@0:i32,@4:i32}>,@16:xoptional[s:16,a:4]<xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}>,@32:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<xoptional[s:16,a:8]<i64>>,@44:xoptional[s:2,a:1]<enum<u8char>>,@48:xoptional[s:16,a:4]<xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<u16>>}	{id:0,stats:4?{hp:0,mp:4},title:16?,marks:32<?>,rarity:44?,list:48?<>}

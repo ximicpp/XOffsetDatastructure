@@ -23,7 +23,7 @@ section 3:
 The `meta` step, first in every tier but `daily`, needs no compiler and no submodules: reflection only
 in the reflection backend, no CJK characters in tracked text files, and the release packaging closure
 of the tracked files (`tools/prepare_release.py check-closure`: every file the source archive requires
-exists, every literal local include and CMake input ships, and every relative link of a shipped
+exists, `xoffset_version.hpp` agrees with `XOFFSET_VERSION`, every literal local include and CMake input ships, and every relative link of a shipped
 Markdown file resolves inside the archive), so a PR that would break `prepare_release.py create`
 fails before the release.
 
