@@ -29,6 +29,46 @@ inline std::uint32_t alliance_node(std::uint64_t alliance_id, std::uint32_t node
     return std::uint32_t(alliance_id % nodes);
 }
 
+// What a new player starts with. minimal: 3 heroes and 1 item (264 bytes
+// saved). slg: 40 heroes and 200 kinds of items (about 5 KiB), closer to a
+// real SLG account, and collect also adds one item.
+enum class NewPlayerProfile { minimal, slg };
+
+inline bool parse_profile(const std::string& s, NewPlayerProfile& out) {
+    if (s == "minimal") out = NewPlayerProfile::minimal;
+    else if (s == "slg") out = NewPlayerProfile::slg;
+    else return false;
+    return true;
+}
+
+constexpr std::uint32_t kSlgHeroes = 40;
+constexpr std::uint32_t kSlgItemKinds = 200;
+constexpr std::uint32_t kSlgFirstItem = 1000;
+
+inline void add_slg_profile(TypedXBuffer<game::Player>& p) {
+    p.edit(
+        [](game::Player& v) {
+            for (std::uint32_t hero = std::uint32_t(v.heroes.size()) + 1; hero <= kSlgHeroes; ++hero) {
+                game::Hero& h = v.heroes.emplace_back();
+                h.id = hero;
+                h.level = 1;
+                h.star = 1;
+            }
+            for (std::uint32_t i = 0; i < kSlgItemKinds; ++i) v.items.emplace(kSlgFirstItem + i, std::int64_t(i % 7 + 1));
+        },
+        8192);
+}
+
+// collect under the slg profile: one more of an item that rotates with the gold.
+inline void collect_item(TypedXBuffer<game::Player>& p) {
+    p.edit(
+        [](game::Player& v) {
+            const std::uint32_t item = kSlgFirstItem + std::uint32_t((v.gold / 100) % kSlgItemKinds);
+            v.items[item] += 1;
+        },
+        64);
+}
+
 // The static configuration table, as the offline tool would build it.
 inline std::string build_config() {
     auto t = TypedXBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));

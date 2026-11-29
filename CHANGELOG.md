@@ -5,6 +5,18 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- `demo/gameserver`: measuring before fixing. `gs_logic` and `gs_gateway` take `--admin-port` (127.0.0.1
+  only): `GET /metrics` in the Prometheus text format (sessions, commands, deltas, links, save backlog and
+  failures, mailbox depth, the longest loop and shard stalls, CPU, memory and mappings) and `GET /healthz`.
+  `tools/run_faults.sh` runs fault scenarios (`baseline`, `node-kill`, `gateway-kill`, `redis-restart`,
+  `capacity`, `login-storm`) against the real processes and checks them through the bots and the metrics;
+  the ones in `tools/faults_required.txt` must pass (only `baseline` so far), the others report. `gs_bot`
+  now fails a run that completes fewer than 95% of its target commands, and checks the player and city
+  saves of 200 random players field by field (it checked 50 players picked with a stride, which could
+  all live on one node). `gs_logic --new-player-profile slg` makes new players of about 5 KiB. Unit tests
+  of the frames, RESP replies and metrics format (CTest `gameserver_unit`, `gameserver_faults`). New step
+  `gameserver` in `tools/local_validate.sh` (daily and release tiers): the GCC 16 build of the demo and
+  `ctest -L demo`. No library change.
 - `examples/game_server`: a command sent on a session whose login failed (no save, or a refused save)
   no longer loops forever on the shard thread. A shard that does not hold the player forwards the
   frame only when the route names another shard (the player moved away), and drops it otherwise, as

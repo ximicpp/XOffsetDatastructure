@@ -7,6 +7,7 @@
 // command to the logic node that owns the player (the directory in Redis,
 // else the player's home node) and never parses a command: the logic node
 // reads the client's bytes with XReceiver<XLink::from_client>.
+#include "gs/admin.hpp"
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
@@ -39,6 +40,7 @@ struct Options {
     int heartbeat_ms = 10000;  // a connection silent this long is closed
     int grace_ms = 15000;      // a session without a connection this long logs out
     double rate = 50;          // commands per second per session (burst: twice that)
+    std::uint16_t admin_port = 0;  // 0: no admin port
 };
 
 struct Peer {
@@ -74,6 +76,8 @@ private:
     void connect_nodes();
     void tick();
     void report();
+    void publish();  // the loop thread's state, for the admin thread
+    std::string metrics();
 
     Options opt_;
     Loop loop_;
@@ -87,7 +91,10 @@ private:
     std::uint64_t last_up_ = 0, last_down_ = 0;
 
     Counter logins_, resumes_, kicks_, commands_up_, rate_limited_, downlinks_, dropped_, heartbeat_closes_,
-        expired_, refused_hellos_, moved_;
+        expired_, refused_hellos_, moved_, commands_in_, commands_unrouted_;
+    AdminServer admin_;
+    Gauge sessions_g_, connected_g_;
+    std::vector<std::unique_ptr<Gauge>> node_up_;  // node -> 1 while the link is verified
 };
 
 bool Gateway::to_node(std::uint32_t node, std::uint8_t type, std::uint64_t player, std::string_view rest) {
@@ -179,14 +186,16 @@ void Gateway::on_client_frame(Conn& c, Peer& p, std::uint8_t type, std::string_v
             p.tokens = std::min(opt_.rate * 2, p.tokens + double(now - p.refill_us) * opt_.rate / 1e6);
             p.refill_us = now;
             if (p.tokens < 1) {
+                commands_in_.add();
                 rate_limited_.add();
                 return;
             }
             p.tokens -= 1;
+            commands_in_.add();
             auto it = sessions_.find(p.player);
             if (it == sessions_.end()) return;
-            commands_up_.add();
-            to_node(it->second.node, l_command, p.player, body);  // the client's bytes, unchanged
+            if (to_node(it->second.node, l_command, p.player, body)) commands_up_.add();  // the client's bytes, unchanged
+            else commands_unrouted_.add();
             return;
         }
         case c_ping: loop_.send(c, g_pong, body.substr(0, 8)); return;
@@ -319,7 +328,47 @@ void Gateway::tick() {
             ++it;
         }
     }
+    publish();
     report();
+}
+
+void Gateway::publish() {
+    std::size_t connected = 0;
+    for (auto& [pid, s] : sessions_) connected += s.conn != 0;
+    sessions_g_.set(std::int64_t(sessions_.size()));
+    connected_g_.set(std::int64_t(connected));
+    for (std::uint32_t n = 0; n < nodes(); ++n)
+        node_up_[n]->set(node_conn_[n] && node_ok_[n] && loop_.find(node_conn_[n]) ? 1 : 0);
+}
+
+std::string Gateway::metrics() {
+    PromText m;
+    const std::string g = PromText::label("gateway", std::to_string(opt_.id));
+    m.gauge("gs_gateway_sessions", "Sessions (connected or within the grace period).", double(sessions_g_.get()), g);
+    m.gauge("gs_gateway_sessions_connected", "Sessions with a connection.", double(connected_g_.get()), g);
+    m.counter("gs_gateway_logins_total", "New sessions.", double(logins_.get()), g);
+    m.counter("gs_gateway_resumes_total", "Sessions resumed with their token.", double(resumes_.get()), g);
+    m.counter("gs_gateway_kicks_total", "Connections closed by a newer login of the same player.", double(kicks_.get()), g);
+    m.counter("gs_gateway_expired_total", "Sessions logged out after the grace period.", double(expired_.get()), g);
+    m.counter("gs_gateway_heartbeat_closes_total", "Connections closed for silence.", double(heartbeat_closes_.get()), g);
+    m.counter("gs_gateway_refused_hellos_total", "Schema hellos refused.", double(refused_hellos_.get()), g);
+    m.counter("gs_gateway_commands_in_total", "Commands received from clients.", double(commands_in_.get()), g);
+    m.counter("gs_gateway_commands_out_total", "Commands forwarded to logic nodes.", double(commands_up_.get()), g);
+    m.counter("gs_gateway_commands_unrouted_total", "Commands dropped: no verified link to the player's node.",
+              double(commands_unrouted_.get()), g);
+    m.counter("gs_gateway_rate_limited_total", "Commands over the session's rate.", double(rate_limited_.get()), g);
+    m.counter("gs_gateway_downlinks_total", "Downlink frames sent to clients.", double(downlinks_.get()), g);
+    m.counter("gs_gateway_dropped_downlinks_total", "Downlinks for a player with no connection.", double(dropped_.get()), g);
+    m.counter("gs_gateway_moves_total", "Session routes changed by a migration.", double(moved_.get()), g);
+    for (std::uint32_t n = 0; n < nodes(); ++n)
+        m.gauge("gs_gateway_node_up", "1 while the link to the logic node is verified.", double(node_up_[n]->get()),
+                g + "," + PromText::label("node", std::to_string(n)));
+    m.gauge("gs_loop_max_stall_seconds", "The longest loop iteration since start.", double(loop_.max_stall_us()) / 1e6, g);
+    m.gauge("gs_loop_pending_out_bytes", "Bytes queued on all connections and not yet written.",
+            double(loop_.pending_out()), g);
+    m.gauge("gs_loop_connections", "Open connections (clients and logic nodes).", double(loop_.open_connections()), g);
+    process_metrics(m);
+    return m.str();
 }
 
 void Gateway::report() {
@@ -354,6 +403,17 @@ int Gateway::run() {
     }
     node_conn_.assign(nodes(), 0);
     node_ok_.assign(nodes(), false);
+    for (std::uint32_t n = 0; n < nodes(); ++n) node_up_.push_back(std::make_unique<Gauge>());
+    if (opt_.admin_port) {
+        admin_.route("GET", "/metrics", [this](const AdminRequest&) {
+            return AdminResponse{200, metrics(), "text/plain; version=0.0.4; charset=utf-8"};
+        });
+        admin_.route("GET", "/healthz", [](const AdminRequest&) { return AdminResponse{200, "ok\n"}; });
+        if (!admin_.start(opt_.admin_port)) {
+            std::fprintf(stderr, "gs_gateway: cannot listen on admin port %u\n", opt_.admin_port);
+            return 1;
+        }
+    }
     loop_.listen(lfd, kClientFrameLimit, [this](Conn& c) {
         auto p = std::make_unique<Peer>();
         c.user = p.get();
@@ -364,6 +424,7 @@ int Gateway::run() {
     std::fprintf(stderr, "gateway %u: listening on %u, %u logic nodes\n", opt_.id, opt_.port, nodes());
     last_report_us_ = now_us();
     loop_.run(100, [this] { tick(); });
+    admin_.stop();
     return 0;
 }
 
@@ -392,9 +453,10 @@ int main(int argc, char** argv) {
         else if (k == "--heartbeat-ms") o.heartbeat_ms = std::atoi(v.c_str());
         else if (k == "--grace-ms") o.grace_ms = std::atoi(v.c_str());
         else if (k == "--rate") o.rate = std::atof(v.c_str());
+        else if (k == "--admin-port") o.admin_port = std::uint16_t(std::strtoul(v.c_str(), nullptr, 10));
         else {
             std::fprintf(stderr, "usage: gs_gateway --port P --nodes h:p,h:p [--id N] [--redis h:p] [--heartbeat-ms MS] "
-                                 "[--grace-ms MS] [--rate CMDS]\n");
+                                 "[--grace-ms MS] [--rate CMDS] [--admin-port P]\n");
             return 2;
         }
     }

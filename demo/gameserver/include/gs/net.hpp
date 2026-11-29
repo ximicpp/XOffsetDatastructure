@@ -13,6 +13,7 @@
 #ifndef GS_NET_HPP
 #define GS_NET_HPP
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -69,6 +70,41 @@ struct Reader {
         return r;
     }
 };
+
+// ---- Frames ----------------------------------------------------------------------
+
+// Appends one frame to `out`: u32 length | u8 type | head | body.
+inline void append_frame(std::string& out, std::uint8_t type, std::string_view head, std::string_view body) {
+    put_u32(out, std::uint32_t(1 + head.size() + body.size()));
+    put_u8(out, type);
+    out.append(head);
+    out.append(body);
+}
+
+// Splits the complete frames off the front of `in` and calls
+// on_frame(type, body) for each, until it returns false. Returns the bytes
+// used. A header that claims a length of 0 or more than max_frame + 1 sets
+// `bad` (the caller closes the connection): it is refused before its body is
+// buffered.
+template <typename OnFrame>
+std::size_t split_frames(std::string_view in, std::size_t max_frame, bool& bad, OnFrame&& on_frame) {
+    std::size_t pos = 0;
+    bad = false;
+    while (in.size() - pos >= 5) {
+        Reader r{in.substr(pos, 4)};
+        const std::uint32_t len = r.u32();
+        if (len == 0 || len > max_frame + 1) {
+            bad = true;
+            return pos;
+        }
+        if (in.size() - pos - 4 < len) break;
+        const std::uint8_t type = std::uint8_t(in[pos + 4]);
+        const std::string_view body = in.substr(pos + 5, len - 1);
+        pos += 4 + std::size_t(len);
+        if (!on_frame(type, body)) break;
+    }
+    return pos;
+}
 
 // ---- Sockets -------------------------------------------------------------------
 
@@ -127,6 +163,14 @@ public:
 
     std::size_t connections() const { return conns_.size(); }
 
+    // Readable from any thread (for /metrics).
+    // Bytes queued on all connections and not yet written to their sockets.
+    std::uint64_t pending_out() const { return pending_out_.load(std::memory_order_relaxed); }
+    // The longest loop iteration since start: the time from waking up to
+    // waiting again (frames handled, posted work, the tick).
+    std::uint64_t max_stall_us() const { return max_stall_us_.load(std::memory_order_relaxed); }
+    std::uint64_t open_connections() const { return open_.load(std::memory_order_relaxed); }
+
 private:
     void read_ready(Conn& c);
     void write_ready(Conn& c);
@@ -154,6 +198,9 @@ private:
     int ep_ = -1;                       // epoll on Linux; poll() elsewhere
     std::vector<std::uint64_t> queued_;  // connections with output (or a pending close)
     std::vector<std::uint64_t> dead_;
+    std::atomic<std::uint64_t> pending_out_{0};
+    std::atomic<std::uint64_t> max_stall_us_{0};
+    std::atomic<std::uint64_t> open_{0};
 };
 
 }  // namespace gs

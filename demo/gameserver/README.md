@@ -114,8 +114,53 @@ demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
 
 The script starts Redis (port 6390, no persistence), the logic nodes and a gateway, runs the bots, and
 prints their report, the CPU time each server used during the run, and each server's last metrics line.
-`RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. With `redis-server`
-found at configure time, CTest runs a short version (`ctest -L demo -R gameserver`).
+`RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. CTest (`ctest -L demo`)
+runs the unit tests (`gameserver_unit`: frames, RESP replies, the metrics format) and, with
+`redis-server` found at configure time, a short version of this run (`gameserver_demo`) and the fault
+scenarios below (`gameserver_faults`).
+
+### Admin port and metrics
+
+`gs_logic` and `gs_gateway` take `--admin-port P`: a small HTTP server on 127.0.0.1 only (never on a
+public interface), with `GET /metrics` in the Prometheus text format and `GET /healthz`. The metrics
+include, for a logic node: players, commands, deltas and delta bytes per shard, each shard's mailbox
+depth and longest job, the IO loop's longest iteration, the save backlog (entities and bytes not yet
+confirmed by Redis), failed save rounds, links to gateways and other nodes; for a gateway: sessions,
+logins, resumes, commands in and out, rate-limited commands, the state of each node link and the bytes
+queued for writing; for both: CPU seconds, resident memory, memory mappings and open files.
+
+```sh
+curl -s 127.0.0.1:9100/metrics | grep gs_node_players
+```
+
+`gs_logic --new-player-profile slg` gives new players 40 heroes and 200 kinds of items (about 5 KiB
+saved instead of 264 bytes), and `collect` then also adds one item, so the sizes of saves and key deltas
+are closer to a real SLG account. The default `minimal` profile is the one of the results below.
+
+### Fault scenarios
+
+`tools/run_faults.sh BIN_DIR SCENARIO...` (or `all`, or `required`) starts its own Redis, logic nodes,
+gateways and bots for each scenario, injects a fault, and checks the outcome through the bots' exit
+status and the servers' `/metrics`. In every scenario the bots must exit with 0, no server may stop on
+its own, and every server must exit with 0 after `SIGTERM`. `gs_bot` fails a run when a command times
+out, when fewer than 95% of the target commands complete (bots x rate x seconds, less the outage window
+of the scenario), or when one of 200 players picked at random over all nodes has a player or city save
+in Redis that differs from the bot's replica in any field.
+
+| Scenario | Fault | Extra checks |
+| --- | --- | --- |
+| `baseline` | none: 1,000 bots x 10 cmd/s for 20 s, with resumes, migrations and hostile clients | |
+| `node-kill` | `kill -9` of logic node 1 at second 4, restart at second 5 | node 1 holds its players again within 5 s |
+| `gateway-kill` | `kill -9` of the gateway at second 4, restart at second 10 | both nodes unload its players within the grace period (3 s) + 2 s |
+| `redis-restart` | `kill -9` of Redis at second 4, restart at second 5 | failed save rounds are counted; the backlog is empty within 5 s |
+| `capacity` | 40,000 players on one logic node through 3 gateways | all of them loaded; fewer than 20,000 memory mappings |
+| `login-storm` | 40,000 bots log in at once | all in within 30 s; no heartbeat closes; no shard stall over 50 ms |
+
+The scenarios in `tools/faults_required.txt` must pass (the exit status says whether they did); the
+others report only, until the change that fixes them adds them to the list. Today only `baseline` is
+required: the others show the failures the next changes fix (a node that dies takes its sessions with
+it, a dead gateway leaves its players loaded, a Redis restart stops all saves, a node aborts past about
+32,000 players, and loads block the shard threads).
 
 ## 5. Results
 

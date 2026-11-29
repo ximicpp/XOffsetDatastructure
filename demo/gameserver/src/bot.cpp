@@ -10,8 +10,14 @@
 // During the run some bots drop their connection and resume their session
 // with the token (the gateway asks the logic node for key deltas), and some
 // players are migrated to another logic node while their bot keeps playing.
-// At the end every bot logs out and the bot reads a sample of the saves back
-// from Redis and compares them with the replicas.
+// At the end every bot logs out and the bot reads a random sample of the
+// players back from Redis and compares the player and city saves with the
+// replicas, field by field.
+//
+// The run fails (exit status 1) when a hostile-client check fails, a command
+// times out, fewer than --min-completion of the target commands complete
+// (bots x rate x seconds, less an --outage-ms window), a migration does not
+// complete, or a save differs from its replica.
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
@@ -45,9 +51,14 @@ struct Options {
     std::uint32_t nodes = 2;
     std::uint32_t reconnects = 0;  // session resumes spread over the run
     std::uint32_t migrations = 0;  // players moved to another node during the run
-    std::uint32_t verify = 50;     // saves read back from Redis at the end
+    std::uint32_t verify = 200;    // players (player and city saves) read back from Redis at the end
     std::string report;            // JSON report path
     bool hostile = true;           // run the hostile-client checks first
+    double min_completion = 0.95;  // of the target commands
+    int settle_ms = 3000;          // after logout: the logic nodes save, the write-behind thread writes
+    int login_timeout_s = 30;      // the measurement starts when every bot is in, or after this
+    std::uint64_t outage_from_ms = 0, outage_to_ms = 0;  // a window (from the measurement start) left out of the target
+    std::uint64_t seed = 12345;
 };
 
 struct Bot {
@@ -66,6 +77,7 @@ struct Bot {
     std::uint64_t next_ping_us = 0;
     std::uint64_t reconnect_start_us = 0;  // nonzero while resuming
     std::uint64_t migrate_start_us = 0;    // nonzero while waiting for the new owner's key delta
+    std::uint64_t next_connect_us = 0;     // after a refused connect: wait before the next try
     int name_flip = 0;
     bool logged_out = false;
 
@@ -210,7 +222,7 @@ int hostile_checks(const std::string& host, std::uint16_t port, std::uint64_t pl
 
 class Runner {
 public:
-    explicit Runner(Options o) : opt_(std::move(o)), rng_(12345) {}
+    explicit Runner(Options o) : opt_(std::move(o)), rng_(opt_.seed) {}
     int run();
 
 private:
@@ -241,8 +253,11 @@ private:
     std::uint64_t sent_ = 0, completed_ = 0, timeouts_ = 0, aborted_ = 0, errors_ = 0, apply_failures_ = 0;
     std::uint64_t downlinks_ = 0, key_deltas_ = 0, small_deltas_ = 0, small_delta_bytes_ = 0, key_delta_bytes_ = 0;
     std::uint64_t up_bytes_ = 0, down_bytes_ = 0, closed_bytes_in_ = 0, closed_bytes_out_ = 0;
-    std::uint64_t verified_ = 0, verify_checked_ = 0;
+    std::uint64_t verified_ = 0, verify_checked_ = 0, verify_missing_ = 0;
     std::uint64_t kind_counts_[5] = {};
+    std::uint64_t logged_in_ = 0;
+    double login_all_s_ = -1;  // when every bot was in; -1: not all of them
+    double target_ = 0;
 };
 
 bool Runner::connect(Bot& b) {
@@ -382,7 +397,8 @@ void Runner::tick() {
                 ++aborted_;
             }
             if (!b.reconnect_start_us) b.reconnect_start_us = now;
-            connect(b);
+            if (now < b.next_connect_us) continue;
+            if (!connect(b)) b.next_connect_us = now + 100'000 + rng_() % 200'000;  // the gateway is down: back off
             continue;
         }
         if (!b.ready()) continue;
@@ -405,9 +421,12 @@ void Runner::tick() {
 
     switch (phase_) {
         case logging_in:
-            if (ready == bots_.size() || now - start_us_ > 30'000'000) {
+            if (ready == bots_.size() || now - start_us_ > std::uint64_t(opt_.login_timeout_s) * 1'000'000) {
+                logged_in_ = ready;
+                if (ready == bots_.size()) login_all_s_ = double(now - start_us_) / 1e6;
                 std::fprintf(stderr, "bot: %zu of %zu bots logged in after %.1f s\n", ready, bots_.size(),
                              double(now - start_us_) / 1e6);
+                std::fprintf(stderr, "bot: measuring\n");
                 phase_ = measuring;
                 measure_start_us_ = now;
                 measure_end_us_ = now + std::uint64_t(opt_.seconds * 1e6);
@@ -458,7 +477,7 @@ void Runner::tick() {
                     }
                 }
                 phase_ = logging_out;
-                phase_until_us_ = now + 3'000'000;  // the logic nodes save, the write-behind thread writes
+                phase_until_us_ = now + std::uint64_t(opt_.settle_ms) * 1000;
             }
             break;
         }
@@ -472,33 +491,76 @@ void Runner::tick() {
     }
 }
 
+// Every field of the save against the replica.
+bool same_player(const game::Player& s, const game::Player& v) {
+    if (s.player_id != v.player_id || s.alliance_id != v.alliance_id || s.city_id != v.city_id || s.gold != v.gold ||
+        s.food != v.food || s.level != v.level || s.name.view() != v.name.view() || s.vip_level != v.vip_level ||
+        s.heroes.size() != v.heroes.size() || s.items.size() != v.items.size())
+        return false;
+    for (std::size_t i = 0; i < s.heroes.size(); ++i) {
+        const game::Hero &a = s.heroes[i], &b = v.heroes[i];
+        if (a.id != b.id || a.level != b.level || a.star != b.star) return false;
+    }
+    for (const auto& [item, count] : s.items) {
+        auto it = v.items.find(item);
+        if (it == v.items.end() || it->second != count) return false;
+    }
+    return true;
+}
+
+bool same_city(const game::City& s, const game::City& v) {
+    if (s.city_id != v.city_id || s.owner_id != v.owner_id || s.x != v.x || s.y != v.y || s.level != v.level ||
+        s.buildings.size() != v.buildings.size())
+        return false;
+    for (const auto& [building, level] : s.buildings) {
+        auto it = v.buildings.find(building);
+        if (it == v.buildings.end() || it->second != level) return false;
+    }
+    return true;
+}
+
 void Runner::verify() {
     Redis redis;
     std::string host;
     std::uint16_t port = 0;
     if (!parse_host_port(opt_.redis, host, port) || !redis.connect(host, port)) {
         std::fprintf(stderr, "bot: cannot connect to redis for the check\n");
+        verify_checked_ = std::min<std::size_t>(opt_.verify, bots_.size());
         return;
     }
     // Saves are the servers' own data: an operator tool reads them at the
     // trusted tier.
     XReceiver<XLink::server_peer> rx(XBuffer::maximum_capacity(kPlayerLimit));
+    // A random sample over all bots, so every node and shard is in it.
+    std::vector<std::size_t> order(bots_.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::mt19937_64 pick(opt_.seed ^ 0x9e3779b97f4a7c15ull);
     const std::size_t n = std::min<std::size_t>(opt_.verify, bots_.size());
+    for (std::size_t i = 0; i < n; ++i) std::swap(order[i], order[i + pick() % (order.size() - i)]);
     for (std::size_t i = 0; i < n; ++i) {
-        Bot& b = *bots_[i * bots_.size() / (n ? n : 1)];
+        Bot& b = *bots_[order[i]];
         ++verify_checked_;
-        auto bytes = redis.get(player_key(b.player));
-        if (!bytes) continue;
-        auto saved = rx.load_typed<game::Player>(*bytes);
-        if (!saved) continue;
-        const bool same = saved->read([&](const game::Player& s) {
-            return b.player_view.read([&](const game::Player& v) {
-                return s.gold == v.gold && s.food == v.food && s.alliance_id == v.alliance_id &&
-                       s.name.view() == v.name.view() && s.level == v.level;
-            });
-        });
-        verified_ += same;
-        if (!same) std::fprintf(stderr, "bot: save of %llu differs from its replica\n", ull(b.player));
+        auto pbytes = redis.get(player_key(b.player));
+        auto cbytes = redis.get(city_key(b.player));
+        if (!pbytes || !cbytes) {
+            ++verify_missing_;
+            std::fprintf(stderr, "bot: no save of %llu in redis\n", ull(b.player));
+            continue;
+        }
+        auto ps = rx.load_typed<game::Player>(*pbytes);
+        auto cs = rx.load_typed<game::City>(*cbytes);
+        if (!ps || !cs) {
+            std::fprintf(stderr, "bot: save of %llu refused by the receiver\n", ull(b.player));
+            continue;
+        }
+        const bool player_same =
+            ps->read([&](const game::Player& s) { return b.player_view.read([&](const game::Player& v) { return same_player(s, v); }); });
+        const bool city_same =
+            cs->read([&](const game::City& s) { return b.city_view.read([&](const game::City& v) { return same_city(s, v); }); });
+        verified_ += player_same && city_same;
+        if (!player_same || !city_same)
+            std::fprintf(stderr, "bot: save of %llu differs from its replica (%s%s)\n", ull(b.player),
+                         player_same ? "" : "player ", city_same ? "" : "city");
     }
 }
 
@@ -529,7 +591,12 @@ void Runner::write_report() {
     std::printf("migrations: %u requested, %llu completed, request -> new owner's key deltas (us) p50 %llu max %llu\n",
                 migrations_done_, ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(migrate_.max()));
     std::printf("errors %llu, delta apply failures %llu\n", ull(errors_), ull(apply_failures_));
-    std::printf("saves checked against replicas: %llu of %llu match\n", ull(verified_), ull(verify_checked_));
+    std::printf("saves checked against replicas (player and city, every field): %llu of %llu match, %llu missing\n",
+                ull(verified_), ull(verify_checked_), ull(verify_missing_));
+    std::printf("logins: %llu of %u bots in%s\n", ull(logged_in_), opt_.bots,
+                login_all_s_ >= 0 ? (" after " + std::to_string(login_all_s_).substr(0, 5) + " s").c_str() : "");
+    std::printf("completion: %llu of a target of %.0f commands (%.1f%%, minimum %.1f%%)\n", ull(completed_), target_,
+                target_ > 0 ? 100.0 * double(completed_) / target_ : 0.0, 100.0 * opt_.min_completion);
 
     if (opt_.report.empty()) return;
     FILE* f = std::fopen(opt_.report.c_str(), "w");
@@ -541,13 +608,15 @@ void Runner::write_report() {
                  "\"small_deltas\":%llu,\"small_delta_avg_bytes\":%.1f,\"key_deltas\":%llu,\"key_delta_avg_bytes\":%.1f,"
                  "\"up_bytes_per_command\":%.1f,\"down_bytes_per_command\":%.1f,"
                  "\"resumes\":%u,\"resume_p50_us\":%llu,\"migrations\":%u,\"migrations_completed\":%llu,"
-                 "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"verified\":%llu,\"verify_checked\":%llu}\n",
+                 "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"verified\":%llu,\"verify_checked\":%llu,"
+                 "\"verify_missing\":%llu,\"logged_in\":%llu,\"login_all_s\":%.2f,\"target\":%.0f}\n",
                  opt_.bots, opt_.rate, secs, ull(sent_), ull(completed_), thr, ull(timeouts_), ull(aborted_),
                  ull(latency_.percentile(0.5)), ull(latency_.percentile(0.9)), ull(latency_.percentile(0.99)),
                  ull(latency_.percentile(0.999)), ull(latency_.max()), latency_.mean(), ull(small_deltas_), small_avg,
                  ull(key_deltas_), key_avg, up_per, down_per, reconnects_done_, ull(reconnect_.percentile(0.5)),
                  migrations_done_, ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(errors_),
-                 ull(apply_failures_), ull(verified_), ull(verify_checked_));
+                 ull(apply_failures_), ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_),
+                 login_all_s_, target_);
     std::fclose(f);
 }
 
@@ -605,13 +674,27 @@ int Runner::run() {
         }
     });
     verify();
+    {
+        double window_s = opt_.seconds;
+        if (opt_.outage_to_ms > opt_.outage_from_ms)
+            window_s -= double(std::min<std::uint64_t>(opt_.outage_to_ms, std::uint64_t(opt_.seconds * 1000)) -
+                               std::min<std::uint64_t>(opt_.outage_from_ms, std::uint64_t(opt_.seconds * 1000))) / 1000.0;
+        target_ = double(opt_.bots) * opt_.rate * std::max(0.0, window_s);
+    }
     write_report();
     if (opt_.hostile)
         std::printf("hostile-client checks: %s\n", hostile_failed ? "FAILED (see the bot log)" : "all passed");
-    const bool ok = hostile_failed == 0 && errors_ == 0 && timeouts_ == 0 && completed_ > 0 && verified_ == verify_checked_ &&
-                    migrate_.count() == migrations_done_;
-    std::printf("%s\n", ok ? "OK" : "FAILED");
-    return ok ? 0 : 1;
+    std::vector<std::string> why;
+    if (hostile_failed) why.push_back("hostile-client checks");
+    if (errors_) why.push_back("errors");
+    if (timeouts_) why.push_back("timeouts");
+    if (completed_ == 0 || double(completed_) < opt_.min_completion * target_) why.push_back("completion below the minimum");
+    if (verified_ != verify_checked_) why.push_back("saves differ from the replicas");
+    if (migrate_.count() != migrations_done_) why.push_back("migrations not completed");
+    std::string text;
+    for (const std::string& w : why) text += (text.empty() ? "" : ", ") + w;
+    std::printf("%s%s\n", why.empty() ? "OK" : "FAILED: ", text.c_str());
+    return why.empty() ? 0 : 1;
 }
 
 }  // namespace
@@ -633,10 +716,19 @@ int main(int argc, char** argv) {
         else if (k == "--verify") o.verify = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--report") o.report = v;
         else if (k == "--hostile") o.hostile = v != "0";
-        else {
+        else if (k == "--min-completion") o.min_completion = std::atof(v.c_str());
+        else if (k == "--settle-ms") o.settle_ms = std::atoi(v.c_str());
+        else if (k == "--login-timeout-s") o.login_timeout_s = std::atoi(v.c_str());
+        else if (k == "--seed") o.seed = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--outage-ms" && v.find(',') != std::string::npos) {
+            o.outage_from_ms = std::strtoull(v.c_str(), nullptr, 10);
+            o.outage_to_ms = std::strtoull(v.c_str() + v.find(',') + 1, nullptr, 10);
+        } else {
             std::fprintf(stderr,
-                         "usage: gs_bot [--gateway h:p] [--redis h:p] [--bots N] [--first-player ID] [--seconds S] "
-                         "[--rate CMDS] [--nodes N] [--reconnects N] [--migrations N] [--verify N] [--report FILE] [--hostile 0|1]\n");
+                         "usage: gs_bot [--gateway h:p] [--redis h:p] [--bots N] [--first-player ID] [--seconds S]\n"
+                         "              [--rate CMDS] [--nodes N] [--reconnects N] [--migrations N] [--verify N]\n"
+                         "              [--report FILE] [--hostile 0|1] [--min-completion F] [--settle-ms MS]\n"
+                         "              [--login-timeout-s S] [--outage-ms FROM,TO] [--seed N]\n");
             return 2;
         }
     }
