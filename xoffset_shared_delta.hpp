@@ -24,6 +24,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -1315,9 +1316,12 @@ namespace XOffsetDatastructure::xsync {
         XOFFSET_DETAIL_INLINE char* need(std::size_t n) {
             if (std::size_t(end_ - q_) < n) [[unlikely]] {
                 char* const old = out_->data();
-                const Span sp = grow(*out_, std::size_t(q_ - old), n);
-                if (sec_) sec_ = sp.base + (sec_ - old);
-                q_ = sp.base + (q_ - old);
+                const auto used = std::size_t(q_ - old);
+                // Sections follow the header, so offset zero represents no section.
+                const auto section = sec_ ? std::size_t(sec_ - old) : 0;
+                const Span sp = grow(*out_, used, n);
+                sec_ = section ? sp.base + section : nullptr;
+                q_ = sp.base + used;
                 end_ = sp.end;
             }
             return q_;
@@ -1341,6 +1345,12 @@ namespace XOffsetDatastructure::xsync {
     class XSyncCursor;
     namespace sd_detail {
         struct SyncAccess;
+        inline constexpr std::size_t kLocalOps = 16;
+        inline constexpr std::size_t kFilterOps = 64;
+        // Called above the short filter limit, with a representable doubled count.
+        inline constexpr std::size_t seen_capacity(std::size_t operations) noexcept {
+            return std::bit_ceil(2 * operations);
+        }
         // One op of a message under the full check: where its body starts and
         // the handle its check found.
         struct SyncOp {
@@ -1373,6 +1383,22 @@ namespace XOffsetDatastructure::xsync {
     /// calls need separate scratch. It holds no replica or stream position.
     class XSyncScratch {
     public:
+        /// Prepare full-check storage for up to max_ops non-root operations per
+        /// message. Smaller reservations keep the existing storage. Larger
+        /// messages still grow it on demand. The target manages its own memory.
+        [[nodiscard]] XStatus try_reserve_operations(std::size_t max_ops) {
+            return ::XOffsetDatastructure::detail::try_v([&]() -> ::XOffsetDatastructure::detail::vstatus {
+                if (max_ops > ops_.max_size() || max_ops > std::bit_floor(seen_.max_size()) / 2)
+                    XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "xsync: too many operations to reserve");
+                if (max_ops > sd_detail::kLocalOps && ops_.size() < max_ops) ops_.resize(max_ops);
+                if (max_ops > sd_detail::kFilterOps) {
+                    const auto cells = sd_detail::seen_capacity(max_ops);
+                    if (seen_.size() < cells) seen_.resize(cells);
+                }
+                return ::XOffsetDatastructure::detail::vok();
+            });
+        }
+
         void release() noexcept {
             std::vector<sd_detail::SyncOp>().swap(ops_);
             std::vector<std::uint64_t>().swap(seen_);
@@ -1393,6 +1419,7 @@ namespace XOffsetDatastructure::xsync {
         std::uint64_t stream() const noexcept { return state_.stream(); }
         std::uint32_t version() const noexcept { return state_.version(); }
         void clear() noexcept { state_.clear(); }
+        [[nodiscard]] XStatus try_reserve_operations(std::size_t max_ops) { return scratch_.try_reserve_operations(max_ops); }
         void release_scratch() noexcept { scratch_.release(); }
 
     private:
@@ -1822,7 +1849,8 @@ namespace XOffsetDatastructure::xsync {
                 }
             }
             // The table for ops 0..n-1 (n >= 64) and their keys in it.
-            XOFFSET_DETAIL_NOINLINE static void seen_grow(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n) {
+            XOFFSET_DETAIL_NOINLINE static void seen_grow(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n,
+                                                         std::size_t section_end) {
                 if (s.size == 0) {
                     // This message's first use: a new stamp.
                     if (++scratch.stamp_ == (1u << 26)) {
@@ -1831,16 +1859,17 @@ namespace XOffsetDatastructure::xsync {
                     }
                     s.mark = std::uint64_t(scratch.stamp_) << 38;
                 }
-                std::size_t size = std::max<std::size_t>(scratch.seen_.size(), 256);
-                while (size < 2 * (n + 1)) size *= 2;
+                // Once the filter spills, size for the rest of this counted section.
+                const std::size_t size = std::max(scratch.seen_.size(), seen_capacity(section_end));
                 if (scratch.seen_.size() < size) scratch.seen_.assign(size, 0);
                 s.cells = scratch.seen_.data();
                 s.size = scratch.seen_.size();
                 for (std::size_t k = 0; k < n; ++k) (void)seen_add(s, op_key(ops[k]));
             }
             // Whether entry key, op n's, is one of ops 0..n-1's; notes it.
-            XOFFSET_DETAIL_INLINE static bool seen_before(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n, std::uint64_t key) {
-                if (n < 64) {
+            XOFFSET_DETAIL_INLINE static bool seen_before(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n,
+                                                           std::uint64_t key, std::size_t section_end) {
+                if (n < kFilterOps) {
                     const unsigned bit = unsigned((key * 0x9E3779B97F4A7C15ull) >> 56);
                     const std::uint64_t m = std::uint64_t(1) << (bit & 63u);
                     if (s.filter[bit >> 6] & m) [[unlikely]] {
@@ -1850,30 +1879,36 @@ namespace XOffsetDatastructure::xsync {
                     s.filter[bit >> 6] |= m;
                     return false;
                 }
-                if (s.size < 2 * (n + 1)) [[unlikely]] seen_grow(scratch, s, ops, n);
+                if (s.size < 2 * (n + 1)) [[unlikely]] seen_grow(scratch, s, ops, n, section_end);
                 return !seen_add(s, key);
             }
 
-            // Applies one op checked by full(). h: find's result (a keyed
-            // enter asks enter() instead).
+            // Apply consecutive checked operations of one table and kind, even across section boundaries.
             template <unsigned K, class Target>
-            XOFFSET_DETAIL_INLINE static const char* apply_op(Target& t, const SyncOp& o) {
+            XOFFSET_DETAIL_INLINE static const char* apply_run(Target& t, const SyncOp*& first, const SyncOp* last,
+                                                              std::uint8_t code) {
                 using R = sync_record_t<Target, K>;
-                const unsigned kind = o.code & 3u;
-                std::int64_t h = o.handle;
+                const unsigned kind = code & 3u;
                 if (kind == XSyncKind::change) {
-                    XRecordBody<R>::apply_change(o.body, t.template record<K>(h));
+                    do {
+                        XRecordBody<R>::apply_change(first->body, t.template record<K>(first->handle));
+                        sync_applied<K>(t, first->id, first->handle);
+                    } while (++first != last && first->code == code);
                 } else if (kind == XSyncKind::enter) {
-                    if constexpr (Target::template keyed<K>) {
-                        h = t.template enter<K>(o.id);
-                        if (h < 0) [[unlikely]] return kRefused;
-                    }
-                    XRecordBody<R>::apply_whole(o.body, t.template record<K>(h));
-                } else {
-                    if constexpr (Target::template keyed<K>) t.template leave<K>(o.id, h);
-                    return nullptr;
-                }
-                sync_applied<K>(t, o.id, h);
+                    do {
+                        std::int64_t h = first->handle;
+                        if constexpr (Target::template keyed<K>) {
+                            h = t.template enter<K>(first->id);
+                            if (h < 0) [[unlikely]] return kRefused;
+                        }
+                        XRecordBody<R>::apply_whole(first->body, t.template record<K>(h));
+                        sync_applied<K>(t, first->id, h);
+                    } while (++first != last && first->code == code);
+                } else if constexpr (Target::template keyed<K>) {
+                    do {
+                        t.template leave<K>(first->id, first->handle);
+                    } while (++first != last && first->code == code);
+                } else return kBadKind;
                 return nullptr;
             }
 
@@ -1899,10 +1934,9 @@ namespace XOffsetDatastructure::xsync {
                 if (!p) [[unlikely]] return fail(XErrc::invalid_payload, kBadBody);
                 // Short deltas need no per-stream scratch access. If a later
                 // section spills, keep the checked handles for the apply pass.
-                constexpr std::size_t local_capacity = 16;
-                SyncOp local[local_capacity];
+                SyncOp local[kLocalOps];
                 SyncOp* ops = local;
-                std::size_t capacity = local_capacity;
+                std::size_t capacity = kLocalOps;
                 Seen seen;
                 std::size_t n = 0;
                 while (p != end) {
@@ -1913,10 +1947,11 @@ namespace XOffsetDatastructure::xsync {
                     const std::uint32_t count = w >> 8;
                     // Every op takes at least four bytes.
                     if (std::size_t(end - p) / 4 < count) [[unlikely]] return fail_op(kCut);
-                    if (n + count > capacity) {
-                        if (scratch.ops_.size() < n + count)
-                            scratch.ops_.resize(std::max(n + count, 2 * scratch.ops_.size()));
-                        if (capacity == local_capacity) std::copy_n(local, n, scratch.ops_.data());
+                    const std::size_t section_end = n + count;
+                    if (section_end > capacity) {
+                        if (scratch.ops_.size() < section_end)
+                            scratch.ops_.resize(std::max(section_end, 2 * scratch.ops_.size()));
+                        if (capacity == kLocalOps) std::copy_n(local, n, scratch.ops_.data());
                         ops = scratch.ops_.data();
                         capacity = scratch.ops_.size();
                     }
@@ -1930,7 +1965,7 @@ namespace XOffsetDatastructure::xsync {
                                 if (end - p < 4) [[unlikely]] return kCut;
                                 const std::uint32_t id = load<std::uint32_t>(p);
                                 p += 4;
-                                if (seen_before(scratch, seen, ops, n, std::uint64_t(K) << 32 | id)) [[unlikely]] return kTwice;
+                                if (seen_before(scratch, seen, ops, n, std::uint64_t(K) << 32 | id, section_end)) [[unlikely]] return kTwice;
                                 const std::int64_t hd = t.template find<K>(id);
                                 const char* const body = p;
                                 if (kind == XSyncKind::change) {
@@ -1952,10 +1987,13 @@ namespace XOffsetDatastructure::xsync {
                 cur.keyed_ = false;
                 XRecordBody<R0>::apply_whole(root_body, t.template record<0>(rh));
                 sync_applied<0>(t, 0, rh);
-                for (std::size_t i = 0; i < n; ++i) {
-                    const char* e = sync_switch<sync_tables<Target>>(unsigned(ops[i].code >> 2), [&]<unsigned K>() XOFFSET_DETAIL_LAMBDA_INLINE -> const char* {
+                const SyncOp* first = ops;
+                const SyncOp* const last = ops + n;
+                while (first != last) {
+                    const std::uint8_t code = first->code;
+                    const char* e = sync_switch<sync_tables<Target>>(code >> 2, [&]<unsigned K>() XOFFSET_DETAIL_LAMBDA_INLINE -> const char* {
                         if constexpr (K == 0) return kBadKind;
-                        else return apply_op<K>(t, ops[i]);
+                        else return apply_run<K>(t, first, last, code);
                     });
                     if (e) [[unlikely]] return fail(XErrc::invalid_payload, e);
                 }

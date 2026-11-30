@@ -251,6 +251,7 @@ worker that runs full checks. Route each message to its own replica and position
 
 ```cpp
 xs::XSyncScratch scratch;
+if (auto result = scratch.try_reserve_operations(max_ops_per_tick); !result) return result;
 for (auto& delivery : ready) {
     auto& client = clients[delivery.client_id];
     auto result = rx.apply_sync<XCheck::full>(delivery.wire, client.state, client.target, scratch);
@@ -265,6 +266,16 @@ separate scratch. Each active worker retains room for its largest full check.
 `scratch.release()` returns that memory without clearing any stream. The three-argument
 overload with `XSyncCursor` keeps a position and scratch together for a single replica.
 Both forms accept a string view or a byte span and use the same wire and checks.
+
+Call `try_reserve_operations(n)` on the scratch or on the owning cursor during
+setup to prepare for messages with up to `n` non-root operations across all
+sections. Count each enter, change and leave once. A successful reservation
+covers the receiver's temporary allocations even on the first full check.
+Target storage, including record containers and application callbacks, is managed
+separately. Larger messages can grow the scratch during receive. Repeating a
+smaller reservation keeps its capacity. A reservation that returns an error
+leaves stream positions intact and can be retried. See section 6.2 of the [user guide](USER_GUIDE.md)
+for host allocation failure behavior in no-exceptions builds.
 
 ### The target
 

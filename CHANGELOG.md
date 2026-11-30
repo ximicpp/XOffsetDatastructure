@@ -5,6 +5,12 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Shared-delta receivers can reserve full-check storage before the first message
+  with `try_reserve_operations` on a worker scratch or an owning cursor. Applying
+  consecutive checked operations of the same table and kind shares one dispatch.
+  A large section sizes its duplicate index once on first use. The writer keeps
+  its section and write positions as offsets while growing its output storage.
+
 - Shared-delta receivers can keep an `XSyncStreamState` per replica and reuse one
   `XSyncScratch` per active worker for full checks. Short deltas keep their checked
   operations on the stack. Scalar change bodies without selected boolean fields use

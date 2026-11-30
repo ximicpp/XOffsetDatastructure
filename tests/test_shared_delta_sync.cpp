@@ -18,6 +18,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <random>
 #include <string>
 #include <vector>
@@ -72,6 +73,92 @@ struct SlotLimitedTarget : Target {
     }
 };
 
+struct OrderedTarget : Target {
+    struct Event {
+        unsigned table;
+        std::uint32_t id;
+        bool left = false;
+        bool operator==(const Event&) const = default;
+    };
+    std::vector<Event> events;
+
+    template <unsigned K> void applied(std::uint32_t id, std::int64_t handle) {
+        if (Target::template find<K>(id) != handle) fail("applied handle", -1);
+        events.push_back({K, id});
+    }
+    template <unsigned K> void leave(std::uint32_t id, std::int64_t handle) {
+        if (Target::template find<K>(id) != handle) fail("leave handle", -1);
+        events.push_back({K, id, true});
+        Target::template leave<K>(id, handle);
+    }
+};
+
+void reserved_runs() {
+    Replica storage;
+    OrderedTarget target;
+    target.buf = &storage.buf;
+    xs::XSyncScratch scratch;
+    xs::XSyncStreamState state;
+    for (std::size_t n : {0, 16, 17, 64, 65, 140, 1})
+        expect(scratch.try_reserve_operations(n), XErrc::ok, "prepare worker", int(n));
+    Server source;
+    source.v().units.resize(1);
+    Unit& u = source.v().units[0];
+    xs::XSyncOut out;
+    constexpr auto highest = std::numeric_limits<std::uint32_t>::max();
+    std::vector<OrderedTarget::Event> expected{{kHead, 0}};
+    {
+        xs::XSyncWriter key(out, Head{}, 7, 42);
+        for (unsigned part = 0; part < 2; ++part) {
+            key.begin(kUnit, xs::enter);
+            for (unsigned j = 0; j < 65; ++j) {
+                u.id = highest - (65 * part + j);
+                key.whole(u.id, u);
+                expected.push_back({kUnit, u.id});
+            }
+            key.end();
+        }
+        key.begin(kCell, xs::enter);
+        key.whole(0, Cell{4, 0, false});
+        key.end();
+        expected.push_back({kCell, 0});
+        key.finish();
+    }
+    expect(receiver().apply_sync<xo::XCheck::full>(out.view(), state, target, scratch), XErrc::ok, "apply split key", 7);
+    if (target.events != expected || target.idx.size() != 130) fail("split key callback order", 7);
+    expect(scratch.try_reserve_operations(std::numeric_limits<std::size_t>::max()), XErrc::length_error, "worker count limit", 7);
+
+    target.events.clear();
+    {
+        xs::XSyncWriter delta(out, Head{}, 8);
+        for (unsigned j = 0; j < 2; ++j) {
+            delta.begin(kUnit, xs::leave);
+            delta.leave(highest - j);
+            delta.end();
+        }
+        delta.begin(kCell, xs::change);
+        delta.change(0, Cell{9, 0, false}, 1);
+        delta.end();
+        delta.begin(kUnit, xs::change);
+        u.hp = 89;
+        delta.change(highest - 2, u, 2);
+        delta.end();
+        delta.begin(kUnit, xs::enter);
+        u.id = 10;
+        delta.whole(u.id, u);
+        delta.end();
+        delta.finish();
+    }
+    expect(receiver().apply_sync<xo::XCheck::full>(out.view(), state, target, scratch), XErrc::ok, "apply mixed runs", 8);
+    expected = {{kHead, 0}, {kUnit, highest, true}, {kUnit, highest - 1, true},
+                {kCell, 0}, {kUnit, highest - 2}, {kUnit, 10}};
+    if (target.events != expected || state.stream() != 42 || state.version() != 8 ||
+        target.view().cells[0].terrain != 9 || target.idx.size() != 129 ||
+        target.record<kUnit>(target.find<kUnit>(highest - 2)).hp != 89)
+        fail("mixed run result or order", 8);
+}
+
+
 // A fanout worker visits independent streams and may hand a stream to another
 // worker for the next tick. Keys and changes reuse operation IDs across streams.
 void shared_scratch() {
@@ -80,6 +167,7 @@ void shared_scratch() {
     Replica clients[3], reference[3];
     xs::XSyncStreamState states[3];
     xs::XSyncScratch workers[2];
+    expect(reference[1].cur.try_reserve_operations(counts[1]), XErrc::ok, "prepare cursor", -1);
     for (unsigned i = 0; i < 3; ++i) {
         auto& s = servers[i];
         s.stream += i;
@@ -119,6 +207,9 @@ void shared_scratch() {
                 clients[i].t.applied_ops != reference[i].t.applied_ops)
                 fail("independent stream state or target", int(tick));
             if (tick == 3) {
+                auto& cursor = reference[i].cur;
+                expect(cursor.try_reserve_operations(std::numeric_limits<std::size_t>::max()), XErrc::length_error, "cursor count limit", int(tick));
+                if (cursor.empty() || cursor.stream() != s.stream || cursor.version() != s.version) fail("reservation changed cursor", int(tick));
                 expect(receiver().apply_sync<xo::XCheck::full>(msg, states[i], clients[i].t, worker),
                        XErrc::delta_base_mismatch, "redelivery on worker", int(tick));
                 if (states[i].version() != s.version || !s.matches(clients[i]) ||
@@ -308,6 +399,7 @@ std::string corrupt(std::string m, std::mt19937& rng, const std::string& other) 
 } // namespace
 
 int main() {
+    reserved_runs();
     shared_scratch();
     rules();
     std::mt19937 rng(20261110);
