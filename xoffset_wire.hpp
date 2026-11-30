@@ -564,7 +564,7 @@ namespace XOffsetDatastructure {
             // validation continues on the bitmaps, so accept/reject and the
             // first error are unchanged. no_cursor: bitmaps only.
             std::size_t cursor = wire_validation_cursor ? 0 : no_cursor;
-            WireGranuleIndex granules;
+            WireGranuleIndex granules{};
 #if defined(XOFFSET_VALIDATION_LAYOUT_STATS)
             std::size_t stats_end = 0, stats_first = no_cursor;
             std::uint64_t stats_out_of_order = 0;

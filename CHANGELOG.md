@@ -5,6 +5,9 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- The public wire validator builds with the P2996 Clang missing-field warning promoted
+  to an error. Its granule bitmaps are still initialized on first use.
+
 - Hardened builds keep the upstream refusal for ordinary save, delta and clone calls
   inside a pin scope. A caller can request a settled snapshot of completed edits
   with `XSaveOptions::scoped_checkpoint`, `XDeltaOptions::scoped_checkpoint`,

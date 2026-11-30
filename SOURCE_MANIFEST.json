@@ -32,9 +32,9 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 80081,
+      "bytes": 80240,
       "mode": 420,
-      "sha256": "93dd1da30a221e58f67caccf66bece34ee64250ea2ee7a652614dc8d3a1b6fe6"
+      "sha256": "9adeaca61795f08b237d9cbf0fc9b95eb7697bb258a35664f811f38862fe6c00"
     },
     "CMakeLists.txt": {
       "bytes": 8715,
@@ -6237,9 +6237,9 @@
       "sha256": "3288de3d7386e47305855ad1095168ac5cd3b43a6e8dca47e9b37832f593252e"
     },
     "xoffset_wire.hpp": {
-      "bytes": 143589,
+      "bytes": 143591,
       "mode": 420,
-      "sha256": "fe8a64512e1d0b5ea6eb1e29293c71550a42b4d642b0d4e172003a3b42097d67"
+      "sha256": "1c329d3c176b157aa364886d561949a73cac212ad96eb387f06f8d165be6969c"
     },
     "xoffsetdatastructure.hpp": {
       "bytes": 716,
