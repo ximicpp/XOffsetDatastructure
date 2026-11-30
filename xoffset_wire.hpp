@@ -1927,8 +1927,6 @@ namespace XOffsetDatastructure {
             return vok();
         }
 
-        // On Darwin, outputs of at least 1 MiB are copied in 256 KiB
-        // chunks, each preceded by madvise(MADV_WILLNEED) on its pages.
 #if defined(__linux__)
         // E-2: on Linux, in an output of at least 1 MiB, each copy of at least
         // 256 KiB whose next-to-last page is not resident (a fresh mapping, not
@@ -1940,28 +1938,16 @@ namespace XOffsetDatastructure {
 #ifndef MADV_POPULATE_WRITE
 #define MADV_POPULATE_WRITE 23
 #endif
-#ifndef XOFFSET_WIRE_MADVISE
-#define XOFFSET_WIRE_MADVISE ::madvise
-#endif
         inline std::atomic<bool> wire_populate_unsupported{false};
+#endif
+#if (defined(__APPLE__) || defined(__linux__)) && !defined(XOFFSET_WIRE_MADVISE)
+#define XOFFSET_WIRE_MADVISE ::madvise
 #endif
         struct WireCopier {
             bool prefault = false;
             std::size_t page = 0;
             void copy(char* dst, const char* src, std::size_t n) const noexcept {
-#if defined(__APPLE__)
-                if (prefault) {
-                    constexpr std::size_t chunk = std::size_t(256) << 10;
-                    for (std::size_t off = 0; off < n; off += chunk) {
-                        const auto len = std::min(chunk, n - off);
-                        const auto lo = reinterpret_cast<std::uintptr_t>(dst + off) & ~(page - 1u);
-                        const auto hi = (reinterpret_cast<std::uintptr_t>(dst + off) + len + page - 1u) & ~(page - 1u);
-                        (void)::madvise(reinterpret_cast<void*>(lo), hi - lo, MADV_WILLNEED);
-                        std::memcpy(dst + off, src + off, len);
-                    }
-                    return;
-                }
-#elif defined(__linux__)
+#if defined(__linux__)
                 constexpr std::size_t chunk = std::size_t(256) << 10;
                 unsigned char probe_page = 1;
                 // Not the last page: libc++'s resize_and_overwrite writes the
@@ -1991,15 +1977,26 @@ namespace XOffsetDatastructure {
                 std::memcpy(dst, src, n);
             }
         };
+#if defined(__APPLE__)
+        // A sparse wire also has one contiguous destination. Advise the bytes actually
+        // stored once, and copy directly when a reused destination is already resident.
+        inline void advise_cold_wire_output(char* destination, std::size_t stored_bytes) noexcept {
+            if (stored_bytes < (std::size_t(1) << 20)) return;
+            const auto page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
+            if (page == 0 || (page & (page - 1u)) != 0) return;
+            const auto address = reinterpret_cast<std::uintptr_t>(destination);
+            const auto first = address & ~(page - 1u);
+            const auto last = (address + stored_bytes - 1u) & ~(page - 1u);
+            char resident = 0;
+            // The final page may be resident already because of the string terminator.
+            if (last > first && ::mincore(reinterpret_cast<const void*>(last - page), page, &resident) == 0 &&
+                (resident & MINCORE_INCORE) != 0) return;
+            (void)XOFFSET_WIRE_MADVISE(reinterpret_cast<void*>(first), last - first + page, MADV_WILLNEED);
+        }
+#endif
         inline WireCopier wire_copier(std::size_t output_bytes) noexcept {
             WireCopier copier;
-#if defined(__APPLE__)
-            if (output_bytes >= (std::size_t(1) << 20)) {
-                copier.prefault = true;
-                copier.page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
-                if (copier.page == 0 || (copier.page & (copier.page - 1u)) != 0) copier.prefault = false;
-            }
-#elif defined(__linux__)
+#if defined(__linux__)
             if (output_bytes >= (std::size_t(1) << 20) && !wire_populate_unsupported.load(std::memory_order_relaxed)) {
                 copier.page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
                 copier.prefault = copier.page != 0 && (copier.page & (copier.page - 1u)) == 0;
@@ -2292,8 +2289,10 @@ namespace XOffsetDatastructure {
             const auto used = static_cast<std::size_t>(header.used_bytes);
             char* at = out + sizeof(XWireHeader);
             std::size_t extents = 0;
+            std::uint64_t skipped = 0;
             if (emission == XWireEmission::free_runs && gaps.extent_count) {
                 extents = gaps.extent_count;
+                skipped = gaps.skipped;
                 std::uint32_t begin = XWIRE_PAYLOAD_BEGIN;
                 for (const auto& gap : gaps.runs) {
                     const std::uint32_t entry[2] = {begin, gap.offset - begin};
@@ -2307,12 +2306,15 @@ namespace XOffsetDatastructure {
                 }
                 at = out + sizeof(XWireHeader);
             } else if (emission == XWireEmission::zero_runs && used >= wire_zero_scan_min_payload) {
-                std::uint64_t skipped = 0;
                 extents = wire_zero_run_extents(image, used, at, skipped);
                 if (extents && skipped - extents * 8u < (std::max)(std::uint64_t(wire_zero_min_saving),
                                                                     std::uint64_t(used / 16u)))
                     extents = 0;
             }
+#if defined(__APPLE__)
+            const auto wire_size = extents ? used - static_cast<std::size_t>(skipped) + extents * 8u : used;
+            advise_cold_wire_output(out, wire_size);
+#endif
             header.extent_count = static_cast<std::uint32_t>(extents);
             std::memcpy(out, &header, sizeof(header));
             const auto copier = wire_copier(used);

@@ -4,8 +4,8 @@
 //   - a kernel without MADV_POPULATE_WRITE (EINVAL) gives the same bytes, is
 //     asked once, and never again in the process.
 // Simulate both kernel responses so the copy paths are covered on any kernel.
-// Every output equals the one written by a plain copy. Other platforms only
-// check that the wire is unchanged.
+// Darwin advises at most once for a large stored wire. A resident destination
+// or a sparse wire below the threshold takes a plain copy.
 #if defined(__linux__)
 #include <cerrno>
 #include <malloc.h>
@@ -28,10 +28,22 @@ inline int madvise(void* addr, std::size_t length, int advice) {
 }
 } // namespace populate_hook
 #define XOFFSET_WIRE_MADVISE populate_hook::madvise
+#elif defined(__APPLE__)
+#include <cstddef>
+#include <sys/mman.h>
+namespace populate_hook {
+inline std::size_t calls = 0;
+inline int madvise(void* address, std::size_t length, int advice) {
+    if (advice == MADV_WILLNEED) ++calls;
+    return ::madvise(address, length, advice);
+}
+} // namespace populate_hook
+#define XOFFSET_WIRE_MADVISE populate_hook::madvise
 #endif
 
 #include "xoffsetdatastructure.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -150,6 +162,37 @@ int main() {
 #endif
     std::cout << "test_wire_populate: " << (XOFFSET_TEST_FRESH_OUTPUT ? 4 : 3) << " groups passed (" << big_size << " B wire"
               << (XOFFSET_TEST_FRESH_OUTPUT ? "" : ", zeroed outputs") << ")\n";
+#elif defined(__APPLE__)
+    namespace h = populate_hook;
+    const auto reference = big.save_verified();
+    std::string resident(reference);
+    h::calls = 0;
+    big.save_verified_into(resident);
+    need(resident == reference && h::calls == 0, "resident Darwin output requested prefetch");
+    h::calls = 0;
+    const auto fresh = big.save_verified();
+    need(fresh == reference && h::calls <= 1, "large Darwin output prefetched more than once");
+
+    // A large decoded arena can fit in a small wire once its zero runs are omitted.
+    auto& data = big.plain_root().data;
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        if (i % 32768u >= 4096u) data[i] = 0;
+    }
+    h::calls = 0;
+    const auto sparse = big.save_verified({.emission = xo::XWireEmission::zero_runs});
+    xo::XWireHeader header{};
+    std::memcpy(&header, sparse.data(), sizeof(header));
+    need(header.extent_count > 1 && header.used_bytes > (1u << 20) && sparse.size() < (1u << 20),
+         "expected a large arena with a small stored wire");
+    need(h::calls == 0, "small stored Darwin wire requested prefetch");
+    auto decoded = Buffer::load(sparse);
+    const auto& loaded = decoded.plain_root().data;
+    need(loaded.size() == data.size() && std::equal(data.begin(), data.end(), loaded.begin()),
+         "sparse values changed");
+    h::calls = 0;
+    const auto small_wire = small.save_verified();
+    need(h::calls == 0 && small_wire == resident_copy(small, small_wire.size()), "small Darwin output differs");
+    std::cout << "test_wire_populate: Darwin dense, resident and sparse outputs passed\n";
 #else
     const auto wire = big.save_verified();
     need(wire == resident_copy(big, wire.size()), "output differs");

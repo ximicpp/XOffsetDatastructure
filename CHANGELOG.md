@@ -6,8 +6,10 @@ of this file and in the pull requests.
 ## Unreleased
 
 - The independent-project candidate based on upstream `2.0.0-preview.8` is packaged as
-  `2.0.0-readiness.3`. The full version identifies its checkpoint option layouts in CMake,
+  `2.0.0-readiness.4`. The full version identifies its checkpoint option layouts in CMake,
   the source and install archives, and the existing per-image version check.
+- On Darwin, large verified outputs check whether the destination pages are resident. A cold
+  destination receives one prefetch for the stored wire, including sparse output.
 - Shared-delta image tables use the MSVC ABI empty-member attribute on both cl and clang-cl.
   Their dense and ring specializations now compile with clang-cl warnings treated as errors.
 - Compact snapshot output builds when the host has already included the full Windows SDK with
