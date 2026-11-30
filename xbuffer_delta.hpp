@@ -4249,17 +4249,18 @@ namespace xbuffer {
             // constructed or moved from): storage with the receiver's
             // MaximumCapacity, as the receiver's load gives, then the existing
             // path (a key delta above the limit: capacity_exceeded before
-            // anything is written). On failure the buffer is without storage
-            // again.
+            // anything is written). On failure the buffer is as before:
+            // without storage, its own growth policy.
             template <typename T, bool Admit>
             XBUFFER_DETAIL_COLD static vstatus apply_into_empty(XUntypedBuffer& xbuf, std::span<const std::byte> data,
                                                                 XDeltaCursor& cursor,
                                                                 const XUntypedBuffer::MaximumCapacity& fresh) {
                 XBufferCore& core = xbuf;
-                XBUFFER_VTRY(core.create_receiver_storage(XWIRE_PAYLOAD_BEGIN, fresh));
+                const XGrowPolicy own = core.growth_policy();
                 XBUFFER_ROLLBACK_BEGIN
+                    XBUFFER_VTRY(core.create_receiver_storage(XWIRE_PAYLOAD_BEGIN, fresh));
                     XBUFFER_VTRY(apply_general<T, Admit>(xbuf, data, cursor));
-                XBUFFER_ROLLBACK_END(core.drop_receiver_storage())
+                XBUFFER_ROLLBACK_END(core.drop_receiver_storage(own))
                 return vok();
             }
             template <typename T, bool Admit>

@@ -753,6 +753,42 @@ void destination_with_storage_keeps_own_limit() {
     need(refused_for_capacity(reload_with<C>(wide, narrow, large_wire)), "and refuses the next one too");
 }
 
+// A failed receive into a buffer without storage leaves it as before, its
+// growth policy included: when the storage cannot be made (Relocating
+// storage cannot be XStorage::Pinned) and when the content is above the
+// limit, for a buffer whose policy was set before it had storage.
+template <XCheck C>
+void failed_receive_keeps_own_growth_policy() {
+    XReceiver<XLink::from_server> impossible(
+        small_cap().with_growth(XGrowPolicy::Relocating).with_storage(XStorage::Pinned));
+    XReceiver<XLink::from_server> rx(small_cap());
+    auto small_src = make_source(45, 200);
+    auto large_src = make_large_source();
+    const auto small_wire = small_src.save_verified<RxRoot>();
+    const auto large_wire = large_src.save_verified<RxRoot>();
+    XDeltaBaseline small_base(7), large_base(8);
+    std::string small_key, large_key;
+    need(small_src.save_delta_into<RxRoot>(small_key, small_base).key, "a first delta is a key delta");
+    need(large_src.save_delta_into<RxRoot>(large_key, large_base).key, "a first delta is a key delta (large)");
+    for (const XGrowPolicy own : {XGrowPolicy::Explicit, XGrowPolicy::Automatic}) {
+        XBuffer<RxRoot> dst;
+        dst.set_growth_policy(own);
+        const auto as_before = [&] { return dst.raw().arena() == nullptr && dst.growth_policy() == own; };
+        need(!reload_with<C>(impossible, dst, small_wire).has_value(), "reload: storage that cannot be made");
+        need(as_before(), "reload: no storage, the buffer's own growth policy");
+        need(refused_for_capacity(reload_with<C>(rx, dst, large_wire)), "reload above the limit");
+        need(as_before(), "a refused reload keeps the buffer's own growth policy");
+        XDeltaCursor cursor;
+        need(!apply_with<C>(impossible, dst, small_key, cursor).has_value(), "key delta: storage that cannot be made");
+        need(as_before() && cursor.version() == 0, "key delta: no storage, the buffer's own growth policy");
+        need(refused_for_capacity(apply_with<C>(rx, dst, large_key, cursor)), "key delta above the limit");
+        need(as_before() && cursor.version() == 0, "a refused key delta keeps the buffer's own growth policy");
+        // Accepted: the receiver's policy, as its load gives.
+        need(reload_with<C>(rx, dst, small_wire).has_value() && dst.growth_policy() == XGrowPolicy::Explicit,
+             "an accepted reload takes the receiver's growth policy");
+    }
+}
+
 void receiver_limit_for_empty_destinations() {
     reload_into_empty_uses_receiver_limit<XCheck::admit>();
     reload_into_empty_uses_receiver_limit<XCheck::full>();
@@ -760,6 +796,8 @@ void receiver_limit_for_empty_destinations() {
     key_delta_into_empty_uses_receiver_limit<XCheck::full>();
     destination_with_storage_keeps_own_limit<XCheck::admit>();
     destination_with_storage_keeps_own_limit<XCheck::full>();
+    failed_receive_keeps_own_growth_policy<XCheck::admit>();
+    failed_receive_keeps_own_growth_policy<XCheck::full>();
 }
 } // namespace
 

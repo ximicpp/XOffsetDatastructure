@@ -542,7 +542,9 @@ world.edit([&](View& w) {                  // pinned scope: plain references, as
   operations fail immediately and the buffer refuses to send until `clear_error()`.
 - **Pinned scope** `edit(f)` / `read(f)`: f gets plain references and runs as fast as a plain
   struct. The buffer does not move inside the scope (operations that would need to move fail and
-  record `borrowed`). Containers keep their own invalidation rules (table above, same as
+  record `borrowed`). `edit(f, expected_growth)` makes room for that many bytes before the scope
+  opens, on every kind of storage, because a buffer that may move cannot move inside the scope and an
+  Explicit buffer does not grow inside it: pass the most the batch can add. Containers keep their own invalidation rules (table above, same as
   `std::vector`): after growth or erasure, earlier references must not be used, and reclaimed blocks
   may be reused by another container right away. When compiled with `XBUFFER_PIN_QUARANTINE=1`
   (the default with `XBUFFER_HARDENED=1`), reclaimed blocks are reused only after the scope ends, so

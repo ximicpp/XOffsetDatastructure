@@ -400,6 +400,86 @@ bool test_scope_overflow_fails_soft() {
     return true;
 }
 
+// edit(f, expected_growth) makes room on every kind of storage. An
+// Explicit buffer does not grow inside a pin scope; one that does not move
+// (a pinned slot: a limit up to 256 KiB - 64 B; XStorage::Pinned) used to
+// get no room from expected_growth, so a batch stopped midway.
+constexpr int kBatch = 3000;
+constexpr std::size_t kBatchRoom = 64 * 1024;
+void append_batch(Root& root) {
+    for (int i = 0; i < kBatch; ++i) root.ints.push_back(i);
+}
+std::size_t batch_size(XBuffer<Root>& b) { return b.raw().root<Root>().ints.size(); }
+// A buffer of `cap` after create, or after a load (its size is then the
+// used bytes, so the first allocation in a scope already needs room).
+XBuffer<Root> batch_target(const XUntypedBuffer::MaximumCapacity& cap, bool loaded) {
+    auto b = XBuffer<Root>::create(4096, cap);
+    if (!loaded) return b;
+    b.edit([](Root& root) { root.counter = 1; });
+    return XBuffer<Root>::load(b.save_verified(), cap);
+}
+
+bool expected_growth_without_moving(const XUntypedBuffer::MaximumCapacity& cap, XStorageKind kind, bool loaded) {
+    {   // Without it: out_of_storage midway, part of the batch written.
+        auto b = batch_target(cap, loaded);
+        CHECK(b.raw().storage_kind() == kind && b.growth_policy() == XGrowPolicy::Explicit);
+        CHECK(!loaded || b.raw().get_size() < 4096u);
+        CHECK(!b.edit(append_batch));
+        CHECK(b.error() == XErrc::out_of_storage);
+        CHECK(batch_size(b) < std::size_t(kBatch));
+        CHECK(loaded || batch_size(b) > 0u);
+    }
+    {   // With it: the whole batch.
+        auto b = batch_target(cap, loaded);
+        const char* where = b.raw().data();
+        CHECK(b.edit(append_batch, kBatchRoom));
+        CHECK(b.ok() && batch_size(b) == std::size_t(kBatch));
+        CHECK(b.raw().data() == where);
+    }
+    {   // build gets the same room through the shared entry.
+        auto b = batch_target(cap, loaded);
+        CHECK(b.raw().build<Root>(append_batch, kBatchRoom));
+        CHECK(b.ok() && batch_size(b) == std::size_t(kBatch));
+    }
+    {   // Past the limit: no room is made; the scope opens and the operation
+        // inside fails as without expected_growth.
+        auto b = batch_target(cap, loaded);
+        auto without = batch_target(cap, loaded);
+        CHECK(!b.edit(append_batch, cap.value * 2));
+        CHECK(!without.edit(append_batch));
+        CHECK(b.error() == XErrc::out_of_storage && batch_size(b) == batch_size(without));
+    }
+    return true;
+}
+
+bool test_expected_growth() {
+    const auto pinned_slot = maximum_capacity(200 * 1024);
+    const auto pinned_vm = maximum_capacity(16u << 20).with_storage(XStorage::Pinned);
+    for (const bool loaded : {false, true}) {
+        CHECK(expected_growth_without_moving(pinned_slot, XStorageKind::PinnedSlot, loaded));
+        CHECK(expected_growth_without_moving(pinned_vm, XStorageKind::Vm, loaded));
+        // Unchanged: an Explicit movable slot needs the argument (it moves
+        // on entry); Automatic grows inside the scope and Relocating moves on
+        // entry, with or without it.
+        {
+            auto b = batch_target(maximum_capacity(16u << 20), loaded);
+            CHECK(b.raw().storage_kind() == XStorageKind::MovableSlot);
+            CHECK(!b.edit(append_batch) && b.error() == XErrc::out_of_storage);
+            auto c = batch_target(maximum_capacity(16u << 20), loaded);
+            CHECK(c.edit(append_batch, kBatchRoom) && batch_size(c) == std::size_t(kBatch));
+        }
+        for (const auto& cap : {maximum_capacity(200 * 1024).with_growth(XGrowPolicy::Automatic),
+                                maximum_capacity(16u << 20).with_growth(XGrowPolicy::Automatic),
+                                XUntypedBuffer::relocating()}) {
+            for (const std::size_t room : {std::size_t(0), kBatchRoom}) {
+                auto b = batch_target(cap, loaded);
+                CHECK(b.edit(append_batch, room) && b.ok() && batch_size(b) == std::size_t(kBatch));
+            }
+        }
+    }
+    return true;
+}
+
 bool test_named_accessors() {
     // XBuffer::root() is a proxy; each listed field has an accessor
     // that is field<&T::m>().
@@ -724,6 +804,7 @@ int main() {
     ok = test_pin_scopes() && ok;
     ok = g_scope_ok && ok;
     ok = test_scope_overflow_fails_soft() && ok;
+    ok = test_expected_growth() && ok;
     ok = test_named_accessors() && ok;
     ok = test_failed_buffer_refuses_to_emit() && ok;
     ok = test_batch_operations() && ok;

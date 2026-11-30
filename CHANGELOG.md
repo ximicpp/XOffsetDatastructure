@@ -67,8 +67,15 @@ of this file and in the pull requests.
   from the receiver's `MaximumCapacity` (limit, growth policy, pool, storage kind). Before, such a
   buffer got the default limit (64 MiB) whatever the receiver's was, so a wire or key delta above the
   receiver's limit was accepted there; it is now refused with `capacity_exceeded`, and the buffer
-  stays without storage. A buffer that has storage keeps its own limit, as before, and the low-level
+  stays as it was (without storage, with its own growth policy). A buffer that has storage keeps its own limit, as before, and the low-level
   `reload_verified<T>` and `apply_delta_verified<T>` are unchanged.
+- Fixed: `edit(f, expected_growth)` makes room for `expected_growth` bytes on every kind of storage.
+  On an Explicit buffer that does not move (a pinned slot, which every Explicit limit up to
+  256 KiB - 64 B gets, and `XStorage::Pinned`) the argument was ignored, and such a buffer does not
+  grow inside the scope, so a batch stopped midway with `out_of_storage`, also when the documents'
+  `expected_growth` was passed. Such a buffer now grows in place up to its limit before the scope
+  opens; room past the limit is not made, and the operation inside fails as before. `build(f,
+  expected_growth)` gets the same room. Automatic and relocating buffers give the same results.
 - iOS: `cmake/toolchains/ios-simulator.cmake` and `ios-device.cmake` default to deployment target
   15.0 (was 14.0), and the documented iOS minimum is iOS 15. The libc++ of the iOS SDK of Xcode 27.2
   raises `#warning "The selected platform is no longer supported by libc++"` in every translation unit
