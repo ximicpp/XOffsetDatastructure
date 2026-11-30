@@ -1,6 +1,6 @@
 # XOffsetDatastructure
 
-**2.0.0-readiness.7** (based on upstream `2.0.0-preview.8`) · C++20 / C++26 · header-only · 64-bit little-endian
+**2.0.0-readiness.8** (based on upstream `2.0.0-preview.8`) · C++20 / C++26 · header-only · 64-bit little-endian
 (preview: API and wire format may change before 2.0.0)
 
 C++ structs, strings, vectors and maps live in one buffer that uses relative offsets.
@@ -65,12 +65,12 @@ widens to **12x–39x** and `FlatBuffers` to **46x–57x**.
 
 ## Use it
 
-Place `xoffsetdatastructure-2.0.0-readiness.7.tar.gz` from this candidate in your project’s `vendor/` directory.
+Place `xoffsetdatastructure-2.0.0-readiness.8.tar.gz` from this candidate in your project’s `vendor/` directory.
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(xoffsetdatastructure
-    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.7.tar.gz")
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.8.tar.gz")
 set(XOFFSET_CXX_STANDARD 20 CACHE STRING "" FORCE) # zero external deps: GCC 13+, Clang 18+, Apple Clang 21+, MSVC 19.44+
 FetchContent_MakeAvailable(xoffsetdatastructure)
 target_link_libraries(my_app PRIVATE XOffset::xoffset)
