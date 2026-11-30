@@ -24,7 +24,9 @@
 #   meta      the library's own files (top-level *.hpp, *.cpp) use reflection (std::meta, ^^)
 #             only in xoffset_schema_reflect.hpp; every other walk goes through the schema
 #             interface (xoffset_schema.hpp), so the field-list builds see the same code;
-#             no tracked text file has CJK characters (tools/check_no_cjk.py); and the
+#             no tracked text file has CJK characters (tools/check_no_cjk.py); no tracked
+#             file or path spells the old library name outside its allowlist
+#             (tools/check_old_name.py); and the
 #             tracked files pass the release packaging closure (tools/prepare_release.py
 #             check-closure, no submodules needed): every REQUIRED_FILES entry exists,
 #             xoffset_version.hpp agrees with XOFFSET_VERSION, every literal local include and
@@ -282,6 +284,7 @@ print(f"reflection outside the backend: {bad} lines in {checked} library files")
 sys.exit(1 if bad else 0)
 PY
     python3 "$REPO/tools/check_no_cjk.py" "$REPO" || return 1
+    python3 "$REPO/tools/check_old_name.py" --root "$REPO" || return 1
     git -C "$REPO" ls-files -z |
         python3 "$REPO/tools/prepare_release.py" check-closure --source-dir "$REPO" --names-from - |
         python3 -c 'import json, sys
