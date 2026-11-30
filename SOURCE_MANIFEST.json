@@ -1,5 +1,5 @@
 {
-  "archive_root": "xoffsetdatastructure-2.0.0-readiness.8",
+  "archive_root": "xoffsetdatastructure-2.0.0-readiness.9",
   "dependency_lock": {
     "include_trees": {
       "external/boost/libs/config/include": "1840c63a8e130b742d6f8148acaf9706a566ccf1791d2afd6eb9462465c2aaf8",
@@ -32,14 +32,14 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 81722,
+      "bytes": 82122,
       "mode": 420,
-      "sha256": "5465b5736145610a3ed51735f4183822fa4c09c9ccdc3c0582733b63db942295"
+      "sha256": "b8cb8adb19651995554bf751b45ab0b5db4da1679a15323c133d0767f7409f48"
     },
     "CMakeLists.txt": {
-      "bytes": 8715,
+      "bytes": 8932,
       "mode": 420,
-      "sha256": "8cbadfb84e0512f7926074a96fd6d1f3a33358d4dcf1c34ba93b774e7199f248"
+      "sha256": "ff633540527228b9ece5650499e9466ee2fee800595c1b61aa5a83e730ffe7ca"
     },
     "CODE_OF_CONDUCT.md": {
       "bytes": 1388,
@@ -49,7 +49,7 @@
     "CONTRIBUTING.md": {
       "bytes": 5751,
       "mode": 420,
-      "sha256": "496309de1ff922b99f2fd2c5270e05f905ab5e8db2b2287a8bd4e1bfd66cb58c"
+      "sha256": "e61d4f45dbe5bba13f480d84bec4c00859d54f9240f0b5daabd422d4995a2402"
     },
     "Dockerfile": {
       "bytes": 3862,
@@ -64,7 +64,7 @@
     "README.md": {
       "bytes": 5052,
       "mode": 420,
-      "sha256": "2a996f8fdf89d8ea9c120da4aac694cb2a3ba06f98c54c43d171a0a9e9951cf9"
+      "sha256": "480a5b9eb7a54d6915802ccb26daadee8432c8da1c7f13371dfb0e852991038a"
     },
     "SECURITY.md": {
       "bytes": 3176,
@@ -74,7 +74,7 @@
     "XOFFSET_VERSION": {
       "bytes": 18,
       "mode": 420,
-      "sha256": "70b02c73812d3e4f0b6bc3e48f46396a13a18a09cd41c4d932899726d610ac61"
+      "sha256": "121bbb25f940491a9979a626e94d154932b9354a33ad5038abb45c920bf8ca8b"
     },
     "bench/cppcon2024/README.md": {
       "bytes": 15649,
@@ -151,6 +151,56 @@
       "mode": 420,
       "sha256": "0715131ddd8fac39faba7dcf270708eff69efbb4248de360bbfe6128d2d7a243"
     },
+    "bench/slg/adapters/cereal_format.hpp": {
+      "bytes": 6617,
+      "mode": 420,
+      "sha256": "ea141af841831b376028f48ab0d4c22e66ce2671f01d9e14c9f66814f5ebaa6e"
+    },
+    "bench/slg/adapters/flatbuffers_format.hpp": {
+      "bytes": 19560,
+      "mode": 420,
+      "sha256": "6441a0f51cf04424de67df98f6a3696b378f8ec3cd3d97c2bf5a6ec065db2768"
+    },
+    "bench/slg/adapters/protobuf_format.hpp": {
+      "bytes": 16004,
+      "mode": 420,
+      "sha256": "677c3607ff9390c5a1b9d6a348da3dcd7aee4eef52740a35911d2ab041136ced"
+    },
+    "bench/slg/adapters/zpp_bits_format.hpp": {
+      "bytes": 3324,
+      "mode": 420,
+      "sha256": "f28728ca573d363d41b93132911bcec02a658088055525e2e3cd36bc6449ed10"
+    },
+    "bench/slg/adapters/zpp_bits_shared.hpp": {
+      "bytes": 19215,
+      "mode": 420,
+      "sha256": "5d5201db692f830a77330d200d930575bc9b5b1845bf8bfeb3ebabba45a26a01"
+    },
+    "bench/slg/bench/cista_runner.hpp": {
+      "bytes": 21256,
+      "mode": 420,
+      "sha256": "10208f7fc748718c38ac62907313f19ca5f86c0ecdf46d33e925afc411f6c8a3"
+    },
+    "bench/slg/bench/runner.hpp": {
+      "bytes": 9718,
+      "mode": 420,
+      "sha256": "8947ef6b3265593e8d280a90db1c8e8e8fe2ed8351f8a73b5b82a497f54fd205"
+    },
+    "bench/slg/bench/slg_bench.cpp": {
+      "bytes": 18012,
+      "mode": 420,
+      "sha256": "722e39c35ef2fdb5a30bcbb56be39375a5d2b5bf46c7e6a43f5dae3f59fa57a1"
+    },
+    "bench/slg/bench/std_runner.hpp": {
+      "bytes": 19875,
+      "mode": 420,
+      "sha256": "9a41bfc96c1719885de7db503310a4d68dedfc091fe8bed4bb76e07ed010690d"
+    },
+    "bench/slg/bench/xoffset_runner.hpp": {
+      "bytes": 111185,
+      "mode": 420,
+      "sha256": "a9cbbb22d46fa9a89156faaa7fe62fc8958d9a7d75a2497a05e7e643c00cb0d0"
+    },
     "bench/slg/include/slg/cista_free.hpp": {
       "bytes": 1520,
       "mode": 420,
@@ -205,6 +255,16 @@
       "bytes": 75892,
       "mode": 420,
       "sha256": "f09510db79b81f557f7712f1a0de380dc967f1f223ccaaed574588c66532ccfb"
+    },
+    "bench/slg/schema/slg.fbs": {
+      "bytes": 2449,
+      "mode": 420,
+      "sha256": "bf2ab42341c4db797200c2302cbcf3c62fc08030c98210e3270deb6d2d072605"
+    },
+    "bench/slg/schema/slg.proto": {
+      "bytes": 3372,
+      "mode": 420,
+      "sha256": "e7b20776bf0f93be063a8228ded1e15b00f50fd3be507e957a0033afd9f79761"
     },
     "build.sh": {
       "bytes": 9094,
@@ -302,14 +362,14 @@
       "sha256": "80af7ca1aea7d4f62f1c997f4c9bd69fad8890bb237f80ad40b97dcbc9a5a8a7"
     },
     "cmake/toolchains/ios-device.cmake": {
-      "bytes": 1366,
+      "bytes": 1520,
       "mode": 420,
-      "sha256": "68588619deaf7ee6f9cfe77c97e19498bb202f8582edbd15b0e01c6bf4ddb120"
+      "sha256": "9f0f1a162f3d6a83e3f4bc6cc23fcdd0f2946faf1ced1e3bee9d95c69d964d5a"
     },
     "cmake/toolchains/ios-simulator.cmake": {
-      "bytes": 1723,
+      "bytes": 1877,
       "mode": 420,
-      "sha256": "564766903747981b898cead67dca9c9fa7e13ef29db9752ddcbc8bc3f51507bd"
+      "sha256": "3fb34fca9cb44bdd1794d987e8f11039cca22e8f7e6c1e3f66fb579b1959b3d6"
     },
     "cmake/toolchains/mingw-w64-x86_64.cmake": {
       "bytes": 2068,
@@ -449,7 +509,7 @@
     "docs/ALPHA_COMPATIBILITY.md": {
       "bytes": 10888,
       "mode": 420,
-      "sha256": "eae95cc6966ca140567bf56d9061ed273bc107a20323bed9326f25cddeca72ee"
+      "sha256": "1f9ade2d6fe2f300eac3eb1c97b7a576907ed82fa464efc29c68b635a5dc2dd5"
     },
     "docs/ARCHIVED_EVIDENCE.md": {
       "bytes": 2693,
@@ -464,12 +524,12 @@
     "docs/BUILD_AND_PLATFORMS.md": {
       "bytes": 11887,
       "mode": 420,
-      "sha256": "511a8e1175a0a3bf34e63fd1af993c8c922d6a337aa33906493848590aa55e00"
+      "sha256": "5a8a81a01e3c8455df2fb381588b06d896b674d8b293db88dde65d5bda466a9b"
     },
     "docs/CLIENT_TARGETS.md": {
-      "bytes": 9924,
+      "bytes": 12244,
       "mode": 420,
-      "sha256": "3744d8573f2a0654bc8d72fd21a79678500ade29088819f00d1f9b7f10aa622f"
+      "sha256": "b5fe12eef68492c1eec864b30805c9e2c15376308234c054809f6286cfd83d40"
     },
     "docs/DELTA_SYNC.md": {
       "bytes": 28774,
@@ -482,9 +542,9 @@
       "sha256": "b5dc75dd26eed271baa83dcc2a27ea1231c994902dd19e1789210b12e5ca6e57"
     },
     "docs/DEVICE_TESTING.md": {
-      "bytes": 12955,
+      "bytes": 13142,
       "mode": 420,
-      "sha256": "6ec7d636325c30c4e775828d6e5c26491e376aac33fdceb6364a4e719ea2bdce"
+      "sha256": "ffe5fb8cce359ced1a09f7819a61f71617212990533590237a087a861d8dac41"
     },
     "docs/GAME_SERVER_ARCHITECTURE.md": {
       "bytes": 15836,
@@ -502,9 +562,9 @@
       "sha256": "2a9baebfd13b1c6fbda02ac6ef2c31f1850655d49f7bb35a2d88c1feaa1fe89b"
     },
     "docs/PACKAGING.md": {
-      "bytes": 23934,
+      "bytes": 24129,
       "mode": 420,
-      "sha256": "56951e8a1ec770fb7488583ab78b7ddf919d303aab00d4809a099790b7b37300"
+      "sha256": "22c34173aa63fb93758ae256c7f09be446b19a077c08e73dcee432c725c1b177"
     },
     "docs/PERFORMANCE.md": {
       "bytes": 22437,
@@ -542,14 +602,14 @@
       "sha256": "e44ebad3a38c48867da0c36e37f3b3a7ce6ce3302c87d347922e970405743e73"
     },
     "docs/STABILITY_TESTS.md": {
-      "bytes": 14945,
+      "bytes": 15067,
       "mode": 420,
-      "sha256": "6e19674d9c7fb521214e3e79eca9628e839802305a5acde25bdf587a05900859"
+      "sha256": "2a9633133bb7787f8ff9a8de28d12b07bb49c32e66c901da5cdfd041705f6d42"
     },
     "docs/USER_GUIDE.md": {
       "bytes": 87537,
       "mode": 420,
-      "sha256": "11700a8c3fd4cf8db85265868c57b72ac32000fb101aaf94633c61f58131a3e5"
+      "sha256": "9e2ce5318da02883b7aae242934d675aea54abe5d6014e05dab0fbc6c399e529"
     },
     "docs/V2_THREAT_MODEL.md": {
       "bytes": 34062,
@@ -572,9 +632,9 @@
       "sha256": "20a1e821bc86ac5dfb1633f12b0917bf2d15a52ec1d48343c498636d8459cf73"
     },
     "examples/CMakeLists.txt": {
-      "bytes": 2675,
+      "bytes": 2704,
       "mode": 420,
-      "sha256": "2a4371d56e690a3f8af7222358b6198e34b33c54cfe971ad989e322c97466ed0"
+      "sha256": "88a390fe95a70eda61943ec9636f83698e878ba229b4e75245e6df06a94441ac"
     },
     "examples/client_uplink.cpp": {
       "bytes": 6817,
@@ -4917,9 +4977,9 @@
       "sha256": "870137827d20ad4f9790eacb14bc96502c38e0b5581de74fca0713853feb3ed4"
     },
     "tests/CMakeLists.txt": {
-      "bytes": 45537,
+      "bytes": 45610,
       "mode": 420,
-      "sha256": "bfb4db2a7fd83688a9b78a512f90a281a681622af27726b224bc1651e112ac74"
+      "sha256": "5f67714463344c7cf27575e427b76cc8d34fd5a492d28e11d6e25546481820ea"
     },
     "tests/allocator_model_support.hpp": {
       "bytes": 11224,
@@ -5077,14 +5137,14 @@
       "sha256": "0b5c946483ce05287e4394b5ea698b1cba041abb5108b67578fef884f56af1b7"
     },
     "tests/package_consumer/CMakeLists.txt": {
-      "bytes": 1867,
+      "bytes": 2638,
       "mode": 420,
-      "sha256": "0bef67ec1db13c973157cdd3a5bc8bde632574d1106cae3a5bdd2906f97afa8a"
+      "sha256": "fe42e983a04bf485c8d980fb35ea5cf03ce16877fb3799352754c475ea4971eb"
     },
     "tests/package_consumer/consumer.hpp": {
-      "bytes": 796,
+      "bytes": 939,
       "mode": 420,
-      "sha256": "18604d2997c787e4aa9f82b52cac11510b94c3d4672e25caf42ddb21d3c31cf0"
+      "sha256": "c99884ad7b835a3396a48d3f15476530309b895818cf1b18b772ddb443891c9c"
     },
     "tests/package_consumer/create.cpp": {
       "bytes": 515,
@@ -5287,9 +5347,9 @@
       "sha256": "b7a914026ac69aadd1c21094cc05a560a8f94ce0af21a1a56679260e201f1f33"
     },
     "tests/test_allocator_failures.cpp": {
-      "bytes": 3509,
+      "bytes": 5541,
       "mode": 420,
-      "sha256": "6f3cfc1bf865c5f0a09dbcd73600d8c6b650c2affda4d48c351d50d30d8780a3"
+      "sha256": "2add9cd15c5f6e6645746b3f59bff2a03bfc0936d3e5ecf203019615a71c9b89"
     },
     "tests/test_allocator_model.cpp": {
       "bytes": 12699,
@@ -5996,15 +6056,55 @@
       "mode": 420,
       "sha256": "c42fe758ad022e7104a54a855524f3055d8f13d73fe75b2a046b909ed28fdd4c"
     },
+    "tools/device/adb_run.sh": {
+      "bytes": 2540,
+      "mode": 493,
+      "sha256": "64effe32c9a5023121bd3e75e7904697445f94c38193c5e7c4f02b1f16f3fdfe"
+    },
     "tools/export_signatures.cpp": {
       "bytes": 7219,
       "mode": 420,
       "sha256": "187b0d17a6d44a8a4777e81f8cfa8a37baf824d713fa6c83fe0427cc5844d3b3"
     },
-    "tools/prepare_release.py": {
-      "bytes": 45330,
+    "tools/msvc-wine/case_links.py": {
+      "bytes": 1636,
       "mode": 493,
-      "sha256": "28ead2ad649ed92de1086aa216f418f38e866a838453ffdd1ed7b21af5bbee65"
+      "sha256": "25f1c7e695d5d5b27902ebd28851e6636ba87860a45b72efef8484dccaf97286"
+    },
+    "tools/msvc-wine/cl": {
+      "bytes": 62,
+      "mode": 493,
+      "sha256": "b5b527a28872af1c9b3c004be32797d65084684c1ab392c7be168e0371ef0391"
+    },
+    "tools/msvc-wine/fetch_msvc.py": {
+      "bytes": 4906,
+      "mode": 493,
+      "sha256": "648cd1b939fd3e0692bac7c3d749bea711a57fd5597593c31ab6ec05812f57ca"
+    },
+    "tools/msvc-wine/lib": {
+      "bytes": 63,
+      "mode": 493,
+      "sha256": "35ec61d92a8441894e1d6162a69b9cbd2ffff2004d4c5dd1caef71f69f5ed41b"
+    },
+    "tools/msvc-wine/link": {
+      "bytes": 64,
+      "mode": 493,
+      "sha256": "8d89be1a0161dca24542dafc929e2a62f89d15c873a85f04e3806ca2415505d5"
+    },
+    "tools/msvc-wine/msvc_wine.py": {
+      "bytes": 4067,
+      "mode": 493,
+      "sha256": "84cb07858eed2331f10314f00c82e7fab6e842e7a5c56e835628a681d69372fa"
+    },
+    "tools/native_targets.sh": {
+      "bytes": 8018,
+      "mode": 493,
+      "sha256": "7ccfcdf04a173bd7ee97b53af6fa63ee41e53565fc0899cdfb3692f85f232841"
+    },
+    "tools/prepare_release.py": {
+      "bytes": 46859,
+      "mode": 493,
+      "sha256": "4105e9d1f1620c3fe1c2ef685a79575354b9a8133544d40428bd6f65a5d58107"
     },
     "tools/prepare_vm_cmake.py": {
       "bytes": 2823,
@@ -6061,10 +6161,85 @@
       "mode": 420,
       "sha256": "5cb3251ba79134485e53cf6730f52d28bf45bbefd9f2146f6a39629bf9294a7e"
     },
-    "tools/tests/test_prepare_release.py": {
-      "bytes": 31425,
+    "tools/test_host/CMakeLists.txt": {
+      "bytes": 5153,
       "mode": 420,
-      "sha256": "d827451d29c5ce10ec8edbe5a55eeb85dff87312fcade9a6bebdf8204f305fc8"
+      "sha256": "7bb16dc4da19e84c8c0b4eeb96e94c907fd35e2dce4575decf3f7dd45e4ac33a"
+    },
+    "tools/test_host/Info.plist.in": {
+      "bytes": 2112,
+      "mode": 420,
+      "sha256": "159df75343380d37f629ba84d8f90134f61f33ca30a4787439d51d0c612d3983"
+    },
+    "tools/test_host/host_cli.cpp": {
+      "bytes": 1611,
+      "mode": 420,
+      "sha256": "de689e85c7b797ef6d055ddc94da68299d7201bb5b2b71e43b0f69a82df157fc"
+    },
+    "tools/test_host/host_core.cpp": {
+      "bytes": 45984,
+      "mode": 420,
+      "sha256": "b5847a0efd9fe5a5302e2c01ff82a899870f3fd965d2854135c7a44af4ed5a18"
+    },
+    "tools/test_host/host_core.hpp": {
+      "bytes": 4272,
+      "mode": 420,
+      "sha256": "b6af1722312f167557c7d916cda39bdd692ad1c60fd3ed2516de0c39c3038ad4"
+    },
+    "tools/test_host/host_ios.mm": {
+      "bytes": 10556,
+      "mode": 420,
+      "sha256": "9e0b6b084936613a068608883b90026b5ad9d8f60b6c2db91be7e97435c7821f"
+    },
+    "tools/test_host/host_new.cpp": {
+      "bytes": 5637,
+      "mode": 420,
+      "sha256": "2168306992b1ccf2dd2513d8d86709c19c48cde187e025d86a7eaf0f8f52d90a"
+    },
+    "tools/test_host/host_selftest.cpp": {
+      "bytes": 1105,
+      "mode": 420,
+      "sha256": "6cbe6485ddade3133ca9a26fcda5166e97068f905731c0501f2a9313728dcb3e"
+    },
+    "tools/test_host/hosted_new_shim.cpp": {
+      "bytes": 681,
+      "mode": 420,
+      "sha256": "a89e7b08e6a47c5784df4fac87356354a9a6b2d195e87c35e57b07f281d37170"
+    },
+    "tools/test_host/hosted_shim.cpp": {
+      "bytes": 906,
+      "mode": 420,
+      "sha256": "c84beed54d9c13e0edebaac600faa7a0113584038ca817ac92201864e3c15cd1"
+    },
+    "tools/test_host/mem_probe.cpp": {
+      "bytes": 6382,
+      "mode": 420,
+      "sha256": "67fed7185083531aa1c1c7aa8e0f1f2a3f5a7817a3c4c39ccdb5b9ff87c9b0d4"
+    },
+    "tools/test_host/sign_ios_app.sh": {
+      "bytes": 5812,
+      "mode": 493,
+      "sha256": "c68ecdf0745be674bd78b4a566d2ed51f175210714eb7d52c2c71d2926421c19"
+    },
+    "tools/test_host/xo_host_run.py": {
+      "bytes": 25070,
+      "mode": 493,
+      "sha256": "ffe109bfba6c4edc3f085c5d5fc02b250836acc5a5738628331d5722ff958ed0"
+    },
+    "tools/test_host/xoffset_host_new.hpp": {
+      "bytes": 2465,
+      "mode": 420,
+      "sha256": "399270fe80237a326d0f1569c8361a656dc87678e3a55d822d60cead336d9946"
+    },
+    "tools/test_host/xoffset_test_host.h": {
+      "bytes": 2036,
+      "mode": 420,
+      "sha256": "8a6e3c5b36371c29d0a59452665478fb686c655bfcc25a4b9d4e4d0ffe51c776"
+    },
+    "tools/tests/test_prepare_release.py": {
+      "bytes": 32572,
+      "mode": 420,
+      "sha256": "98aa0469973957def276fe7262cdb1f5daaa4c344afcc810bedccc327dc1b3e5"
     },
     "tools/tests/test_prepare_vm_cmake.py": {
       "bytes": 1745,
@@ -6097,9 +6272,9 @@
       "sha256": "c3fec0e5393ba977e1d136d842fed945c981e6c432b3998b87da7adea54a7419"
     },
     "xoffset_buffer.hpp": {
-      "bytes": 108322,
+      "bytes": 108557,
       "mode": 420,
-      "sha256": "68bd147620b296ab7088dbf339a05cb8af4b93157a0499821b2de657c1845382"
+      "sha256": "7e30e63fa32ef438dacdbc657345a02b737c924caf8958cafc399e2ed7ccb9dc"
     },
     "xoffset_compactor.hpp": {
       "bytes": 12210,
@@ -6222,14 +6397,14 @@
       "sha256": "8c988433625af73e49999b0ae6ca27cf200e309af1c26b4442e6b7cbe67935ea"
     },
     "xoffset_verified_paths.hpp": {
-      "bytes": 106436,
+      "bytes": 106857,
       "mode": 420,
-      "sha256": "1fa6138f934513089b6e91ed38f40b37fc099dda73a630379db1bf7aeb7381da"
+      "sha256": "64cd4eb871a12ce5ac63ce276db4e1fdc7d1dbab2e22685faeca0d95713a6b7e"
     },
     "xoffset_version.hpp": {
       "bytes": 1881,
       "mode": 420,
-      "sha256": "207a7d62b8dfc5ce466251f6c3fcd9c3abc55364d29633c4313f5348b391dc6e"
+      "sha256": "36d017d188f24c4203d396446dbb69f951b11989eaf3cdd25212f7d2c60a52dd"
     },
     "xoffset_virtual_memory.hpp": {
       "bytes": 44493,
@@ -6257,7 +6432,7 @@
       "tools/tests/test_prepare_release.py"
     ],
     "offline_build": "full/storage CMake and package validation use bundled dependency bytes; caller provides compatible compiler, SDK, CMake and standard library",
-    "validation_limits": "validate_vm.py native full/storage are supported entry points; historical wire bundles and full developer-test discovery are outside this distribution"
+    "validation_limits": "native_targets.sh and validate_vm.py native full/storage are supported; SDKs, devices, reference corpora and checkout-only workflows are supplied separately"
   },
-  "version": "2.0.0-readiness.8"
+  "version": "2.0.0-readiness.9"
 }

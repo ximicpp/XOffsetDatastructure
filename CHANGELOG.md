@@ -6,8 +6,14 @@ of this file and in the pull requests.
 ## Unreleased
 
 - The independent-project candidate based on upstream `2.0.0-preview.8` is packaged as
-  `2.0.0-readiness.8`. The full version identifies its checkpoint option layouts in CMake,
+  `2.0.0-readiness.9`. The full version identifies its checkpoint option layouts in CMake,
   the source and install archives, and the existing per-image version check.
+- Value-returning verified saves recheck the source after reserving the output.
+- Source distributions include the documented native client validation runner and
+  its project files. iOS toolchains default to iOS 15.0, and embedders keep their
+  own macOS deployment target.
+- Small dense saves capture the entire image before allocating their result,
+  keeping the hot path free of source tracking.
 - Shared-delta receivers compute the changed payload size with a small lookup table
   for records with four to six fixed 4- and 8-byte fields, with at least two of each.
 - Explicit zero-run saves of a large sparse image size the output from its contents.
