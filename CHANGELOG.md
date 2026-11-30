@@ -22,7 +22,9 @@ of this file and in the pull requests.
 
   There is no compatibility layer (no namespace alias, forwarding headers or old macro names). A
   build that still defines a documented switch under its old name (`-DXOFFSET_CHECK_UPLINK=0`,
-  `-DXOFFSET_NO_EXCEPTIONS=1`, ...) stops with an `#error` instead of silently getting the default.
+  `-DXOFFSET_NO_EXCEPTIONS=1`, ...) stops with an `#error` instead of silently getting the default,
+  and a configure that sets a CMake option or cache setting under its old name
+  (`-DXOFFSET_HARDENED=ON`, `XOFFSET_CXX_STANDARD`, ...) stops with a message naming the new one.
   Frozen headers written by the freeze tool (`xbuffer_schema_freeze.hpp`) spell the namespace, so
   regenerate checked-in ones. Kept as they were: the handshake schema names `"xoffset.hello"` and
   `"xoffset.hello.ack"`, the wire magic, and every byte of the wire. Wire 3.0, Delta 2.0, shared

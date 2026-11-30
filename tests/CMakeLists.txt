@@ -946,3 +946,11 @@ add_test(NAME config_check_old_name_fail
 set_tests_properties(config_check_old_name_fail PROPERTIES
     LABELS "config_check"
     PASS_REGULAR_EXPRESSION "a switch is defined under its old name")
+# The same on the CMake side: a configure that sets an option under its old name stops
+# (CMakeLists.txt, before project()).
+add_test(NAME config_check_old_cmake_option_fail
+    COMMAND ${CMAKE_COMMAND} -S ${PROJECT_SOURCE_DIR} -B ${CMAKE_CURRENT_BINARY_DIR}/config_check_old_cmake_option
+            -DXOFFSET_HARDENED=ON)
+set_tests_properties(config_check_old_cmake_option_fail PROPERTIES
+    LABELS "config_check"
+    PASS_REGULAR_EXPRESSION "XOFFSET_HARDENED is the old name of XBUFFER_HARDENED")

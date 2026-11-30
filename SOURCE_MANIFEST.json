@@ -32,14 +32,14 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 91221,
+      "bytes": 91398,
       "mode": 420,
-      "sha256": "6f42f426e1a37f5d7de98375cd6a8199b82f9469e5fed21cc752df337dfea911"
+      "sha256": "3b956cb2433f4f3096b235459ac35da4bf7afad5c0adfddcdede16d6554a08e3"
     },
     "CMakeLists.txt": {
-      "bytes": 8958,
+      "bytes": 9760,
       "mode": 420,
-      "sha256": "cb7af5069f23beae29890e69c58dd6b4ed30425e3587ae63bea66fe2ccaa12ca"
+      "sha256": "1a8ec0b9d465466beabb9a91d4b111b17b15fc2ee05f82668fbb1f87c0dd54ae"
     },
     "CODE_OF_CONDUCT.md": {
       "bytes": 1375,
@@ -62,9 +62,9 @@
       "sha256": "0c16fbcd9aa84484e0767074f9473fdaf3fb90ea89c20d6441f4220c3ed55114"
     },
     "README.md": {
-      "bytes": 5007,
+      "bytes": 5020,
       "mode": 420,
-      "sha256": "46989fc00155de628258d69a31151d05b5cc6882b830292007e1ad3366459a52"
+      "sha256": "583e9cca28e87cbefa623986c2f2cdc4bca3b8b7887a64796e3c3d65b3bf12ff"
     },
     "SECURITY.md": {
       "bytes": 3171,
@@ -4822,9 +4822,9 @@
       "sha256": "870137827d20ad4f9790eacb14bc96502c38e0b5581de74fca0713853feb3ed4"
     },
     "tests/CMakeLists.txt": {
-      "bytes": 45940,
+      "bytes": 46441,
       "mode": 420,
-      "sha256": "60516381fd8f95d86df6f4399962870d22493443e450f56afc08889037024375"
+      "sha256": "aaf011ae5f7b142b39c0b9ba00a1561a8f744086615d5de6a05f7871ffc4ff9c"
     },
     "tests/allocator_model_support.hpp": {
       "bytes": 11224,

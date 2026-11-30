@@ -76,7 +76,7 @@ target_link_libraries(my_app PRIVATE XBuffer::xbuffer)
 
 C++20 / C++23 uses only the C++ standard library (`XBUFFER_RECORD` per struct). For C++26
 reflection (GCC 16+ or P2996 Clang, no `XBUFFER_RECORD` required), use the release archive
-([xbuffer-2.0.0-preview.8.tar.gz](https://github.com/ximicpp/XOffsetDatastructure/releases/download/v2.0.0-preview.8/xoffsetdatastructure-2.0.0-preview.8.tar.gz),
+([xoffsetdatastructure-2.0.0-preview.8.tar.gz](https://github.com/ximicpp/XOffsetDatastructure/releases/download/v2.0.0-preview.8/xoffsetdatastructure-2.0.0-preview.8.tar.gz),
 which bundles pinned dependencies) with `XBUFFER_CXX_STANDARD=26`.
 
 Next: [GETTING_STARTED.md](docs/GETTING_STARTED.md) ·

@@ -35,11 +35,22 @@ HISTORY_FILES = {
     "tools/rename/README.md",
     "tools/tests/test_rename_to_xbuffer.py",
     "tools/check_old_name.py",
+    "tools/tests/test_check_old_name.py",
 }
 MANIFESTS = {"bench/slg/MANIFEST", "bench/formal/MANIFEST", "bench/reloc/MANIFEST"}
 
+# Release assets published under the old name (the archive and manifest of v2.0.0-preview.1 to
+# v2.0.0-preview.8): a link to one of them keeps its real basename. The old basename with any other
+# version names an asset that does not exist, for instance after a mechanical version bump of a
+# download URL, so it is refused (the release PR rewrites the asset name inside each URL).
+PUBLISHED_OLD_ASSETS = frozenset("2.0.0-preview.%d" % n for n in range(1, 9))
+OLD_ASSET = re.compile(r"xoffsetdatastructure-(?P<version>[0-9][0-9A-Za-z.+-]*?)\.(?:tar\.gz|manifest\.json)",
+                       re.IGNORECASE)
+
 KEEP = [
-    re.compile(r"https?://github\.com/ximicpp/xoffsetdatastructure[^\s)\]\"'`<>,;]*", re.IGNORECASE),
+    # the repository URL and its paths, up to (not including) an asset basename
+    re.compile(r"https?://github\.com/ximicpp/xoffsetdatastructure(?:/(?!xoffsetdatastructure-)[^\s)\]\"'`<>,;/]*)*",
+               re.IGNORECASE),
     re.compile(r"ximicpp/xoffsetdatastructure", re.IGNORECASE),
     re.compile(r"xoffset\.hello(?:\.ack)?"),
     re.compile(r"xoffset-competitor-v1"),
@@ -53,7 +64,9 @@ ALLOWED_LINES = [
     ("xbuffer_config.hpp", re.compile(r"defined\(XOFFSET_[A-Z_]+\)|old name XOFFSET_\*|-DXOFFSET_\.\.\.=|"
                                       r"XOffsetDatastructure before 2\.0\.0|XOFFSET_\*")),
     ("tests/config_check/old_switch_name.cpp", re.compile(r"XOFFSET_CHECK_UPLINK|XOFFSET_\*|XOffsetDatastructure")),
-    ("tests/CMakeLists.txt", re.compile(r"\(XOFFSET_\*\)")),
+    ("tests/CMakeLists.txt", re.compile(r"\(XOFFSET_\*\)|-DXOFFSET_HARDENED=ON|XOFFSET_HARDENED is the old name")),
+    # the configure guard that stops on an option or cache setting under its old name
+    ("CMakeLists.txt", re.compile(r"XOFFSET_\*|XOFFSET_\$\{xbuffer_setting\}")),
     # gate tools that build a commit from before the rename detect it by its umbrella header
     ("tools/perf_gate/perf_gate.py", re.compile(r"xoffsetdatastructure\.hpp")),
     ("tools/perf_gate/xo_export.sh", re.compile(r"xoffsetdatastructure\.hpp")),
@@ -76,7 +89,7 @@ def leftovers(rel, text):
     for number, line in enumerate(text.splitlines(), 1):
         if rel in MANIFESTS and line.startswith("#"):
             continue
-        rest = line
+        rest = OLD_ASSET.sub(lambda m: "" if m.group("version") in PUBLISHED_OLD_ASSETS else m.group(0), line)
         for pattern in KEEP + allowed:
             rest = pattern.sub("", rest)
         if OLD_NAME.search(rest):

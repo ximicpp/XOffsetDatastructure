@@ -1,4 +1,16 @@
 cmake_minimum_required(VERSION 3.13)
+# Renamed to XBuffer in 2.0.0 (CHANGELOG "Renamed to XBuffer"): an option or cache setting
+# given under its old name XOFFSET_* would be ignored, so it stops the configure. Before
+# project(), so the check needs no compiler.
+foreach(xbuffer_setting STORAGE_ONLY BUILD_TESTS BUILD_TOOLS BUILD_EXAMPLES BUILD_DEMOS
+        BUILD_MESH_DEMO BUILD_GAMESERVER_DEMO INSTALL BUILD_FUZZERS FUZZ_INJECT_CRASH
+        STRESS_RELOCATE HARDENED CXX_STANDARD SCHEMA_BACKEND TEST_HOST PHONE_PROGRAMS
+        ANDROID_QEMU IOS_SIM_DEVICE FUZZER_LINK_LIBS)
+    if(DEFINED XOFFSET_${xbuffer_setting})
+        message(FATAL_ERROR "XOFFSET_${xbuffer_setting} is the old name of XBUFFER_${xbuffer_setting}: "
+            "the library is XBuffer since 2.0.0; set XBUFFER_${xbuffer_setting} instead")
+    endif()
+endforeach()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/XBufferVersion.cmake")
 project(XBuffer VERSION ${XBUFFER_VERSION_NUMERIC} LANGUAGES CXX)
 
