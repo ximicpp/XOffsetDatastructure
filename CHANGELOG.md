@@ -94,6 +94,12 @@ of this file and in the pull requests.
 - `XOFFSET_PIN_SCHEMA` uses standard string-literal diagnostics in C++20 and C++23, including on
   compilers that advertise computed static_assert messages as an extension.
 
+## 2.0.0-preview.8
+
+- The library uses the MSVC attribute spelling for an empty writer member on
+  clang-cl, including strict warning builds. The library headers and package
+  identify preview.8. Wire 3.0 and both delta 2.0 formats retain their layout.
+
 ## 2.0.0-preview.7: XOptional and XVariant, version macros, pin scopes refuse to emit in hardened builds
 
 Seventh preview of 2.0.0: the API, the wire format and the delta format may still change until the

@@ -1,4 +1,4 @@
-# XOffsetDatastructure User Guide (2.0.0-preview.7, wire format 3.0)
+# XOffsetDatastructure User Guide (2.0.0-preview.8, wire format 3.0)
 
 This guide is for users of the library. It explains how to define types, build,
 modify, save and load them, and the constraints you must follow.
@@ -480,7 +480,8 @@ parameters; `storage_kind()` reports it:
   `stable_erase_if`).
 - Released slots stay in the process for the next buffer to reuse (zeroed before being exposed
   again) and count toward resident memory like a pool; `XBuffer::trim_slot_storage()` drops the
-  pages of free slots and `XBuffer::slot_storage_stats()` reports usage.
+  pages of free slots and `XBuffer::slot_storage_stats()` reports usage. Free slot pages are retained
+  up to `XOFFSET_SLOT_RETAIN_BYTES` (64 MiB by default) and discarded above it.
 - The slot free list, the host free list and the owner lookup each have a per-thread cache. When
   GCC targets MinGW/Cygwin, TLS is emulated (emutls) and caches may be freed before destructors
   run at thread exit, so on those targets the caches are off and everything uses the global
@@ -551,7 +552,7 @@ world.edit([&](View& w) {                  // pinned scope: plain references, as
 
 ### 3.6 Threads: one thread per buffer
 
-In 2.0.0-preview.7 a buffer is used by one thread at a time. The library does not lock, and reading is not
+In 2.0.0-preview.8 a buffer is used by one thread at a time. The library does not lock, and reading is not
 free of side effects inside the buffer: a proxy creates the buffer's control block on first use, a
 `read()` or `edit()` scope counts its borrows, and `save_delta_into` with `touched_only` updates the
 touch log.
@@ -587,7 +588,7 @@ touch log.
   If the capacity limit leaves no space for the image's free directory, an exact-image
   `try_save_verified` reports `capacity_exceeded`. `try_save_compact` can still produce a wire.
 
-Several threads reading one buffer at the same time is not supported in 2.0.0-preview.7.
+Several threads reading one buffer at the same time is not supported in 2.0.0-preview.8.
 
 ## 4. Saving and loading
 
