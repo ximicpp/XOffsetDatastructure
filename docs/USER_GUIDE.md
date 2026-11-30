@@ -404,16 +404,18 @@ child data of other containers never move.
   the result miss.
 
 **Buffer operations affect the whole region.** The epoch is a counter on the buffer object;
-proxies (`XRef`) compare it on access and re-resolve when it changed.
+proxies (`XRef`) compare it on access. After the storage or the `XBuffer<T>` object moves, or
+`relayout()`, they re-resolve; after the content is replaced (a reload, `reset()`, `clone_into` with
+the buffer as the destination, a key delta) they are stale: take `root()` again (section 3.5).
 
 | Operation | Root and region address | References, spans, iterators into the payload | Epoch |
 | --- | --- | --- | --- |
 | Automatic growth triggered by container operations; explicit `grow()` within current storage | Unchanged (extends within the reservation or slot) | Invalidated only per the table above | Unchanged |
 | Explicit `grow()` past a movable slot (section 3.4) | Changes: moves to new storage | All invalidated | +1 |
 | `save_verified`, `save_verified_into`, `save_compact` | Unchanged (only shrinks the logical length) | Valid | Unchanged |
-| `XReceiver::reload`, `reset()` | Unchanged (mapping reused); a movable slot that cannot hold the new content switches storage (section 3.4) | All invalidated | +1 |
+| `XReceiver::reload`, `reset()` | Unchanged (mapping reused); a movable slot that cannot hold the new content switches storage (section 3.4) | All invalidated; proxies are stale (take `root()` again) | +1 |
 | `relayout()` (section 4.4) | Unchanged (rewritten in place) | All invalidated; proxies (`XRef`, nested ones too) stay valid and re-resolve | +1 (unchanged when nothing is shed or the call is refused) |
-| `src.clone_into(dst)` | dst unchanged (mapping reused); a movable-slot dst that cannot hold it switches storage (section 3.4) | Everything previously in dst invalidated; `src` unaffected | dst +1 (unchanged when a self-copy is rejected) |
+| `src.clone_into(dst)` | dst unchanged (mapping reused); a movable-slot dst that cannot hold it switches storage (section 3.4) | Everything previously in dst invalidated, dst's proxies are stale (take `root()` again); `src` unaffected | dst +1 (unchanged when a self-copy is rejected) |
 | `clone()` | The result is a new buffer with the same storage kind as the source (movable slot or address-stable) | Source unaffected | New buffer starts at 0 |
 | `XBuffer<T>::load`, `XReceiver::load` | The result is a new buffer | Other buffers unaffected | New buffer starts at 0 |
 | `XBuffer<T>` move construction, move assignment, `swap` | Unchanged; storage moves with the object | Still valid, but now belong to the other object | Both +1 |
@@ -518,10 +520,12 @@ world.edit([&](View& w) {                  // pinned scope: plain references, as
 - **Proxy (`XRef<T>`)**: returned by `root()` and `reset()`.
   It remembers the buffer's control block and a path (root offset; container + index; map + key),
   compares a version number on every access, and stays valid when the buffer moves (including when
-  the `XBuffer<T>` object itself is moved); after the buffer is destroyed or its content is replaced by
-  `reset`/`reload` it becomes stale: reads give value-initialized results and writes return false.
+  the `XBuffer<T>` object itself is moved), after `relayout()` and after a delta that is not a key delta;
+  after the buffer is destroyed or its content is replaced (`reset`, a reload, `clone_into` with this
+  buffer as the destination, a key delta) it becomes stale: reads give value-initialized results and
+  writes return false.
   A write through a stale proxy of a buffer that still exists also records `stale` in that buffer,
-  which then refuses to send until `clear_error()`. Take `root()` again after `reset`/`reload`.
+  which then refuses to send until `clear_error()`. Take `root()` again after the content is replaced.
 - **Field accessors**: `XBUFFER_RECORD` / `XBUFFER_RECORD_DERIVED` generate a member function of the
   same name for each listed field that returns the field's proxy; when the bases also have field
   lists, derived records get accessors for the base fields too. When a field name equals one of
@@ -653,8 +657,8 @@ buf.clone_into(scratch);            // reuses scratch's mapping and address, lik
   copy is fully independent of the source; the same edits afterwards give the same bytes, and
   `save_verified` output is identical too.
 - After `clone_into(dst)`, root references, element pointers, `string_view`s and spans into dst's
-  old content are all invalid and dst's epoch is incremented; proxies of dst re-resolve to the new
-  content. dst's address, `maximum_capacity` and growth policy are unchanged, and its size becomes
+  old content are all invalid and dst's epoch is incremented; proxies of dst taken before are stale
+  (take `root()` again). dst's address, `maximum_capacity` and growth policy are unchanged, and its size becomes
   the source's (not above dst's limit).
 - Failures: `clone_into(dst)` with dst as its own source throws `XException` and changes nothing;
   a source whose used area exceeds dst's `maximum_capacity` throws `XBadAlloc`; any failure other
@@ -892,8 +896,8 @@ its type. One change keeps the identity: a field added in bytes the previous ver
 `XSpare<N>`, declared with `XBUFFER_SCHEMA_FAMILY`; old and new programs then read each other's data as
 it is, in both directions. Any other change (removing, reordering, renaming or retyping a field, a
 field outside reserved bytes) is a new generation and needs both ends updated together: the handshake
-refuses a peer of another generation, and stored data of an older one loads through a lineage
-([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)). Pin shared types with
+refuses a peer of another generation, and stored data of an older one loads through a lineage, an
+add-on (section 9, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)). Pin shared types with
 `XBUFFER_PIN_SCHEMA` ([SCHEMA_PINS.md](SCHEMA_PINS.md)) so a compiler that lays one out differently
 fails to compile.
 
@@ -924,7 +928,7 @@ interface (section 11) carries no promise.
 | Group | Members |
 | --- | --- |
 | Create | `create(initial = 4096)`, `create(initial, cap)`, `try_create(...)` (both forms); default construction (an empty buffer for `XReceiver::reload`), move, `swap` |
-| Limits | `maximum_capacity()`, `growth_policy()`, `set_growth_policy(p)`, `grow(extra)`, `shrink_to_fit()`, `get_size()`, `address_stable()`, `prefetch_for_update()`; at namespace scope `maximum_capacity(bytes)` and `relocating(maximum)` (with `.with_growth`, `.with_pool`, `.with_storage`), type `MaximumCapacity` |
+| Limits | `maximum_capacity()`, `growth_policy()`, `set_growth_policy(p)`, `grow(extra)`, `shrink_to_fit()`, `get_size()`, `address_stable()`, `prefetch_for_update()`; at namespace scope `maximum_capacity(bytes)` and `relocating(maximum)` (with `.with_growth`; `.with_pool` and `.with_storage` are storage tuning, section 9), type `MaximumCapacity` |
 | Access | `root()`, `edit(f, expected_growth = 0)`, `read(f)`, `plain_root()`, `reset()`, `has_root()` |
 | Errors | `ok()`, `error()`, `clear_error()` |
 | Send | `save_verified(options)`, `save_verified_into(out, options)`, `try_save_verified`, `try_save_verified_into`; `save_compact(options)`, `save_compact_into(out, options)`, `try_save_compact`, `try_save_compact_into` |

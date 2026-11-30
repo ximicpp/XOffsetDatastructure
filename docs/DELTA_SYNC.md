@@ -397,7 +397,9 @@ without `NDEBUG` and under ASan or TSan) makes admit the full check.
 - **Empty deltas.** When nothing changed (bytes, used_end),
   `save_delta_into` writes nothing and does not advance the version.
 - **Pointers.** A successful delta starts a new buffer epoch: element pointers
-  into the previous content must not be used; proxies re-resolve. The root
+  into the previous content must not be used. After a key delta, which
+  replaces the content, proxies taken before are stale: take `root()` again.
+  After any other delta, proxies re-resolve. The root
   keeps its address while the root offset and the storage stay (VM and pinned
   storage never move).
 

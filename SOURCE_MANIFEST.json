@@ -362,9 +362,9 @@
       "sha256": "23f578cc0b571906a599161a6237ca4be05a77c46f496e7826e35bcb3715b565"
     },
     "docs/BUFFER_REUSE.md": {
-      "bytes": 9445,
+      "bytes": 9479,
       "mode": 420,
-      "sha256": "3277d8fc8b00a4600a19b7ede28e4a90364c694ff463501cec2c58e59cc97da3"
+      "sha256": "7d4070efbb01d099d5785c93a86f4b2a52cf71e9083051edc5286192b44ae485"
     },
     "docs/BUILD_AND_PLATFORMS.md": {
       "bytes": 11785,
@@ -377,14 +377,14 @@
       "sha256": "e5ab66c440dc97a7e0e0013f26c69027057a3720a45b234e5aac0f547e93d13a"
     },
     "docs/DELTA_SYNC.md": {
-      "bytes": 28516,
+      "bytes": 28643,
       "mode": 420,
-      "sha256": "b9f5096840325283cea3f1ef74c5bb9d063acec2194611e99b23cc5a281872a0"
+      "sha256": "61423c831e24c583307616b1a2928195d2154a7efe4f9e0e0e6b870e7665ca91"
     },
     "docs/DEPLOYMENT.md": {
-      "bytes": 28368,
+      "bytes": 28359,
       "mode": 420,
-      "sha256": "f62431c2531759f3b85f6db0bfcecd41ff8fe5c72bb8d6b8cc674c32ec46c3c0"
+      "sha256": "b0417c238f2585ae869c6baf447aee8b9eecfd620dc8c5e7227d976b4dfbcc73"
     },
     "docs/DEVICE_TESTING.md": {
       "bytes": 12955,
@@ -457,9 +457,9 @@
       "sha256": "203d2359128645bf071f128b9fe192771436bf7c61bb629f8c89f60d15780df5"
     },
     "docs/USER_GUIDE.md": {
-      "bytes": 87863,
+      "bytes": 88377,
       "mode": 420,
-      "sha256": "aefa4085d30e477f4610f6aeea67ddc5ea4abe2b4767ff3fae480cb3d873c468"
+      "sha256": "18ca91226c802efebb7856a101aca196b2c906c8e6dab6c0e6a1f9a8f45e3609"
     },
     "docs/V2_THREAT_MODEL.md": {
       "bytes": 34865,

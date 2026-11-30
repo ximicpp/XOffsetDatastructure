@@ -122,7 +122,8 @@ buf.clone_into(scratch);      // reuses scratch (an XBuffer<T> of the same T)
 
 Invalidation rules: after `clone_into(dst)`, plain references, element pointers or references,
 `string_view`s from `view()` and borrowed spans into dst's previous content are all invalid; dst's epoch
-increments and its proxies re-resolve against the new content; dst's address does not change. `clone()`
+increments and its proxies taken before are stale (take `root()` again, USER_GUIDE section 3.5); dst's
+address does not change. `clone()`
 does not change the source, and references into the source stay valid.
 
 Failure:
