@@ -5812,9 +5812,9 @@
       "sha256": "fcc83525c709a8e611cdf8080814edc0369ef3c812ce505d2d9de62eeaee307b"
     },
     "tests/test_verified_paths.cpp": {
-      "bytes": 20934,
+      "bytes": 21155,
       "mode": 420,
-      "sha256": "3bce01537cf6b94e3185d922f74e237181762efa5a9a2b9b587ebf036f131f66"
+      "sha256": "b706728189cf5fdc9df9a35e972348324dcb6b5e5256f57a534fca5f7157e7f4"
     },
     "tests/test_version.cpp": {
       "bytes": 5147,
@@ -6072,9 +6072,9 @@
       "sha256": "0ce93eca95159355c2f59ee31db4d7aa03676467b9ecc311c598a07d64bdb699"
     },
     "tools/tests/test_validate_vm_package.py": {
-      "bytes": 20393,
+      "bytes": 21142,
       "mode": 420,
-      "sha256": "e8759fefb00f259185c1fcc7d9be0639322368931d68b9f0901125a04db7e883"
+      "sha256": "a22eb1e7922963724b30c1331c219d17212ca8eb75379af4051cee7cae038633"
     },
     "tools/validate_vm.py": {
       "bytes": 32049,
@@ -6082,9 +6082,9 @@
       "sha256": "22a1a8ee8efe4a17c7dfcd0e0f7aa5f7d39340accabd91e3040b69432cdb1b8b"
     },
     "tools/validate_vm_package.py": {
-      "bytes": 21130,
+      "bytes": 21202,
       "mode": 493,
-      "sha256": "5fd703229a175060839782f54ab6dbe8f7bb1c12917b5bf3bc9f95fe3f6b00cc"
+      "sha256": "864f3f62bca8b3c2c47c923f9fef11edf3788fd4c8229e06a5ab73c6e41588a8"
     },
     "xoffset_admission.hpp": {
       "bytes": 3759,

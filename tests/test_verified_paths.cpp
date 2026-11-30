@@ -226,13 +226,15 @@ void compact_string_storage(bool framed) {
         need(got && *got == want.size() && host::calls == 0, "compact string with reserved space allocated");
     }
     need(frame == prefix + want && frame.data() == ptr, "reserved string changed storage or wire");
-    frame = std::string(prefix + "stale");
-    {
+    // Assignment can retain the preceding frame's large capacity on libstdc++.
+    std::string cold_frame = prefix + "stale";
+    need(cold_frame.capacity() < prefix.size() + want.size(), "cold output already fits the wire");
+    const auto bad_save = [&] {
         Arm arm;
-        auto bad = save(draft, frame, prefix.size(), tight, assignment);
-        need(!bad && bad.code() == xo::XErrc::host_allocation_failed && host::calls == 1 && frame == prefix,
-             "failed string allocation retained partial data");
-    }
+        return save(draft, cold_frame, prefix.size(), tight, assignment);
+    }();
+    need(!bad_save && bad_save.code() == xo::XErrc::host_allocation_failed &&
+         host::calls == 1 && cold_frame == prefix, "failed string allocation retained partial data");
     for (const bool callback_on_draft : {false, true}) {
         for (const auto callback : {revise_owner_value, release_owner}) {
             for (const auto bytes : {80u, 8192u}) {

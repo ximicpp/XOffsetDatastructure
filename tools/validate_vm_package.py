@@ -198,9 +198,9 @@ def main(argv=None):
         env.pop(name, None)
 
     def run(name, command, expected_failure=False):
-        result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                env=env, check=False)
-        (out / (name + ".log")).write_text(json.dumps(command) + "\n" + result.stdout)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, check=False)
+        # Native build tools can emit multiple code pages in a single command.
+        (out / (name + ".log")).write_bytes(json.dumps(command).encode("ascii") + b"\n" + result.stdout)
         record["commands"].append({"name": name, "argv": command, "returncode": result.returncode})
         if (result.returncode != 0) != expected_failure:
             raise RuntimeError(name + " returned " + str(result.returncode) + "; see its log")
@@ -312,14 +312,14 @@ def main(argv=None):
         for name, request in reject_cases:
             output = configure("version-" + name + "-rejected", version_source, out / ("version-" + name + "-build"),
                                version_flags + ["-DXOFFSET_VERSION_REQUEST=" + request], expected_failure=True)
-            if "not accepted" not in output or record["version"]["full"] not in output:
+            if b"not accepted" not in output or record["version"]["full"].encode("ascii") not in output:
                 raise ValueError("Numeric version rejection had an unrelated cause: " + name)
             record["version_request_rejections"].append(request)
         if args.suite == "storage":
             output = configure("missing-full-rejected", consumer, out / "missing-full-build", [
                 "-DXOFFSET_CONSUMER_COMPONENT=full",
                 "-DXOffsetDatastructure_DIR=" + str(relocated / "lib/cmake/XOffsetDatastructure")], expected_failure=True)
-            if "storage-only installation" not in output:
+            if b"storage-only installation" not in output:
                 raise ValueError("Full component rejection had an unrelated cause")
         hidden.rename(snapshot)
         subproject = out / "subproject-build"

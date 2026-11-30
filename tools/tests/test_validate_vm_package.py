@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("package_validator", Path(__file__).resolve().parents[1] / "validate_vm_package.py")
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -232,6 +233,16 @@ class PackageAuditTests(unittest.TestCase):
                 invalid = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
                 self.assertNotEqual(invalid.returncode, 0)
                 self.assertIn("VERSION must be", invalid.stdout + invalid.stderr)
+
+    def test_native_tool_output_is_preserved_on_failure(self):
+        output = self.root / "native-output"
+        diagnostic = b"native compiler\r\n\x81\xff\n"
+        failed = subprocess.CompletedProcess(["cmake"], 17, stdout=diagnostic)
+        with mock.patch.object(MODULE.subprocess, "run", return_value=failed), contextlib.redirect_stderr(io.StringIO()):
+            code = MODULE.main(["--source-dir", str(self.source), "--out", str(output), "--suite", "storage"])
+        self.assertEqual(code, 1)
+        self.assertEqual((output / "producer-configure.log").read_bytes().split(b"\n", 1)[1], diagnostic)
+        self.assertEqual(json.loads((output / "result.json").read_text())["commands"][0]["returncode"], 17)
 
     def test_missing_license_rejected(self):
         (self.prefix / "share/XOffsetDatastructure/licenses/LICENSE").unlink()
