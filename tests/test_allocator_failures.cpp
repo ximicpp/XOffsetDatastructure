@@ -56,7 +56,11 @@ void inband_makes_no_host_allocation() {
 }
 
 void owning_save_oom_and_retry() {
-    for (const auto size : {std::size_t(80), std::size_t(1u << 18)}) {
+    struct Fixture { std::size_t elements; std::size_t boundary_wire_bytes; };
+    constexpr std::array fixtures{
+        Fixture{80, 0}, Fixture{114, 512}, Fixture{116, 520}, Fixture{1u << 18, 0}
+    };
+    for (const auto [size, boundary_wire_bytes] : fixtures) {
         auto source = TypedXBuffer<AllocatorFailureRoot>::create(
             32768, XBuffer::maximum_capacity(2u << 20).with_growth(XGrowPolicy::Automatic));
         source.plain_root().values.resize(size, std::uint32_t(23));
@@ -82,6 +86,8 @@ void owning_save_oom_and_retry() {
                 "owning save allocation failure changed the source");
 
         const auto owned = source.save_verified();
+        if (boundary_wire_bytes != 0)
+            require(owned.size() == boundary_wire_bytes, "fixture does not straddle the staged-copy limit");
         std::string into;
         source.save_verified_into(into);
         require(owned == into, "retry differs from reusable output");

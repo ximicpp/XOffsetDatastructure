@@ -882,6 +882,11 @@ namespace XOffsetDatastructure {
                             XOFFSET_THROW(XException(XErrc::invalid_payload_header,
                                                      "save_verified<T>(): payload header mismatch"));
                     }
+                    // Stage very small images before the output allocation.
+                    // The stack copy remains owned here even if allocation
+                    // invokes a handler that changes the sender.
+                    if (used <= local_snapshot_limit)
+                        return save_local_snapshot(image, used);
                     // A fresh string can allocate. Resolve the image again
                     // after reserve before reading it into the owned result.
                     std::string out;
@@ -973,6 +978,13 @@ namespace XOffsetDatastructure {
         }
 
     private:
+        static constexpr std::size_t local_snapshot_limit = 512;
+        static XOFFSET_DETAIL_NOINLINE std::string save_local_snapshot(const char* image, std::size_t used) {
+            std::array<char, local_snapshot_limit> snapshot;
+            std::memcpy(snapshot.data(), image, used);
+            return std::string(snapshot.data(), used);
+        }
+
         template <typename T>
         XOFFSET_DETAIL_NOINLINE std::string save_verified_general(XSaveOptions options) {
             {
