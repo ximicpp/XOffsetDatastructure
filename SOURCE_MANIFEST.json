@@ -1,5 +1,5 @@
 {
-  "archive_root": "xoffsetdatastructure-2.0.0-preview.7",
+  "archive_root": "xoffsetdatastructure-2.0.0-preview.8",
   "dependency_lock": {
     "include_trees": {
       "external/boost/libs/config/include": "1840c63a8e130b742d6f8148acaf9706a566ccf1791d2afd6eb9462465c2aaf8",
@@ -32,14 +32,14 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 74210,
+      "bytes": 88329,
       "mode": 420,
-      "sha256": "97ca8d64b6996148ede747ed1499db5979cfd07276f2d1b0a3fded83c8b7716b"
+      "sha256": "7c04b223eae4b0963b3abb16833d987ecc108735a139116d42593356dbef9327"
     },
     "CMakeLists.txt": {
-      "bytes": 8715,
+      "bytes": 8754,
       "mode": 420,
-      "sha256": "8cbadfb84e0512f7926074a96fd6d1f3a33358d4dcf1c34ba93b774e7199f248"
+      "sha256": "1aaa138c969ba56c760d217501baae188fe76ed3e2131a05b06c669005120886"
     },
     "CODE_OF_CONDUCT.md": {
       "bytes": 1388,
@@ -64,7 +64,7 @@
     "README.md": {
       "bytes": 5069,
       "mode": 420,
-      "sha256": "1ff4e716b31c1faba88b81b118bb56f3c8611f39d844f46b972760198cdc25cc"
+      "sha256": "3676e44d45bbaa1669c00abef4067b1ef2fe3dbe253cccdd5ff008b14dfa49d7"
     },
     "SECURITY.md": {
       "bytes": 3176,
@@ -74,7 +74,7 @@
     "XOFFSET_VERSION": {
       "bytes": 16,
       "mode": 420,
-      "sha256": "d6a3fc497d2aea5359014893f17fdbbd744b8d719f2ba85753d4c300fd6be149"
+      "sha256": "dc014a9d27de1c5925a30edb3bd71151351abe127041da53b7b59e3358590bff"
     },
     "bench/cppcon2024/README.md": {
       "bytes": 15649,
@@ -327,9 +327,9 @@
       "sha256": "00d62ce282ab7c6dc83e552e331abfe502f1f31e5957193021088a076e8497d5"
     },
     "demo/gameserver/README.md": {
-      "bytes": 13932,
+      "bytes": 60550,
       "mode": 420,
-      "sha256": "e68c4aedab3f4e0a6fd3444fc80da35ae7d463dab387c39587e48f817d6b82e5"
+      "sha256": "63f20a215850b24c0a07e0bf94e7a1149d9cded166c73989617f6b35069706b2"
     },
     "demo/mapstate/INTERFACES.md": {
       "bytes": 34664,
@@ -354,7 +354,7 @@
     "docs/ALPHA_COMPATIBILITY.md": {
       "bytes": 10850,
       "mode": 420,
-      "sha256": "315559e348bfce4952e69a51bf5e11ddd10e710bdda00f2b9cc318ea7986bd79"
+      "sha256": "82beb1617c2c9781aa69b927c793ca0a26e472baf359f9400f189a60ba628ee0"
     },
     "docs/ARCHIVED_EVIDENCE.md": {
       "bytes": 2693,
@@ -364,12 +364,12 @@
     "docs/BUFFER_REUSE.md": {
       "bytes": 9214,
       "mode": 420,
-      "sha256": "402778392d32807fcb96bb18238135ce0d7e0402b0e2f432a7f75a03986515b0"
+      "sha256": "2b4810acb7ca21cc75b845f4feb1c449858edca3b096caa3f5fd56e65c4104ea"
     },
     "docs/BUILD_AND_PLATFORMS.md": {
       "bytes": 11909,
       "mode": 420,
-      "sha256": "7cb6d88138e639d66b945355e8176ec0c85037ceb0aa1935b99da88b78a861fb"
+      "sha256": "6a62e0426788a6af2169bcbd2d2dca21a69541329b27b420e883da30791e327b"
     },
     "docs/CLIENT_TARGETS.md": {
       "bytes": 9924,
@@ -384,22 +384,22 @@
     "docs/DEPLOYMENT.md": {
       "bytes": 28390,
       "mode": 420,
-      "sha256": "8affcd7763d3bf8759de72adc4a025ecb369a75ef8022ce68ead529efd664ee9"
+      "sha256": "b351d90d6574bf48e983dfc63d8f7a938a6c255b3c2e05b8f4ccee6b3cb2ba73"
     },
     "docs/DEVICE_TESTING.md": {
       "bytes": 12955,
       "mode": 420,
-      "sha256": "aa6edee50d2833657c9168f491dcd6dfe1f4e93948f07673be8a948da6447991"
+      "sha256": "6ec7d636325c30c4e775828d6e5c26491e376aac33fdceb6364a4e719ea2bdce"
     },
     "docs/GAME_SERVER_ARCHITECTURE.md": {
-      "bytes": 15836,
+      "bytes": 16739,
       "mode": 420,
-      "sha256": "3e5a97c778c6773631c7b6b5827ade14de53e256f32c2081c113b206545d8ce2"
+      "sha256": "0cb55075d408c7189f600892a16268663ed4dfc54c6362e80f0b871355c1f6cb"
     },
     "docs/GETTING_STARTED.md": {
       "bytes": 17678,
       "mode": 420,
-      "sha256": "5890204d620f6155e2bcf9ae3396a087cc1ff9e58b288acd85f6771a8540a821"
+      "sha256": "c702c9f92cd363b87d818ee0336da029cac78a4b6c492a9645d240dfd81fde0e"
     },
     "docs/HOW_IT_WORKS.md": {
       "bytes": 7092,
@@ -409,17 +409,17 @@
     "docs/PACKAGING.md": {
       "bytes": 23875,
       "mode": 420,
-      "sha256": "4aea8d2023c4fff4ed857cbd8f7f29b32d57382002adbf363a5e4565fa188c5b"
+      "sha256": "2b1c97c6d6b4c0ec170a4d11c14936ed81aa28e674d89d4debe8acfbbe12e349"
     },
     "docs/PERFORMANCE.md": {
       "bytes": 22437,
       "mode": 420,
-      "sha256": "9c5a2a6209b5bc6e0bef59258bbdc035d2dc664c282e848f6e90dd1911bd13f1"
+      "sha256": "b7cdc138d56e21d79243f54809bdb1b44bc596ee33154221f3e2cf422c3a70cd"
     },
     "docs/PERF_GATE.md": {
-      "bytes": 27157,
+      "bytes": 27252,
       "mode": 420,
-      "sha256": "bc1508d9a0a9080dbceba6c6c9ab3b9d5c3d4d7335bb140c36032c965558a6bc"
+      "sha256": "c95f380244d59c2bf5b518fedb2bbe1fe3523ce6aa30ecdb0386a87020cd40d9"
     },
     "docs/RELEASING.md": {
       "bytes": 12273,
@@ -452,14 +452,14 @@
       "sha256": "6e19674d9c7fb521214e3e79eca9628e839802305a5acde25bdf587a05900859"
     },
     "docs/USER_GUIDE.md": {
-      "bytes": 86563,
+      "bytes": 86676,
       "mode": 420,
-      "sha256": "155416cb46015726da480cd7f0f8700f7f14b43157488e19ccdb8609d4273ff8"
+      "sha256": "69b161985b3c1a5d9b5ffd3a28b721cb619527d0f98f7321b6bd435ecef8f46c"
     },
     "docs/V2_THREAT_MODEL.md": {
       "bytes": 34030,
       "mode": 420,
-      "sha256": "6988dd48465721dc51a7a804700c74fcf3b1651bd1804fab8083a509a00e25cb"
+      "sha256": "09fec4bd9160587db1c7b1b92e7f5908c56122c6b86b7cd52f2a09b86b9308ba"
     },
     "docs/VALIDATION_RUNNER.md": {
       "bytes": 10833,
@@ -6117,14 +6117,14 @@
       "sha256": "8c988433625af73e49999b0ae6ca27cf200e309af1c26b4442e6b7cbe67935ea"
     },
     "xoffset_verified_paths.hpp": {
-      "bytes": 82487,
+      "bytes": 82694,
       "mode": 420,
-      "sha256": "ae52ac1370944bc7cd8f5d4e9f16d71cd3f710b9aad45c034c2181196812624a"
+      "sha256": "863a1e144558b80ce61eb3baa0b0efa7aa139854862b09fe81874bc6ca5bf487"
     },
     "xoffset_version.hpp": {
       "bytes": 1858,
       "mode": 420,
-      "sha256": "ee9178f5cb1538eeee9ad0ee00faa85249207264b40637e8d1a264872ba61c1e"
+      "sha256": "c973ddaf0c2abe3957b391cfeee59be4b4085dc089cc34d9d059b688bb85fbc3"
     },
     "xoffset_virtual_memory.hpp": {
       "bytes": 44493,
@@ -6154,5 +6154,5 @@
     "offline_build": "full/storage CMake and package validation use bundled dependency bytes; caller provides compatible compiler, SDK, CMake and standard library",
     "validation_limits": "validate_vm.py native full/storage are supported entry points; historical wire bundles and full developer-test discovery are outside this distribution"
   },
-  "version": "2.0.0-preview.7"
+  "version": "2.0.0-preview.8"
 }

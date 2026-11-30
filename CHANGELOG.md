@@ -5,6 +5,21 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+## 2.0.0-preview.8: game server demo iteration, clang-cl builds again with warnings as errors
+
+Eighth preview of 2.0.0: the API, the wire format and the delta format may still change until the
+final 2.0.0. Wire 3.0 and Delta 2.0 are unchanged from 2.0.0-preview.7 and the library changes only in
+one attribute for clang-cl, so 2.0.0-preview.8 interoperates with the earlier previews; use the same
+schemas on both ends. Most of this preview is the game server demo (`demo/gameserver`, not part of the
+library or the install packages). Published without the full release gate and the fuzz run, as for
+every preview; GCC 16 and P2996 ran again on the release commit.
+
+- clang-cl: the public headers warned `-Wunknown-attributes` on `[[no_unique_address]]`
+  (`FlatRecordWriter`, `xoffset_verified_paths.hpp`), so with 2.0.0-preview.7 a clang-cl build with
+  warnings as errors failed, the clang-cl build of `test_public_headers_warnings` included. Every
+  compiler on the MSVC ABI (cl, clang-cl, clang with `--target=*-windows-msvc`) now takes
+  `[[msvc::no_unique_address]]`, so clang-cl also lays out that internal member as cl does. No change
+  to the wire format (#400).
 - `demo/gameserver`: the `soak` scenario moves 100 players from each node to the other and back
   before its RSS reference point (minute 5). The library keeps a process's slot chunks and free slots
   for reuse, so a node's first intake of migrated players is a step up to its working set; the first
