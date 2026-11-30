@@ -102,8 +102,11 @@ if(NOT XOFFSET_STORAGE_ONLY)
     # below macOS 14 / iOS 17). Default to macOS 12.0 if unset so projects can
     # freely target older macOS releases without hitting a std::pmr gate.
     # The C++26 build keeps the compiler's default (P2996 Clang ships its own libc++).
+    # Top level only: an embedding project (FetchContent, add_subdirectory) keeps its
+    # own deployment target, and the headers pick XOFFSET_USE_PMR from it (0 below
+    # macOS 14 / iOS 17).
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET
-       AND NOT XOFFSET_CXX_STANDARD STREQUAL "26")
+       AND NOT XOFFSET_CXX_STANDARD STREQUAL "26" AND XOFFSET_TOP_LEVEL)
         set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version" FORCE)
     endif()
     include(cmake/XOffsetDependencies.cmake)
