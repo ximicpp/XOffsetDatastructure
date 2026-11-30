@@ -5612,9 +5612,9 @@
       "sha256": "fdf7ed5dbaca8db6370573c6f96123d9aff9e2eed49413df9519056cc7bbf193"
     },
     "tests/test_save_composed.cpp": {
-      "bytes": 27446,
+      "bytes": 28011,
       "mode": 420,
-      "sha256": "25435bec057495a9eb7938667a2847ff6a956e734258bb8aab6383b2409777d9"
+      "sha256": "5dc898cf765e8f6a5aeb065fa3df4dfed51f655ad143ded80b3e8838eb736be8"
     },
     "tests/test_scalar_resize.cpp": {
       "bytes": 12938,

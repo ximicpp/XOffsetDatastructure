@@ -397,6 +397,14 @@ void inline_loadout() {
         for (unsigned j = 0; j != 7; ++j)
             live.skills[i][j] = cmp::Pod{std::uint8_t(i + 2), 901u * i + 7u * j};
 
+#if !XOFFSET_SCRUB_PADDING
+    // A draft may have nonzero implicit padding. Replacing a whole row must
+    // normalize the assigned records even when the other assignments have children.
+    for (auto& skill : live.skills[1]) {
+        auto* bytes = reinterpret_cast<unsigned char*>(&skill);
+        std::fill(bytes + sizeof(skill.tag), bytes + offsetof(cmp::Pod, value), 0x3c);
+    }
+#endif
     cmp::Pod reward[7];
     // Give the donor records nonzero padding; every assigned record must
     // have canonical padding in the resulting wire.
@@ -444,6 +452,8 @@ void inline_loadout() {
     }
     auto model = draft.clone();
     auto& expected = model.plain_root();
+    // Model a whole-row assignment. Member writes alone preserve the old padding.
+    std::memset(static_cast<void*>(expected.skills[1]), 0, sizeof(expected.skills[1]));
     for (unsigned j = 0; j != 7; ++j) {
         expected.skills[1][j].tag = reward[j].tag;
         expected.skills[1][j].value = reward[j].value;
