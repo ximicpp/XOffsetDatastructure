@@ -32,9 +32,9 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 94908,
+      "bytes": 95168,
       "mode": 420,
-      "sha256": "a58d6331da8bfb5fc91be95c972dd9c2473bd51ab44b365a63a68a09faaaba01"
+      "sha256": "68341c2da65def9e1c386a06e8a3ca8fedde04bba31f20602e95f22f751f330c"
     },
     "CMakeLists.txt": {
       "bytes": 9760,
@@ -437,9 +437,9 @@
       "sha256": "37482219eeac849e5b33fd8a166b9de8c269412715d3a1e1ee12ee85f3fadced"
     },
     "docs/SCHEMA_EVOLUTION.md": {
-      "bytes": 25220,
+      "bytes": 25235,
       "mode": 420,
-      "sha256": "ec31afc279a4a19329583a4c1c2f493e4aedce20a853782c3432e8d99723b22d"
+      "sha256": "88f912e6cb9a1c93a5a36e64afbe86f7b8f2b43f40bf473b5cebc2304053157d"
     },
     "docs/SCHEMA_PINS.md": {
       "bytes": 2320,
@@ -472,9 +472,9 @@
       "sha256": "b99209898aeea620deee062c7b223ea75621bba6b2e06f3f1377b08cea916409"
     },
     "docs/WIRE_FORMAT.md": {
-      "bytes": 16924,
+      "bytes": 16953,
       "mode": 420,
-      "sha256": "6b4ff7db0d1980a63893d83bee8ebdb69f260e34e46ba19ba4e0df6a005c73f5"
+      "sha256": "3817aaba0d481d884ecfee81b33e4f1367e83b9ae5cca3a96fbdaf0bb144c0e7"
     },
     "docs/validation/2026-10-28-rc1-platform/README.md": {
       "bytes": 11399,

@@ -25,8 +25,8 @@ The image is one storage region (a slot or a VM reservation). It starts with a
 | 32 | `free_dir` | u32 | offset of the free directory, 0 for none |
 | 36 | `free_bytes` | u32 | bytes in free blocks (the directory block excluded) |
 
-All fields are little-endian. `make<T>()` writes T's fingerprint (`schema_hash`,
-`root_type_id`); a load, a clone or a key delta brings the sender's.
+All fields are little-endian. Creating the root (`XBuffer<T>::create`) writes T's fingerprint
+(`schema_hash`, `root_type_id`); a load, a clone or a key delta brings the sender's.
 
 **Root.** The root object is the first block, at offset 40. An image has a root
 exactly when `used_bytes > 40`. Root types are aligned to at most 8.

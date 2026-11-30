@@ -233,7 +233,7 @@ order:
 
 | Change | Default behavior |
 | --- | --- |
-| Added field | Takes the initial value given by `make<T>()` |
+| Added field | Takes the value it has in a new root (`XBuffer<T>::create`) |
 | Removed field | Dropped |
 | Reordered, inserted in the middle | Matched by name |
 | Renamed | Equals a removal plus an addition; needs a hook |

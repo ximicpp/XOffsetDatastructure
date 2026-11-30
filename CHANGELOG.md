@@ -44,6 +44,7 @@ of this file and in the pull requests.
   | `XBuffer<T>::apply_delta_verified`, `try_apply_delta_verified` | `XReceiver<L>::apply_delta(buf, delta, cursor)` (`apply_delta<XCheck::full>` on any link) |
   | `XBuffer<T>::matches_schema()` and every untyped member used on a typed buffer (`root<T>()`, `make<T>()`, `epoch()`, `storage_kind()`, `get_buffer()`, `copy_bytes()`, `allocator<T>()`, the free-table and statistics members, ...) | `buf.raw().<member>` (low-level) |
   | `XUntypedBuffer::maximum_capacity(bytes)`, `XUntypedBuffer::relocating(max)`, `XUntypedBuffer::MaximumCapacity` | `maximum_capacity(bytes)`, `relocating(max)`, `MaximumCapacity` at namespace scope |
+  | `XBuffer<T> buf(size)`, `XBuffer<T> buf(size, cap)` (constructors inherited from the untyped class: a buffer with no root) | `XBuffer<T>::create(size, cap)` (a buffer with a default-constructed root); `XBuffer<T>()` stays the empty buffer a reload fills |
   | `XUntypedBuffer::trim_slot_storage()`, `slot_storage_stats()` | the same names at namespace scope (storage tuning, an add-on) |
   | an `XBuffer<T>` passed where `XUntypedBuffer&` is expected | `buf.raw()`; the constructor from `XUntypedBuffer&&` is now `explicit` |
   | `XReceiver<L>::load<T>(wire)` returning `XResult<XUntypedBuffer>`, `load_typed<T>` | `load<T>(wire)` returns `XResult<XBuffer<T>>`; the untyped result is `load_untyped<T>` |
