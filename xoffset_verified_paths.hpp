@@ -461,10 +461,17 @@ namespace detail {
             }
             options.emission = XWireEmission::free_runs;
         }
+        return save_image_into_v<T>(source, out, options.emission);
+    }
+
+    // Both value-returning and reused-output saves reserve before copying the
+    // image. The source is resolved again after preparation and reservation.
+    template<class T>
+    XOFFSET_DETAIL_NOINLINE vstatus VerifiedPathsAccess::save_image_into_v(XBufferCore& source, std::string& out,
+                                                                           XWireEmission emission) {
         auto check_alias = [&](XBufferCore& candidate) XOFFSET_DETAIL_LAMBDA_INLINE -> vstatus {
             return save_check_alias_v(out, candidate);
         };
-        const auto emission = options.emission;
         // A shared record is an identity, not a mapping pin. Resolve it after
         // reserve/new_handler; a moved owner may even be a plain XBufferCore.
         const auto token = identity(source);

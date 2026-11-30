@@ -120,6 +120,7 @@ namespace XOffsetDatastructure {
             template<class T, bool Band> static bool save_small_into(XBufferCore&, std::string&, XWireEmission);
             template<class T> static void save_into_general(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_general_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static vstatus save_image_into_v(XBufferCore&, std::string&, XWireEmission);
             template<class T> static vstatus save_zero_into_v(XBufferCore&, std::string&);
             template<class T> static bool save_watched_into(XBufferCore&, std::string&);
             template<class T> static vstatus save_watched_into_v(XBufferCore&, std::string&, bool&);
@@ -881,7 +882,12 @@ namespace XOffsetDatastructure {
                             XOFFSET_THROW(XException(XErrc::invalid_payload_header,
                                                      "save_verified<T>(): payload header mismatch"));
                     }
-                    return std::string(image, used);
+                    // A fresh string can allocate. Resolve the image again
+                    // after reserve before reading it into the owned result.
+                    std::string out;
+                    XOFFSET_VREQUIRE(detail::VerifiedPathsAccess::save_image_into_v<T>(
+                        *this, out, XWireEmission::dense));
+                    return out;
                 }
             }
             return save_verified_general<T>(options);
@@ -991,9 +997,8 @@ namespace XOffsetDatastructure {
                 XOFFSET_THROW(XException(XErrc::no_root, "save_verified<T>(): no root object of requested type"));
             }
             ensure_hole_table(*root_ptr);
-            const char* base = static_cast<const char*>(this->get_address());
-            const auto header = image_wire_header<T>();
             if (options.emission == XWireEmission::automatic) {
+                const auto header = image_wire_header<T>();
                 // The free bytes alone, or the whole choice (watched heads,
                 // the root's own spare from wire_spare_scan_min used bytes).
                 if constexpr (detail::compact_direct_supported<T>())
@@ -1003,21 +1008,8 @@ namespace XOffsetDatastructure {
                         return save_compact<T>();
                 options.emission = XWireEmission::free_runs;
             }
-            detail::WireGaps gaps;
-            if (options.emission == XWireEmission::free_runs) gaps = detail::wire_free_runs(*this, header.used_bytes);
-            const auto output_size = options.emission == XWireEmission::zero_runs
-                ? std::size_t(header.used_bytes)
-                : detail::wire_free_run_size(header.used_bytes, gaps);
             std::string out;
-            if (output_size > out.max_size())
-                XOFFSET_THROW(std::length_error("save_verified<T>(): output size exceeds string limit"));
-#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
-            out.resize_and_overwrite(output_size, [&](char* output, std::size_t) noexcept {
-                return detail::write_wire(output, header, base, options.emission, gaps);
-            });
-#else
-            detail::write_wire_string_cxx20(out, output_size, header, base, options.emission, gaps);
-#endif
+            XOFFSET_VREQUIRE(detail::VerifiedPathsAccess::save_image_into_v<T>(*this, out, options.emission));
             return out;
         }
 

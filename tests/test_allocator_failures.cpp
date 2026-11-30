@@ -55,8 +55,47 @@ void inband_makes_no_host_allocation() {
             "in-band free blocks did not travel with the payload");
 }
 
+void owning_save_oom_and_retry() {
+    for (const auto size : {std::size_t(80), std::size_t(1u << 18)}) {
+        auto source = TypedXBuffer<AllocatorFailureRoot>::create(
+            32768, XBuffer::maximum_capacity(2u << 20).with_growth(XGrowPolicy::Automatic));
+        source.plain_root().values.resize(size, std::uint32_t(23));
+        const auto raw = source.copy_bytes();
+        const auto logical = source.get_size();
+        const auto* address = source.get_address();
+        const auto epoch = source.epoch();
+
+        attempts = hits = 0;
+        fail_after = 0;
+        watch = true;
+        bool failed = false;
+        try {
+            (void)source.save_verified();
+        } catch (const std::bad_alloc&) {
+            failed = true;
+        }
+        watch = false;
+        fail_after = -1;
+        require(failed && hits == 1, "owning save did not report output allocation failure");
+        require(source.copy_bytes() == raw && source.get_size() == logical &&
+                source.get_address() == address && source.epoch() == epoch,
+                "owning save allocation failure changed the source");
+
+        const auto owned = source.save_verified();
+        std::string into;
+        source.save_verified_into(into);
+        require(owned == into, "retry differs from reusable output");
+        source.plain_root().values[0] = 91;
+        auto loaded = TypedXBuffer<AllocatorFailureRoot>::load(owned);
+        const auto& values = loaded.plain_root().values;
+        require(values.size() == size && values.front() == 23 && values.back() == 23,
+                "retry did not return an independently owned snapshot");
+    }
+}
+
 int main() {try {
     inband_makes_no_host_allocation();
+    owning_save_oom_and_retry();
     std::cout<<"{\"status\":\"passed\",\"in_band\":true}\n";
     return 0;
 } catch(const std::exception& e) {watch=false;std::cerr<<e.what()<<'\n';return 1;} }
