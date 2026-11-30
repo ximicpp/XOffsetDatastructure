@@ -133,7 +133,7 @@ Storage is a key-value store of raw saves (`player:1001`, `city:5001`, `alliance
 - **Save**: `save_verified_into(out)` and `put(key, out)`. The example saves dirty entities
   periodically (`save_dirty`) and on logout. Before saving an entity that has been edited for a long
   time, `relayout_advised()` / `relayout()` shed the holes and spare capacity the edits left behind
-  ([user guide 4.7](USER_GUIDE.md#47-a-sender-that-edits-in-place-for-a-long-time-relayout)).
+  ([user guide 4.4](USER_GUIDE.md#44-a-sender-that-edits-in-place-for-a-long-time-relayout)).
 - **Load**: `get(key)` and `XReceiver<XLink::server_peer>::reload(buffer, bytes)`. Storage holds the
   servers' own data, so the trusted tier applies.
 - **Older saves**: a save written by an earlier version of an add-only family loads as the current

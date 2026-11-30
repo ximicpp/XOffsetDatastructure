@@ -38,7 +38,7 @@ raw and zstd level 3.
   1 or 100,000 times (both leave the state unchanged), and 100,000 random edits (the state changes;
   every rival is then measured on that final state). Churn is given as r = wire bytes ÷ the bytes of
   `save_compact` with no slack for the same state. Two XBuffer-only cells, `g8+relayout` and
-  `churn100000+relayout`, take the same churned sender after one `relayout()` (USER_GUIDE.md 4.7).
+  `churn100000+relayout`, take the same churned sender after one `relayout()` (USER_GUIDE.md 4.4).
 
 Every process runs all 554 cells (churn at k = 1/4, 1, 2, 4 and 16) in its own random order. Each
 cell: 3 warm-up messages, then rounds of about 10 ms, 7 rounds, median. Ratios are taken within a

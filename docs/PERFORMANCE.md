@@ -96,7 +96,7 @@ Buffer as filled:
 | zpp::bits bytes | 68 | 100 | 276 | 780 | 2,916 | 11,460 | 45,636 | 729,156 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Trusted tier | 0.74 | 0.39 | 0.26 | 0.19 | 0.21 | 0.16 | 0.44 | 0.57 |
-| Full validation (`reload_verified`) | **1.07** | 0.72 | 0.55 | 0.42 | 0.57 | 0.47 | 0.67 | 0.81 |
+| Full validation (full-check reload) | **1.07** | 0.72 | 0.55 | 0.42 | 0.57 | 0.47 | 0.67 | 0.81 |
 
 Churned sender buffer (a read/write pass leaves the state unchanged; after random edits every rival
 is measured on the same final state; the strongest rival is zpp::bits in every cell):
@@ -133,7 +133,7 @@ is measured on the same final state; the strongest rival is zpp::bits in every c
   0.32–0.60 and full validation 0.51–0.76 of zpp::bits (internal-4.1.0 sent the churned image, 1.7–2.2 times
   as many bytes, and scored up to 1.39 trusted and 1.77 full). The compact walk costs time: a churned
   sender takes about twice as long as the same state sent clean (138 ns against 71 ns at 2.9 KB), and
-  an in-place `relayout()` ([USER_GUIDE.md 4.7](USER_GUIDE.md#47-a-sender-that-edits-in-place-for-a-long-time-relayout))
+  an in-place `relayout()` ([USER_GUIDE.md 4.4](USER_GUIDE.md#44-a-sender-that-edits-in-place-for-a-long-time-relayout))
   gives a long-lived sender its clean time back (0.17–0.50 of zpp::bits).
 - **One small churned case ties with full validation.** Below 16 KiB the image copy is faster than the
   compact walk, so a small buffer goes compact only when its free bytes (and remembered shrinks) pass
@@ -155,7 +155,7 @@ is measured on the same final state; the strongest rival is zpp::bits in every c
   scorecard's seed, D cells not run, the same host): trusted tier 15 wins, 0 ties, 0 losses (closest
   UL.recv 0.859 against FlatBuffers without the Verifier and UPW.recv 0.894); FlatBuffers, Protocol
   Buffers and cereal are never the strongest rival except FlatBuffers in UL.recv, and in SD on the
-  checked tier. With every receiver checking (XBuffer `reload_verified`, cista `DEEP_CHECK`, the
+  checked tier. With every receiver checking (XBuffer's full-check reload, cista `DEEP_CHECK`, the
   FlatBuffers Verifier): 14 wins, 1 loss (UL.recv 1.26 against zpp::bits: small orders, see above).
 
 ### Realistic nested RPG character and the CppCon 2024 `Character` (all 8 libraries)
@@ -180,7 +180,7 @@ Host: cloud x86-64 Linux (Intel Xeon Skylake @ 2.19 GHz, 32 KiB L1d / 4 MiB L2 p
 GCC 16.2 `-std=c++26 -freflection -O3 -DNDEBUG`, pinned to CPU 2, medians over 9
 independent processes with randomized library order, compression not timed; includes the
 `2.0.0-preview.3` fast paths for `save_verified`, `XReceiver::load` (`try_v_emplace`
-NRVO + direct `SlotSlab` copy), `load_verified` / `XBuffer::load`, and inline
+NRVO + direct `SlotSlab` copy), the full-check load (`XBuffer<T>::load`), and inline
 single-word granule validation. Full tables:
 [`bench/cppcon2024/results/2026-11-26-realistic/summary.md`](../bench/cppcon2024/results/2026-11-26-realistic/summary.md)
 and [`classic_summary.md`](../bench/cppcon2024/results/2026-11-26-realistic/classic_summary.md).
@@ -212,8 +212,8 @@ vs `1,818` ns with `slack_div = 8` and `2,227` ns on an organic unreserved buffe
   from 5.8x to **12.0x** same-shape (`1,986` ns), **16.9x** on 16 varied shapes (`3,290` ns),
   and **39.3x** fresh (`11,343` ns); `cista raw/offset` from 10.8–10.9x to **18.2–18.4x**;
   `FlatBuffers` from 11.3x to **45.7x** (`50.5x` varied, `57.0x` fresh).
-- **Strict equal-check tier (`Rich-12KB`, every receiver validates)**: XBuffer `reload_verified`
-  / `load_verified` leads `zpp::bits` by **3.0–4.4x** on varied reuse (`4,668` / `3,201` ns vs
+- **Strict equal-check tier (`Rich-12KB`, every receiver validates)**: XBuffer's full-check reload
+  / load leads `zpp::bits` by **3.0–4.4x** on varied reuse (`4,668` / `3,201` ns vs
   `14,143` ns) and **7.8–10.8x** on fresh loads (`4,715` / `3,418` ns vs `36,971` ns),
   `cista DEEP_CHECK` by **8.2–14.5x**, `FlatBuffers + Verifier` by **9.7–19.6x**, and
   `Protocol Buffers` by **23.2–44.1x**.
@@ -223,7 +223,7 @@ vs `1,818` ns with `slack_div = 8` and `2,227` ns on an organic unreserved buffe
   construction dominates the sender).
 - **`2.0.0-preview.3` fast-path A/B** (same Skylake host, 7 interleaved pairs vs `v2.0.0-preview.2`, the parent of these changes):
   `sr_fresh` improved **1.69x** on `Flat-3KB` (`369 → 218` ns; `rx.load` **2.03x**, `212 → 104`
-  ns) and **1.59x** on `Rich-3KB` (`416 → 262` ns); `load_verified` improved **1.42–1.55x** on
+  ns) and **1.59x** on `Rich-3KB` (`416 → 262` ns); the full-check load improved **1.42–1.55x** on
   `Flat-3KB` and **1.20–1.39x** on `Rich-3KB/12KB`; `verify_only` improved **1.17–1.26x** across
   compact and non-canonical graphs.
 

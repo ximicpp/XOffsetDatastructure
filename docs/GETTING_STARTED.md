@@ -124,7 +124,7 @@ world.edit([&](WorldView& v) { v.tick = t; for (Unit& u : v.units) u.y += 1; });
 world.save_verified_into(wire);
 
 // Client: one receiver per link, one long-lived buffer reloaded again and again.
-XReceiver<XLink::from_server> rx{XUntypedBuffer::maximum_capacity(kViewLimit)};
+XReceiver<XLink::from_server> rx{maximum_capacity(kViewLimit)};
 if (XStatus s = rx.reload(held, wire); !s) ask_for_whole_state();
 held.read([](const WorldView& v) { draw(v); });       // read plain members in place
 ```
@@ -148,15 +148,16 @@ Once the client has a copy, the server stops sending the whole state:
 
 - **The client's own state** (player, inventory, own units): deltas. The server has one
   `XDeltaBaseline` per client, and each tick `save_delta_into` writes only the changed bytes; the client
-  patches its copy in place with `rx.apply_delta<T>(held, delta, cursor)`. After loss or a restart it
+  patches its copy in place with `rx.apply_delta(held, delta, cursor)`. After loss or a restart it
   returns `delta_base_mismatch`; the server `reset()`s the baseline and sends a key delta to recover. See
   [DELTA_SYNC.md](DELTA_SYNC.md) and
-  [user guide section 4.5](USER_GUIDE.md#45-delta-sync-send-only-the-changed-bytes).
+  [user guide section 4.3](USER_GUIDE.md#43-delta-sync-send-only-the-changed-bytes).
 - **Viewports of a shared world** (units and marches on the map): shared deltas. The server uses the
-  library's publisher `XSyncPublisher`; each changed entity is encoded once per tick, and every client
+  library's publisher `XSyncPublisher` (an experimental add-on, [user guide section 9](USER_GUIDE.md#9-add-ons-experimental));
+  each changed entity is encoded once per tick, and every client
   that can see it receives the same bytes; the client writes them into its own records with
   `rx.apply_sync(msg, cursor, target)`. See [SHARED_DELTA.md](SHARED_DELTA.md) and
-  [user guide section 4.6](USER_GUIDE.md#46-shared-deltas-viewport-sync).
+  [user guide section 4.3](USER_GUIDE.md#43-delta-sync-send-only-the-changed-bytes).
 
 Both kinds of delta require one generation on both ends: the handshake answers `same` (the same
 version, or versions of one add-only family) before anything is sent, and refuses a client of another
@@ -173,7 +174,7 @@ o.unit_id() = unit; o.to_x() = x; o.to_y() = y;
 if (!out.try_save_verified_into(wire, XSaveOptions{.emission = XWireEmission::dense})) return;  // out.error()
 
 // Server: bounds tier, read-only in place, no copy; then check the content against the game rules.
-XReceiver<XLink::from_client> up{XUntypedBuffer::maximum_capacity(4096)};
+XReceiver<XLink::from_client> up{maximum_capacity(4096)};
 if (auto v = up.view<MoveOrder>(wire)) {
     const MoveOrder& o = v->root();                    // const access only
     if (owns(conn_player, o.unit_id) && in_map(o.to_x, o.to_y)) move(o);
@@ -186,7 +187,7 @@ if (auto v = up.view<MoveOrder>(wire)) {
   safer), bytes starting on an 8-byte boundary, and bytes not changed or freed until the view is done.
 - Read the fields you need into the server's own state; structural checks say nothing about content, so
   the server checks player id, unit ownership and coordinate ranges.
-- To keep and modify a client's data, or forward it to another server: `up.reload<MoveOrder>(kept, wire)`
+- To keep and modify a client's data, or forward it to another server: `up.reload(kept, wire)`
   (only the full tier on this link), then rebuild with `save_compact` after modifying before sending, so
   the bytes the client wrote into holes and slack are not carried to the next hop
   ([DEPLOYMENT.md section 4.2](DEPLOYMENT.md#42-forwarding-client-uplink-data-rebuild-with-save_compact)).
@@ -225,7 +226,7 @@ player.save_verified_into(out);
   automatically.
 - When the engine disables exceptions (`-fno-exceptions`, MSVC `/EHs-c-`) the whole library still works,
   with no RTTI needed. Receive with the entry points that return `XStatus` / `XResult` (the methods of
-  `XReceiver`, `try_load_verified`, `try_reload_verified`); failures with no caller to return to, such as
+  `XReceiver`, `XBuffer<T>::try_load`); failures with no caller to return to, such as
   running out of space while modifying, call the handler set with `set_fatal_handler` and then terminate
   ([user guide section 6.2](USER_GUIDE.md#62-no-exception-builds--fno-exceptions-msvc-ehs-c-)). All three
   use-case examples are also compiled without exceptions as `*_noexc` and run in CTest.

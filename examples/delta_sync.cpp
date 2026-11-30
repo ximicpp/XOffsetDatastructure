@@ -14,7 +14,7 @@
 //
 // A server that edits the same buffer for a long time leaves holes and spare
 // capacity behind; between ticks it relayouts the buffer when
-// relayout_advised() says so (docs/USER_GUIDE.md section 4.7). Only the
+// relayout_advised() says so (docs/USER_GUIDE.md section 4.4). Only the
 // sender does that, never the client's copy.
 #include "../xbuffer_receiver.hpp"
 

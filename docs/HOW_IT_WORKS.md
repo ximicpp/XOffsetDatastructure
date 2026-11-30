@@ -40,7 +40,7 @@ another generation.
 The server builds and changes the state in place, then sends the arena bytes:
 
 ```cpp
-auto world = XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20));
+auto world = XBuffer<WorldView>::create(4096, maximum_capacity(1 << 20));
 
 auto units = world.root().units();              // a proxy: stays valid if the buffer grows
 auto u = units.emplace_back();
@@ -64,8 +64,8 @@ change and send the data again:
 ```cpp
 #include "xbuffer_receiver.hpp"
 
-XReceiver<XLink::from_server> rx{XUntypedBuffer::maximum_capacity(1 << 20)};
-auto held = XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20));
+XReceiver<XLink::from_server> rx{maximum_capacity(1 << 20)};
+auto held = XBuffer<WorldView>::create(4096, maximum_capacity(1 << 20));
 
 if (XStatus s = rx.reload(held, wire); !s) {     // no exceptions needed
     ask_for_whole_state();

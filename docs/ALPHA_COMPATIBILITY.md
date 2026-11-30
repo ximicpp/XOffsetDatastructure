@@ -93,11 +93,11 @@ reservation. This is not an external read-only mapping or a general zero-copy lo
 
 ## Verified is not an authentication protocol
 
-`XBuffer<T>::load()` uses the verified path; `XUntypedBuffer::load_verified<T>()` validates the wire,
-schema, allocator and object graph before publishing the typed root. `save_verified()` checks the typed
+`XBuffer<T>::load()` validates the wire, schema, allocator and object graph before publishing the
+typed root. `save_verified()` checks the typed
 root/schema/allocator and canonicalizes the output, but should not be described as a full object graph
-scan or authentication of malicious input. `load_unverified()` is only for raw payloads the caller
-already trusts.
+scan or authentication of malicious input. The low-level unverified load (user guide section 11) is
+only for raw payloads the caller already trusts.
 
 The signature, FNV and file SHA-256 lists in the format are for identity/integrity checks; they provide no
 sender authentication, confidentiality, MAC or digital signature. The format 3.0 wire header has no
@@ -107,7 +107,7 @@ outer protocol and protect the corresponding version/schema/length information t
 verified mark does not replace that protocol.
 
 When accepting untrusted input, the caller must bound the total wire length before allocating/loading,
-and set a reasonable `XUntypedBuffer::maximum_capacity(bytes)`. Separately bound the number of concurrent
+and set a reasonable `maximum_capacity(bytes)`. Separately bound the number of concurrent
 buffers, the aggregate memory/virtual address budget, queue lengths, execution time and cleanup after
 failure; the validity of a single buffer cannot bound total resource use. The payload limit is
 `0x7ffffff8`, but that is not a budget to reserve for each request.
@@ -121,14 +121,13 @@ long term because the arena base is stable. Compaction creates a separate buffer
 
 Container objects themselves should live in their owning arena; pass native strings/views to insertion
 interfaces rather than constructing arena-bound XString temporaries on the stack. There is no per-object
-delete; the buffer owns all objects. `get_buffer()` is a borrowed view; `copy_bytes()` is the explicit
-owning copy.
+delete; the buffer owns all objects. The low-level `get_buffer()` (user guide section 11) is a borrowed
+view; `copy_bytes()` is the explicit owning copy.
 
-`XHandle<T>` follows the C++ buffer object and cannot extend its lifetime; the buffer object must be
-destroyed after the handle. move/swap/replacement and changes of type/verified state follow the handle
-checking rules; a handle cannot be used as shared ownership across owners. A buffer, with its handles,
-proxies, baselines and scopes, is used by one thread at a time, reads included
-([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer)).
+A proxy (`XRef<T>`) cannot extend its buffer's lifetime: after the buffer is destroyed, or its content
+is replaced, the proxy is stale (reads give value-initialized results, writes fail). A proxy cannot be
+used as shared ownership across owners. A buffer, with its proxies, baselines and scopes, is used by one
+thread at a time, reads included ([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer)).
 
 The default Explicit growth can throw `XBadAlloc` when the current logical region is too small; Automatic
 is still bounded by the hard limit and OS failures. Library container changes keep the logical content

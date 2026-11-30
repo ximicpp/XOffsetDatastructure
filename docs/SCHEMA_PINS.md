@@ -5,7 +5,7 @@ any compiler for any target platform differs from that text, **compilation fails
 builds the error message gives the layout that compiler computed; in C++20/C++23 builds it names the type,
 and `schema_pin<T>()` prints the layout. When the builds of both sending and receiving ends
 (the server and each platform's clients) include the same pin file, object representation mismatches are
-found at build time, rather than at run time when `load_verified` rejects a different schema fingerprint.
+found at build time, rather than at run time when the load rejects a different schema fingerprint.
 
 ## Usage
 
@@ -41,6 +41,6 @@ found at build time, rather than at run time when `load_verified` rejects a diff
 - Each build is evaluated by its own compiler, which when cross-compiling is the target platform's
   compiler, so Windows (MinGW) client builds are bound by it too. Android and iOS clients use the C++20
   field-list build (since internal-3.2.0), see [CLIENT_TARGETS.md](CLIENT_TARGETS.md).
-- This is a build-time check and does not replace run-time validation: `load_verified` still fully
-  validates every wire.
+- This is a build-time check and does not replace run-time validation: the checked load (`XBuffer<T>::load`, `XReceiver`)
+  still validates every wire.
 - The `schema_pin_mismatch` test in CTest confirms that a mismatch really fails to compile.

@@ -1,7 +1,7 @@
 #ifndef XBUFFER_FIXED_MESSAGE_HPP
 #define XBUFFER_FIXED_MESSAGE_HPP
 
-// Fixed messages (docs/USER_GUIDE.md section 4.4): admitted records with no
+// Fixed messages (docs/FIXED_MESSAGE.md): admitted records with no
 // arena container and no implicit padding, sent as their own sizeof(T) bytes
 // once the schema handshake has bound the type. A batch is an 8-byte header
 // {count, tag} and count records; the tag is 32 bits of the type's wire

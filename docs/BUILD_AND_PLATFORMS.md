@@ -161,16 +161,16 @@ corpus byte for byte; none of them is a timing result.
 
 ## Storage and ownership rules
 
-- A strict per-buffer limit is `XUntypedBuffer::maximum_capacity(bytes)`. The default is
+- A strict per-buffer limit is `maximum_capacity(bytes)`. The default is
   64 MiB, or the initial length if larger; the payload ceiling is `0x7ffffff8`.
-  `max_capacity(bytes)` is a legacy reservation hint, not a strict limit.
 - Growth defaults to `XGrowPolicy::Explicit`; exhaustion throws `XBadAlloc`.
   `XGrowPolicy::Automatic` and `XBufferPool` are opt-in. Pool budgets bound idle
   cached reservations, not live owners or total process memory.
-- Storage is chosen when a buffer is created (`storage_kind()` reports it):
+- Storage is chosen when a buffer is created (the low-level `storage_kind()` reports it,
+  [user guide section 3.4](USER_GUIDE.md#34-storage-vm-pinned-slot-movable-slot)):
   - **VM** (a reserved virtual-memory range, address fixed for life): with an
     `XBufferPool`, with `with_storage(XStorage::Pinned)`, with Automatic growth
-    and a maximum above `XUntypedBuffer::SLOT_MAX` (256 KiB − 64 B), or when the initial
+    and a maximum above `SLOT_MAX` (256 KiB − 64 B), or when the initial
     size is above `SLOT_MAX`.
   - **Pinned slot** (a slot of the library slab, address fixed for life): a
     maximum of at most `SLOT_MAX`.
@@ -179,24 +179,23 @@ corpus byte for byte; none of them is a timing result.
 - Addresses stay fixed through Automatic growth, container mutation, save,
   `shrink_to_fit` and `reclaim_tail_pages`. On a movable slot, `grow()` may move
   the payload to a larger slot (or to VM above `SLOT_MAX`, pinned from then on),
-  and so may `reload_verified`, `begin_verified_reload` and
-  `set_growth_policy(XGrowPolicy::Automatic)`. A move invalidates root references,
-  element pointers, `allocator<T>()` results and borrowed spans; `XHandle`
-  re-resolves, and `epoch()` changes. `address_stable()` tells which case applies;
+  and so may a reload (`XReceiver::reload`) and
+  `set_growth_policy(XGrowPolicy::Automatic)`. A move invalidates plain root references,
+  element pointers and borrowed spans; proxies (`root()`) re-resolve. `address_stable()` tells which case applies;
   use `with_storage(XStorage::Pinned)` for an address that never changes.
 - `reserved_bytes()` counts page-rounded virtual address space (the slot size on
   a slot); `accessible_bytes()` counts enabled pages (the slot capacity on a
   slot), not RSS. Logical shrink retains enabled pages; `reclaim_tail_pages()`
   explicitly attempts page reclamation (a no-op on a slot). Freed slots stay in
-  the process for reuse; `XUntypedBuffer::trim_slot_storage()` discards their pages.
-- Container mutation can move or destroy elements. Borrowed spans and handles do
-  not own the buffer; the C++ buffer object must outlive its handles. Use a
+  the process for reuse; `trim_slot_storage()` discards their pages.
+- Container mutation can move or destroy elements. Borrowed spans and proxies do
+  not own the buffer; a proxy of a destroyed buffer is stale. Use a
   buffer from one thread at a time, reads included
   ([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer)).
 - Library container mutations preserve logical contents on allocation failure;
   capacities and allocator bookkeeping need not roll back. User operation
   sequences and external constructor effects are not transactions.
-- Arena memory allocated by hand (for example `XUntypedBuffer::allocator<T>()`) and not
+- Arena memory allocated by hand (the low-level `allocator<T>()`, user guide section 11) and not
   reachable from the root must be released before `save_verified`; the exact
   coverage check rejects unreachable regions.
 - Bound wire size, per-buffer capacity and aggregate in-flight work before

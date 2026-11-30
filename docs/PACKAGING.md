@@ -17,7 +17,7 @@ wires; save/load copy bytes into a working buffer rather than borrowing unaligne
 | --- | --- | --- |
 | `xbuffer-<VERSION>.tar.gz` source archive | All 32 `xbuffer*.hpp` library headers, CMake, tests/examples, required tools, every current document (`docs/*.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`) and the benchmark and demo reports they link to, plus the 851 pinned Boost/TypeLayout headers and their licenses for C++26 reflection builds | Compiler, libc++/system runtime, SDK, build outputs, experiment directories and large historical evidence |
 | `xbuffer-<VERSION>-full.tar.gz` install archive | All 32 `xbuffer*.hpp` headers, `XBuffer::xbuffer` and `XBuffer::storage`, CMake config, version/compatibility documents and licenses (C++20/C++23 installs have zero third-party headers; C++26 installs also include the 851 private dependency headers under `include/xbuffer-deps/`) | Compiler, SDK, runtime, native program binaries |
-| `xbuffer-<VERSION>-storage.tar.gz` install archive | The OS storage headers (`xbuffer_virtual_memory.hpp`, `xbuffer_slot_storage.hpp`, `xbuffer_error.hpp`, `xbuffer_config.hpp`, `xbuffer_version.hpp`), `XBuffer::storage`, CMake config, version/compatibility documents and the project license | Full XUntypedBuffer/container headers, Boost, TypeLayout, compiler, SDK, runtime |
+| `xbuffer-<VERSION>-storage.tar.gz` install archive | The OS storage headers (`xbuffer_virtual_memory.hpp`, `xbuffer_slot_storage.hpp`, `xbuffer_error.hpp`, `xbuffer_config.hpp`, `xbuffer_version.hpp`), `XBuffer::storage`, CMake config, version/compatibility documents and the project license | Full buffer/container headers, Boost, TypeLayout, compiler, SDK, runtime |
 
 The source archive's dependency closure can be checked by content lock in an extracted directory with
 no `.git`. Every relative link in a Markdown file of the archive resolves inside it: `prepare_release.py`
@@ -296,7 +296,8 @@ and a separate lifecycle model; without real business prerequisites, F stays.
 
 How much larger a client's install package gets after adding XBuffer, how much more each additional
 root schema adds, and how long one translation unit takes to compile. The measurement program is
-`tools/client_size/size_client.cpp`: after receiving a message it runs `try_load_verified`, reads fields,
+`tools/client_size/size_client.cpp`: after receiving a message it runs the checked load (`try_load_verified`, the low-level form
+under `XBuffer<T>::try_load`), reads fields,
 changes one field, `save_compact`, and dispatches on the first byte to N root schemas (`Msg1`..`MsgN`,
 each with an `XString`, two `XVector`s and a fixed-size array, with `XBUFFER_RECORD` field lists). The
 N=0 baseline is the same program without XBuffer. Built the same way as a real app: `MinSizeRel`

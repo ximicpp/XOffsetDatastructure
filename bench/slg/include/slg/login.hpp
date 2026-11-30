@@ -18,7 +18,7 @@
 // Every native receiver's state is checked equal to the application-level one.
 // After each round of LN deltas the server's players are relayouted where
 // relayout_advised() says so (LN.relayout: the hints and the relayouts, timed
-// as one pass; LN.relayouts counts the relayouts; docs/USER_GUIDE.md 4.7).
+// as one pass; LN.relayouts counts the relayouts; docs/USER_GUIDE.md 4.4).
 #pragma once
 #include <algorithm>
 #include <cstdint>

@@ -20,36 +20,37 @@ always get the same deltas):
 ```cpp
 XDeltaBaseline base;                     // what this client holds: nothing yet
 std::string d;
-buf.save_delta_into<View>(d, base);      // first call: a key delta (full state)
+buf.save_delta_into(d, base);            // buf is an XBuffer<View>; first call: a key delta (full state)
 send(d);
-// ... mutate buf in place (root<View>().units[i].hp -= 3, ...)
-if (buf.save_delta_into<View>(d, base); !d.empty()) send(d);   // only what changed
+// ... mutate buf in place (buf.edit([&](View& v) { v.units[i].hp -= 3; }), ...)
+if (buf.save_delta_into(d, base); !d.empty()) send(d);   // only what changed
 // The client lost its state or rejected a delta:
 base.reset();                            // next delta is a key delta again
 ```
 
-Receiver:
+Receiver, with the full check (section 3):
 
 ```cpp
-XUntypedBuffer view(4096, XUntypedBuffer::maximum_capacity(1 << 20));   // or a default XUntypedBuffer
+XReceiver<XLink::from_server> rx(maximum_capacity(1 << 20));
+XBuffer<View> view;                      // empty until the first key delta
 XDeltaCursor cursor;                     // which state `view` holds
-if (XStatus r = view.try_apply_delta_verified<View>(d, cursor); !r) {
+if (XStatus r = rx.apply_delta<XCheck::full>(view, d, cursor); !r) {
     ask_sender_for_key_delta();          // r.code(), r.error().message say why
 }
-const View& v = view.root<View>();       // read in place
+view.read([](const View& v) { use(v); });   // read in place
 ```
 
-`XBuffer<T>` has the same members without `<T>`. `apply_delta_verified`
-throws what `try_apply_delta_verified` returns.
-
-On a trusted link (server to server, server to client) the receiver takes
-deltas through `XReceiver` (`xbuffer_receiver.hpp`, section 3, "Trusted
-links"), which checks only the delta's framing:
+`apply_delta` returns an `XStatus` and does not throw. On a trusted link
+(server to server, server to client) the receiver's default check is admit
+(`xbuffer_receiver.hpp`, section 3, "Trusted links"), which checks only the
+delta's framing; on `XLink::from_client` the default is the full check:
 
 ```cpp
-XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
-if (XStatus r = rx.apply_delta<View>(view, d, cursor); !r) ask_sender_for_key_delta();
+if (XStatus r = rx.apply_delta(view, d, cursor); !r) ask_sender_for_key_delta();
 ```
+
+The low-level form of the full check is `apply_delta_verified<T>` /
+`try_apply_delta_verified<T>` on the untyped buffer (USER_GUIDE section 11).
 
 Several receivers of the same deltas (every subscriber of one map block) can
 share one baseline: the sender writes each delta once and sends it to all of
@@ -72,14 +73,15 @@ By default `save_delta_into` compares the whole payload with the baseline
 server marks dirty objects anyway) can say so and have only that compared:
 
 ```cpp
-auto& p = buf.root<Player>();
-p.armies[a].troops[t].count += 5;
-buf.touch(p.armies[a].troops[t]);        // this object
-p.items[k] += 1;                         // may insert and move entries
-buf.touch(p.items);                      // the map: its head and its block
+buf.edit([&](Player& p) {                // buf is an XBuffer<Player>
+    p.armies[a].troops[t].count += 5;
+    buf.touch(p.armies[a].troops[t]);    // this object
+    p.items[k] += 1;                     // may insert and move entries
+    buf.touch(p.items);                  // the map: its head and its block
+});
 XDeltaOptions o;
 o.touched_only = true;
-buf.save_delta_into<Player>(d, base, o); // compares the touched blocks only
+buf.save_delta_into(d, base, o);         // compares the touched blocks only
 ```
 
 `touch(value)` marks the object's bytes and everything it reaches (the blocks
@@ -115,7 +117,7 @@ that (`digest_mismatch`). Everything is compared, as without the option, for a
 baseline's first delta from a buffer (a key delta from a buffer that already
 keeps touches counts as that first one: the next delta compares only what was
 touched since it), after the buffer's content was replaced
-(`reload_verified`, `reset`, `swap`, a key delta applied, storage that moved),
+(a reload, `reset`, `swap`, a key delta applied, storage that moved),
 and after a touch outside the payload. A buffer that receives deltas and
 forwards them (a relay) gets the blocks each applied delta wrote as touches.
 
@@ -297,12 +299,12 @@ block or run out of bounds, a zero mask byte or an empty run,
 `invalid_payload`, `root_mismatch`, `capacity_exceeded`), plus two codes:
 `delta_base_mismatch` (the delta is for another state than the replica
 holds, or the replica holds no key delta) and `digest_mismatch`. The messages start with `apply_delta_verified<T>()`
-(`XReceiver::apply_delta<T, admit>()` for admit).
+(the name of the full check's low-level form) or `XReceiver::apply_delta<T, admit>()` for admit.
 
 ## 3. What the receiver checks
 
-The result must pass exactly what `load_verified<T>` checks of a wire of the
-same payload. A key delta is verified in full (`key`). For the others the receiver keeps, next to the cursor, a
+The result must pass exactly what the full check of a load (`XBuffer<T>::load`)
+checks of a wire of the same payload. A key delta is verified in full (`key`). For the others the receiver keeps, next to the cursor, a
 map of the bytes verification reads (per 64-byte block, one bit per byte):
 container heads, heap string terminators, set and map keys with everything
 they reach, bools, the length and padding of inline strings, the heads of
@@ -364,8 +366,7 @@ has to lie inside the used payload; what the bytes mean (the free blocks
 included) is the sender's, as for a whole wire taken with admit. No map of
 checked bytes is built or kept, and no undo copy unless the delta has a
 digest (a digest that does not match rolls the delta back as above). The cursor's map then no longer
-holds, so a full apply on the same cursor after admits (`apply_delta<T,
-XCheck::full>`, or `try_apply_delta_verified`) verifies the whole payload once
+holds, so a full apply on the same cursor after admits (`apply_delta<XCheck::full>`) verifies the whole payload once
 and builds the map again; the map is never built over a payload that was
 only admitted. `XReceiver<XLink::from_client>` applies with the full check
 only (`admit` does not compile), and `XBUFFER_FORCE_FULL_CHECK=1` (the default
@@ -381,11 +382,11 @@ without `NDEBUG` and under ASan or TSan) makes admit the full check.
   the buffer (bytes, used_end, free blocks) and the cursor exactly as they
   were: the patched bytes are rolled back from an undo copy the cursor keeps.
   A key delta rejected by its header checks changes nothing; one rejected
-  after them leaves the buffer empty (as a failed `reload_verified`) and the
+  after them leaves the buffer empty (as a failed reload) and the
   cursor cleared.
 - **Same checks as a full load.** With the full check, the patched payload
   passes exactly the verification a wire of the same payload passes in
-  `load_verified<T>` (section 3), so a delta cannot produce a payload a wire
+  `XBuffer<T>::load` (section 3), so a delta cannot produce a payload a wire
   could not. With admit (trusted links, section 3) the framing is checked and
   the payload is the sender's, as for a whole wire taken with admit.
 - **Order.** Versions count up per stream; a delta applies only to the version
@@ -396,7 +397,7 @@ without `NDEBUG` and under ASan or TSan) makes admit the full check.
 - **Empty deltas.** When nothing changed (bytes, used_end),
   `save_delta_into` writes nothing and does not advance the version.
 - **Pointers.** A successful delta starts a new buffer epoch: element pointers
-  into the previous content must not be used; `XHandle`s re-resolve. The root
+  into the previous content must not be used; proxies re-resolve. The root
   keeps its address while the root offset and the storage stay (VM and pinned
   storage never move).
 
@@ -434,9 +435,9 @@ without `NDEBUG` and under ASan or TSan) makes admit the full check.
   10 bytes are stored inline in their head.
 - **Relayout of a long-lived sender.** A sender edited in place for a long
   time keeps its holes and spare capacity, and every delta compares (and
-  every replica holds) its whole `used_end`. `relayout<T>()` between ticks
+  every replica holds) its whole `used_end`. `relayout()` between ticks
   rewrites it in place as its compact image ([USER_GUIDE.md](USER_GUIDE.md)
-  section 4.7; `relayout_advised<T>()` says when). It advances the epoch, so
+  section 4.4; `relayout_advised()` says when). It advances the epoch, so
   no delta code is involved: the next delta of a copy baseline (also with
   `touched_only`, whose touch log belongs to the old epoch) compares the
   whole payload, nearly every block differs and it is about the size of a

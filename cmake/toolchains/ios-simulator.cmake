@@ -1,5 +1,5 @@
 # iOS simulator (arm64) with Xcode's Apple clang and the iOS simulator SDK, C++20 or
-# C++23. Not yet run: it needs Xcode and an iOS simulator runtime on the Mac.
+# C++23.
 #
 #   cmake -S . -B build/iossim -G Ninja -DXBUFFER_CXX_STANDARD=20 \
 #         -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios-simulator.cmake

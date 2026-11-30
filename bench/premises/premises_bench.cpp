@@ -14,7 +14,7 @@
 //               read/write loop (logically neutral), (c) 100,000 random edits (the logical
 //               state changes; every rival is then measured on that same final state).
 //               "+relayout" (XBuffer only): the same dirty sender after one relayout()
-//               (docs/USER_GUIDE.md 4.7), which lays its content out as save_compact does.
+//               (docs/USER_GUIDE.md 4.4), which lays its content out as save_compact does.
 //   tier:       trusted (no verification: XBuffer admit, cista UNCHECKED, FlatBuffers without
 //               Verifier) and checked (safe on hostile input with a mutable result: XBuffer
 //               full, cista NONE / DEEP_CHECK, FlatBuffers Verifier + unpack). zpp::bits,
