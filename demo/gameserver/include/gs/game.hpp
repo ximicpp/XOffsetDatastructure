@@ -13,8 +13,8 @@ namespace gs {
 
 using namespace xbuffer;
 
-inline XUntypedBuffer::MaximumCapacity grow_to(std::size_t bytes) {
-    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+inline MaximumCapacity grow_to(std::size_t bytes) {
+    return maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
 // Redis keys: one value per entity, holding its saved arena bytes. Who may

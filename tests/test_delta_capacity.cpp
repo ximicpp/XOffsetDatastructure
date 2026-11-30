@@ -111,7 +111,7 @@ void fill(dc::Root& r, int n) {
 
 template <class Apply>
 void refused(const char* where, Buffer& rep, xo::XDeltaCursor& cur, const std::string& d, Apply&& apply) {
-    const std::string before(reinterpret_cast<const char*>(rep.get_buffer().data()), rep.get_buffer().size());
+    const std::string before(reinterpret_cast<const char*>(rep.raw().get_buffer().data()), rep.raw().get_buffer().size());
     const auto version = cur.version();
     const auto stream = cur.stream();
     host::largest = 0;
@@ -122,12 +122,12 @@ void refused(const char* where, Buffer& rep, xo::XDeltaCursor& cur, const std::s
          std::string(where) + ": not refused with capacity_exceeded (" + (r ? std::string("accepted") : r.error().message) + ")");
     need(host::largest <= (std::size_t(1) << 20),
          std::string(where) + ": allocated " + std::to_string(host::largest) + " bytes before refusing");
-    const std::string after(reinterpret_cast<const char*>(rep.get_buffer().data()), rep.get_buffer().size());
+    const std::string after(reinterpret_cast<const char*>(rep.raw().get_buffer().data()), rep.raw().get_buffer().size());
     need(after == before && cur.version() == version && cur.stream() == stream,
          std::string(where) + ": the refusal changed the replica or the cursor");
 }
 
-xo::XStatus full(Buffer& rep, const std::string& d, xo::XDeltaCursor& cur) { return rep.try_apply_delta_verified(d, cur); }
+xo::XStatus full(Buffer& rep, const std::string& d, xo::XDeltaCursor& cur) { return rep.raw().try_apply_delta_verified<dc::Root>(d, cur); }
 xo::XStatus admit(Buffer& rep, const std::string& d, xo::XDeltaCursor& cur) {
     static xo::XReceiver<xo::XLink::from_server> rx(xo::XUntypedBuffer::maximum_capacity(kReplicaCap));
     return rx.apply_delta<xo::XCheck::admit>(rep, d, cur);
@@ -143,14 +143,14 @@ void run(const char* name, xo::XStatus (*apply)(Buffer&, const std::string&, xo:
 
     // A key delta: refused before the buffer is reinitialised.
     {
-        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kReplicaCap));
+        Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kReplicaCap))};
         xo::XDeltaCursor cur;
         refused((std::string(name) + " key").c_str(), rep, cur, announce(key, kHuge), apply);
         need(bool(apply(rep, key, cur)), std::string(name) + ": the good key delta after the refusal");
     }
     // A delta after the key delta, as a payload growing past the capacity.
     {
-        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kReplicaCap));
+        Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kReplicaCap))};
         xo::XDeltaCursor cur;
         need(bool(apply(rep, key, cur)), std::string(name) + ": key delta");
         src.plain_root().epoch += 1;

@@ -160,7 +160,7 @@ void save_into_is_an_independent_copy() {
     t.plain_root().id = 5;
     t.save_verified_into(out);
     XBuffer<ReloadRoot> r = XBuffer<ReloadRoot>::create(4096, cap());
-    r.reload_verified(out);
+    r.raw().reload_verified<ReloadRoot>(out);
     need(r.plain_root().id == 5, "XBuffer reload_verified");
     need(r.reset().id().get() == 0, "XBuffer reset");
 }
@@ -464,7 +464,7 @@ void direct_reload_equals_reload() {
     auto out = XUntypedBuffer::load_verified<ReloadRoot>(in.save_verified<ReloadRoot>(kImage), cap());
     need(out.root<ReloadRoot>().values.back() == 7, "mutate after direct reload");
     XBuffer<ReloadRoot> typed = XBuffer<ReloadRoot>::create(4096, cap());
-    direct_reload(typed, small);
+    direct_reload(typed.raw(), small);
     need(typed.plain_root().id == 2, "XBuffer direct reload");
 }
 

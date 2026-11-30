@@ -32,6 +32,7 @@
 #include "mapdemo/rules.hpp"
 #include "mapdemo/schema_probes.hpp"
 #include "mapdemo/std_model.hpp"
+#include "xbuffer_receiver.hpp"
 
 // ---- allocation probe -------------------------------------------------------
 // Replaces the plain global operator new/delete so the frame-limit test can
@@ -857,11 +858,12 @@ void test_schema_versions() {
         XDeltaBaseline base;
         XDeltaCursor cursor;
         auto rx = XBuffer<mapdemo_v1::ViewSnapshot>::create(4096, cap_snapshot());
+        XReceiver<XLink::server_peer> link(cap_snapshot());
         std::string d;
         for (int round = 0; round < 3; ++round) {
             if (round) s2.plain_root().units[std::size_t(round)].hp ^= 1;
             (void)s2.save_delta_into(d, base);
-            ex(bool(rx.try_apply_delta_verified(d, cursor)), "a version-1 copy refused A's delta");
+            ex(bool(link.apply_delta<XCheck::full>(rx, d, cursor)), "a version-1 copy refused A's delta");
             ex(checks::snapshot_digest_of(rx.plain_root()) == checks::snapshot_digest(s2.plain_root()),
                "the patched version-1 copy differs");
         }

@@ -195,7 +195,7 @@ void random_layout(std::uint64_t seed, std::size_t blocks, unsigned free_percent
 
 std::uint32_t offset_of_block(Buffer& b, std::size_t i) {
     return std::uint32_t(reinterpret_cast<const char*>(b.plain_root().blobs[i].data.data()) -
-                         static_cast<const char*>(b.get_address()));
+                         static_cast<const char*>(b.raw().get_address()));
 }
 } // namespace
 
@@ -215,7 +215,7 @@ int main() {
     }
     {   // 40 adjacent 128 B free blocks (5 KiB): not skipped.
         auto b = make(std::vector<std::size_t>(40, 128), [] { std::vector<std::size_t> v; for (std::size_t i = 0; i < 40; ++i) v.push_back(i); return v; }());
-        need(b.free_block_bytes() + b.free_directory().bytes >= 5120, "fixture: small blocks missing");
+        need(b.raw().free_block_bytes() + b.raw().free_directory().bytes >= 5120, "fixture: small blocks missing");
         const auto gaps = emit(b, "run of small blocks");
         need(gaps.empty(), "run of small blocks: must stay dense");
     }
@@ -224,7 +224,7 @@ int main() {
         const auto at = offset_of_block(b, 0);
         release(b, {0});
         const auto gaps = emit(b, "large block");
-        const std::uint32_t skipped = 64 * 1024 - b.free_directory().bytes - 8;
+        const std::uint32_t skipped = 64 * 1024 - b.raw().free_directory().bytes - 8;
         need(gaps.size() == 1 && gaps[0].offset == at + 8 && gaps[0].bytes == skipped, "large block: not skipped");
     }
     {   // Two 4 KiB blocks separated by a live block. The directory went into
@@ -235,7 +235,7 @@ int main() {
         const auto a = offset_of_block(b, 0), c = offset_of_block(b, 2);
         release(b, {0, 2});
         const auto gaps = emit(b, "two runs");
-        const auto dir = b.free_directory();
+        const auto dir = b.raw().free_directory();
         need(dir.offset + dir.bytes == c + 4096, "two runs: the directory is not at the second block's end");
         need(gaps.size() == 1 && gaps[0].offset == a + 8 && gaps[0].bytes == 4088, "two runs: expected the first block");
         need(parse(b.save_verified(kRuns)).h.extent_count == 2, "two runs: expected two extents");

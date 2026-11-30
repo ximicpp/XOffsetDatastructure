@@ -12,6 +12,7 @@
 #include <iostream>
 
 #include "test_allocator_ctors.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 using namespace xbuffer;
 
@@ -93,8 +94,8 @@ static_assert(wire_schema_hash_v<WireRoot>() != wire_schema_hash_v<WireOther>())
 bool test_v1_admission_round_trip() {
     std::cout << "\n[TEST] v1 admission round-trip\n";
 
-    XBuffer<WireRoot> xbuf(4096);
-    auto* root = xbuf.make();
+    XBuffer<WireRoot> xbuf{XUntypedBuffer(4096)};
+    auto* root = xbuf.raw().make<WireRoot>();
     root->id = 7;
     root->title = "wire-root";
     root->blob.push_back(std::byte{0x10});
@@ -106,8 +107,8 @@ bool test_v1_admission_round_trip() {
     root->names.emplace(1, "one");
     root->names.emplace(2, "two");
 
-    assert(xbuf.matches_schema());
-    assert(xbuf.bytes().size() == xbuf.get_size());
+    assert(xbuf.raw().matches_schema<WireRoot>());
+    assert(xbuf.raw().bytes().size() == xbuf.get_size());
 
     std::string data = xbuf.save_verified();
     // The admission trait keeps its historical "v1" name; the verified wire it
@@ -142,7 +143,7 @@ bool test_v1_admission_round_trip() {
     }
     assert(threw);
 
-    XUntypedBuffer compacted = XCompactor::compact<WireRoot>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<WireRoot>(xbuf.raw());
     assert(compacted.root<WireRoot>().blob.size() == 2);
 
     std::cout << "  [OK]\n";
@@ -152,12 +153,12 @@ bool test_v1_admission_round_trip() {
 bool test_raw_load_requires_unsafe_root() {
     std::cout << "\n[TEST] raw load requires unsafe_root()\n";
 
-    XBuffer<WireRoot> xbuf(4096);
-    auto* root = xbuf.make();
+    XBuffer<WireRoot> xbuf{XUntypedBuffer(4096)};
+    auto* root = xbuf.raw().make<WireRoot>();
     root->id = 99;
     root->title = "raw";
 
-    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(xbuf.save());
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(xbuf.raw().save());
     assert(!loaded.matches_schema<WireRoot>());
 
     bool threw = false;
@@ -176,12 +177,12 @@ bool test_raw_load_requires_unsafe_root() {
 bool test_raw_span_load_requires_unsafe_root() {
     std::cout << "\n[TEST] raw span load requires unsafe_root()\n";
 
-    XBuffer<WireRoot> xbuf(4096);
-    auto* root = xbuf.make();
+    XBuffer<WireRoot> xbuf{XUntypedBuffer(4096)};
+    auto* root = xbuf.raw().make<WireRoot>();
     root->id = 1234;
     root->title = "span-raw";
 
-    std::string data = xbuf.save();
+    std::string data = xbuf.raw().save();
     auto bytes = std::span<const std::byte>(
         reinterpret_cast<const std::byte*>(data.data()), data.size());
     XUntypedBuffer loaded = XUntypedBuffer::load_unverified(bytes);

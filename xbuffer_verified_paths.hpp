@@ -421,7 +421,7 @@ namespace detail {
     // Canonical layout: image header, root at offset 40, then every block in
     // validation (pre)order, each starting where the previous one ends:
     // capacity == size, strings of at most 10 bytes inline, empty containers
-    // without storage, no holes. This is the layout XCompactor builds, written
+    // without storage, no holes (the tests' XCompactor oracle builds the same), written
     // straight from the source graph into the output string.
     template <class U> consteval bool compact_has_heads();
     template <class U> consteval bool compact_direct_supported();

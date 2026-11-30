@@ -33,8 +33,8 @@ namespace {
 
 constexpr std::size_t kPlayerLimit = 256 << 10;
 
-XUntypedBuffer::MaximumCapacity player_cap() {
-    return XUntypedBuffer::maximum_capacity(kPlayerLimit).with_growth(XGrowPolicy::Automatic);
+MaximumCapacity player_cap() {
+    return maximum_capacity(kPlayerLimit).with_growth(XGrowPolicy::Automatic);
 }
 
 struct ZoneServer {

@@ -125,10 +125,11 @@ bool test_legacy_compat() {
 bool test_grow() {
     fprintf(stderr, "\n[TEST] grow() with zero-boilerplate\n");
     XUntypedBuffer xbuf(4096);
-    auto h = xbuf.make_handle<SimplePlayer>();
-    h->id = 1; h->name = "GrowTest"; h->scores.push_back(100);
+    auto* p = xbuf.make<SimplePlayer>();
+    p->id = 1; p->name = "GrowTest"; p->scores.push_back(100);
     assert(xbuf.grow(4096));
-    assert(h->id == 1 && h->name == "GrowTest" && h->scores[0] == 100);
+    const auto& g = xbuf.root<SimplePlayer>();   // re-read after the growth
+    assert(g.id == 1 && g.name == "GrowTest" && g.scores[0] == 100);
     fprintf(stderr, "  [OK]\n");
     return true;
 }

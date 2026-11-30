@@ -290,12 +290,13 @@ bool world_ok(const World& g) {
 std::size_t offset_in(const XUntypedBuffer& b, const void* field) {
     return static_cast<std::size_t>(static_cast<const char*>(field) - static_cast<const char*>(b.get_address()));
 }
+template <class T> std::size_t offset_in(const XBuffer<T>& b, const void* field) { return offset_in(b.raw(), field); }
 
 void round_trip_and_tiers() {
     auto w = world();
     w.read([](const World& g) { CHECK(world_ok(g)); });
     const std::string wire = w.save_verified();
-    auto full = XBuffer<World>::try_load_verified(wire, cap());
+    auto full = XBuffer<World>::try_load(wire, cap());
     CHECK(full.has_value());
     if (full) CHECK(world_ok(full->plain_root()));
     XReceiver<XLink::from_client> client(cap());
@@ -303,7 +304,7 @@ void round_trip_and_tiers() {
     CHECK(view.has_value());
     if (view) CHECK(world_ok(view->root()));
     XReceiver<XLink::server_peer> peer(cap());
-    auto admitted = peer.load<World>(wire);
+    auto admitted = peer.load_untyped<World>(wire);
     CHECK(admitted.has_value());
     if (admitted) CHECK(world_ok(admitted->root<World>()));
 
@@ -317,7 +318,7 @@ void round_trip_and_tiers() {
         odd[at + Event::storage_size] = char(0xee);
         odd[at + 10] = char(0x55);   // an unused storage byte of Heal
         odd[at + 15] = char(0x66);   // a byte after the index
-        auto got = XBuffer<World>::try_load_verified(odd, cap());
+        auto got = XBuffer<World>::try_load(odd, cap());
         CHECK(got.has_value());
         if (got) {
             const World& g = got->plain_root();
@@ -328,7 +329,7 @@ void round_trip_and_tiers() {
         auto v = client.view<World>(odd);
         CHECK(v.has_value());
         if (v) CHECK(v->root().ev.unknown());
-        CHECK(peer.load<World>(odd).has_value());
+        CHECK(peer.load_untyped<World>(odd).has_value());
     }
 }
 
@@ -351,7 +352,7 @@ void shift_paths() {
               v.units[3].name.view() == kLong && v.units[4].ev.holds<Damage>() && v.units[5].name.view() == kLong);
         CHECK(v.events.size() == 3 && v.events[0].holds<Buff>() && v.events[1].empty() && v.events[2].holds<Heal>());
     });
-    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load(w.save_verified(), cap()).has_value());
 }
 
 void delta_compact_clone_relayout() {
@@ -379,7 +380,7 @@ void delta_compact_clone_relayout() {
               h.units[1].ev.empty() && h.events[1].holds<Damage>() && !h.maybe && h.maybe->empty() &&
               h.nested.get_if<Heal>()->amount == 77);
     }
-    auto compact = XBuffer<World>::try_load_verified(w.save_compact(), cap());
+    auto compact = XBuffer<World>::try_load(w.save_compact(), cap());
     CHECK(compact.has_value());
     if (compact) CHECK(compact->plain_root().ev.holds<Damage>() && compact->plain_root().units[3].name.view() == kLong);
     auto copy = w.clone();
@@ -389,7 +390,7 @@ void delta_compact_clone_relayout() {
         CHECK(v.ev.holds<Damage>() && v.units[0].ev.holds<Heal>() && v.units[3].name.view() == kLong &&
               v.events[2].get_if<Heal>()->amount == 11);
     });
-    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load(w.save_verified(), cap()).has_value());
 }
 
 void fixed_message_and_shared_delta() {
@@ -440,7 +441,7 @@ void family() {
         r.extra.emplace<Heal>(9);
     });
     const std::string w2 = c.save_verified();
-    auto b1 = XBuffer<xvar::v1::Root>::try_load_verified(w2, cap());
+    auto b1 = XBuffer<xvar::v1::Root>::try_load(w2, cap());
     CHECK(b1.has_value());
     XReceiver<XLink::from_client> client(cap());
     auto view = client.view<xvar::v1::Root>(w2);
@@ -455,7 +456,7 @@ void family() {
         // The older version edits other fields and sends the newer bytes on.
         r.level = 3;
         r.log.emplace_back().emplace<Heal>(10);
-        auto back = XBuffer<xvar::v2::Root>::try_load_verified(b1->save_verified(), cap());
+        auto back = XBuffer<xvar::v2::Root>::try_load(b1->save_verified(), cap());
         CHECK(back.has_value());
         if (back) {
             const xvar::v2::Root& n = back->plain_root();
@@ -472,7 +473,7 @@ void family() {
         r.ev.emplace<Heal>(1);
         r.log.emplace_back().emplace<Damage>(2, 3);
     });
-    auto b2 = XBuffer<xvar::v2::Root>::try_load_verified(a.save_verified(), cap());
+    auto b2 = XBuffer<xvar::v2::Root>::try_load(a.save_verified(), cap());
     CHECK(b2.has_value());
     if (b2) {
         const xvar::v2::Root& n = b2->plain_root();
@@ -482,7 +483,7 @@ void family() {
 
 void proxies_and_json() {
     auto w = world();
-    auto root = w.ref<World>();
+    auto root = w.raw().ref<World>();
     auto ev = root.ev();
     CHECK(ev.index() == 2 && !ev.empty() && ev.holds<Heal>() && !ev.holds<Damage>());
     CHECK(ev.get<Heal>().amount().get() == 42 && ev.get<Heal>().valid());

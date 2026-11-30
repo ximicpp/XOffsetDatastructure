@@ -161,7 +161,7 @@ exceptions ([GETTING_STARTED.md](GETTING_STARTED.md) section 7).
 | Save | Shard: `save_verified_into` | Storage: `put` | `Shard::save_dirty`, `Shard::logout` |
 | Load | Storage: `get` | Shard: `XReceiver<server_peer>::reload` | `Shard::login` |
 | Migration (other shard, other server) | Shard: `save_verified_into` per entity, erase, update route | New shard: `XReceiver<server_peer>::reload`, new baselines (the client gets key deltas) | `Shard::migrate_out`, `migrate_in` |
-| GM inspection, bug reports | Storage or a live shard: the bytes | A tool: `load_typed` and read | end of `main` |
+| GM inspection, bug reports | Storage or a live shard: the bytes | A tool: `XReceiver::load` and read | end of `main` |
 
 Notes:
 

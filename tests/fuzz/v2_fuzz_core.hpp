@@ -48,6 +48,9 @@
 #endif
 #include "xbuffer.hpp"
 #include "xbuffer_receiver.hpp"
+// The tests' compaction oracle (tests/support since 2.0.0; an older tree, as
+// the differential builds it, finds its own copy at the top level).
+#include "xbuffer_compactor.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -80,6 +83,16 @@ namespace xo = xbuffer;
 template <class B> decltype(auto) plain_root_of(B&& b) {
     if constexpr (requires { b.plain_root(); }) return b.plain_root();
     else return b.root();
+}
+
+// The low-level object of a typed buffer: raw() from 2.0.0 (XBuffer<T> keeps
+// XUntypedBuffer as a private base), the buffer itself in older libraries (the
+// differential's base), where the typed class derived publicly. A template, so
+// the cast of the older form is never instantiated against a newer library.
+template <class B> auto& raw_of(B& b) {
+    if constexpr (requires { b.raw(); }) return b.raw();
+    else if constexpr (std::is_const_v<B>) return static_cast<const xo::XUntypedBuffer&>(b);
+    else return static_cast<xo::XUntypedBuffer&>(b);
 }
 
 namespace fz {
@@ -441,12 +454,15 @@ Oracle oracle(const std::string& wire, bool collect_heads = false) {
 // ---------------------------------------------------------------------------
 // Library acceptors.
 // ---------------------------------------------------------------------------
-// The verified load of every acceptor. Through try_load_verified where the
-// library has it (older libraries, as built by the differential, throw).
+// The verified load of every acceptor: the low-level try_load_verified<Root>,
+// which every library has. With exceptions on, the throwing load_verified<Root>
+// must agree exactly; from 2.0.0 the public entries XBuffer<Root>::try_load and
+// load (full validation) must agree with it too: outcome, code, message and,
+// when accepted, the payload byte for byte.
 template <class Root = fz::Root>
 std::optional<xo::XBuffer<Root>> load_entry(const std::string& wire, xo::XUntypedBuffer::MaximumCapacity cap,
                                                  std::string* error) {
-    auto loaded = xo::XBuffer<Root>::try_load_verified(wire, cap);
+    auto loaded = xo::XUntypedBuffer::try_load_verified<Root>(wire, cap);
 #if !XBUFFER_NO_EXCEPTIONS
     // The throwing entry must agree exactly: outcome, code and message.
     std::optional<xo::XError> thrown;
@@ -463,13 +479,41 @@ std::optional<xo::XBuffer<Root>> load_entry(const std::string& wire, xo::XUntype
              loaded.error().message + "), load_verified threw " + xo::to_string(thrown->code) + " (" +
              thrown->message + ")");
 #endif
+    if constexpr (requires { xo::XBuffer<Root>::try_load(wire, cap); }) {
+        auto same = [&](const char* who, bool accepted, xo::XErrc code, const std::string& message,
+                        const xo::XBuffer<Root>* typed) {
+            if (accepted != bool(loaded))
+                fail(std::string(who) + (accepted ? " accepted" : " rejected (" + message + ")") +
+                     " where try_load_verified " + (loaded ? "accepted" : "rejected (" + loaded.error().message + ")"));
+            if (!accepted && (code != loaded.code() || message != loaded.error().message))
+                fail(std::string(who) + " reported " + xo::to_string(code) + " (" + message +
+                     "), try_load_verified " + xo::to_string(loaded.code()) + " (" + loaded.error().message + ")");
+            if (accepted) {
+                const auto a = raw_of(*typed).get_buffer();
+                const auto b = loaded->get_buffer();
+                if (a.size() != b.size() || std::memcmp(a.data(), b.data(), a.size()) != 0)
+                    fail(std::string(who) + " payload differs from try_load_verified");
+            }
+        };
+        auto typed = xo::XBuffer<Root>::try_load(wire, cap);
+        same("XBuffer::try_load", bool(typed), typed ? xo::XErrc::ok : typed.code(),
+             typed ? std::string() : typed.error().message, typed ? &*typed : nullptr);
+#if !XBUFFER_NO_EXCEPTIONS
+        try {
+            auto thrown_typed = xo::XBuffer<Root>::load(wire, cap);
+            same("XBuffer::load", true, xo::XErrc::ok, std::string(), &thrown_typed);
+        } catch (const xo::XException& e) {
+            same("XBuffer::load", false, e.code(), e.what(), nullptr);
+        }
+#endif
+    }
     if (!loaded) {
         if (loaded.code() == xo::XErrc::ok || loaded.error().message.empty())
             fail("try_load_verified rejected without a code and message");
         if (error) *error = loaded.error().message;
         return std::nullopt;
     }
-    return std::move(*loaded);
+    return xo::XBuffer<Root>(std::move(*loaded));
 }
 
 template <class Root = fz::Root>
@@ -499,7 +543,7 @@ Buffer& reloader() {
 }
 
 bool reload_accepts(Buffer& target, const std::string& wire, std::string* error) {
-    const auto status = target.try_reload_verified(wire);
+    const auto status = raw_of(target).template try_reload_verified<fz::Root>(wire);
     if (status) return true;
     if (error) *error = status.error().message;
     require_no_root(target, "reload_verified");
@@ -509,17 +553,17 @@ bool reload_accepts(const std::string& wire, std::string* error) { return reload
 
 // Accepted reload (or direct reload) vs fresh load of the same wire.
 void compare_reload(Buffer& fresh, Buffer& again, const char* who) {
-    const auto a = fresh.get_buffer(), b = again.get_buffer();
+    const auto a = raw_of(fresh).get_buffer(), b = raw_of(again).get_buffer();
     if (a.size() != b.size() || std::memcmp(a.data(), b.data(), a.size()) != 0)
         fail(std::string(who) + " payload differs from load_verified (stale bytes?)");
-    if (fresh.free_block_count() != again.free_block_count() ||
-        fresh.free_block_bytes() != again.free_block_bytes())
+    if (raw_of(fresh).free_block_count() != raw_of(again).free_block_count() ||
+        raw_of(fresh).free_block_bytes() != raw_of(again).free_block_bytes())
         fail(std::string(who) + " free table differs from load_verified");
     // Newly exposed tail bytes must read as zero after any earlier content.
     const auto size = again.get_size();
     if (!again.grow(4096)) fail(std::string(who) + ": buffer cannot grow");
     for (std::size_t i = size; i < again.get_size(); ++i)
-        if (again.data()[i] != 0) fail(std::string("stale byte exposed after ") + who + " growth");
+        if (raw_of(again).data()[i] != 0) fail(std::string("stale byte exposed after ") + who + " growth");
     if (again.save_verified() != fresh.save_verified())
         fail(std::string(who) + " re-save differs from load_verified re-save");
 }
@@ -586,7 +630,7 @@ Buffer& direct_slot() {
 
 using DirectToken = xo::VerifiedReloadToken<fz::Root>;
 std::optional<DirectToken> direct_begin(Buffer& target, std::size_t used, std::size_t extents, std::string* error) {
-    auto begun = target.try_begin_verified_reload<fz::Root>(used, extents);
+    auto begun = raw_of(target).template try_begin_verified_reload<fz::Root>(used, extents);
     if (begun) return std::optional<DirectToken>(std::move(*begun));
     if (error) *error = begun.error().message;
     return std::nullopt;
@@ -709,7 +753,7 @@ void check_slots(const std::string& w, bool accepted, Buffer* fresh, const std::
              " typed=" + (accepted ? "accept" : "reject"));
     if (loaded) {
         const bool small = loaded->get_size() <= xo::XBufferCore::SLOT_MAX;
-        if (small != (loaded->storage_kind() == xo::XStorageKind::MovableSlot))
+        if (small != (raw_of(*loaded).storage_kind() == xo::XStorageKind::MovableSlot))
             fail(where + ": slot load picked the wrong storage");
         compare_reload(*fresh, *loaded, "slot load");
     }
@@ -1098,7 +1142,9 @@ Buffer& clone_target() {
 }
 
 template <class B>
-void same_as_source(const B& src, const B& copy, const char* what) {
+void same_as_source(const B& typed_src, const B& typed_copy, const char* what) {
+    const auto& src = raw_of(typed_src);
+    const auto& copy = raw_of(typed_copy);
     const auto used = std::size_t(src.arena()->used_end);
     if (copy.arena()->used_end != src.arena()->used_end || std::memcmp(copy.data(), src.data(), used) != 0)
         fail(std::string(what) + " payload differs from its source");
@@ -1200,7 +1246,7 @@ void check_slot_mutation(const std::string& w, std::mt19937_64 rng, const std::s
                          const std::string& where) {
     const auto cap = xo::XUntypedBuffer::maximum_capacity(xo::XBufferCore::SLOT_MAX).with_growth(xo::XGrowPolicy::Automatic);
     auto slot = Buffer(xo::XUntypedBuffer::load_verified<fz::Root>(w, cap));
-    if (slot.storage_kind() != xo::XStorageKind::PinnedSlot) fail(where + ": expected a pinned slot");
+    if (raw_of(slot).storage_kind() != xo::XStorageKind::PinnedSlot) fail(where + ": expected a pinned slot");
     mutate_valid(plain_root_of(slot), rng);
     if (slot.save_verified() != saved_vm) fail(where + ": mutation on a pinned slot re-saves a different wire");
 }

@@ -296,7 +296,7 @@ static Prepared prep_xo(XBuffer<C> src, XoV v) {
       p.op = [&s, id_of_held] { s.src.save_verified_into(s.w); if (!s.rx.reload(s.held, s.w)) throw std::runtime_error("admit"); return id_of_held(); };
       break;
     case XoV::full:
-      p.op = [&s, id_of_held] { s.src.save_verified_into(s.w); s.held.reload_verified(s.w); if (!s.held.ok()) throw std::runtime_error("full"); return id_of_held(); };
+      p.op = [&s, id_of_held] { s.src.save_verified_into(s.w); s.held.raw().reload_verified<C>(s.w); if (!s.held.ok()) throw std::runtime_error("full"); return id_of_held(); };
       break;
     case XoV::admit_zero_runs:
       p.op = [&s, id_of_held] { s.src.save_verified_into(s.w, XSaveOptions{XWireEmission::zero_runs}); if (!s.rx.reload(s.held, s.w)) throw std::runtime_error("zr"); return id_of_held(); };

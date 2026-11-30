@@ -245,15 +245,14 @@ void clone_into_reuses_destination() {
     auto small = make_source(6, 3);
     auto dst = XUntypedBuffer::create<CloneRoot>(4096, cap());
     const auto* address = dst.get_address();
-    auto handle = dst.handle<CloneRoot>();
     big.clone_into(dst);
     need(dst.get_address() == address, "clone_into changed the payload address");
-    need(handle->values.size() == 60000, "XHandle did not follow clone_into");
+    need(dst.root<CloneRoot>().values.size() == 60000, "root after clone_into");
     const auto epoch = dst.epoch();
     small.clone_into(dst);
     need(dst.epoch() == epoch + 1, "clone_into did not advance the epoch by one");
     need(dst.get_address() == address, "clone_into changed the payload address");
-    need(handle->values.size() == 3 && handle->id == 6, "XHandle after the second clone_into");
+    need(dst.root<CloneRoot>().values.size() == 3 && dst.root<CloneRoot>().id == 6, "root after the second clone_into");
     need(used_bytes_equal(dst, small) && dst.get_size() == small.get_size(), "clone_into payload");
     need(dst.save_verified<CloneRoot>() == small.save_verified<CloneRoot>(), "clone_into save");
     // The big content's bytes do not come back through growth.

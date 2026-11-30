@@ -13,10 +13,10 @@
 // fills the added fields with their initial values.
 //
 //   evolution_ir <A|B|D> <op> [iterations]
-//     op: load_same     load_verified of the working version's image (baseline)
-//         load_old      load_verified of the old generation's image as that generation
+//     op: load_same     XBuffer<W>::load of the working version's image (baseline)
+//         load_old      XBuffer<Old>::load of the old generation's image
 //         load_upgrade  evolve_load_verified of the old generation's image
-//                       (load_verified as the old generation + upgrade)
+//                       (the verified load as the old generation + upgrade)
 // Collection is on only around the iterations (run under
 // valgrind --tool=callgrind --collect-atstart=no).
 #include <cstdio>
@@ -86,7 +86,7 @@ XUntypedBuffer::MaximumCapacity cap() { return XUntypedBuffer::maximum_capacity(
 template <typename W, typename Old>
 int run(const std::string& wire, std::string_view op, int iterations) {
     // The old generation's image of the same state (setup, not counted).
-    auto object = XBuffer<W>::load_verified(wire, cap());
+    auto object = XBuffer<W>::load(wire, cap());
     const std::string old_wire = evolve<Old>(object).save_compact();
     std::size_t sink = 0;
     auto measure = [&](auto&& body) {
@@ -95,11 +95,11 @@ int run(const std::string& wire, std::string_view op, int iterations) {
         CALLGRIND_TOGGLE_COLLECT;
     };
     if (op == "load_same") {
-        measure([&] { auto b = XBuffer<W>::load_verified(wire, cap()); sink += memory_stats(b).used_size; });
+        measure([&] { auto b = XBuffer<W>::load(wire, cap()); sink += memory_stats(b.raw()).used_size; });
     } else if (op == "load_old") {
-        measure([&] { auto b = XBuffer<Old>::load_verified(old_wire, cap()); sink += memory_stats(b).used_size; });
+        measure([&] { auto b = XBuffer<Old>::load(old_wire, cap()); sink += memory_stats(b.raw()).used_size; });
     } else if (op == "load_upgrade") {
-        measure([&] { auto b = evolve_load_verified<W>(old_wire, cap()); sink += memory_stats(b).used_size; });
+        measure([&] { auto b = evolve_load_verified<W>(old_wire, cap()); sink += memory_stats(b.raw()).used_size; });
     } else {
         std::fprintf(stderr, "unknown op %.*s\n", int(op.size()), op.data());
         return 2;

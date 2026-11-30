@@ -137,7 +137,6 @@ function(xbuffer_compile_check check_name source_file result_variable output_var
         "${PROJECT_SOURCE_DIR}/xbuffer_wire.hpp"
         "${PROJECT_SOURCE_DIR}/xbuffer_schema_hash.hpp"
         "${PROJECT_SOURCE_DIR}/xbuffer_buffer.hpp"
-        "${PROJECT_SOURCE_DIR}/xbuffer_compactor.hpp"
         "${PROJECT_SOURCE_DIR}/xbuffer_registration.hpp")
     # A toolchain's STATIC_LIBRARY override would bypass the link check.
     set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)

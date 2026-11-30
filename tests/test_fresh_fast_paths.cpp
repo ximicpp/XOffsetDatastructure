@@ -169,7 +169,7 @@ bool try_entry_fallback(Entry entry, const std::string& wire, XUntypedBuffer::Ma
                         XErrc& code) {
     (void)code;
     if (entry == Entry::xbuffer_load_verified) out = XUntypedBuffer::load_verified<FpRoot>(wire, cap);
-    else out = XBuffer<FpRoot>::load_verified(wire, cap);
+    else out = std::move(XBuffer<FpRoot>::load(wire, cap).raw());
     return true;
 }
 #endif
@@ -181,7 +181,7 @@ bool load(Entry entry, const std::string& wire, XUntypedBuffer::MaximumCapacity 
     switch (entry) {
     case Entry::receiver: {
         XReceiver<XLink::server_peer> rx(cap);
-        auto loaded = rx.load<FpRoot>(wire);
+        auto loaded = rx.load_untyped<FpRoot>(wire);
         if (!loaded) { code = loaded.code(); return false; }
         out = std::move(*loaded);
         return true;
@@ -193,9 +193,9 @@ bool load(Entry entry, const std::string& wire, XUntypedBuffer::MaximumCapacity 
         return true;
     }
     case Entry::typed_try_load_verified: {
-        auto loaded = XBuffer<FpRoot>::try_load_verified(wire, cap);
+        auto loaded = XBuffer<FpRoot>::try_load(wire, cap);
         if (!loaded) { code = loaded.code(); return false; }
-        out = std::move(*loaded);
+        out = std::move(loaded->raw());
         return true;
     }
 #if !XBUFFER_NO_EXCEPTIONS
@@ -209,7 +209,7 @@ bool load(Entry entry, const std::string& wire, XUntypedBuffer::MaximumCapacity 
         }
     case Entry::typed_load_verified:
         try {
-            out = XBuffer<FpRoot>::load_verified(wire, cap);
+            out = std::move(XBuffer<FpRoot>::load(wire, cap).raw());
             return true;
         } catch (const XException& e) {
             code = e.code();
@@ -377,7 +377,7 @@ void save_equivalence() {
         need(bool(loaded), "verified load for save");
         if (loaded) buffers.push_back(std::move(*loaded));
         XReceiver<XLink::server_peer> rx(XUntypedBuffer::maximum_capacity(std::size_t(1) << 16));
-        auto admitted = rx.load<FpRoot>(w);
+        auto admitted = rx.load_untyped<FpRoot>(w);
         need(bool(admitted), "admit load for save");
         if (admitted) buffers.push_back(std::move(*admitted));
     }
@@ -439,8 +439,8 @@ void typed_access_states() {
     need(refused(constructed), "XUntypedBuffer(data, size): refused");
     XUntypedBuffer constructed_cap(wire.data(), wire.size(), XUntypedBuffer::maximum_capacity(std::size_t(1) << 16));
     need(refused(constructed_cap), "XUntypedBuffer(data, size, cap): refused");
-    auto typed_unverified = XBuffer<FpRoot>::load_unverified(bytes);
-    need(refused(typed_unverified), "XBuffer::load_unverified: refused");
+    XBuffer<FpRoot> typed_unverified(XUntypedBuffer::load_unverified(bytes));
+    need(refused(typed_unverified.raw()), "XBuffer(XUntypedBuffer::load_unverified): refused");
 
     // A clone keeps the source's access.
     auto clone_unverified = unverified.clone();

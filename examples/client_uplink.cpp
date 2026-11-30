@@ -36,7 +36,7 @@ constexpr std::size_t kOrderLimit = 4096;  // an order is small: refuse anything
 
 struct Client {
     std::uint64_t player_id;
-    XBuffer<MoveOrder> out = XBuffer<MoveOrder>::create(512, XUntypedBuffer::maximum_capacity(kOrderLimit));
+    XBuffer<MoveOrder> out = XBuffer<MoveOrder>::create(512, maximum_capacity(kOrderLimit));
     std::string wire{};
 
     const std::string& order(std::uint32_t unit, std::int32_t x, std::int32_t y, int hops) {
@@ -69,9 +69,9 @@ struct UnitState {
 };
 
 struct Server {
-    XReceiver<XLink::from_client> up{XUntypedBuffer::maximum_capacity(kOrderLimit)};
+    XReceiver<XLink::from_client> up{maximum_capacity(kOrderLimit)};
     UnitState units[4] = {{1001, 0, 0}, {1001, 5, 5}, {1002, 9, 9}, {1002, 3, 3}};
-    XUntypedBuffer kept{512, XUntypedBuffer::maximum_capacity(kOrderLimit)};  // for orders the server keeps
+    XBuffer<MoveOrder> kept = XBuffer<MoveOrder>::create(512, maximum_capacity(kOrderLimit));  // for orders the server keeps
 
     // Read in place; check the content against the server's own state.
     bool on_order(std::uint64_t conn_player, const std::string& wire) {
@@ -98,9 +98,9 @@ struct Server {
     // Keep the client's message to change or forward it: full check, then
     // rebuild for the next hop.
     bool forward(const std::string& wire, std::string& next_hop) {
-        if (XStatus s = up.reload<MoveOrder>(kept, wire); !s) return false;  // XCheck::full on this link
-        kept.edit<MoveOrder>([](MoveOrder& o) { o.waypoints.clear(); });     // the server's own change
-        next_hop = kept.save_compact<MoveOrder>();
+        if (XStatus s = up.reload(kept, wire); !s) return false;  // XCheck::full on this link
+        kept.edit([](MoveOrder& o) { o.waypoints.clear(); });     // the server's own change
+        next_hop = kept.save_compact();
         return true;
     }
 };
@@ -137,14 +137,15 @@ int main() {
     // Forward a kept order to a battle server, which trusts its peer.
     std::string next_hop;
     failures += !server.forward(alice.order(0, 20, 30, 4), next_hop);
-    XReceiver<XLink::server_peer> peer(XUntypedBuffer::maximum_capacity(kOrderLimit));
+    XReceiver<XLink::server_peer> peer(maximum_capacity(kOrderLimit));
     auto got = peer.load<MoveOrder>(next_hop);
     failures += !got;
     if (got) {
-        const MoveOrder& o = got->root<MoveOrder>();
-        std::printf("battle server: unit %u -> (%d, %d), %zu waypoints, %zu bytes\n", o.unit_id, o.to_x, o.to_y,
-                    std::size_t(o.waypoints.size()), next_hop.size());
-        failures += o.to_x != 20 || !o.waypoints.empty();
+        failures += got->read([&](const MoveOrder& o) {
+            std::printf("battle server: unit %u -> (%d, %d), %zu waypoints, %zu bytes\n", o.unit_id, o.to_x, o.to_y,
+                        std::size_t(o.waypoints.size()), next_hop.size());
+            return o.to_x != 20 || !o.waypoints.empty();
+        });
     }
 
     std::printf("%s\n", failures == 0 ? "OK" : "FAILED");

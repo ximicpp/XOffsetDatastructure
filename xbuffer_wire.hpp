@@ -1729,7 +1729,7 @@ namespace xbuffer {
         // Vectors of at least 8 elements (not strings) keep size / slack_div
         // + 1 zeroed spare elements, so a receiver that edits them does not
         // relocate on the first insert. 0: capacity == size, byte-identical
-        // to XCompactor::compact followed by save_verified (for stored or
+        // to a member-by-member compaction followed by save_verified (for stored or
         // read-only receivers).
         std::uint32_t slack_div = 8;
     };

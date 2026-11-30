@@ -195,7 +195,7 @@ template <class T>
 void check_entries(xo::XBuffer<T>& b, const std::string& expected, bool compact, const std::string& where) {
     for (int round = 0; round < 2; ++round) {
         need(b.save_verified() == expected, where + ": save_verified");
-        need(b.xo::XUntypedBuffer::template save_verified<T>() == expected, where + ": XUntypedBuffer::save_verified");
+        need(b.raw().template save_verified<T>() == expected, where + ": XUntypedBuffer::save_verified");
         std::string out;
         b.save_verified_into(out);
         need(out == expected, where + ": save_verified_into (empty output)");
@@ -213,19 +213,19 @@ void check_entries(xo::XBuffer<T>& b, const std::string& expected, bool compact,
     }
     auto chosen = [&] { return compact ? b.save_compact() : b.save_verified(kRuns); };
     std::string out;
-    b.inband_lose();
-    need(!b.free_table_complete(), where + ": the free state is still complete");
+    b.raw().inband_lose();
+    need(!b.raw().free_table_complete(), where + ": the free state is still complete");
     b.save_verified_into(out);
-    need(b.free_table_complete(), where + ": the free state was not recomputed");
+    need(b.raw().free_table_complete(), where + ": the free state was not recomputed");
     need(out == chosen(), where + ": save_verified_into (free state lost)");
     const auto again = out;
-    b.inband_lose();
+    b.raw().inband_lose();
     b.save_verified_into(out);
     need(out == again, where + ": save_verified_into (free state lost, reused output)");
-    b.inband_lose();
+    b.raw().inband_lose();
     need(b.save_verified() == again, where + ": save_verified (free state lost)");
-    b.inband_lose();
-    need(b.xo::XUntypedBuffer::template save_verified<T>() == again, where + ": XUntypedBuffer::save_verified (free state lost)");
+    b.raw().inband_lose();
+    need(b.raw().template save_verified<T>() == again, where + ": XUntypedBuffer::save_verified (free state lost)");
 }
 
 // The default sends the compact wire, which loads with the same contents.
@@ -315,7 +315,7 @@ void check_character() {
         const auto where = "Character k = " + std::to_string(int(c.k));
         const auto i = image_of(b);
         need(!wire_prefers_compact(i.used, i.free_bytes), where + ": the free bytes alone prefer compact");
-        need(!b.spare_watched(), where + ": a head is watched");
+        need(!b.raw().spare_watched(), where + ": a head is watched");
         need((i.used >= wire_spare_scan_min) == (c.k > 4), where + ": fixture on the wrong side of 16 KiB");
         need(rule(i, root_spare(b.plain_root())) == c.compact, where + ": the rule picks the other wire");
         if (c.compact) expect_compact(b, same_character, where);
@@ -526,7 +526,7 @@ void check_spare_watch() {
         tight_rows(r, 4, 1500);
         fill(r.lane.values, 1024, 600);
         r.lane.values.resize(200);
-        need(b.spare_watched(), "watched root head: not registered");
+        need(b.raw().spare_watched(), "watched root head: not registered");
         const auto i = image_of(b);
         const std::int64_t watched = (1024 - 200) * 8;
         const std::int64_t spare = root_spare(r);
@@ -534,7 +534,7 @@ void check_spare_watch() {
                  !rule(i, spare) && rule(i, spare + watched),
              "watched root head: fixture (counted twice it would go compact)");
         expect_image(b, same_nested, "watched root head");
-        need(b.spare_watched(), "watched root head: dropped");
+        need(b.raw().spare_watched(), "watched root head: dropped");
     }
     {
         auto b = fresh<rs::Nested>();
@@ -543,7 +543,7 @@ void check_spare_watch() {
         fill(r.rows.emplace_back().values, 1024, 600);
         for (std::size_t k = 1; k < 4; ++k) fill(r.rows.emplace_back().values, 1600, 1600);
         r.rows[0].values.resize(200);
-        need(b.spare_watched(), "watched element head: not registered");
+        need(b.raw().spare_watched(), "watched element head: not registered");
         fill(r.lane.values, 1024, 200);
         const auto i = image_of(b);
         const std::int64_t watched = (1024 - 200) * 8;

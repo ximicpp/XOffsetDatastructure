@@ -2,10 +2,13 @@
 #define XBUFFER_COMPACTOR_HPP
 
 // XCompactor: copies a buffer's root object, member by member, into a new
-// tightly packed buffer, with a migrate_as strategy per type. Part of
-// xbuffer.hpp; include that header. Usage: docs/USER_GUIDE.md.
+// tightly packed buffer, with a migrate_as strategy per type. Not part of the
+// library since 2.0.0: the tests keep it as the independent oracle that
+// save_compact and relayout are compared against. Include it by its bare name
+// with tests/support on the include path after the library directory (a tree
+// from before 2.0.0 then finds its own copy).
 
-#include "xbuffer_buffer.hpp"
+#include "xbuffer.hpp"
 
 namespace xbuffer {
     // ================================================================
@@ -242,6 +245,25 @@ namespace xbuffer {
                         old_obj, new_obj, old_xbuf, new_xbuf);
                 });
         }
+    };
+}
+
+// How XCompactor copies the library's own types.
+namespace xbuffer {
+    template<> struct XCompactor::migrate_as<XString> {
+        static constexpr MigrateStrategy value = MigrateStrategy::AllocatorAware;
+    };
+    template<typename T> struct XCompactor::migrate_as<XVectorCore<T>> {
+        static constexpr MigrateStrategy value = MigrateStrategy::Container;
+    };
+    template<typename T> struct XCompactor::migrate_as<XVector<T>> {
+        static constexpr MigrateStrategy value = MigrateStrategy::Container;
+    };
+    template<typename T> struct XCompactor::migrate_as<XSet<T>> {
+        static constexpr MigrateStrategy value = MigrateStrategy::Container;
+    };
+    template<typename K, typename V> struct XCompactor::migrate_as<XMap<K, V>> {
+        static constexpr MigrateStrategy value = MigrateStrategy::Container;
     };
 }
 

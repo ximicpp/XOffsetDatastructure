@@ -714,7 +714,7 @@ void test_config_and_releases() {
     using namespace xbuffer;
     XReceiver<XLink::server_peer> rx(gs::grow_to(gs::kPlayerLimit));
     // The table gs_logic --write-config writes, as a shard loads it.
-    auto t = rx.load_typed<game::ConfigTable>(gs::build_config(60, 2));
+    auto t = rx.load<game::ConfigTable>(gs::build_config(60, 2));
     CHECK(bool(t));
     if (t) {
         const auto [version, farm] = t->read([](const game::ConfigTable& c) {

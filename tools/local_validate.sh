@@ -26,7 +26,8 @@
 #             interface (xbuffer_schema.hpp), so the field-list builds see the same code;
 #             no tracked text file has CJK characters (tools/check_no_cjk.py); no tracked
 #             file or path spells the old library name outside its allowlist
-#             (tools/check_old_name.py); and the
+#             (tools/check_old_name.py); no example names XUntypedBuffer, XBufferCore or
+#             raw() (tools/check_examples_surface.py); and the
 #             tracked files pass the release packaging closure (tools/prepare_release.py
 #             check-closure, no submodules needed): every REQUIRED_FILES entry exists,
 #             xbuffer_version.hpp agrees with XBUFFER_VERSION, every literal local include and
@@ -285,6 +286,7 @@ sys.exit(1 if bad else 0)
 PY
     python3 "$REPO/tools/check_no_cjk.py" "$REPO" || return 1
     python3 "$REPO/tools/check_old_name.py" --root "$REPO" || return 1
+    python3 "$REPO/tools/check_examples_surface.py" --root "$REPO" || return 1
     git -C "$REPO" ls-files -z |
         python3 "$REPO/tools/prepare_release.py" check-closure --source-dir "$REPO" --names-from - |
         python3 -c 'import json, sys

@@ -193,7 +193,7 @@ namespace xbuffer {
                 error = "handshake message larger than XSCHEMA_HELLO_MAX_BYTES";
                 return false;
             }
-            auto loaded = XBuffer<Message>::try_load_verified(
+            auto loaded = XBuffer<Message>::try_load(
                 std::span<const std::byte>(static_cast<const std::byte*>(data), size), receive_limit());
             if (!loaded) {
                 error = std::move(loaded).error().message;

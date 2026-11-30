@@ -98,9 +98,9 @@ std::string reload_state(const std::string& w) {
     std::string err;
     if (!reload_accepts(w, &err)) return "rejected: " + err;
     auto& b = reloader();
-    const auto bytes = b.get_buffer();
+    const auto bytes = b.raw().get_buffer();
     return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()) + "|" +
-           std::to_string(b.free_block_count()) + "|" + std::to_string(b.free_block_bytes()) + "|" + b.save_verified();
+           std::to_string(b.raw().free_block_count()) + "|" + std::to_string(b.raw().free_block_bytes()) + "|" + b.save_verified();
 }
 void compare_small_reload_off(const std::string& w, const std::string& id) {
     const auto on = reload_state(w);

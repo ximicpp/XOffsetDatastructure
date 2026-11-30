@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 BOOST = ("container", "core", "config", "throw_exception", "static_assert",
          "container_hash", "type_traits", "winapi", "intrusive", "predef")
 STORAGE = ("test_virtual_memory_storage", "test_vm_pool")
-SANITIZED = ("test_nested", "test_compaction", "test_xbuffer_api", "test_xhandle",
+SANITIZED = ("test_nested", "test_compaction", "test_xbuffer_api",
              "test_error_paths", "test_complex_nesting", "test_adaptive_reservation",
              "test_main_containers", "test_runtime_regressions", "test_mutation_failures",
              "test_wire_validation", "test_append_grow", "test_stable_storage", *STORAGE,

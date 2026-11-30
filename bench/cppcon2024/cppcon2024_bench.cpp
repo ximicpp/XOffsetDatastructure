@@ -206,7 +206,7 @@ static void bench_xbuffer() {
   put_bytes("xbuffer 4.0", w0.data(), w0.size());
   XReceiver<XLink::server_peer> rx(cap);
   {  // decoded state check, both tiers
-    auto t = rx.load<C>(w0); if (!t) throw std::runtime_error("trusted load rejected");
+    auto t = rx.load_untyped<C>(w0); if (!t) throw std::runtime_error("trusted load rejected");
     expect("xbuffer trusted", checksum(t->root<C>()), g_sum);
     auto v = XBuffer<C>::load(w0, cap); expect("xbuffer full", checksum(v.plain_root()), g_sum);
   }
@@ -219,12 +219,12 @@ static void bench_xbuffer() {
   // fresh: a new wire string and a new receiving buffer per message
   put("xbuffer 4.0", "sr_fresh", time_sr([&](size_t) {
     std::string wf = src.save_verified();
-    auto r = rx.load<C>(wf); if (!r) throw std::runtime_error("trusted load rejected");
+    auto r = rx.load_untyped<C>(wf); if (!r) throw std::runtime_error("trusted load rejected");
     return r->root<C>().id; }));
   // report-only: the full check (what an untrusted link uses)
   put("xbuffer 4.0 full", "sr_reuse", time_sr([&](size_t) {
     src.save_verified_into(w);
-    held.reload_verified(w);
+    held.raw().reload_verified<C>(w);
     if (!held.ok()) throw std::runtime_error("full reload rejected");
     return held.plain_root().id; }));
   put("xbuffer 4.0 full", "sr_fresh", time_sr([&](size_t) {
@@ -265,7 +265,7 @@ static void bench_xbuffer() {
     return held.plain_root().id; }));
   put("xbuffer 4.0 full", "sr_reuse_after_rw", time_sr([&](size_t) {
     rwb.save_verified_into(w);
-    held.reload_verified(w);
+    held.raw().reload_verified<C>(w);
     if (!held.ok()) throw std::runtime_error("full reload rejected");
     return held.plain_root().id; }));
   expect("xbuffer after rw", checksum(held.plain_root()), g_rw_sum);
@@ -283,7 +283,7 @@ static void bench_xbuffer_layout(const char* name) {
   XReceiver<XLink::server_peer> rx(cap);
   auto held = XBuffer<C>::load(wire, cap);
   expect(name, checksum(held.plain_root()), g_sum);
-  auto trusted = rx.load<C>(wire);
+  auto trusted = rx.load_untyped<C>(wire);
   if (!trusted) throw std::runtime_error("trusted layout load rejected");
   expect(name, checksum(trusted->template root<C>()), g_sum);
 
@@ -294,7 +294,7 @@ static void bench_xbuffer_layout(const char* name) {
     return held.plain_root().id;
   }));
   put(name, "sr_fresh", time_sr([&](size_t) {
-    auto fresh = rx.load<C>(src.save_verified());
+    auto fresh = rx.load_untyped<C>(src.save_verified());
     if (!fresh) throw std::runtime_error("trusted layout load rejected");
     return fresh->template root<C>().id;
   }));

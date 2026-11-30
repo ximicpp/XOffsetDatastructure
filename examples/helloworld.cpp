@@ -32,7 +32,7 @@ int main() {
     constexpr std::size_t limit = 8 * 1024 * 1024;   // hard per-buffer limit
 
     // 1. A buffer whose root is a Player.
-    auto buffer = XBuffer<Player>::create(4096, XUntypedBuffer::maximum_capacity(limit));
+    auto buffer = XBuffer<Player>::create(4096, maximum_capacity(limit));
 
     // 2. Write through the proxy: it stays valid if the buffer moves to a
     //    larger reservation, and a failed allocation is recorded in
@@ -58,7 +58,7 @@ int main() {
     std::cout << "wire: " << wire.size() << " bytes\n";
 
     // 5. The receiver checks the whole wire, then reads plain members.
-    auto restored = XBuffer<Player>::load(wire, XUntypedBuffer::maximum_capacity(limit));
+    auto restored = XBuffer<Player>::load(wire, maximum_capacity(limit));
     const bool same = restored.read([](const Player& p) {
         std::cout << "loaded: " << std::string(p.name.view()) << ", id " << p.id
                   << ", level " << p.level << ", items";

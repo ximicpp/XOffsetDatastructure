@@ -85,7 +85,7 @@ int main() {
     send_frame(to_client, player.save_compact());
 
     if (!receive_frame(to_client, frame, 1u << 20)) return 1;
-    auto received = XBuffer<Player>::load_verified(frame, XUntypedBuffer::maximum_capacity(1u << 20));
+    auto received = XBuffer<Player>::load(frame, maximum_capacity(1u << 20));
     std::printf("handshake ok (%s <-> %s); %s level %d\n", peer.label.c_str(), "example-server-1.0",
                 received.root().name().copy().c_str(), int(received.root().level()));
     return 0;

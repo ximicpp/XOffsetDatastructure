@@ -37,7 +37,7 @@ int main() {
     auto dst = XUntypedBuffer::create<ForcedRoot>(4096, cap);
     if (!rx.reload<ForcedRoot>(dst, wire)) { std::fputs("FAIL: forced admit of a valid wire\n", stderr); ++failures; }
     if (rx.reload<ForcedRoot>(dst, bad)) { std::fputs("FAIL: forced admit accepted a bad graph\n", stderr); ++failures; }
-    if (rx.load<ForcedRoot>(bad)) { std::fputs("FAIL: forced admit load accepted a bad graph\n", stderr); ++failures; }
+    if (rx.load_untyped<ForcedRoot>(bad)) { std::fputs("FAIL: forced admit load accepted a bad graph\n", stderr); ++failures; }
     // Deltas: a forced admit is apply_delta_verified (key, then a checked delta).
     XDeltaBaseline base(5);
     auto replica = XUntypedBuffer::create<ForcedRoot>(4096, cap);

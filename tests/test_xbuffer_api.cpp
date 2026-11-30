@@ -1,8 +1,7 @@
 // ============================================================================
 // Test: XUntypedBuffer API (Single-Object Model)
 // Purpose: Test the simplified single-root-object API:
-//   make<T>(), root<T>(), has_root<T>(), handle<T>(),
-//   make_handle<T>(), stats(), save(), load()
+//   make<T>(), root<T>(), has_root<T>(), stats(), save(), load()
 // ============================================================================
 
 #include <iostream>
@@ -193,7 +192,6 @@ bool test_explicit_grow_retry_contract() {
     auto* obj = xbuf.make<TestData>();
     obj->id = 7;
     obj->name = "RetryTest";
-    auto handle = xbuf.handle<TestData>();
 
     bool saw_bad_alloc = false;
     int attempted = 0;
@@ -207,7 +205,7 @@ bool test_explicit_grow_retry_contract() {
     }
 
     assert(saw_bad_alloc);
-    std::size_t size_before_retry = handle->items.size();
+    std::size_t size_before_retry = xbuf.root<TestData>().items.size();
     std::cout << "  mutation hit XBadAlloc at size=" << size_before_retry << " ... [OK]\n";
 
     bool grew = xbuf.grow(4096);
@@ -221,9 +219,8 @@ bool test_explicit_grow_retry_contract() {
     assert(reacquired.id == 7);
     assert(std::string(reacquired.name.c_str()) == "RetryTest");
     assert(reacquired.items.size() == size_before_retry + 32);
-    assert(handle->items.size() == size_before_retry + 32);
-    assert(handle->items.back() == 100031);
-    std::cout << "  grow() + root()/XHandle retry ... [OK]\n";
+    assert(xbuf.root<TestData>().items.back() == 100031);
+    std::cout << "  grow() + root() retry ... [OK]\n";
 
     return true;
 }

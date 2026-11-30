@@ -23,6 +23,7 @@
 #endif
 
 #include "../xbuffer.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 using namespace xbuffer;
 
@@ -173,8 +174,8 @@ void page_boundaries_and_capacity() {
     XUntypedBuffer buffer(512, stable_capacity(maximum));
     auto* root = buffer.make<StableScalar>();
     root->value = 123456789;
-    auto handle = buffer.handle<StableScalar>(); // Locally constructed types need no schema name.
-    assert(handle.get() == root);
+    auto proxy = buffer.ref<StableScalar>(); // Locally constructed types need no schema name.
+    assert(proxy.get_ptr() == root);
     const auto* base = buffer.get_address();
     const auto epoch = buffer.epoch();
     const auto reservation = buffer.reserved_bytes();
@@ -204,7 +205,7 @@ void page_boundaries_and_capacity() {
         assert(buffer.reserved_bytes() == reservation);
         assert(buffer.epoch() == epoch);
         assert(root == &buffer.root<StableScalar>());
-        assert(handle.get() == root);
+        assert(proxy.get_ptr() == root);
         assert(root->value == 123456789);
         assert(std::all_of(buffer.get_buffer().begin() + before,
                            buffer.get_buffer().end(), [](char byte) { return byte == 0; }));
@@ -347,7 +348,7 @@ void objects_and_relative_references_survive_growth() {
     XUntypedBuffer buffer(page * 4, stable_capacity(page * 64));
     auto* root = buffer.make<StableRoot>();
     fill_root(*root, 73);
-    auto handle = buffer.handle<StableRoot>();
+    auto proxy = buffer.ref<StableRoot>();
     auto allocator = buffer.allocator<std::int64_t>();
     auto* independent = allocator.allocate(8);
     for (std::size_t i = 0; i < 8; ++i) std::construct_at(independent + i, 9000 + i);
@@ -362,7 +363,7 @@ void objects_and_relative_references_survive_growth() {
         assert(buffer.grow(extra));
         assert(buffer.get_address() == base);
         assert(&buffer.root<StableRoot>() == root);
-        assert(handle.get() == root);
+        assert(proxy.get_ptr() == root);
         assert(root->name.data() == name);
         assert(root->numbers.data() == numbers);
         assert(root->items.data() == items);
@@ -402,7 +403,7 @@ void shrink_regrow_and_transport() {
     const auto* base = buffer.get_address();
     const auto epoch = buffer.epoch();
     const auto reservation = buffer.reserved_bytes();
-    auto handle = buffer.handle<StableRoot>();
+    auto proxy = buffer.ref<StableRoot>();
 
     for (int round = 0; round < 3; ++round) {
         const auto used = static_cast<std::size_t>(buffer.arena()->used_end);
@@ -415,7 +416,7 @@ void shrink_regrow_and_transport() {
         assert(buffer.accessible_bytes() == accessible); // Logical shrink retains enabled pages.
         assert(buffer.get_address() == base);
         assert(buffer.epoch() == epoch);
-        assert(handle.get() == root);
+        assert(proxy.get_ptr() == root);
         assert(buffer.grow(page * 3 + 7));
         assert(std::all_of(buffer.get_buffer().begin() + used,
                            buffer.get_buffer().end(), [](char byte) { return byte == 0; }));
@@ -447,7 +448,7 @@ void shrink_regrow_and_transport() {
             if (verified_path) (void)check_verified_frame(frame, buffer);
             else assert(frame.size() == buffer.get_size());
             assert(buffer.get_address() == base && &buffer.root<StableRoot>() == root);
-            assert(buffer.epoch() == epoch && handle.get() == root);
+            assert(buffer.epoch() == epoch && proxy.get_ptr() == root);
             grow_preserving_storage(buffer, page * 2 + round + 1);
             check_root(*root, 91);
 
@@ -456,11 +457,12 @@ void shrink_regrow_and_transport() {
                 : XUntypedBuffer::load_unverified(frame, limit);
             const auto* round_base = loaded.get_address();
             auto* round_root = &loaded.unsafe_root<StableRoot>();
-            auto round_handle = verified_path ? loaded.handle<StableRoot>()
-                : loaded.unsafe_handle<StableRoot>();
+            // A proxy needs a verified root: empty on the unverified path.
+            auto round_proxy = loaded.ref<StableRoot>();
+            assert(round_proxy.valid() == verified_path);
             check_root(*round_root, 91);
             grow_preserving_storage(loaded, page * 2 + round + 1);
-            assert(round_handle.get() == round_root);
+            assert(!verified_path || round_proxy.get_ptr() == round_root);
             check_root(*round_root, 91);
 
             const std::int32_t marker = 1000 + round * 10 + verified_path;
@@ -469,7 +471,7 @@ void shrink_regrow_and_transport() {
                 : loaded.save();
             assert(loaded.get_address() == round_base);
             assert(&loaded.unsafe_root<StableRoot>() == round_root);
-            assert(round_handle.get() == round_root);
+            assert(!verified_path || round_proxy.get_ptr() == round_root);
             if (verified_path) (void)check_verified_frame(repeated_frame, loaded);
             else assert(repeated_frame.size() == loaded.get_size());
 
@@ -493,7 +495,7 @@ void shrink_regrow_and_transport() {
     assert(raw.size() == buffer.arena()->used_end);
     assert(raw.size() < buffer.reserved_capacity());
     assert(buffer.get_address() == base && buffer.epoch() == epoch);
-    assert(handle.get() == root);
+    assert(proxy.get_ptr() == root);
     assert(buffer.grow(page * 2));
     check_root(*root, 91);
 
@@ -521,14 +523,14 @@ void shrink_regrow_and_transport() {
     auto verified = buffer.save_verified<StableRoot>();
     const auto header = check_verified_frame(verified, buffer);
     assert(buffer.get_address() == base && buffer.epoch() == epoch);
-    assert(handle.get() == root);
+    assert(proxy.get_ptr() == root);
     auto verified_loaded = XUntypedBuffer::load_verified<StableRoot>(verified,
         stable_capacity(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY));
-    auto verified_handle = verified_loaded.handle<StableRoot>();
+    auto verified_proxy = verified_loaded.ref<StableRoot>();
     const auto* verified_base = verified_loaded.get_address();
     assert(verified_loaded.grow(page * 2 + 1));
     assert(verified_loaded.get_address() == verified_base);
-    check_root(*verified_handle, 91);
+    check_root(*verified_proxy.get_ptr(), 91);
 
     auto bounded_verified = XUntypedBuffer::load_verified<StableRoot>(
         verified, stable_capacity(static_cast<std::size_t>(header.used_bytes) + 19));
@@ -570,7 +572,7 @@ void shrink_regrow_and_transport() {
     auto compacted = XCompactor::compact<StableRoot>(buffer);
     assert(compacted.get_address() != base);
     assert(buffer.get_address() == base);
-    assert(handle.get() == root);
+    assert(proxy.get_ptr() == root);
     check_root(*root, 91);
     check_root(compacted.root<StableRoot>(), 91);
 }
@@ -591,7 +593,7 @@ void deterministic_growth_failures() {
     XUntypedBuffer buffer(page * 4, stable_capacity(page * 64));
     auto* root = buffer.make<StableRoot>();
     fill_root(*root, 87);
-    auto handle = buffer.handle<StableRoot>();
+    auto proxy = buffer.ref<StableRoot>();
     const auto* base = buffer.get_address();
     const auto epoch = buffer.epoch();
 
@@ -614,7 +616,7 @@ void deterministic_growth_failures() {
             assert(buffer.accessible_bytes() >= target);
         assert(std::memcmp(buffer.get_buffer().data(), payload_before.data(), logical) == 0);
         assert(same_allocator_state(buffer, allocator_before));
-        assert(handle.get() == root);
+        assert(proxy.get_ptr() == root);
         check_root(*root, 87);
         check_extents(buffer);
 
@@ -631,144 +633,104 @@ void deterministic_growth_failures() {
     detail::clear_vm_failures();
 }
 
-void handle_storage_identity() {
+void storage_identity_across_moves() {
     auto source = make_lifecycle_buffer(11);
-    auto source_handle = source.handle<StableRoot>();
-    auto* transferred = source_handle.get();
+    auto* transferred = &source.root<StableRoot>();
     const auto* transferred_base = source.get_address();
     XUntypedBuffer moved(std::move(source));
-    assert(source_handle.get() == nullptr);
     assert(moved.get_address() == transferred_base);
     assert(&moved.root<StableRoot>() == transferred);
     moved.root<StableRoot>().name = "moved ownership";
 
     auto target = make_lifecycle_buffer(22);
-    auto target_handle = target.handle<StableRoot>();
-    auto moved_handle = moved.handle<StableRoot>();
     target = std::move(moved);
-    assert(moved_handle.get() == nullptr);
     assert(target.get_address() == transferred_base);
-    assert(target_handle.get() == &target.root<StableRoot>());
-    assert(target_handle->id == 11);
-    assert(target_handle->name == "moved ownership");
+    assert(&target.root<StableRoot>() == transferred);
+    assert(target.root<StableRoot>().id == 11);
+    assert(target.root<StableRoot>().name == "moved ownership");
 
-    // Fresh sources have matching epoch histories; an old destination cache must
-    // still resolve to its new storage after every assignment.
+    // Fresh sources have matching epoch histories; the destination must
+    // resolve to its new storage after every assignment.
     for (std::int32_t id = 30; id < 38; ++id) {
         auto fresh = make_lifecycle_buffer(id);
-        auto fresh_handle = fresh.handle<StableRoot>();
         const auto* fresh_base = fresh.get_address();
         target = std::move(fresh);
-        assert(fresh_handle.get() == nullptr);
         assert(target.get_address() == fresh_base);
-        assert(target_handle.get() == &target.root<StableRoot>());
-        assert(target_handle->id == id);
-        target_handle->name = "assignment ownership";
+        assert(target.root<StableRoot>().id == id);
+        target.root<StableRoot>().name = "assignment ownership";
     }
 
     auto other = make_lifecycle_buffer(99);
-    auto other_handle = other.handle<StableRoot>();
     const auto* target_base = target.get_address();
     const auto* other_base = other.get_address();
     using std::swap;
     swap(target, other);
     assert(target.get_address() == other_base);
     assert(other.get_address() == target_base);
-    assert(target_handle.get() == &target.root<StableRoot>());
-    assert(other_handle.get() == &other.root<StableRoot>());
-    assert(target_handle->id == 99);
-    assert(other_handle->id == 37);
-    other_handle->name = "swapped ownership";
-    assert(other_handle->name == "swapped ownership");
+    assert(target.root<StableRoot>().id == 99);
+    assert(other.root<StableRoot>().id == 37);
+    other.root<StableRoot>().name = "swapped ownership";
+    assert(other.root<StableRoot>().name == "swapped ownership");
     assert(target.grow(system_page_size()));
     assert(other.grow(system_page_size()));
 
-    // Self move does not release the reservation or invalidate an existing handle.
+    // Self move does not release the reservation.
     auto* self = &target;
     const auto* before_self_move = target.get_address();
     target = std::move(*self);
     assert(target.get_address() == before_self_move);
-    assert(target_handle.get() == &target.root<StableRoot>());
-    assert(target_handle->id == 99);
+    assert(target.root<StableRoot>().id == 99);
 
     target = XUntypedBuffer{};
-    assert(target_handle.get() == nullptr);
     assert(target.get_size() == 0);
     assert(target.bytes().empty());
     assert(target.get_buffer().empty());
     assert(!target.grow(1));
 }
 
-void handles_reject_different_root_types() {
+void root_types_follow_swaps_and_moves() {
     auto first = make_lifecycle_buffer(101);
     auto second = XUntypedBuffer::create<OtherStableRoot>(4096);
     second.root<OtherStableRoot>().id = 202;
-    auto first_handle = first.handle<StableRoot>();
-    auto second_handle = second.handle<OtherStableRoot>();
-    assert(first_handle.get() == &first.root<StableRoot>());
-    assert(second_handle.get() == &second.root<OtherStableRoot>());
 
     swap(first, second);
     assert(first.matches_schema<OtherStableRoot>());
     assert(second.matches_schema<StableRoot>());
-    assert(first_handle.get() == nullptr);
-    assert(second_handle.get() == nullptr);
     assert(first.root<OtherStableRoot>().id == 202);
     assert(second.root<StableRoot>().id == 101);
 
-    // A checked handle becomes usable again when its C++ object owns the
-    // corresponding type; it is not permanently tied to the original reservation.
     swap(first, second);
-    assert(first_handle.get() == &first.root<StableRoot>());
-    assert(second_handle.get() == &second.root<OtherStableRoot>());
-    assert(first_handle->id == 101 && second_handle->id == 202);
+    assert(first.root<StableRoot>().id == 101 && second.root<OtherStableRoot>().id == 202);
 
     first = std::move(second);
-    assert(first_handle.get() == nullptr);
-    assert(second_handle.get() == nullptr);
     assert(first.root<OtherStableRoot>().id == 202);
     first = make_lifecycle_buffer(303);
-    assert(first_handle.get() == &first.root<StableRoot>());
-    assert(first_handle->id == 303);
+    assert(first.root<StableRoot>().id == 303);
 
     const auto raw = first.save();
     const auto verified = first.save_verified<StableRoot>();
     first = XUntypedBuffer::load_unverified(raw);
-    assert(first_handle.get() == nullptr);
-    require_rejection([&] { (void)first.handle<StableRoot>(); });
-    auto unsafe = first.unsafe_handle<StableRoot>();
-    assert(unsafe.get() == &first.unsafe_root<StableRoot>());
-    assert(unsafe->id == 303);
-    XHandle<StableRoot> trusted_core(static_cast<XBufferCore&>(first));
-    assert(trusted_core.get() == unsafe.get());
+    require_rejection([&] { (void)first.root<StableRoot>(); });
+    assert(first.unsafe_root<StableRoot>().id == 303);
     first = XUntypedBuffer::load_verified<StableRoot>(verified);
-    assert(first_handle.get() == &first.root<StableRoot>());
-    assert(first_handle->id == 303);
+    assert(first.root<StableRoot>().id == 303);
 
     // Operating through the public base must transfer schema and admission
     // metadata with the storage, just as XUntypedBuffer's own swap does.
     second = XUntypedBuffer::create<OtherStableRoot>(4096);
     second.root<OtherStableRoot>().id = 404;
-    auto base_swap_handle = second.handle<OtherStableRoot>();
     auto& first_core = static_cast<XBufferCore&>(first);
     auto& second_core = static_cast<XBufferCore&>(second);
     first_core.swap(second_core);
     assert(first.matches_schema<OtherStableRoot>());
     assert(second.matches_schema<StableRoot>());
-    assert(first_handle.get() == nullptr);
-    assert(base_swap_handle.get() == nullptr);
     assert(first.root<OtherStableRoot>().id == 404);
     assert(second.root<StableRoot>().id == 303);
 
-    auto checked_destination = second.handle<StableRoot>();
     auto raw_source = XUntypedBuffer::load_unverified(raw);
     second_core = std::move(static_cast<XBufferCore&>(raw_source));
-    assert(checked_destination.get() == nullptr);
     require_rejection([&] { (void)second.root<StableRoot>(); });
-    require_rejection([&] { (void)second.handle<StableRoot>(); });
-    auto trusted_destination = second.unsafe_handle<StableRoot>();
-    assert(trusted_destination.get() == &second.unsafe_root<StableRoot>());
-    assert(trusted_destination->id == 303);
+    assert(second.unsafe_root<StableRoot>().id == 303);
     assert(!raw_source.unsafe_has_root<StableRoot>());
 }
 
@@ -817,8 +779,8 @@ int main() {
     objects_and_relative_references_survive_growth();
     shrink_regrow_and_transport();
     deterministic_growth_failures();
-    handle_storage_identity();
-    handles_reject_different_root_types();
+    storage_identity_across_moves();
+    root_types_follow_swaps_and_moves();
     independent_buffer_threads();
     // Last: V2 currently aligns over-aligned blocks relative to the payload
     // offset rather than the address (library defect, see report).

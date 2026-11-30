@@ -66,7 +66,7 @@ void peek() {
 void hello_round_trip() {
     const std::string hello = make_schema_hello<game::Player, game::Chat>("ios-1.12.0");
     CHECK(peek_wire_fingerprint(hello).fingerprint == wire_fingerprint_v<XSchemaHello>);
-    auto h = XBuffer<XSchemaHello>::load_verified(hello, XUntypedBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
+    auto h = XBuffer<XSchemaHello>::load(hello, XUntypedBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
     const auto& m = h.plain_root();
     CHECK(m.wire_format == 0x0300 && m.role == 0 && m.label.view() == "ios-1.12.0");
     CHECK(m.entries.size() == 2);
@@ -77,7 +77,7 @@ void hello_round_trip() {
     CHECK(m.entries[1].schema_hash == wire_schema_hash_v<game::Chat>());
     // The label is clipped to the limit, so the hello always passes it.
     const std::string long_hello = make_schema_hello<game::Player>(std::string(1000, 'L'));
-    auto lh = XBuffer<XSchemaHello>::load_verified(long_hello);
+    auto lh = XBuffer<XSchemaHello>::load(long_hello);
     CHECK(lh.plain_root().label.size() == XSCHEMA_HELLO_MAX_LABEL);
 }
 
@@ -176,7 +176,7 @@ void accept_exact() {
     CHECK(res.entries.size() == 2 && res.find(wire_root_type_id_v<game::Chat>())->verdict == XSchemaVerdict::same);
     CHECK((read_schema_ack<game::Player, game::Chat>(ack)));
     {
-        auto a = XBuffer<XSchemaHelloAck>::load_verified(ack);
+        auto a = XBuffer<XSchemaHelloAck>::load(ack);
         CHECK(a.plain_root().label.view() == "server-1" && a.plain_root().role == 1);
     }
 

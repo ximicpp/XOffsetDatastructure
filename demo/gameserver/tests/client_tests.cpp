@@ -60,8 +60,8 @@ std::string frame(std::uint8_t type, std::string_view body) {
 // The server side of one player: its state and what the client holds.
 struct FakeServer {
     FakeServer() {
-        auto p = XBuffer<game::Player>::try_create(1024, XUntypedBuffer::maximum_capacity(kPlayerLimit));
-        auto c = XBuffer<game::City>::try_create(512, XUntypedBuffer::maximum_capacity(kCityLimit));
+        auto p = XBuffer<game::Player>::try_create(1024, maximum_capacity(kPlayerLimit));
+        auto c = XBuffer<game::City>::try_create(512, maximum_capacity(kCityLimit));
         CHECK(bool(p) && bool(c));
         player.emplace(std::move(*p));
         city.emplace(std::move(*c));
@@ -370,15 +370,15 @@ void test_writer_and_compare() {
     CommandWriter w;
     std::string wire;
     CHECK(bool(w.write(42, game::CommandKind::rename, 0, 0, "a new name", wire)));
-    XReceiver<XLink::from_client> rx(XUntypedBuffer::maximum_capacity(kCommandLimit));
-    auto cmd = rx.load_typed<game::Command>(wire);
+    XReceiver<XLink::from_client> rx(maximum_capacity(kCommandLimit));
+    auto cmd = rx.load<game::Command>(wire);
     CHECK(bool(cmd));
     if (cmd)
         CHECK(cmd->read([](const game::Command& c) {
             return c.player_id == 42 && c.kind == std::uint32_t(game::CommandKind::rename) && c.text.view() == "a new name";
         }));
     CHECK(bool(w.write(42, game::CommandKind::collect, 0, 0, {}, wire)));  // the buffer is reused
-    auto again = rx.load_typed<game::Command>(wire);
+    auto again = rx.load<game::Command>(wire);
     CHECK(again && again->read([](const game::Command& c) { return c.text.view().empty(); }));
 
     FakeServer s, t;

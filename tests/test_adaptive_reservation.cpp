@@ -164,15 +164,15 @@ bool test_stable_growth_and_round_trip() {
     for (int i = 0; i < 10; ++i) assert(data->numbers[i] == i);
 
     for (int i = 10; i < 1000; ++i) data->numbers.push_back(i);
-    auto handle = buf.handle<SmallData>();
-    assert(handle.get() == data);
-    assert(handle->numbers.size() == 1000);
-    for (int i = 0; i < 1000; ++i) assert(handle->numbers[i] == i);
+    auto proxy = buf.ref<SmallData>();
+    assert(proxy.get_ptr() == data);
+    assert(proxy.get_ptr()->numbers.size() == 1000);
+    for (int i = 0; i < 1000; ++i) assert(proxy.get_ptr()->numbers[i] == i);
 
     std::string saved = buf.save();
     assert(buf.get_address() == base);
     assert(buf.epoch() == epoch);
-    assert(handle.get() == data);
+    assert(proxy.get_ptr() == data);
     XUntypedBuffer loaded = XUntypedBuffer::load_unverified(saved);
     auto& loaded_data = loaded.unsafe_root<SmallData>();
     assert(loaded_data.id == 42);
@@ -180,7 +180,7 @@ bool test_stable_growth_and_round_trip() {
     assert(loaded_data.name == "stable_growth_test");
     assert(loaded_data.numbers.size() == 1000);
     for (int i = 0; i < 1000; ++i) assert(loaded_data.numbers[i] == i);
-    std::cout << "[PASS] Raw pointers, handles, and all serialized values intact\n";
+    std::cout << "[PASS] Raw pointers, proxies, and all serialized values intact\n";
     return true;
 }
 
@@ -216,24 +216,24 @@ bool test_hard_capacity_failure() {
 bool test_typed_buffer_capacity() {
     std::cout << "\n[TEST] XBuffer capacity policies\n";
     constexpr auto limit = 64ULL * 1024;
-    XBuffer<SmallData> limited(4096, XUntypedBuffer::maximum_capacity(limit));
+    XBuffer<SmallData> limited{XUntypedBuffer(4096, XUntypedBuffer::maximum_capacity(limit))};
     assert(limited.maximum_capacity() == limit);
-    auto* data = limited.make();
+    auto* data = limited.raw().make<SmallData>();
     data->id = 123;
-    const void* base = limited.get_address();
-    const auto epoch = limited.epoch();
+    const void* base = limited.raw().get_address();
+    const auto epoch = limited.raw().epoch();
     assert(limited.grow(limit - limited.get_size()));
     assert(!limited.grow(1));
-    assert(limited.get_address() == base);
-    assert(limited.epoch() == epoch);
+    assert(limited.raw().get_address() == base);
+    assert(limited.raw().epoch() == epoch);
     assert(&limited.plain_root() == data);
     assert(limited.plain_root().id == 123);
 
-    XBuffer<SmallData> legacy(4096, XUntypedBuffer::max_capacity(limit));
+    XBuffer<SmallData> legacy{XUntypedBuffer(4096, XUntypedBuffer::max_capacity(limit))};
     assert(legacy.maximum_capacity() == XBufferCore::DEFAULT_MAXIMUM_CAPACITY);
-    XBuffer<SmallData> ordinary(4096);
+    XBuffer<SmallData> ordinary{XUntypedBuffer(4096)};
     assert(ordinary.maximum_capacity() == XBufferCore::DEFAULT_MAXIMUM_CAPACITY);
-    ordinary.make()->id = 456;
+    ordinary.raw().make<SmallData>()->id = 456;
     assert(ordinary.plain_root().id == 456);
     std::cout << "[PASS] Typed buffers preserve hint and hard-limit semantics\n";
     return true;

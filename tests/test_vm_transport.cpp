@@ -76,7 +76,6 @@ void require_rejection(Operation&& operation) {
 void check_transport(std::size_t length, const std::filesystem::path& fixture_directory) {
     auto source = make_transport(length);
     auto* root = &source.root<TransportRoot>();
-    auto handle = source.handle<TransportRoot>();
     const auto* source_base = source.get_address();
     const auto epoch = source.epoch();
     const auto wire = source.save_verified<TransportRoot>();
@@ -93,7 +92,7 @@ void check_transport(std::size_t length, const std::filesystem::path& fixture_di
     assert(header.extent_count == 0 && header.free_dir == 0 && header.free_bytes == 0);
     assert(wire == payload);
     assert(source.save_verified<TransportRoot>() == wire);
-    assert(source.get_address() == source_base && source.epoch() == epoch && handle.get() == root);
+    assert(source.get_address() == source_base && source.epoch() == epoch && &source.root<TransportRoot>() == root);
 
     // Pinned: the growth loop below checks that the address does not change.
     auto loaded = XUntypedBuffer::load_verified<TransportRoot>(wire,
@@ -167,8 +166,7 @@ void load_failures_preserve_target() {
     auto source = make_transport(65537);
     const auto wire = source.save_verified<TransportRoot>();
     auto target = make_transport(31);
-    auto handle = target.handle<TransportRoot>();
-    auto* root = handle.get();
+    auto* root = &target.root<TransportRoot>();
     const auto* base = target.get_address();
     const auto before = target.copy_bytes();
     const auto epoch = target.epoch();
@@ -179,7 +177,7 @@ void load_failures_preserve_target() {
                                detail::VmOperation::Prepare}) {
         detail::fail_next_vm_operation(failure);
         require_rejection([&] { target = XUntypedBuffer::load_verified<TransportRoot>(wire, pinned); });
-        assert(target.get_address() == base && target.epoch() == epoch && handle.get() == root);
+        assert(target.get_address() == base && target.epoch() == epoch && &target.root<TransportRoot>() == root);
         assert(target.copy_bytes() == before);
         auto retry = XUntypedBuffer::load_verified<TransportRoot>(wire);
         check_root(retry.root<TransportRoot>(), 65537);
@@ -191,7 +189,7 @@ void load_failures_preserve_target() {
     for (const auto& invalid : {corrupt_header, corrupt_graph}) {
         for (unsigned retry = 0; retry < 4; ++retry)
             require_rejection([&] { target = XUntypedBuffer::load_verified<TransportRoot>(invalid); });
-        assert(target.get_address() == base && target.epoch() == epoch && handle.get() == root);
+        assert(target.get_address() == base && target.epoch() == epoch && &target.root<TransportRoot>() == root);
         assert(target.copy_bytes() == before);
         check_root(target.root<TransportRoot>(), 31);
     }
@@ -205,8 +203,7 @@ void load_failures_preserve_target() {
 
 void save_failure_keeps_source_usable() {
     auto source = make_transport(65537);
-    auto handle = source.handle<TransportRoot>();
-    auto* root = handle.get();
+    auto* root = &source.root<TransportRoot>();
     const auto* base = source.get_address();
     const auto epoch = source.epoch();
     const auto old_size = source.get_size();
@@ -216,7 +213,7 @@ void save_failure_keeps_source_usable() {
     catch (const std::bad_alloc&) { rejected = true; }
     assert(rejected && !fail_next_allocation);
     assert(source.get_size() == old_size); // saves keep the logical length
-    assert(source.get_address() == base && source.epoch() == epoch && handle.get() == root);
+    assert(source.get_address() == base && source.epoch() == epoch && &source.root<TransportRoot>() == root);
     check_root(*root, 65537);
     auto saved = source.save_verified<TransportRoot>();
     auto loaded = XUntypedBuffer::load_verified<TransportRoot>(saved);

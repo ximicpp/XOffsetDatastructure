@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 #include "../xbuffer.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 using namespace xbuffer;
 
 struct SlotRoot {
@@ -151,7 +152,6 @@ void storage_rule() {
 void movable_grow() {
     auto b = XUntypedBuffer::create<SlotRoot>(1024);
     fill_explicit(b, 3, 40);
-    auto handle = b.handle<SlotRoot>();
     const auto holes = b.free_block_count();
     const auto hole_bytes = b.free_block_bytes();
     need(holes > 0, "the sequence leaves a hole");
@@ -168,8 +168,7 @@ void movable_grow() {
     need(b.free_block_count() == holes && b.free_block_bytes() == hole_bytes, "free table kept");
     for (auto i = used; i < b.get_size(); ++i) need(b.data()[i] == 0, "bytes above used_end read zero");
     check(b, 3, 40);
-    need(handle->id == 3, "handle reads the moved root");
-    need(handle.get() == &b.root<SlotRoot>(), "handle re-resolves");
+    need(b.root<SlotRoot>().id == 3, "root reads the moved root");
     need(b.save_verified<SlotRoot>() == wire_before, "same wire after the move");
 
     // The moved owner keeps allocating: the owner word moved with it.

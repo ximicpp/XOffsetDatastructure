@@ -16,7 +16,7 @@ out=${XBUFFER_DIFF_OUT:-$dir/build/no-exceptions-differential}
 cxx=${CXX:-g++}
 read -r -a lang <<< "${XBUFFER_DIFF_FLAGS:--std=c++26 -freflection}"
 mkdir -p "$out"
-flags=(-I"$dir" -isystem "$dir/external/typelayout/include")
+flags=(-I"$dir" -I"$dir/tests/support" -isystem "$dir/external/typelayout/include")
 for lib in container core config throw_exception static_assert container_hash type_traits winapi intrusive predef; do
     flags+=(-isystem "$dir/external/boost/libs/$lib/include")
 done

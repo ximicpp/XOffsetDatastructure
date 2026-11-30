@@ -891,7 +891,7 @@ namespace xbuffer {
             if (buffer_.grow_to(target)) return true;
             // A movable slot or a relocating buffer that is too small moves to
             // a larger owner: every pointer into the payload is invalidated
-            // (epoch), XHandles re-resolve.
+            // (epoch), proxies re-resolve.
             return (buffer_.movable() || packed_.growth_policy == XGrowPolicy::Relocating) &&
                 target > buffer_.reservation_limit() && replace_storage(target, true);
         }
@@ -3163,7 +3163,7 @@ namespace xbuffer {
         // replaces the image in place. The lineage stays, as after a move of
         // the payload: proxies re-resolve (their paths are logical), the
         // root key, typed access and the root at root_at stay. The epoch
-        // advances: plain references are invalid, XHandles re-resolve, a
+        // advances: plain references are invalid, a
         // touch log starts over at its next use, the spare watch is
         // dropped. The image's free state is exact (no free block). What the
         // old image left in [size, old used_end) is remembered as a reset

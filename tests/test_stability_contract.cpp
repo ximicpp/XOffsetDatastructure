@@ -95,13 +95,13 @@ void k5_free_space_travels_with_wire() {
     // Retire every other label: their heap blocks become holes.
     for (std::uint32_t i = 0; i < n; i += 2) sender.plain_root().items[i].label = "s";
     const auto wire = sender.save_verified();
-    const auto holes = sender.free_block_count();
+    const auto holes = sender.raw().free_block_count();
     if (holes == 0) fail("K5: fixture left no holes");
 
     auto receiver = Buffer::load(wire, cap());
-    if (receiver.free_block_count() != holes) fail("K5: reload lost hole-table entries");
-    const auto tail = receiver.arena()->used_end;
-    if (sender.arena()->used_end != tail) fail("K5: sender and receiver used_end differ");
+    if (receiver.raw().free_block_count() != holes) fail("K5: reload lost hole-table entries");
+    const auto tail = receiver.raw().arena()->used_end;
+    if (sender.raw().arena()->used_end != tail) fail("K5: sender and receiver used_end differ");
 
     // Refill the retired labels on both sides: holes are reused, the tail
     // does not move, and both sides place every block at the same offset.
@@ -109,16 +109,16 @@ void k5_free_space_travels_with_wire() {
         sender.plain_root().items[i].label = label(i);
         receiver.plain_root().items[i].label = label(i);
     }
-    if (receiver.arena()->used_end != tail) fail("K5: receiver grew the tail instead of reusing holes");
+    if (receiver.raw().arena()->used_end != tail) fail("K5: receiver grew the tail instead of reusing holes");
     if (receiver.save_verified() != sender.save_verified())
         fail("K5: receiver made different allocation decisions from the sender");
 
     // A second hop keeps the property (no degradation across hops).
     auto third = Buffer::load(receiver.save_verified(), cap());
     for (std::uint32_t i = 1; i < n; i += 2) third.plain_root().items[i].label = "t";
-    const auto tail3 = third.arena()->used_end;
+    const auto tail3 = third.raw().arena()->used_end;
     for (std::uint32_t i = 1; i < n; i += 2) third.plain_root().items[i].label = label(i);
-    if (third.arena()->used_end != tail3) fail("K5: second hop grew the tail instead of reusing holes");
+    if (third.raw().arena()->used_end != tail3) fail("K5: second hop grew the tail instead of reusing holes");
     check_contents(third.plain_root(), n, "K5 second hop");
 }
 } // namespace

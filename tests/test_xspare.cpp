@@ -158,11 +158,11 @@ void opaque_on_every_tier() {
     XReceiver<XLink::server_peer> peer(cap());
     for (auto e : emissions) {
         const std::string wire = src.save_verified(XSaveOptions{e});
-        auto full = XBuffer<sp::Root>::try_load_verified(wire, cap());
+        auto full = XBuffer<sp::Root>::try_load(wire, cap());
         CHECK(full.has_value());
         if (!full) continue;
         CHECK(newer_bytes_kept(full->plain_root()));
-        auto admitted = peer.load<sp::Root>(wire);
+        auto admitted = peer.load_untyped<sp::Root>(wire);
         CHECK(admitted.has_value());
         if (admitted) CHECK(newer_bytes_kept(admitted->root<sp::Root>()));
 
@@ -173,7 +173,7 @@ void opaque_on_every_tier() {
         r.name.assign("x");
         r.items.pop_back();
         for (const std::string& again : {full->save_compact(), full->save_verified()}) {
-            auto back = XBuffer<sp::Root>::try_load_verified(again, cap());
+            auto back = XBuffer<sp::Root>::try_load(again, cap());
             CHECK(back.has_value());
             if (back) {
                 CHECK(back->plain_root().level == 99 && back->plain_root().name.view() == "x");

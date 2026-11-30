@@ -53,7 +53,7 @@ std::string old_client_message() {
 template <typename Player>
 void round_trip() {
     const std::string wire = old_client_message<Player>();
-    auto back = XBuffer<Player>::load_verified(wire, XUntypedBuffer::maximum_capacity(1 << 20));
+    auto back = XBuffer<Player>::load(wire, XUntypedBuffer::maximum_capacity(1 << 20));
     const auto& p = back.plain_root();
     CHECK(p.name.view() == "old client" && p.level == 7 && p.slots[1][2] == 5);
     CHECK(p.items.size() == 1 && p.items[0].rarity == game_v1::Rarity::legendary);
@@ -72,7 +72,7 @@ void optional_round_trip() {
     h.marks.emplace_back();
     h.marks.emplace_back() = std::int64_t{-3};
     h.rarity = optional_v1::Rarity::legendary;
-    auto back = XBuffer<optional_v1::Hero>::load_verified(b.save_compact(), XUntypedBuffer::maximum_capacity(1 << 20));
+    auto back = XBuffer<optional_v1::Hero>::load(b.save_compact(), XUntypedBuffer::maximum_capacity(1 << 20));
     const auto& r = back.plain_root();
     CHECK(r.id == 4 && r.stats && r.stats->mp == 20 && r.title && r.title->view() == "a title longer than an inline string");
     CHECK(r.marks.size() == 2 && !r.marks[0] && r.marks[1] && *r.marks[1] == -3);
@@ -89,7 +89,7 @@ void variant_round_trip() {
     h.log.emplace_back();
     h.last.emplace() = std::int32_t{8};
     h.nested.emplace<XVariant<std::uint8_t, variant_v1::Rarity>>() = variant_v1::Rarity::rare;
-    auto back = XBuffer<variant_v1::Hero>::load_verified(b.save_compact(), XUntypedBuffer::maximum_capacity(1 << 20));
+    auto back = XBuffer<variant_v1::Hero>::load(b.save_compact(), XUntypedBuffer::maximum_capacity(1 << 20));
     const auto& r = back.plain_root();
     CHECK(r.id == 5 && r.ev.get_if<variant_v1::Hit>() && r.ev.get_if<variant_v1::Hit>()->amount == 30);
     CHECK(r.log.size() == 2 && r.log[0].holds<variant_v1::Move>() && r.log[1].empty());

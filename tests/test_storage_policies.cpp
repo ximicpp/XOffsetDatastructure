@@ -41,22 +41,22 @@ void automatic_growth_and_limits() {
     assert(buffer.growth_policy() == XGrowPolicy::Automatic);
     auto* root = &buffer.plain_root();
     root->marker = 0x12345678;
-    const auto base = buffer.get_address();
-    const auto epoch = buffer.epoch();
+    const auto base = buffer.raw().get_address();
+    const auto epoch = buffer.raw().epoch();
     const auto initial = buffer.get_size();
     root->values.push_back(0);
     auto* values = root->values.data();
     for (std::uint32_t i = 1; i < 20'000; ++i) root->values.push_back(i);
     assert(buffer.get_size() > initial && buffer.get_size() <= limit);
-    assert(buffer.get_address() == base && &buffer.plain_root() == root);
-    assert(root->values.data() == values && buffer.epoch() == epoch);
+    assert(buffer.raw().get_address() == base && &buffer.plain_root() == root);
+    assert(root->values.data() == values && buffer.raw().epoch() == epoch);
     for (std::uint32_t i = 0; i < root->values.size(); ++i) assert(root->values[i] == i);
 
-    const auto used = buffer.arena()->used_end;
+    const auto used = buffer.raw().arena()->used_end;
     const auto logical = buffer.get_size();
     const auto capacity = root->values.capacity();
     bad_alloc([&] { root->values.reserve(limit / sizeof(std::uint32_t) + 1); });
-    assert(buffer.arena()->used_end == used && buffer.get_size() == logical);
+    assert(buffer.raw().arena()->used_end == used && buffer.get_size() == logical);
     assert(root->values.capacity() == capacity && root->values[19'999] == 19'999);
 
     const auto wire = buffer.save_verified();
@@ -70,7 +70,7 @@ void automatic_growth_and_limits() {
     explicit_load.set_growth_policy(XGrowPolicy::Automatic);
     explicit_load.plain_root().text = std::string(60'000, 'x');
 
-    auto raw = XUntypedBuffer::load_unverified(buffer.copy_bytes(), automatic);
+    auto raw = XUntypedBuffer::load_unverified(buffer.raw().copy_bytes(), automatic);
     assert(raw.growth_policy() == XGrowPolicy::Automatic);
     auto* raw_allocation = raw.arena()->allocate_aligned(32'768, 8);
     assert(raw_allocation);
@@ -95,16 +95,16 @@ void failures_and_ownership() {
             XUntypedBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
         auto* root = &buffer.plain_root();
         root->values.push_back(71);
-        const auto old = buffer.copy_bytes();
+        const auto old = buffer.raw().copy_bytes();
         const auto logical = buffer.get_size();
-        const auto base = buffer.get_address();
+        const auto base = buffer.raw().get_address();
         const auto capacity = root->values.capacity();
         detail::fail_next_vm_operation(fault);
         bad_alloc([&] { root->values.reserve(32'768); });
-        assert(buffer.get_size() == logical && buffer.copy_bytes() == old);
-        assert(buffer.get_address() == base && root->values.capacity() == capacity);
+        assert(buffer.get_size() == logical && buffer.raw().copy_bytes() == old);
+        assert(buffer.raw().get_address() == base && root->values.capacity() == capacity);
         root->values.reserve(32'768);
-        assert(root->values[0] == 71 && buffer.get_address() == base);
+        assert(root->values[0] == 71 && buffer.raw().get_address() == base);
         detail::clear_vm_failures();
     }
 
@@ -128,7 +128,7 @@ void failures_and_ownership() {
 void automatic_reuses_before_growing() {
     auto buffer = XBuffer<PolicyRoot>::create(4096,
         XUntypedBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
-    const auto alloc = fixed_detail::allocator_ref_of(buffer.arena());
+    const auto alloc = fixed_detail::allocator_ref_of(buffer.raw().arena());
     auto* left = fixed_detail::allocate_dynamic_bytes(alloc, 2048, 8);
     // V2 retires the exact block (its size is derived by the owner) into the
     // host free table. A smaller request is served by splitting that block
@@ -139,10 +139,10 @@ void automatic_reuses_before_growing() {
     auto* reused = fixed_detail::allocate_dynamic_bytes(alloc, 1800, 8);
     assert(reused == left && buffer.get_size() == logical);
     // (In-band, the end of the retired block holds the free directory.)
-    assert(buffer.free_block_count() == 1 &&
-           buffer.free_block_bytes() + buffer.free_directory().bytes == 2048 - 1800);
+    assert(buffer.raw().free_block_count() == 1 &&
+           buffer.raw().free_block_bytes() + buffer.raw().free_directory().bytes == 2048 - 1800);
     fixed_detail::retire_dynamic_bytes(alloc, reused, 1800);
-    auto* aligned = buffer.arena()->allocate_aligned(32'768, 32'768);
+    auto* aligned = buffer.raw().arena()->allocate_aligned(32'768, 32'768);
     assert(reinterpret_cast<std::uintptr_t>(aligned) % 32'768 == 0);
     assert(buffer.get_size() > logical && buffer.get_size() <= limit);
 }
@@ -160,9 +160,9 @@ void nested_mutation_failure_after_successful_growth() {
     root.source.second = std::string(8192, 'b');
     buffer.shrink_to_fit();
     const auto before_logical = buffer.get_size();
-    const auto before_used = buffer.arena()->used_end;
-    const auto base = buffer.get_address();
-    const auto epoch = buffer.epoch();
+    const auto before_used = buffer.raw().arena()->used_end;
+    const auto base = buffer.raw().get_address();
+    const auto epoch = buffer.raw().epoch();
     // V2 blocks have no header: a string block is round8(size + 1).
     const auto block = [](std::size_t bytes) { return (bytes + 7u) & ~std::size_t(7); };
     const auto first_copy_bytes = block(root.source.first.size() + 1);
@@ -174,8 +174,8 @@ void nested_mutation_failure_after_successful_growth() {
     // allocates and grows successfully; the second exceeds the hard limit.
     bad_alloc([&] { root.rows.push_back(root.source); });
     assert(buffer.get_size() > before_logical && buffer.get_size() <= hard_limit);
-    assert(buffer.arena()->used_end > before_used);
-    assert(buffer.get_address() == base && buffer.epoch() == epoch);
+    assert(buffer.raw().arena()->used_end > before_used);
+    assert(buffer.raw().get_address() == base && buffer.raw().epoch() == epoch);
     const auto check_original = [](const NestedPolicyRoot& value) {
         assert(value.rows.size() == 1);
         assert(value.rows[0].first == "old first" && value.rows[0].second == "old second");
@@ -202,8 +202,8 @@ void reclaim_integration() {
     auto* root = &buffer.plain_root();
     root->marker = 99;
     for (std::uint32_t i = 0; i < 100; ++i) root->values.push_back(i);
-    const auto base = buffer.get_address();
-    const auto epoch = buffer.epoch();
+    const auto base = buffer.raw().get_address();
+    const auto epoch = buffer.raw().epoch();
     const auto wire = buffer.save_verified();
     buffer.shrink_to_fit(); // saves leave the logical length; trimming is explicit
     const auto logical = buffer.get_size();
@@ -211,11 +211,11 @@ void reclaim_integration() {
     const auto reclaimed = buffer.reclaim_tail_pages();
     assert(reclaimed.complete() && reclaimed.inaccessible_bytes > 0);
     assert(buffer.get_size() == logical && buffer.accessible_bytes() < before);
-    assert(buffer.get_address() == base && buffer.epoch() == epoch);
+    assert(buffer.raw().get_address() == base && buffer.raw().epoch() == epoch);
     assert(buffer.save_verified() == wire);
     root->values.reserve(20'000);
     assert(root->marker == 99 && root->values[99] == 99);
-    assert(buffer.get_address() == base && buffer.epoch() == epoch);
+    assert(buffer.raw().get_address() == base && buffer.raw().epoch() == epoch);
     assert(buffer.reclaim_tail_pages().complete());
     XUntypedBuffer empty;
     assert(empty.reclaim_tail_pages().complete());
@@ -233,13 +233,13 @@ void pooled_verified_lifecycle() {
         root->marker = 123;
         root->text = std::string(50'000, 'a');
         root->values.push_back(42);
-        first = buffer.get_address();
+        first = buffer.raw().get_address();
         wire = buffer.save_verified();
     }
     assert(pool.stats().cached_blocks == 1);
     {
         auto buffer = XBuffer<PolicyRoot>::load(wire, options);
-        assert(buffer.get_address() == first && pool.stats().cached_blocks == 0);
+        assert(buffer.raw().get_address() == first && pool.stats().cached_blocks == 0);
         assert(buffer.plain_root().marker == 123 && buffer.plain_root().values[0] == 42);
         auto moved = std::move(buffer);
         moved.plain_root().values.push_back(43); // owner index follows pooled storage
@@ -249,11 +249,11 @@ void pooled_verified_lifecycle() {
     {
         // Empty construction must clear reused logical bytes and prior graph.
         auto clean = XBuffer<PolicyRoot>::create(4096, options);
-        assert(clean.get_address() == first);
+        assert(clean.raw().get_address() == first);
         assert(clean.plain_root().marker == 0 && clean.plain_root().text.empty() && clean.plain_root().values.empty());
-        const auto offset = clean.arena()->used_end;
+        const auto offset = clean.raw().arena()->used_end;
         const auto n = clean.get_size();
-        for (auto i = offset; i < n; ++i) assert(clean.data()[i] == 0);
+        for (auto i = offset; i < n; ++i) assert(clean.raw().data()[i] == 0);
     }
     // A load makes no owner record (one is made on its first use), and a
     // graph failure must not leave cached addresses registered.

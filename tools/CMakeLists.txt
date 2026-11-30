@@ -1,5 +1,6 @@
 add_executable(bench_compare bench_compare.cpp)
 configure_xbuffer_target(bench_compare)
+target_include_directories(bench_compare PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 
 # Exact target-matrix inventory verifier.
 add_executable(check_signature_matrix check_signature_matrix.cpp)

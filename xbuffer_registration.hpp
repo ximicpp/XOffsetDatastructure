@@ -6,7 +6,7 @@
 // registrations of its containers. Part of xbuffer.hpp;
 // include that header. Usage: docs/USER_GUIDE.md.
 
-#include "xbuffer_compactor.hpp"
+#include "xbuffer_buffer.hpp"
 
 namespace xbuffer {
 
@@ -29,8 +29,7 @@ struct is_byte_copy_safe<xbuffer::XMap<K, V>>
 } // namespace xbuffer
 
 // ============================================================================
-// Registration macros: XCompactor migration strategy registration.
-// Must be placed at global namespace scope.
+// Registration macros. Must be placed at global namespace scope.
 // ============================================================================
 
 // Namespace sentinel -- detects accidental use inside a namespace block.
@@ -109,24 +108,5 @@ struct _XBuffer_NS_Sentinel {};
     };                                                                         \
     template<> struct xbuffer::StableEraseOrdinaryMembers<Type>  \
         : ::std::true_type {};
-
-// How XCompactor copies the library's own types.
-namespace xbuffer {
-    template<> struct XCompactor::migrate_as<XString> {
-        static constexpr MigrateStrategy value = MigrateStrategy::AllocatorAware;
-    };
-    template<typename T> struct XCompactor::migrate_as<XVectorCore<T>> {
-        static constexpr MigrateStrategy value = MigrateStrategy::Container;
-    };
-    template<typename T> struct XCompactor::migrate_as<XVector<T>> {
-        static constexpr MigrateStrategy value = MigrateStrategy::Container;
-    };
-    template<typename T> struct XCompactor::migrate_as<XSet<T>> {
-        static constexpr MigrateStrategy value = MigrateStrategy::Container;
-    };
-    template<typename K, typename V> struct XCompactor::migrate_as<XMap<K, V>> {
-        static constexpr MigrateStrategy value = MigrateStrategy::Container;
-    };
-}
 
 #endif // XBUFFER_REGISTRATION_HPP

@@ -261,7 +261,7 @@ int main() {
     need(loaded.read([](const Root& r) { return r.items.size() == 2 && r.level == 3; }), "load");
 
     XReceiver<XLink::server_peer> peer(XUntypedBuffer::maximum_capacity(1u << 20));
-    need(static_cast<bool>(peer.load_typed<Root>(image)), "receiver load");
+    need(static_cast<bool>(peer.load<Root>(image)), "receiver load");
     XReceiver<XLink::from_client> uplink(XUntypedBuffer::maximum_capacity(1u << 20));
     need(static_cast<bool>(uplink.view<Root>(image)), "receiver view");
 

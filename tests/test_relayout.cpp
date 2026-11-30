@@ -7,8 +7,8 @@
 //     relayouts and relayouts the hint advises;
 //   - the values stay (save_compact with slack 0 before and after), the image
 //     is save_compact's (with its slack) or, when that is not smaller, the
-//     plain one or nothing; proxies (the root's and nested ones) and XHandles
-//     read the same values; edits after it give the content a mirror gets;
+//     plain one or nothing; proxies (the root's and nested ones) read the
+//     same values; edits after it give the content a mirror gets;
 //   - refusals change nothing: a pin scope (edit, read, build), a recorded
 //     failure, no verified root of T, an injected storage failure, a failed
 //     scratch allocation;
@@ -115,6 +115,7 @@ struct Churn {
     static std::size_t lo(std::size_t base) { return base / 2; }
     static std::size_t hi(std::size_t base) { return (std::max<std::size_t>)(2, base + base / 2); }
     std::size_t rnd(std::size_t n) { return std::size_t(rng() % (std::max<std::size_t>)(1, n)); }
+    void step(Buffer& b, bool touch) { step(b.raw(), touch); }
     void step(xo::XUntypedBuffer& b, bool touch) {
         const unsigned op = unsigned(rng() % 8);
         need(b.edit<Hero>([&](Hero& r) {
@@ -188,7 +189,7 @@ struct Churn {
 // the plain one, or the old image when neither is smaller), used_end never
 // grows, the free state is exact and empty after a change.
 void checked_relayout(Buffer& b, const char* where) {
-    xo::XUntypedBuffer& x = b;
+    xo::XUntypedBuffer& x = b.raw();
     const auto values = b.save_compact(kPlain);
     const auto slack = b.save_compact();
     const auto old_image = image_of(x);
@@ -214,13 +215,13 @@ void checked_relayout(Buffer& b, const char* where) {
 // relayouts; every receiver equals the sender after every tick.
 void streams(double k, int ticks, int every) {
     auto s = make_state(k);
-    xo::XUntypedBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s.raw();
     struct Stream {
         const char* name;
         xo::XDeltaBaseline base;
         xo::XDeltaOptions options;
         bool admit;
-        Buffer rx{4096, cap()};
+        Buffer rx{xo::XUntypedBuffer(4096, cap())};
         xo::XDeltaCursor cursor{};
         int keys = 0;
     };
@@ -238,7 +239,6 @@ void streams(double k, int ticks, int every) {
     st.push_back({"compare_all_digest", xo::XDeltaBaseline{}, digest, true});
     xo::XReceiver<xo::XLink::from_server> receiver(xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 26));
     auto ref = s.root();
-    auto handle = s.handle();
     auto nested = s.root().equips()[2];
     Churn churn(k);
     std::string d;
@@ -255,7 +255,7 @@ void streams(double k, int ticks, int every) {
             const auto before = used_of(sx);
             checked_relayout(s, "streams");
             relayouts += used_of(sx) < before;
-            need(ref.level().get() == level && handle->level == level, "root proxy or handle after relayout");
+            need(ref.level().get() == level, "root proxy after relayout");
             need(ref.equips().size() == equips, "proxy container after relayout");
             need(nested.id().get() == nested_id && nested.attributes().size() == nested_n,
                  "nested proxy after relayout");
@@ -265,10 +265,10 @@ void streams(double k, int ticks, int every) {
             if (d.empty()) continue;
             x.keys += stats.key;
             const xo::XStatus r = x.admit ? receiver.apply_delta(x.rx, d, x.cursor)
-                                          : x.rx.try_apply_delta_verified(d, x.cursor);
+                                          : x.rx.raw().try_apply_delta_verified<rl::Hero>(d, x.cursor);
             need(r.has_value(), std::string(x.name) + ": apply rejected at tick " + std::to_string(t) + ": " +
                                     r.error().message);
-            need(same_image(sx, x.rx), std::string(x.name) + ": receiver differs at tick " + std::to_string(t));
+            need(same_image(sx, x.rx.raw()), std::string(x.name) + ": receiver differs at tick " + std::to_string(t));
         }
     }
     need(relayouts > 0, "no relayout shed anything");
@@ -288,7 +288,7 @@ void refusals() {
     auto s = make_state(1);
     Churn churn(1);
     for (int i = 0; i < 3000; ++i) churn.step(s, false);
-    xo::XUntypedBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s.raw();
     const auto image = image_of(sx);
     const auto epoch = sx.epoch();
     auto unchanged = [&](const char* what) {
@@ -333,7 +333,7 @@ void refusals() {
         auto big = make_state(64, 3);
         Churn bc(64, 5);
         for (int i = 0; i < 2000; ++i) bc.step(big, false);
-        xo::XUntypedBuffer& bx = big;
+        xo::XUntypedBuffer& bx = big.raw();
         const auto big_image = image_of(bx);
         const auto big_epoch = bx.epoch();
         xo::XErrc code = xo::XErrc::ok;
@@ -380,7 +380,7 @@ void tail() {
     auto s = make_state(4, 21);
     Churn churn(4, 23);
     for (int i = 0; i < 5000; ++i) churn.step(s, false);
-    xo::XUntypedBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s.raw();
     const auto old_used = used_of(sx);
     checked_relayout(s, "tail");
     const auto used = used_of(sx);
@@ -422,7 +422,7 @@ void shapes() {
         // Fresh: the slack image is larger than used_end; the plain one or
         // nothing, never growth.
         auto s = make_state(1);
-        xo::XUntypedBuffer& sx = s;
+        xo::XUntypedBuffer& sx = s.raw();
         const auto used = used_of(sx);
         checked_relayout(s, "fresh");
         need(used_of(sx) <= used, "fresh: relayout grew the image");
@@ -439,7 +439,7 @@ void shapes() {
             r.trail.resize(10);
             for (std::uint64_t i = 0; i < 64; ++i) r.items[i] = rl::Item{};
         }), "explicit edits");
-        xo::XUntypedBuffer& sx = s;
+        xo::XUntypedBuffer& sx = s.raw();
         const auto used = used_of(sx);
         checked_relayout(s, "explicit");
         need(used_of(sx) < used, "explicit: nothing shed");
@@ -469,7 +469,7 @@ void hint() {
     static_assert(EpochTagProbe::relayout_epoch_tag(0xffffffffull) != EpochTagProbe::relayout_epoch_tag(0x100000000ull));
 
     auto s = make_state(1);
-    xo::XUntypedBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s.raw();
     need(!s.relayout_advised(), "advised on fresh content");
     need(!s.relayout_advised(), "advised on fresh content (second call)");
     need(!sx.relayout_advised<rl::Other>(), "advised for another root type");
@@ -499,9 +499,9 @@ void hint() {
     need(copy.relayout_advised(), "clone of advised content not advised");
     // A dense reload keeps the layout: advised; a compact one: not.
     auto receiver = Buffer::create(4096, cap());
-    receiver.reload_verified(s.save_verified({.emission = xo::XWireEmission::dense}));
+    receiver.raw().reload_verified<rl::Hero>(s.save_verified({.emission = xo::XWireEmission::dense}));
     need(receiver.relayout_advised(), "dense reload of advised content not advised");
-    receiver.reload_verified(s.save_compact());
+    receiver.raw().reload_verified<rl::Hero>(s.save_compact());
     need(!receiver.relayout_advised(), "compact reload advised");
     // A swap: each buffer measures its new content.
     auto fresh = make_state(1);
@@ -527,7 +527,7 @@ void hint() {
             r.trail.reserve(30000);
             for (int i = 0; i < 30000; ++i) r.trail.push_back(rl::Position{float(i), 1.f, 2.f});
         }), "big fresh build");
-        xo::XUntypedBuffer& bx = big;
+        xo::XUntypedBuffer& bx = big.raw();
         const auto used_before = used_of(bx);
         need(used_before > 300 * 1024, "big fresh buffer expected > 300 KiB");
         const auto image_before = image_of(bx);

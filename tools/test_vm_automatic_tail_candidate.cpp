@@ -39,9 +39,9 @@ void check(detail::VmOperation fault, bool inject_os, bool inject_host, bool exc
     fixed_detail::retire_dynamic_bytes(alloc, cached, 512);
     std::memset(tail, 0x5a, 128);
     b.shrink_to_fit();
-    const auto used = b.arena()->used_end;
+    const auto used = b.raw().arena()->used_end;
     const auto logical = b.get_size();
-    const auto base = b.get_address();
+    const auto base = b.raw().get_address();
     const auto previous_failures = injected_host_failures;
     if (inject_os) detail::fail_next_vm_operation(fault);
     if (inject_host && XBUFFER_CANDIDATE_TAIL_FLUSH) fail_host_allocation = true;
@@ -52,11 +52,11 @@ void check(detail::VmOperation fault, bool inject_os, bool inject_host, bool exc
     } catch (const XBadAlloc&) { threw = true; }
     fail_host_allocation = false;
     detail::clear_vm_failures();
-    assert(b.get_address() == base && b.plain_root().marker == 42);
+    assert(b.raw().get_address() == base && b.plain_root().marker == 42);
     for (unsigned i = 0; i < 128; ++i) assert(tail[i] == 0x5a);
     if (inject_os || exceed_max) {
         assert(!expanded && threw == inject_os);
-        assert(b.get_size() == logical && b.arena()->used_end == used);
+        assert(b.get_size() == logical && b.raw().arena()->used_end == used);
         // Cache transfer may precede a failed OS operation. It does not promise
         // byte-for-byte rollback of allocator bookkeeping or OOM reclamation.
         assert(b.allocator_state()->free_bytes ==

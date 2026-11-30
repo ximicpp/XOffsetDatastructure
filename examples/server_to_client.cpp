@@ -35,7 +35,7 @@ constexpr std::size_t kViewLimit = 1 << 20;  // the largest WorldView either end
 
 struct Server {
     XBuffer<WorldView> world =
-        XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(kViewLimit));
+        XBuffer<WorldView>::create(4096, maximum_capacity(kViewLimit));
     std::string wire;  // reused for every send: no host allocation once it has its size
 
     Server() {
@@ -91,8 +91,8 @@ bool unframe(const std::string& in, std::string& wire) {
 // ---- client -------------------------------------------------------------------
 
 struct Client {
-    XReceiver<XLink::from_server> rx{XUntypedBuffer::maximum_capacity(kViewLimit)};
-    XBuffer<WorldView> held = XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(kViewLimit));
+    XReceiver<XLink::from_server> rx{maximum_capacity(kViewLimit)};
+    XBuffer<WorldView> held = XBuffer<WorldView>::create(4096, maximum_capacity(kViewLimit));
     std::string wire;
     bool has_view = false;
 

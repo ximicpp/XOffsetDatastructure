@@ -64,7 +64,6 @@ template <class F> void reject_registration(F&& operation) {
 
 void registration_failure_preserves_owners() {
     auto existing = make_buffer(42);
-    auto checked = existing.handle<RegistryRoot>();
     const auto* base = existing.get_address();
     const auto frame = existing.save_verified<RegistryRoot>();
     const auto before = existing.copy_bytes();
@@ -81,7 +80,7 @@ void registration_failure_preserves_owners() {
         existing = std::move(loaded);
     });
     assert(existing.get_address() == base && existing.copy_bytes() == before);
-    assert(checked->value == 42);
+    assert(existing.root<RegistryRoot>().value == 42);
     assert(existing.grow(4096));
     auto alloc = existing.allocator<std::int64_t>();
     auto* p = alloc.allocate(1);
@@ -173,20 +172,19 @@ void transfer_matrix() {
     auto first = make_buffer(11);
     auto second = make_buffer(22);
     auto allocator = first.allocator<std::int64_t>();
-    auto handle = first.handle<RegistryRoot>();
     auto* original_base = first.get_address();
     detail::fail_next_registry_registration();
     const auto before = host_allocations.load(std::memory_order_relaxed);
     {
         XUntypedBuffer moved(std::move(first));
-        assert(!handle && moved.get_address() == original_base);
+        assert(moved.get_address() == original_base);
         first.swap(second);
         static_cast<XBufferCore&>(second) = std::move(static_cast<XBufferCore&>(moved));
         first = std::move(second);
         first.swap(first);
         auto& self = first;
         first = std::move(self);
-        assert(first.get_address() == original_base && handle->value == 11);
+        assert(first.get_address() == original_base && first.root<RegistryRoot>().value == 11);
         assert(XBufferCore::owner_from_arena_noexcept(allocator.arena()) == &first);
     }
     assert(host_allocations.load(std::memory_order_relaxed) == before);
@@ -214,10 +212,6 @@ void std_swap_matches_member_swap() {
     auto a = load(31), b = load(32), c = load(31), d = load(32);
     auto* base_a = a.get_address();
     auto* base_b = b.get_address();
-    auto handle_a = a.handle<RegistryRoot>();
-    auto handle_b = b.handle<RegistryRoot>();
-    auto handle_c = c.handle<RegistryRoot>();
-    auto handle_d = d.handle<RegistryRoot>();
     auto allocator_a = a.allocator<std::int64_t>();
     auto allocator_b = b.allocator<std::int64_t>();
     const auto epoch_a = a.epoch(), epoch_b = b.epoch();
@@ -229,7 +223,6 @@ void std_swap_matches_member_swap() {
     assert(a.root<RegistryRoot>().value == 32 && b.root<RegistryRoot>().value == 31);
     // One invalidation per move: a and b each took part in two of the three.
     assert(a.epoch() == epoch_a + 2 && b.epoch() == epoch_b + 2);
-    assert(bool(handle_a) == bool(handle_c) && bool(handle_b) == bool(handle_d));
     assert(XBufferCore::owner_from_arena_noexcept(allocator_b.arena()) == &a);
     assert(XBufferCore::owner_from_arena_noexcept(allocator_a.arena()) == &b);
     assert(a.copy_bytes() == c.copy_bytes() && b.copy_bytes() == d.copy_bytes());

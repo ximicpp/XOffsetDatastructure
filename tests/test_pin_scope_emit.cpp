@@ -78,7 +78,7 @@ bool in_scope(Buf& b, Scope s, F&& f) {
         b.read([&](const Player&) { f(); });
         return true;
     case Scope::build:
-        return b.build<Player>([&](Player& p) {
+        return b.raw().build<Player>([&](Player& p) {
             p.id = 9;
             p.name = "built again, with a name long enough for a heap block";
             for (int i = 0; i < 64; ++i) p.items.push_back(i);
@@ -126,7 +126,9 @@ struct Snapshot {
     std::string bytes;
     const void* data = nullptr;
     explicit Snapshot(const XUntypedBuffer& b) : bytes(image_of(b)), data(b.bytes().data()) {}
+    explicit Snapshot(const Buf& b) : Snapshot(b.raw()) {}
     bool same(const XUntypedBuffer& b) const { return data == b.bytes().data() && image_of(b) == bytes; }
+    bool same(const Buf& b) const { return same(b.raw()); }
 };
 
 // ---- Image entries: emit(b, wire) writes the image into wire (an entry that
@@ -141,15 +143,15 @@ struct ImageEntry {
 };
 
 const ImageEntry kImageEntries[] = {
-    {"XUntypedBuffer::save", [](Buf& b, std::string& w) { return thrown_code([&] { w.clear(); w = static_cast<XUntypedBuffer&>(b).save(); }); }, true, true},
-    {"XUntypedBuffer::save_verified", [](Buf& b, std::string& w) { return thrown_code([&] { w.clear(); w = static_cast<XUntypedBuffer&>(b).save_verified<Player>(); }); }, true},
-    {"XUntypedBuffer::save_verified_into", [](Buf& b, std::string& w) { return thrown_code([&] { static_cast<XUntypedBuffer&>(b).save_verified_into<Player>(w); }); }, true},
+    {"XUntypedBuffer::save", [](Buf& b, std::string& w) { return thrown_code([&] { w.clear(); w = b.raw().save(); }); }, true, true},
+    {"XUntypedBuffer::save_verified", [](Buf& b, std::string& w) { return thrown_code([&] { w.clear(); w = b.raw().save_verified<Player>(); }); }, true},
+    {"XUntypedBuffer::save_verified_into", [](Buf& b, std::string& w) { return thrown_code([&] { b.raw().save_verified_into<Player>(w); }); }, true},
     {"XUntypedBuffer::try_save_verified", [](Buf& b, std::string& w) {
-        auto r = static_cast<XUntypedBuffer&>(b).try_save_verified<Player>();
+        auto r = b.raw().try_save_verified<Player>();
         w = r ? *r : std::string();
         return result_code(r);
     }, false},
-    {"XUntypedBuffer::try_save_verified_into", [](Buf& b, std::string& w) { return result_code(static_cast<XUntypedBuffer&>(b).try_save_verified_into<Player>(w)); }, false},
+    {"XUntypedBuffer::try_save_verified_into", [](Buf& b, std::string& w) { return result_code(b.raw().try_save_verified_into<Player>(w)); }, false},
     {"XBuffer::save_verified", [](Buf& b, std::string& w) { return thrown_code([&] { w.clear(); w = b.save_verified(); }); }, true},
     {"XBuffer::save_verified_into", [](Buf& b, std::string& w) { return thrown_code([&] { b.save_verified_into(w); }); }, true},
     {"XBuffer::try_save_verified", [](Buf& b, std::string& w) {
@@ -179,7 +181,7 @@ bool check_image(const ImageEntry& e, Scope scope) {
         CHECK(in == XErrc::borrowed);
         CHECK(wire.empty());
         CHECK(unchanged);
-        CHECK(!b.pinned());
+        CHECK(!b.raw().pinned());
         wire = "keep";
         CHECK(e.emit(b, wire) == XErrc::ok);   // after the scope: the same call succeeds
     } else {
@@ -221,26 +223,26 @@ std::span<char> fresh_span() {
 
 const DeltaEntry kDeltaEntries[] = {
     {"XUntypedBuffer::save_delta", [](Buf& b, XDeltaBaseline& base, std::string& d) {
-        return thrown_code([&] { d.clear(); d = static_cast<XUntypedBuffer&>(b).save_delta<Player>(base); });
+        return thrown_code([&] { d.clear(); d = b.raw().save_delta<Player>(base); });
     }, true},
     {"XUntypedBuffer::save_delta_into(string)", [](Buf& b, XDeltaBaseline& base, std::string& d) {
-        return thrown_code([&] { (void)static_cast<XUntypedBuffer&>(b).save_delta_into<Player>(d, base); });
+        return thrown_code([&] { (void)b.raw().save_delta_into<Player>(d, base); });
     }, true},
     {"XUntypedBuffer::save_delta_into(span)", [](Buf& b, XDeltaBaseline& base, std::string& d) {
         std::size_t n = 0;
-        const XErrc code = thrown_code([&] { n = static_cast<XUntypedBuffer&>(b).save_delta_into<Player>(fresh_span(), base); });
+        const XErrc code = thrown_code([&] { n = b.raw().save_delta_into<Player>(fresh_span(), base); });
         return span_result(code, n, d);
     }, true},
     {"XUntypedBuffer::try_save_delta", [](Buf& b, XDeltaBaseline& base, std::string& d) {
-        auto r = static_cast<XUntypedBuffer&>(b).try_save_delta<Player>(base);
+        auto r = b.raw().try_save_delta<Player>(base);
         d = r ? *r : std::string();
         return result_code(r);
     }, false},
     {"XUntypedBuffer::try_save_delta_into(string)", [](Buf& b, XDeltaBaseline& base, std::string& d) {
-        return result_code(static_cast<XUntypedBuffer&>(b).try_save_delta_into<Player>(d, base));
+        return result_code(b.raw().try_save_delta_into<Player>(d, base));
     }, false},
     {"XUntypedBuffer::try_save_delta_into(span)", [](Buf& b, XDeltaBaseline& base, std::string& d) {
-        auto r = static_cast<XUntypedBuffer&>(b).try_save_delta_into<Player>(fresh_span(), base);
+        auto r = b.raw().try_save_delta_into<Player>(fresh_span(), base);
         return span_result(result_code(r), r ? *r : 0, d);
     }, false},
     {"XBuffer::save_delta", [](Buf& b, XDeltaBaseline& base, std::string& d) {
@@ -275,12 +277,12 @@ bool same_state(Buf& sender, Buf& replica) {
 bool check_delta(const DeltaEntry& e, Scope scope) {
     const char* name = e.name;
     auto b = make_sender();
-    Buf rep(4096, XUntypedBuffer::maximum_capacity(8u << 20));
+    Buf rep{XUntypedBuffer(4096, XUntypedBuffer::maximum_capacity(8u << 20))};
     XDeltaBaseline base;
     XDeltaCursor cursor;
     std::string d;
     CHECK(e.emit(b, base, d) == XErrc::ok && !d.empty());   // the key delta, outside any scope
-    CHECK(rep.try_apply_delta_verified(d, cursor));
+    CHECK(rep.raw().try_apply_delta_verified<Player>(d, cursor));
     d = "keep";
     XErrc in = XErrc::unspecified;
     bool unchanged = false, ok_in = false;
@@ -300,12 +302,12 @@ bool check_delta(const DeltaEntry& e, Scope scope) {
     } else {
         CHECK(in == XErrc::ok);   // a delta made inside the scope
     }
-    if (!d.empty()) CHECK(rep.try_apply_delta_verified(d, cursor));
+    if (!d.empty()) CHECK(rep.raw().try_apply_delta_verified<Player>(d, cursor));
     CHECK(same_state(b, rep));
     // The stream goes on: the next change's delta follows the replica's state.
     b.root().level() = 1234;
     CHECK(e.emit(b, base, d) == XErrc::ok && !d.empty());
-    const auto next = rep.try_apply_delta_verified(d, cursor);
+    const auto next = rep.raw().try_apply_delta_verified<Player>(d, cursor);
     CHECK(next);
     CHECK(rep.read([](const Player& p) { return p.level; }) == 1234 && same_state(b, rep));
     return true;
@@ -321,18 +323,18 @@ struct CopyEntry {
 
 const CopyEntry kCopyEntries[] = {
     {"XUntypedBuffer::clone", [](const Buf& s, Buf& d) {
-        return thrown_code([&] { static_cast<XUntypedBuffer&>(d) = static_cast<const XUntypedBuffer&>(s).clone(); });
+        return thrown_code([&] { d.raw() = s.raw().clone(); });
     }, true},
     {"XUntypedBuffer::clone_into", [](const Buf& s, Buf& d) {
-        return thrown_code([&] { static_cast<const XUntypedBuffer&>(s).clone_into(static_cast<XUntypedBuffer&>(d)); });
+        return thrown_code([&] { s.raw().clone_into(d.raw()); });
     }, true},
     {"XUntypedBuffer::try_clone", [](const Buf& s, Buf& d) {
-        auto r = static_cast<const XUntypedBuffer&>(s).try_clone();
-        if (r) static_cast<XUntypedBuffer&>(d) = std::move(*r);
+        auto r = s.raw().try_clone();
+        if (r) d.raw() = std::move(*r);
         return result_code(r);
     }, false},
     {"XUntypedBuffer::try_clone_into", [](const Buf& s, Buf& d) {
-        return result_code(static_cast<const XUntypedBuffer&>(s).try_clone_into(static_cast<XUntypedBuffer&>(d)));
+        return result_code(s.raw().try_clone_into(d.raw()));
     }, false},
     {"XBuffer::clone", [](const Buf& s, Buf& d) { return thrown_code([&] { d = s.clone(); }); }, true},
     {"XBuffer::clone_into", [](const Buf& s, Buf& d) { return thrown_code([&] { s.clone_into(d); }); }, true},

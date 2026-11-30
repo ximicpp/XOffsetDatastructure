@@ -54,8 +54,8 @@ XBUFFER_REGISTER_SCHEMA_NAME(View, "example.SharedView")
 enum : unsigned { kHead = 0, kUnit = 1 };
 using UnitBody = xs::XRecordBody<Unit>;
 
-static XUntypedBuffer make_view() {
-    return XUntypedBuffer::create<View>(4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+static XBuffer<View> make_view() {
+    return XBuffer<View>::create(4096, maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
 }
 
 // ---- server -------------------------------------------------------------------
@@ -78,15 +78,15 @@ struct ClientState {
 };
 
 struct Server {
-    XUntypedBuffer world = make_view();
-    XUntypedBuffer base = make_view();   // the images: what every holder of a unit has
+    XBuffer<View> world = make_view();
+    XBuffer<View> base = make_view();   // the images: what every holder of a unit has
     xs::XSyncPublisher pub;
     Units units;
     xs::XSyncOut msg;
     std::vector<std::uint64_t> dirty;   // per world index: this tick's dirty members (bit i: member i)
 
-    View& w() { return world.root<View>(); }
-    View& b() { return base.root<View>(); }
+    View& w() { return world.plain_root(); }
+    View& b() { return base.plain_root(); }
 
     // The world as the table's source. A light view: the publisher passes it
     // to its slow paths by value.
@@ -173,10 +173,10 @@ struct ViewTarget {
     using tables = std::tuple<Head, Unit>;
     template <unsigned K> static constexpr bool keyed = K == kUnit;
 
-    XUntypedBuffer* buf;
+    XBuffer<View>* buf;
     std::vector<bool> held;   // slot held (the full check asks; admit takes the server's word)
 
-    View& v() { return buf->root<View>(); }
+    View& v() { return buf->plain_root(); }
     template <unsigned K> std::int64_t find(std::uint32_t id) {
         if constexpr (K == kHead) return id == 0 ? 0 : -1;
         else return id < held.size() && held[id] ? std::int64_t(id) : -1;
@@ -201,7 +201,7 @@ struct ViewTarget {
 
 struct Client {
     const char* name;
-    XUntypedBuffer view = make_view();
+    XBuffer<View> view = make_view();
     xs::XSyncCursor cursor;
     ViewTarget t{&view, {}};
 
@@ -247,7 +247,7 @@ int main() {
 
     ClientState sa(0, 30, 0xA11CE), sb(20, 60, 0xB0B);
     Client a("A"), b("B");
-    XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
+    XReceiver<XLink::from_server> rx(maximum_capacity(1 << 20));
 
     bool ok = true;
     for (int tick = 1; tick <= 8; ++tick) {

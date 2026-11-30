@@ -257,7 +257,7 @@ bool test_xbuffer_moves_and_lifetime() {
     CHECK(t.ok());
     auto fresh = t.root().field<&Root::counter>();
     fresh = 9;
-    t.reload_verified(wire);
+    t.raw().reload_verified<Root>(wire);
     CHECK(!fresh.valid());
     CHECK(t.root().field<&Root::counter>().get() == 5);
     CHECK(t.ok());
@@ -411,7 +411,7 @@ bool test_named_accessors() {
     static_assert(std::is_same_v<decltype(r.ints()), decltype(r.field<&Root::ints>())>);
     static_assert(std::is_same_v<decltype(r.players()[0].name()),
                                  decltype(r.players()[0].field<&Player::name>())>);
-    const char* first = t.data();
+    const char* first = t.raw().data();
     auto players = r.players();
     for (int i = 0; i < 4000; ++i) {
         auto p = players.emplace_back();
@@ -420,7 +420,7 @@ bool test_named_accessors() {
         p.name() = "accessor-player-" + std::to_string(i);
         CHECK(p.items().push_back(i));
     }
-    CHECK(t.data() != first);                 // moved; every proxy still works
+    CHECK(t.raw().data() != first);                 // moved; every proxy still works
     CHECK(players[3999].name() == "accessor-player-3999");
     CHECK(players[17].items().get(0) == 17 && players[17].level().get() == 2);
     r.counter() = 7;

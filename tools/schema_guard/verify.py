@@ -199,7 +199,7 @@ def main():
                     "xbuffer_virtual_memory.hpp", "xbuffer_slot_storage.hpp", "xbuffer_config.hpp",
                     "xbuffer_version.hpp",
                     "xbuffer_arena.hpp", "xbuffer_containers.hpp", "xbuffer_wire.hpp",
-                    "xbuffer_schema_hash.hpp", "xbuffer_buffer.hpp", "xbuffer_compactor.hpp",
+                    "xbuffer_schema_hash.hpp", "xbuffer_buffer.hpp",
                     "xbuffer_registration.hpp",
                     "cmake/XBufferDependencyLock.cmake"]
     meta = {"source": str(ROOT), "git_head": git.strip() if rc == 0 else None,
