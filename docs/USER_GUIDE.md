@@ -1,4 +1,4 @@
-# XOffsetDatastructure User Guide (2.0.0-preview.6, wire format 3.0)
+# XOffsetDatastructure User Guide (2.0.0-preview.7, wire format 3.0)
 
 This guide is for users of the library. It explains how to define types, build,
 modify, save and load them, and the constraints you must follow.
@@ -45,7 +45,8 @@ XOFFSET_REGISTER_SCHEMA_NAME(Profile, "example.Profile")
   builds with identical wire bytes, and every field gets an accessor of the same name (section 3.5).
   Code compiled only as C++26 may omit it; layout and schema identity then come from P2996 reflection.
 - Members may only be scalars, enums, fixed-size arrays, library containers (`XString`, `XVector`,
-  `XSet`, `XMap`) and structs that recursively satisfy these rules. Raw pointers,
+  `XSet`, `XMap`), optional values (`XOptional`, section 2.4), one-of values (`XVariant`, section
+  2.5) and structs that recursively satisfy these rules. Raw pointers,
   references, `union`, polymorphic types, `std::string`/`std::vector` and the like are rejected at
   compile time.
 - Register a unique and stable name for each root type with `XOFFSET_REGISTER_SCHEMA_NAME`.
@@ -86,7 +87,8 @@ XOFFSET_RECORD_DERIVED(Player, (Entity), level, items)   // bases in parentheses
   `memmove`.
 - Enums on the wire must have a fixed underlying type (`enum class`, or
   `enum E : std::uint8_t {...}`); otherwise compilation fails with a suggested fix (section 2.2).
-- `XString`, `XVector`, `XSet`, `XMap`, `XKeyValue` and `std::array` come with library field lists.
+- `XString`, `XVector`, `XSet`, `XMap`, `XKeyValue`, `XOptional`, `XVariant` and `std::array` come
+  with library field lists.
 - Unions and non-aggregate classes (`std::string`, classes with virtual functions or constructors)
   cannot have a field list. Without reflection the library treats them as opaque: not admitted
   (`is_byte_copy_safe_v` is false), and no "missing field list" error.
@@ -148,6 +150,117 @@ Outside the guarantee: a root type without a schema name (a local buffer; it may
 and its image carries no fingerprint; recursive types, such as a record holding an `XVector` of
 itself, are not supported in any buffer), and `load_unverified` with
 `unsafe_root<T>()` / `unsafe_handle<T>()`, which read raw bytes without the fingerprint check.
+
+### 2.4 Optional fields: `XOptional<T>`
+
+`std::optional` is not a wire type (its layout is the standard library's). `XOptional<T>` is a value
+that is present or absent, with one layout on every platform:
+
+```cpp
+struct Stat { std::int32_t hp{}; std::int32_t mp{}; };
+struct Unit {
+    std::int32_t            id{};
+    XOptional<std::int32_t> hp;     // 8 bytes: the state, 3 zero bytes, the value
+    XOptional<XString>      nick;   // 16 bytes
+    XOptional<Stat>         stat;   // 12 bytes
+};
+XOFFSET_RECORD(Stat, hp, mp)
+XOFFSET_RECORD(Unit, id, hp, nick, stat)
+
+Unit& u = buf.plain_root();
+u.hp = 100;                        // present
+u.stat.emplace().mp = 5;           // present, Stat{0, 5}
+u.nick = "a nickname longer than ten bytes";
+if (u.hp) total += *u.hp;
+const std::int32_t hp = u.hp.value_or(0);
+u.nick.reset();                    // absent; the string's block is freed
+```
+
+- **Layout.** `alignof(T)` state bytes, then the `T`: `sizeof` is `alignof(T) + sizeof(T)`, the
+  alignment is `alignof(T)`, and there is no padding (`std::uint8_t` 2 bytes, `std::int32_t` 8,
+  `std::int64_t` and `double` 16, `XString` and `XVector` 16). An absent optional takes the same bytes
+  as a present one and still holds a `T`: `T{}` after `reset()`, zero bytes in a new object.
+- **State.** The first byte is 1 when present. Every other value reads as absent, so no receive tier
+  checks it. The value is checked as a `T` whether present or absent: a corrupted `bool` or container
+  inside an absent optional is rejected like any other.
+- **T** may be any wire type: scalars, enums, `std::array`, records and containers. Built-in arrays
+  (use `std::array<E, N>`), references, const or volatile types and `XSpare` do not compile.
+- **Writes go through `emplace()`, `emplace(v)` or assignment (`opt = v`).** `*opt` and `opt->` are
+  defined when absent (they read the `T{}`, and never throw), but writing through them does not change
+  the state: `u.hp.emplace() = 5`, not `*u.hp = 5`. `reset()` makes the value a new `T{}` (a string or
+  container frees its block) and the optional absent; `emplace()` does the same and marks it present.
+- **Initialization.** The state is a library enum no value converts to, so `XOptional<int>{5}` and
+  brace elision into a record (`Unit{1, 100}`) do not compile. Use `{}`, assignment, or
+  `XOptional<int>::of(5)`. `of` and `value_or` need a trivially copyable `T`.
+- **Proxies** (section 3.5): the field's proxy (`u.hp()`, `field<&Unit::hp>()`) has `has_value()`,
+  `explicit operator bool` (which means `has_value()`, not "the proxy names an object"), `value()`
+  (the value's proxy; it never changes the state), `emplace()` and `emplace(v)` (they return the value's
+  proxy), `set(v)`, `= v` and `reset()`. A proxy that names nothing reads absent and records its writes
+  as misses, as other proxies do.
+- **JSON** (section 6.3): `null` when absent, otherwise the value.
+- **Schema evolution.** An `XOptional` of a type without containers can be taken from `XSpare`
+  bytes: zero bytes are an absent optional ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md), section 3).
+
+### 2.5 One-of values: `XVariant<Ts...>`
+
+`std::variant` is not a wire type either. `XVariant<Ts...>` holds one of its alternatives or nothing,
+with one layout on every platform:
+
+```cpp
+struct Damage { std::int32_t amount{}; std::int32_t source{}; };
+struct Heal   { std::int32_t amount{}; };
+enum class Mode : std::uint8_t { idle, run };
+struct Event {
+    std::uint64_t                   seq{};
+    XVariant<Damage, Heal, Mode>    what;   // 12 bytes: 8 of storage, the index, 3 zero bytes
+    XVector<XVariant<Heal, Mode>>   log;
+};
+XOFFSET_RECORD(Damage, amount, source)
+XOFFSET_RECORD(Heal, amount)
+XOFFSET_RECORD(Event, seq, what, log)
+
+Event& e = buf.plain_root();
+e.what = Heal{25};                       // holds Heal
+e.what.emplace<Damage>(40, 7);           // holds Damage{40, 7}
+if (auto* d = e.what.get_if<Damage>()) total += d->amount;
+e.what.visit([&](auto& v) { /* v is the alternative held */ });
+e.what.reset();                          // empty
+```
+
+- **Scope.** An alternative is a type every byte pattern of which is valid and that owns no block:
+  scalars and enums, `std::array`, records of those, an `XOptional` of such a type and a nested
+  `XVariant`. `bool` and the containers (`XString`, `XVector`, `XSet`, `XMap`) at any depth do not
+  compile ("an XVariant alternative must be a type every byte pattern of which is valid and that owns no
+  block"): use `std::uint8_t` or an enum for a flag, and for values with containers a record of
+  `XOptional` fields, at most one of them present. Alternatives are distinct, at most 255, and aligned
+  to at most 8; built-in arrays (use `std::array<E, N>`), references, const or volatile types do not
+  compile.
+- **Layout.** The storage is as large as the largest alternative, the index byte follows it (0 empty,
+  i + 1 the i-th alternative), and the size is rounded up to the largest alignment. Unused bytes are 0:
+  `emplace` and assignment zero the storage behind a smaller alternative. `XVariantSpare<N>` in the list
+  reserves N bytes of storage and takes no index, for alternatives a later version appends
+  ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md), section 3).
+- **No receive tier checks it.** Every byte pattern is valid, so neither the index nor the storage is
+  validated, and no copy, compact, relayout or delta needs to know which alternative is held.
+- **Unknown index.** An index above `alternative_count` is an alternative that a later version appended.
+  It is accepted as opaque bytes: `unknown()` is true, `holds`, `get_if` and `visit` miss, and a relay
+  sends the bytes on unchanged. Code that switches on the alternatives has a branch for it.
+- **Members.** `index()`, `empty()`, `unknown()`, `holds<T>()`, `get_if<T>()` (null when T is not held;
+  there is no throwing `get`), `emplace<T>(args...)` (holds `T{args...}`; the arguments may refer to the
+  value held now), `= value` for an alternative, `reset()` (every byte 0), and `visit(f)`, which calls
+  `f(alternative&)` and returns true, or returns false when empty or unknown. `index_of<T>`,
+  `alternative_count` and `storage_size` are constants.
+- **Initialization.** The bytes are the only member, so `XVariant<int, Mode>{7}` does not compile. Use
+  `{}`, assignment or `emplace`.
+- **Proxies** (section 3.5): the field's proxy has `index()`, `empty()`, `holds<T>()`, `get<T>()` (the
+  alternative's proxy, or one that names nothing when T is not held, like a missing map key),
+  `emplace<T>(args...)` (returns the alternative's proxy) and `reset()`.
+- **JSON** (section 6.3): `null` when empty, `{"index":i,"value":...}` when held, `{"index":i}` when
+  unknown.
+- **Schema evolution.** Alternatives can be appended in a later version of a family, and an `XVariant`
+  can be taken from `XSpare` bytes (zero bytes are empty). Across generations, `evolve` converts it
+  alternative by alternative, by position, and the freeze tool writes it with its alternatives and
+  reserves ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md), sections 6 and 7).
 
 ## 3. Building and modifying
 
@@ -427,16 +540,18 @@ world.edit([&](View& w) {                  // pinned scope: plain references, as
   record `borrowed`). Containers keep their own invalidation rules (table above, same as
   `std::vector`): after growth or erasure, earlier references must not be used, and reclaimed blocks
   may be reused by another container right away. When compiled with `XOFFSET_PIN_QUARANTINE=1`
-  (the default with `XOFFSET_HARDENED=1`), the buffer holds retired blocks until the outermost scope
-  closes. A checkpoint can capture completed edits inside the scope (section 3.6). The callback
-  must not return a pointer, reference, `string_view` or `span` (checked at compile time). Use it on
-  hot paths and to hand data to existing code that takes `T&`.
+  (the default with `XOFFSET_HARDENED=1`), reclaimed blocks are reused only after the scope ends, so
+  invalidated references still read the old content. Ordinary save, delta and clone calls
+  return `borrowed` inside any pin scope. Emit after the scope or request a checkpoint
+  (section 3.6). f must not return a pointer, reference, `string_view` or
+  `span` (checked at compile time). Use it on hot paths and to hand data to existing code that takes
+  `T&`.
 - `plain_root()` is the old `root()`: an unprotected plain reference that dangles when the buffer
   moves. Use it only on storage that never moves (pinned slot, VM, Pinned), or not at all.
 
 ### 3.6 Threads: one thread per buffer
 
-In 2.0.0-preview.6 a buffer is used by one thread at a time. The library does not lock, and reading is not
+In 2.0.0-preview.7 a buffer is used by one thread at a time. The library does not lock, and reading is not
 free of side effects inside the buffer: a proxy creates the buffer's control block on first use, a
 `read()` or `edit()` scope counts its borrows, and `save_delta_into` with `touched_only` updates the
 touch log.
@@ -453,8 +568,16 @@ touch log.
   behind them (slot storage, the owner lookup, the control-block pool) lock internally. One
   `XBufferPool` and one `XReceiver` can be shared by several threads, each loading into its own
   buffer.
-- A verified save, clone or delta inside an `edit()` or nested `read()` captures the state at the
-  call, including completed container operations. With `XOFFSET_PIN_QUARANTINE=1`, retiring a block
+- With `XOFFSET_HARDENED=1` or `XOFFSET_PIN_QUARANTINE=1`, ordinary save, delta and clone
+  calls report `XErrc::borrowed` inside `edit()`, `read()` or `build()`, including scopes
+  where nothing was retired. The `try_*` calls return the error. Throwing entries raise
+  `XException` or invoke the fatal handler when exceptions are disabled. An output string
+  is cleared. The baseline and source state are preserved, so the call can be retried
+  after scope exit. A throwing exception that escapes the callback is recorded by
+  `edit()` or `build()` as described in section 3.5.
+- For a checkpoint inside an active scope, pass `{.scoped_checkpoint = true}` to a verified
+  save or a native delta, or use `try_checkpoint()` / `try_checkpoint_into(dst)` for an
+  independent owner. The caller can keep editing the original. Retiring a block
   defers its reuse until the outermost scope closes. If a reused output has room, a dense
   `save_verified_into` can write the retired blocks' free directory directly. Automatic emission can
   also write a compact checkpoint straight from the live objects. A growing directory, a sparse
@@ -464,7 +587,7 @@ touch log.
   If the capacity limit leaves no space for the image's free directory, an exact-image
   `try_save_verified` reports `capacity_exceeded`. `try_save_compact` can still produce a wire.
 
-Several threads reading one buffer at the same time is not supported in 2.0.0-preview.6.
+Several threads reading one buffer at the same time is not supported in 2.0.0-preview.7.
 
 ## 4. Saving and loading
 
@@ -783,10 +906,11 @@ if (world.relayout_advised()) (void)world.relayout();   // TypedXBuffer<World>
 | --- | --- |
 | Memory allocated by hand (for example `XBuffer::allocator<T>()`, `arena()->allocate_aligned`) that is not reachable from the root must be freed before `save_verified` | The saved wire fails validation on load (the tiling check fails) |
 | One buffer, with its proxies, handles, baselines and scopes, is used by one thread at a time, reads included (section 3.6) | Data race, undefined behavior: a buffer can stay pinned for good (later growth fails with `borrowed`), and a proxy can outlive its buffer |
+| With `XOFFSET_PIN_QUARANTINE=1`, ordinary image, delta and clone calls during a pin scope (section 3.6) | They return `borrowed`. Compact saves and explicitly requested checkpoints can capture completed edits. |
 | Never move-assign a container into a container in its own subtree (or the other way round, section 3.3) | Undefined behavior in Release builds |
 | The buffer object outlives its `XHandle`s and borrowed spans | Dangling access |
-| All translation units in one executable use the same header version, compile options and toolchain | Inconsistent layout or schema identity |
-| All translation units of one executable or shared library set the `XOFFSET_` hardening switches, `XOFFSET_CHECK_UPLINK`, `XOFFSET_USE_PMR`, `XOFFSET_NO_EXCEPTIONS`, `XOFFSET_THREAD_CACHES` and the storage sizes (`XOFFSET_SLOT_MAX_BYTES` and the others in `xoffset_config.hpp`) the same way (the CMake option `XOFFSET_HARDENED` does this for every target that links XOffset) | The program does not link: a duplicate symbol `XOFFSET_CONFIG_MISMATCH__...` (GCC, Clang on Linux and Android; with LTO the assembler reports it already defined) or `LNK2038` (MSVC, clang-cl, which compare the macro text). On Apple it aborts before `main` with "XOffset configuration mismatch". The `NDEBUG`-dependent checks are exempt, so debug and release units may link together; `-DXOFFSET_NO_CONFIG_CHECK=1` turns the check off |
+| All translation units in one executable use the same header version, compile options and toolchain | Inconsistent layout or schema identity; two XOffset versions in one linked image are refused by the configuration check (next row) |
+| All translation units of one executable or shared library set the `XOFFSET_` hardening switches, `XOFFSET_CHECK_UPLINK`, `XOFFSET_USE_PMR`, `XOFFSET_NO_EXCEPTIONS`, `XOFFSET_THREAD_CACHES` and the storage sizes (`XOFFSET_SLOT_MAX_BYTES` and the others in `xoffset_config.hpp`) the same way (the CMake option `XOFFSET_HARDENED` does this for every target that links XOffset), and include the same XOffset version (`xoffset_version.hpp`: major, minor, patch and prerelease) | The program does not link: a duplicate symbol `XOFFSET_CONFIG_MISMATCH__...` (GCC, Clang on Linux and Android; with LTO the assembler reports it already defined) or `LNK2038` (MSVC, clang-cl, which compare the macro text; a version mismatch names `XOFFSET_VERSION`). On Apple it aborts before `main` with "XOffset configuration mismatch" (the message also names different XOffset versions). The `NDEBUG`-dependent checks are exempt, so debug and release units may link together; `-DXOFFSET_NO_CONFIG_CHECK=1` turns the check off |
 | Before receiving untrusted input, limit the wire length, `maximum_capacity` and the number of concurrent buffers | Even a single valid wire can use a lot of memory |
 | 64-bit little-endian platforms only, with 8-bit bytes and IEEE 754 `float` and `double` (32-bit Android builds are not supported) | `static_assert` at compile time on other platforms (section 2.3) |
 | On Apple deployment targets below macOS 14 / iOS 17 (tvOS 17, watchOS 10), `XOFFSET_USE_PMR` automatically defaults to `0` (header-only `XMemoryResource` without `<memory_resource>`); forcing `-DXOFFSET_USE_PMR=1` on those older targets requires `std::pmr` symbols absent from the older system libc++ | `#error` at compile time if `-DXOFFSET_USE_PMR=1` is forced on older Apple deployment targets |
@@ -919,7 +1043,8 @@ release of XOffset V2), incompatible wire or
 API changes come only in a new major version, and every release of one major version reads the wires
 of every other release of it
 ([RELEASING.md section 1.1](RELEASING.md#11-compatibility-policy)). ABI stability (mixing versions in
-one executable) is never promised. K0–K9 are the core guarantees; later versions must not regress
+one executable) is never promised: a program whose translation units include two XOffset versions is
+refused by the configuration check (section 5). K0–K9 are the core guarantees; later versions must not regress
 them, and CHANGELOG names any renamed interface with its replacement. The
 tests behind each are in [STABILITY_TESTS.md](STABILITY_TESTS.md).
 
@@ -935,6 +1060,23 @@ tests behind each are in [STABILITY_TESTS.md](STABILITY_TESTS.md).
 | K7 | The same object representation on every verified compiler and platform | `XOFFSET_PIN_SCHEMA`; library signature baselines in `tools/sigs/`; the cross-compiler wire corpus |
 | K8 | Clients (Windows, iOS, Android) build as C++20 with their native compilers and use the same library and wire as servers ([CLIENT_TARGETS.md](CLIENT_TARGETS.md)) | Field-list backend; `tools/native_targets.sh` |
 | K9 | Native delta sync: whole-state deltas (format 2.0) and shared viewport deltas (XS 2.0), checked at the link's tier and fuzzed before release | `apply_delta`, `apply_sync` ([DELTA_SYNC.md](DELTA_SYNC.md), [SHARED_DELTA.md](SHARED_DELTA.md)) |
+
+**Version macros** (`xoffset_version.hpp`, included by every library header; no CMake needed): the
+version of the headers a translation unit sees, for code that has to work with more than one release.
+
+| Macro | Value |
+| --- | --- |
+| `XOFFSET_VERSION_MAJOR`, `XOFFSET_VERSION_MINOR`, `XOFFSET_VERSION_PATCH` | Integers, usable in `#if` |
+| `XOFFSET_VERSION_PRERELEASE` | String literal: the prerelease (for example `"rc.1"`), `""` for a stable release |
+| `XOFFSET_VERSION_STRING` | String literal: the content of the `XOFFSET_VERSION` file (for example `"2.1.0-rc.1"`) |
+| `XOFFSET_VERSION_AT_LEAST(major, minor, patch)` | `1` when the headers are at least that version; compares major, minor and patch only, so a prerelease of X.Y.Z answers like X.Y.Z |
+
+```cpp
+#include "xoffsetdatastructure.hpp"
+#if XOFFSET_VERSION_AT_LEAST(2, 1, 0)
+// use an interface added in 2.1.0
+#endif
+```
 
 The unit that moves is the whole region (container heads cannot be copied on their own). A buffer moves
 only at explicit points (output, receive, reload, `XCompactor`); `XHandle` follows it by epoch.

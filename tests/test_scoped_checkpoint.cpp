@@ -23,7 +23,8 @@ XOFFSET_REGISTER_SCHEMA_NAME(CheckpointCoin, "test.CheckpointCoin")
 
 namespace {
 using Town = TypedXBuffer<CheckpointTown>;
-constexpr XSaveOptions dense{.emission = XWireEmission::dense};
+constexpr XSaveOptions dense{.emission = XWireEmission::dense, .scoped_checkpoint = true};
+constexpr XDeltaOptions checkpoint_delta{.scoped_checkpoint = true};
 constexpr std::array modes{XWireEmission::dense, XWireEmission::automatic, XWireEmission::free_runs,
                            XWireEmission::zero_runs};
 
@@ -63,7 +64,7 @@ struct Stream {
         require(replica.save_verified(dense) == expected, "delta reconstructs exact checkpoint");
     }
 
-    void send(Town& live, const std::string& expected) { apply(live.save_delta(base), expected); }
+    void send(Town& live, const std::string& expected) { apply(live.save_delta(base, checkpoint_delta), expected); }
 };
 
 void checkpoint_during_edit() {
@@ -85,7 +86,7 @@ void checkpoint_during_edit() {
         live.touch(r);
         require(old != r.inventory.data(), "inventory did retire its old block");
         for (auto mode : modes) {
-            const XSaveOptions option{.emission = mode};
+            const XSaveOptions option{.emission = mode, .scoped_checkpoint = true};
             const auto expected = reference.save_verified(option);
             std::string fresh;
             live.save_verified_into(fresh, option);
@@ -97,12 +98,16 @@ void checkpoint_during_edit() {
             require(bool(Town::try_load_verified(fresh, limit())), "full receiver accepts saved checkpoint");
         }
         require(live.save_compact() == reference.save_compact(), "compact graph");
-        auto own = live.clone();
-        auto result = live.try_clone();
-        require(bool(result), "fresh result clone");
-        live.clone_into(reuse);
-        require(bool(live.try_clone_into(other_size)), "clone into different-sized owner");
-        for (Town* image : {&own, &*result, &reuse, &other_size}) {
+        auto own = live.try_checkpoint();
+        auto untyped = static_cast<const XBuffer&>(live).try_checkpoint();
+        require(own && untyped && untyped->save_verified<CheckpointTown>(dense) == second, "fresh checkpoints");
+        require(bool(live.try_checkpoint_into(reuse)), "checkpoint into a reused mapping");
+        require(bool(static_cast<const XBuffer&>(live).try_checkpoint_into(other_size)), "checkpoint into different-sized owner");
+        if constexpr (detail::pin_quarantine) {
+            auto ordinary = live.try_clone();
+            require(!ordinary && ordinary.code() == XErrc::borrowed, "checkpoint leaves ordinary scope policy intact");
+        }
+        for (Town* image : {&*own, &reuse, &other_size}) {
             require(image->save_verified(dense) == second, "clone has a complete and exact free directory");
             image->plain_root().tick = 999;
         }
@@ -110,12 +115,12 @@ void checkpoint_during_edit() {
 
         copy.send(live, second);
         std::array<char, 1> short_buffer{'q'};
-        auto needed = live.try_save_delta_into(std::span<char>(short_buffer), touches.base);
+        auto needed = live.try_save_delta_into(std::span<char>(short_buffer), touches.base, checkpoint_delta);
         require(needed && *needed > 1 && short_buffer[0] == 'q', "span sizes the queued checkpoint");
         r.tick = 3;
         live.touch(r.tick);
         std::string queued(*needed, '\0');
-        require(live.save_delta_into(std::span<char>(queued), touches.base) == queued.size(), "span retry");
+        require(live.save_delta_into(std::span<char>(queued), touches.base, checkpoint_delta) == queued.size(), "span retry");
         touches.apply(queued, second);
         reference.plain_root().tick = 3;
         const auto third = reference.save_verified(dense);
@@ -187,7 +192,7 @@ void check_directory(std::vector<unsigned> existing, std::vector<unsigned> held)
     require(live.edit([&](CheckpointCoin&) {
         for (std::size_t i = 0; i < held.size(); ++i) live.arena()->deallocate(live_blocks[i], held[i]);
         for (auto mode : modes) {
-            const XSaveOptions opt{.emission = mode};
+            const XSaveOptions opt{.emission = mode, .scoped_checkpoint = true};
             out.clear();
             require(bool(live.try_save_verified_into(out, opt)), "save into cleared but reserved output");
             require(out == reference.save_verified(opt) && out.data() == mapping, "settled directory and output reuse");

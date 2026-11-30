@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Create, audit, or extract the local source distribution of the XOFFSET_VERSION release.
+"""Create, audit, or extract the local source distribution of the XOFFSET_VERSION release, or check
+the closure of a checkout (check-closure) without its dependency trees.
 
 No Git command, network request, compiler, or package installer is executed.
 The source archive includes the exact dependency headers/licenses that CMake
@@ -17,6 +18,7 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import stat
+import sys
 import tarfile
 import zlib
 
@@ -33,6 +35,33 @@ def read_version(source):
 
 
 VERSION, VERSION_NUMERIC, VERSION_PRERELEASE = read_version(Path(__file__).resolve().parents[1])
+VERSION_HEADER = "xoffset_version.hpp"
+PRERELEASE_KINDS = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4}
+
+
+def version_header_macros(full):
+    """The macro values xoffset_version.hpp must define for the version string full."""
+    match = VERSION_PATTERN.fullmatch(full)
+    if not match:
+        raise ValueError("malformed version: " + full)
+    major, minor, patch, kind, number = match.groups()
+    return {"XOFFSET_VERSION_MAJOR": major, "XOFFSET_VERSION_MINOR": minor, "XOFFSET_VERSION_PATCH": patch,
+            "XOFFSET_VERSION_PRERELEASE": '"' + (kind + "." + number if kind else "") + '"',
+            "XOFFSET_VERSION_STRING": '"' + full + '"',
+            "XOFFSET_DETAIL_VERSION_PRERELEASE_CODE":
+                str(PRERELEASE_KINDS[kind] * 1000000 + int(number)) if kind else "9000000"}
+
+
+def version_header_errors(data, full, name=VERSION_HEADER):
+    """Every macro of xoffset_version.hpp (bytes) that disagrees with the version string full."""
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    errors = []
+    for macro, expected in version_header_macros(full).items():
+        found = re.findall(r"^#define " + macro + r" (.*)$", text, re.MULTILINE)
+        if found != [expected]:
+            errors.append(name + " disagrees with XOFFSET_VERSION " + full + ": expected #define " + macro +
+                          " " + expected + ", found " + (" / ".join(found) if found else "no definition"))
+    return errors
 PACKAGE_NAME = "xoffsetdatastructure-" + VERSION
 MANIFEST_NAME = "SOURCE_MANIFEST.json"
 SCHEMA = "xoffset-source/v1"
@@ -54,13 +83,14 @@ EXPECTED_REVISIONS = {"boost": "da041154c6bac1a4aa98254a7d6819059e8ac0b0",
 FULL_OWN_HEADERS = ('xoffsetdatastructure.hpp', 'xoffset_arena.hpp', 'xoffset_containers.hpp', 'xoffset_wire.hpp', 'xoffset_schema_hash.hpp', 'xoffset_buffer.hpp', 'xoffset_compactor.hpp', 'xoffset_registration.hpp', 'xoffset_schema_family.hpp', 'xoffset_admission.hpp', 'xoffset_core_lifetime.hpp', 'xoffset_fixed_string.hpp', 'xoffset_schema.hpp', 'xoffset_schema_describe.hpp', 'xoffset_schema_reflect.hpp', 'xoffset_verified_paths.hpp', 'xoffset_schema_names.hpp', 'xoffset_handshake.hpp', 'xoffset_evolution.hpp', 'xoffset_schema_freeze.hpp', 'xoffset_fixed_message.hpp', 'xoffset_delta.hpp', 'xoffset_receiver.hpp', 'xoffset_shared_delta.hpp', 'xoffset_shared_publisher.hpp', 'xoffset_proxy.hpp', 'xoffset_dump.hpp')
 ROOT_FILES = ("CMakeLists.txt", "README.md", "XOFFSET_VERSION", "CHANGELOG.md", "LICENSE",
               "build.sh", "xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp", "xoffset_slot_storage.hpp",
-              "xoffset_error.hpp", "xoffset_config.hpp", "Dockerfile", "docker-compose.yml", ".dockerignore",
+              "xoffset_error.hpp", "xoffset_config.hpp", "xoffset_version.hpp", "Dockerfile", "docker-compose.yml", ".dockerignore",
               "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md")
 # Every current document, and the reports outside docs/ that they link to; check_markdown_link_closure
 # fails the archive when a shipped Markdown file links to a file that is not in it.
 DOC_FILES = tuple("docs/" + name + ".md" for name in (
     "ALPHA_COMPATIBILITY", "ARCHIVED_EVIDENCE", "BUFFER_REUSE", "BUILD_AND_PLATFORMS", "CLIENT_TARGETS",
-    "DELTA_SYNC", "DEPLOYMENT", "DEVICE_TESTING", "GETTING_STARTED", "HOW_IT_WORKS", "PACKAGING",
+    "DELTA_SYNC", "DEPLOYMENT", "DEVICE_TESTING", "GAME_SERVER_ARCHITECTURE", "GETTING_STARTED",
+    "HOW_IT_WORKS", "PACKAGING",
     "PERFORMANCE", "PERF_GATE", "RELEASING", "ROADMAP", "SCHEMA_EVOLUTION", "SCHEMA_PINS", "SHARED_DELTA",
     "STABILITY_TESTS", "USER_GUIDE", "V2_THREAT_MODEL", "VALIDATION_RUNNER", "WIRE_FORMAT")) + (
     "docs/validation/2026-10-28-rc1-platform/README.md",
@@ -79,6 +109,7 @@ DOC_FILES = tuple("docs/" + name + ".md" for name in (
     "bench/premises/results/2026-11-25/memory.md",
     "bench/premises/results/2026-11-25/slg_summary.md",
     "bench/premises/results/2026-11-25/summary.md",
+    "demo/gameserver/README.md",
     "demo/mapstate/INTERFACES.md",
     "demo/mapstate/README.md",
     "demo/mapstate/RESULT.md")
@@ -110,6 +141,7 @@ FORBIDDEN_PARTS = {".git", ".svn", "build", "dist", "__pycache__", ".pytest_cach
 GENERATED_HEADERS = {"check_compat_baselines.hpp"}
 # Developer-only subdirectories behind options that default to OFF (XOFFSET_BUILD_DEMOS,
 # XOFFSET_BUILD_MESH_DEMO, XOFFSET_TEST_HOST / XOFFSET_PHONE_PROGRAMS).
+# Their README may ship (DOC_FILES); their sources stay in the Git repository.
 UNDISTRIBUTED_SUBDIRECTORIES = {"demo/mapstate", "demo/mesh", "tools/test_host"}
 SCOPE = {
     "offline_build": "full/storage CMake and package validation use bundled dependency bytes; caller provides compatible compiler, SDK, CMake and standard library",
@@ -264,10 +296,10 @@ def dependency_lock(payload):
             "include_trees": trees, "licenses": licenses}
 
 
-def check_cpp_and_cmake_closure(payload):
-    """Check literal local includes and literal CMake source/subdirectory inputs."""
+def cpp_and_cmake_closure_errors(payload):
+    """Literal local includes and literal CMake source/subdirectory inputs that the payload lacks."""
     include_roots = ("", "tools") + DEPENDENCY_TREES
-    for name, data in payload.items():
+    for name, data in sorted(payload.items()):
         if name.startswith("external/") or not name.endswith((".hpp", ".h", ".cpp", ".cmake", "CMakeLists.txt")):
             continue
         text = data.decode("utf-8", errors="replace")
@@ -279,24 +311,30 @@ def check_cpp_and_cmake_closure(payload):
                 options = [posixpath.normpath(posixpath.join(posixpath.dirname(name), include))]
                 options += [posixpath.normpath(posixpath.join(root, include)) for root in roots]
                 if include not in GENERATED_HEADERS and not any(option in payload for option in options):
-                    raise ValueError("local C++ include missing from source closure: " + name + " -> " + include)
+                    yield "local C++ include missing from source closure: " + name + " -> " + include
         if name.endswith((".cmake", "CMakeLists.txt")):
             parent = posixpath.dirname(name)
             for directory in re.findall(r"add_subdirectory\(\s*([A-Za-z0-9_./-]+)\s*\)", text):
                 if posixpath.normpath(posixpath.join(parent, directory)) in UNDISTRIBUTED_SUBDIRECTORIES:
                     continue
                 if posixpath.normpath(posixpath.join(parent, directory, "CMakeLists.txt")) not in payload:
-                    raise ValueError("CMake subdirectory missing: " + name + " -> " + directory)
+                    yield "CMake subdirectory missing: " + name + " -> " + directory
             for source in re.findall(r"add_executable\(\s*[^\s)]+\s+([A-Za-z0-9_./-]+\.(?:cpp|cc|cxx))", text):
                 if posixpath.normpath(posixpath.join(parent, source)) not in payload:
-                    raise ValueError("CMake source missing: " + name + " -> " + source)
+                    yield "CMake source missing: " + name + " -> " + source
 
 
-def check_markdown_link_closure(payload):
-    """Every relative link in a shipped Markdown file must reach a file or directory of the archive."""
+def check_cpp_and_cmake_closure(payload):
+    """Check literal local includes and literal CMake source/subdirectory inputs."""
+    for error in cpp_and_cmake_closure_errors(payload):
+        raise ValueError(error)
+
+
+def markdown_link_closure_errors(payload):
+    """Relative links of shipped Markdown files that reach no file or directory of the payload."""
     directories = {"/".join(name.split("/")[:length]) for name in payload
                    for length in range(1, name.count("/") + 1)}
-    for name, data in payload.items():
+    for name, data in sorted(payload.items()):
         if name.startswith("external/") or not name.endswith(".md"):
             continue
         text = MARKDOWN_FENCE.sub("", data.decode("utf-8", errors="replace"))
@@ -306,7 +344,13 @@ def check_markdown_link_closure(payload):
             path = target.split("#", 1)[0].split("?", 1)[0]
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), path))
             if resolved not in payload and resolved not in directories:
-                raise ValueError("documentation link target missing from source closure: " + name + " -> " + target)
+                yield "documentation link target missing from source closure: " + name + " -> " + target
+
+
+def check_markdown_link_closure(payload):
+    """Every relative link in a shipped Markdown file must reach a file or directory of the archive."""
+    for error in markdown_link_closure_errors(payload):
+        raise ValueError(error)
 
 
 def validate_payload(payload):
@@ -323,6 +367,8 @@ def validate_payload(payload):
             raise ValueError("source member exceeds size limit: " + name)
     if payload["XOFFSET_VERSION"].decode("utf-8").strip() != VERSION:
         raise ValueError("XOFFSET_VERSION differs from " + VERSION)
+    for error in version_header_errors(payload[VERSION_HEADER], VERSION):
+        raise ValueError(error)
     check_cpp_and_cmake_closure(payload)
     check_markdown_link_closure(payload)
     return dependency_lock(payload)
@@ -426,6 +472,55 @@ def create(source, out):
     return write_artifacts(payload, manifest_data, out)
 
 
+def closure_payload(source, names=None):
+    """The files that create() would ship from source, without the dependency trees and licenses.
+
+    names (relative paths, for example the tracked files of a checkout) limits the payload to
+    those files; without it the trees are walked as create() walks them. No submodule is read."""
+    source = no_links(source)
+    if not source.is_dir():
+        raise ValueError("source directory unavailable: " + str(source))
+    if names is None:
+        names = []
+        for tree in COPIED_TREES:
+            directory = source / tree
+            if not directory.is_dir():
+                continue
+            for parent, dirs, files in os.walk(directory):
+                dirs[:] = sorted(d for d in dirs if d not in FORBIDDEN_PARTS)
+                base = Path(parent).relative_to(source).as_posix()
+                names += [base + "/" + f for f in files if f != ".DS_Store"]
+        names += list(REQUIRED_FILES + OPTIONAL_FILES)
+    payload = {}
+    for name in sorted(set(names)):
+        if not name or name in DEPENDENCY_LICENSES or any(name.startswith(tree + "/") for tree in DEPENDENCY_TREES):
+            continue
+        if not payload_name_allowed(name):
+            continue
+        path = source / name
+        if path.is_file() and not path.is_symlink():
+            payload[name] = path.read_bytes()
+    return payload
+
+
+def check_closure(source, names=None):
+    """Run the closure checks of create() without the dependency trees: every REQUIRED_FILES entry
+    exists, xoffset_version.hpp agrees with XOFFSET_VERSION, every literal local include and CMake
+    input is shipped, every relative Markdown link of a shipped document resolves inside the
+    archive. Reports every problem, not only the first."""
+    payload = closure_payload(source, names)
+    errors = ["required file missing from the tree: " + name
+              for name in REQUIRED_FILES if name not in payload]
+    if "XOFFSET_VERSION" in payload and VERSION_HEADER in payload:
+        full = payload["XOFFSET_VERSION"].decode("utf-8", errors="replace").strip()
+        errors += (version_header_errors(payload[VERSION_HEADER], full) if VERSION_PATTERN.fullmatch(full)
+                   else ["XOFFSET_VERSION is malformed: " + full])
+    errors += list(cpp_and_cmake_closure_errors(payload))
+    errors += list(markdown_link_closure_errors(payload))
+    return {"status": "failed" if errors else "passed", "version": VERSION,
+            "file_count": len(payload), "errors": errors}
+
+
 ZERO_DEPENDENCY_MANIFEST_RE = re.compile(
     r"None \(C\+\+(20|23) field-list build uses only the C\+\+ standard library\)\n?"
 )
@@ -447,7 +542,7 @@ def install_required(component, with_deps=True):
     if component not in ("full", "storage"):
         raise ValueError("install component must be full or storage")
     base = {"include/xoffset_virtual_memory.hpp", "include/xoffset_slot_storage.hpp", "include/xoffset_error.hpp",
-            "include/xoffset_config.hpp",
+            "include/xoffset_config.hpp", "include/" + VERSION_HEADER,
             "share/XOffsetDatastructure/licenses/LICENSE",
             "share/XOffsetDatastructure/VERSION", "share/XOffsetDatastructure/CHANGELOG.md",
             "share/XOffsetDatastructure/ALPHA_COMPATIBILITY.md"}
@@ -521,6 +616,8 @@ def validate_install_payload(payload, component):
         raise ValueError("installed package is missing: " + ", ".join(sorted(required - set(payload))))
     if payload["share/XOffsetDatastructure/VERSION"].decode("utf-8").strip() != VERSION:
         raise ValueError("installed VERSION differs from " + VERSION)
+    for error in version_header_errors(payload["include/" + VERSION_HEADER], VERSION, "include/" + VERSION_HEADER):
+        raise ValueError("installed " + error)
     # Parse CMake semantics with universal newlines, while every manifest and
     # archive continues to bind the untouched platform-specific bytes.
     config = payload["lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake"].decode("utf-8").replace("\r\n", "\n")
@@ -706,6 +803,11 @@ def main(argv=None):
     prefix_parser.add_argument("--prefix", type=Path, required=True)
     prefix_parser.add_argument("--component", choices=("full", "storage"), required=True)
     prefix_parser.add_argument("--out", type=Path, required=True)
+    closure_parser = sub.add_parser("check-closure", help="closure checks of create without the dependency trees")
+    closure_parser.add_argument("--source-dir", type=Path, required=True)
+    closure_parser.add_argument("--names-from", type=Path,
+                                help="file of NUL- or newline-separated relative paths to consider "
+                                     "(for example the output of git ls-files -z); - reads standard input")
     for command in ("audit", "extract"):
         entry = sub.add_parser(command, help="offline exact-member archive " + command)
         entry.add_argument("--archive", type=Path, required=True)
@@ -717,6 +819,15 @@ def main(argv=None):
     try:
         if args.command == "create":
             result = create(args.source_dir, args.out)
+        elif args.command == "check-closure":
+            names = None
+            if args.names_from is not None:
+                raw = sys.stdin.buffer.read() if str(args.names_from) == "-" else regular_file(args.names_from).read_bytes()
+                text = raw.decode("utf-8")
+                names = text.split("\0") if "\0" in text else text.splitlines()
+            result = check_closure(args.source_dir, names)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0 if result["status"] == "passed" else 1
         elif args.command == "pack-prefix":
             result = create_install_package(args.prefix, args.component, args.out)
         elif args.command == "audit":

@@ -1013,6 +1013,57 @@ namespace XOffsetDatastructure {
                 "); it emits no wire until clear_error()");
         }
 
+        // Pin quarantine builds (XOFFSET_PIN_QUARANTINE, set by
+        // XOFFSET_HARDENED) emit only outside pin scopes: a block retired in
+        // a scope waits in the quarantine, in neither the live set nor the
+        // free directory, so an image, delta or clone made inside one is not
+        // exactly covered and full-tier receivers reject it. The image, delta
+        // and clone entries call this first. Inside any scope (edit, read,
+        // build; blocks retired or not) `out`, when given, is cleared and
+        // XException(borrowed) is thrown; without exceptions the fatal handler
+        // is called (the try_* entries return the error). The buffer is not
+        // changed and no failure is recorded on it. Explicit verified/delta
+        // checkpoints settle pending frees in the output. Compact saves rebuild
+        // the layout. The raw save always follows the ordinary scope policy.
+        XOFFSET_DETAIL_INLINE void refuse_pinned_emit(const char* entry, std::string* out = nullptr,
+                                                      bool scoped_checkpoint = false) const {
+            if constexpr (detail::pin_quarantine) {
+                if (pinned() && !scoped_checkpoint) [[unlikely]] refuse_pinned_emit_slow(entry, out);
+            } else {
+                (void)entry;
+                (void)out;
+                (void)scoped_checkpoint;
+            }
+        }
+        XOFFSET_DETAIL_INLINE detail::vstatus refuse_pinned_emit_v(const char* entry, std::string* out = nullptr,
+                                                                   bool scoped_checkpoint = false) const {
+            if constexpr (detail::pin_quarantine) {
+                if (pinned() && !scoped_checkpoint) [[unlikely]] return refuse_pinned_emit_v_slow(entry, out);
+            } else {
+                (void)entry;
+                (void)out;
+                (void)scoped_checkpoint;
+            }
+            return detail::vok();
+        }
+        static std::string pinned_emit_message(const char* entry) {
+            return std::string(entry) +
+                ": a pin scope (edit, read, build) is open; ordinary saves, deltas and clones require the scope to close";
+        }
+        [[noreturn]] XOFFSET_DETAIL_COLD static void refuse_pinned_emit_slow(const char* entry, std::string* out) {
+            if (out) out->clear();
+            const std::string message = pinned_emit_message(entry);
+#if XOFFSET_NO_EXCEPTIONS
+            detail::fatal(XErrc::borrowed, message.c_str());
+#else
+            throw XException(XErrc::borrowed, message);
+#endif
+        }
+        XOFFSET_DETAIL_COLD static detail::vstatus refuse_pinned_emit_v_slow(const char* entry, std::string* out) {
+            if (out) out->clear();
+            XOFFSET_VFAIL(XException, XErrc::borrowed, pinned_emit_message(entry));
+        }
+
         // Pin scope bracket (XBuffer::read / edit use it; nests). Entering
         // fails only when no control block can be made.
         bool pin_enter() noexcept {
@@ -1114,7 +1165,7 @@ namespace XOffsetDatastructure {
             std::memcpy(&bits, &packed_, sizeof(bits));
             return bits;
         }
-        void set_packed_bits(std::uint64_t bits) noexcept { std::memcpy(&packed_, &bits, sizeof(bits)); }
+        void set_packed_bits(std::uint64_t bits) noexcept { std::memcpy(static_cast<void*>(&packed_), &bits, sizeof(bits)); }
         // Packed's first four bytes (policy, pinned, blocked, quarantined)
         // as one little-endian word, and its blocked and quarantined bytes.
         std::uint32_t packed_low_word() const noexcept {

@@ -20,6 +20,13 @@ section 3:
 | `daily` | Once a day, on the latest commit of `main` | tsan, demo (the map state demo end to end), the whole C++20/C++23 matrix, all client columns, wire-matrix (the parts the `pr` tier leaves out) |
 | `release` (= `--release`) | Release candidates | All steps |
 
+The `meta` step, first in every tier but `daily`, needs no compiler and no submodules: reflection only
+in the reflection backend, no CJK characters in tracked text files, and the release packaging closure
+of the tracked files (`tools/prepare_release.py check-closure`: every file the source archive requires
+exists, `xoffset_version.hpp` agrees with `XOFFSET_VERSION`, every literal local include and CMake input ships, and every relative link of a shipped
+Markdown file resolves inside the archive), so a PR that would break `prepare_release.py create`
+fails before the release.
+
 **Stacked PRs**: in a chain of dependent PRs (each one based on the one below
 it), only the top PR runs the full `pr` tier, against `main` (on the merge result, as for any PR); that run
 covers the whole chain. Every PR of the chain, the top included, also runs

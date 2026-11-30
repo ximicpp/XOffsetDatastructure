@@ -672,6 +672,7 @@ namespace XOffsetDatastructure {
         // Serialize with normalized transport semantics: preserve the live object graph,
         // but compact away spare tail capacity before emitting bytes.
         std::string save() {
+            this->refuse_pinned_emit("save()");
             this->shrink_to_fit();
             const char* base = static_cast<const char*>(this->get_address());
             std::size_t exact_size = this->get_size();
@@ -680,6 +681,7 @@ namespace XOffsetDatastructure {
 
         template <typename T>
         void save_verified_into(std::string& out, XSaveOptions options = {}) {
+            this->refuse_pinned_emit("save_verified<T>()", &out, options.scoped_checkpoint);
             if (refuse_failed_emit(out)) return;
             detail::VerifiedPathsAccess::save_into<T>(*this, out, options);
         }
@@ -688,6 +690,7 @@ namespace XOffsetDatastructure {
         template <typename T>
         XStatus try_save_verified_into(std::string& out, XSaveOptions options = {}) {
             return detail::try_v([&]() -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out, options.scoped_checkpoint));
                 XOFFSET_VTRY(refuse_failed_emit_v(out));
                 return detail::VerifiedPathsAccess::save_into_v<T>(*this, out, options);
             });
@@ -698,6 +701,7 @@ namespace XOffsetDatastructure {
         XResult<std::string> try_save_verified(XSaveOptions options = {}) {
             std::string out;
             return detail::try_v_into(out, [&]() -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out, options.scoped_checkpoint));
                 XOFFSET_VTRY(refuse_failed_emit_v(out));
                 return detail::VerifiedPathsAccess::save_into_v<T>(*this, out, options);
             });
@@ -848,6 +852,7 @@ namespace XOffsetDatastructure {
             static_assert(!has_implicit_padding_v<T>,
                 "XOFFSET_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
+            this->refuse_pinned_emit("save_verified<T>()", nullptr, options.scoped_checkpoint);
             if (!this->emit_failed() && this->template root_is<T>() && this->send_flags_clear() &&
                 !this->has_deferred_frees()) [[likely]] {
                 const auto* image = static_cast<const char*>(this->get_address());
@@ -1340,6 +1345,7 @@ namespace XOffsetDatastructure {
         /// XException when this buffer has no arena and XBadAlloc when the new
         /// owner cannot be created; this buffer is never modified.
         XBuffer clone() const {
+            this->refuse_pinned_emit("clone()");
             XBuffer out;
             XOFFSET_VREQUIRE(clone_fresh_into_v(out));
             return out;
@@ -1355,17 +1361,32 @@ namespace XOffsetDatastructure {
         /// the self copy dst is left an empty arena without a root, as after a
         /// failed reload_verified.
         void clone_into(XBuffer& dst) const {
+            this->refuse_pinned_emit("clone_into()");
             dst.clone_state_from(*this);
         }
 
         /// Non-throwing counterparts of clone() and clone_into() (safe without exceptions).
         XResult<XBuffer> try_clone() const {
-            return detail::try_v_emplace<XBuffer>([&](XBuffer& out) {
+            return detail::try_v_emplace<XBuffer>([&](XBuffer& out) -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("clone()"));
                 return clone_fresh_into_v(out);
             });
         }
 
         XStatus try_clone_into(XBuffer& dst) const {
+            return detail::try_v([&]() -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("clone_into()"));
+                return dst.clone_state_from_v(*this);
+            });
+        }
+
+        /// An independent copy, including blocks retired by completed edits in
+        /// an active pin scope. Borrowed source storage stays valid until scope exit.
+        XResult<XBuffer> try_checkpoint() const {
+            return detail::try_v_emplace<XBuffer>([&](XBuffer& out) { return clone_fresh_into_v(out); });
+        }
+
+        XStatus try_checkpoint_into(XBuffer& dst) const {
             return detail::try_v([&] { return dst.clone_state_from_v(*this); });
         }
 
@@ -1909,17 +1930,23 @@ namespace XOffsetDatastructure {
         }
 
         TypedXBuffer clone() const {
+            this->refuse_pinned_emit("clone()");
             TypedXBuffer out;
             XOFFSET_VREQUIRE(this->clone_fresh_into_v(out));
             return out;
         }
         void clone_into(TypedXBuffer& dst) const { XBuffer::clone_into(dst); }
         XResult<TypedXBuffer> try_clone() const {
-            return detail::try_v_emplace<TypedXBuffer>([&](TypedXBuffer& out) {
+            return detail::try_v_emplace<TypedXBuffer>([&](TypedXBuffer& out) -> detail::vstatus {
+                XOFFSET_VTRY(this->refuse_pinned_emit_v("clone()"));
                 return this->clone_fresh_into_v(out);
             });
         }
         XStatus try_clone_into(TypedXBuffer& dst) const { return XBuffer::try_clone_into(dst); }
+        XResult<TypedXBuffer> try_checkpoint() const {
+            return detail::try_v_emplace<TypedXBuffer>([&](TypedXBuffer& out) { return this->clone_fresh_into_v(out); });
+        }
+        XStatus try_checkpoint_into(TypedXBuffer& dst) const { return XBuffer::try_checkpoint_into(dst); }
 
         /// Relayout of a sender's content in place (see XBuffer::relayout).
         [[nodiscard]] XStatus relayout() { return XBuffer::relayout<T>(); }

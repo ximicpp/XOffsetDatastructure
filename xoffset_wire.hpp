@@ -59,6 +59,25 @@ namespace XOffsetDatastructure {
         inline constexpr bool is_spare_v = is_spare<std::remove_cv_t<T>>::value;
 
         template <typename T>
+        struct is_xoptional : std::false_type {};
+        template <typename T>
+        struct is_xoptional<XOptional<T>> : std::true_type {};
+        // XOptional<T>, cv ignored.
+        template <typename T>
+        inline constexpr bool is_xoptional_v = is_xoptional<std::remove_cv_t<T>>::value;
+
+        template <typename T>
+        struct is_xvariant : std::false_type {};
+        template <typename... Ts>
+        struct is_xvariant<XVariant<Ts...>> : std::true_type {};
+        // XVariant<Ts...>, cv ignored.
+        template <typename T>
+        inline constexpr bool is_xvariant_v = is_xvariant<std::remove_cv_t<T>>::value;
+        // XVariantSpare<N, A> (room reserved in an XVariant's alternative list).
+        template <typename T>
+        inline constexpr bool is_xvariant_spare_v = variant_detail::is_reserve<std::remove_cv_t<T>>::value;
+
+        template <typename T>
         struct is_wire_admitted_impl;
 
         template <typename T, std::size_t N>
@@ -142,6 +161,19 @@ namespace XOffsetDatastructure {
         // A function template rather than a lambda in the static member's
         // initializer: MSVC instantiates the discarded if-constexpr branches of
         // a non-generic lambda (C2825 on CleanT::key_type for CleanT = char).
+        // An XVariant alternative: admitted, and every byte pattern valid (no
+        // container or bool at any depth), so no walk needs the index. A
+        // reserve (XVariantSpare) is only room.
+        template <typename A>
+        consteval bool xvariant_alternative_admitted() {
+            if constexpr (is_xvariant_spare_v<A>) return true;
+            else return is_wire_admitted_impl<A>::value && !wire_value_needs_validation<A>::value;
+        }
+        template <typename... As>
+        consteval bool xvariant_alternatives_admitted(variant_detail::list<As...>*) {
+            return (xvariant_alternative_admitted<As>() && ...);
+        }
+
         template <typename CleanT>
         consteval bool compute_wire_admitted() {
             if constexpr (!is_byte_copy_safe_v<CleanT>) {
@@ -171,6 +203,9 @@ namespace XOffsetDatastructure {
                     is_wire_admitted_impl<typename CleanT::value_type>::value;
             } else if constexpr (is_empty_std_array_v<CleanT>) {
                 return false;
+            } else if constexpr (is_xvariant_v<CleanT>) {
+                return xvariant_alternatives_admitted(static_cast<typename CleanT::alternatives*>(nullptr)) &&
+                    reflected_members_wire_admitted<CleanT>() && natural_record_layout<CleanT>();
             } else if constexpr (std::is_class_v<CleanT>) {
                 if constexpr (alignof(CleanT) > 8 || !std::is_standard_layout_v<CleanT> ||
                               std::is_polymorphic_v<CleanT> || schema::base_count_v<CleanT> != 0) {
@@ -1460,6 +1495,8 @@ namespace XOffsetDatastructure {
     // whose source layout has not been audited against these obligations.
     template<class T> struct StableEraseOrdinaryMembers : std::false_type {};
     template<std::size_t N> struct StableEraseOrdinaryMembers<XSpare<N>> : std::true_type {};
+    template<class T> struct StableEraseOrdinaryMembers<XOptional<T>> : std::true_type {};
+    template<class... Ts> struct StableEraseOrdinaryMembers<XVariant<Ts...>> : std::true_type {};
 
     // Mechanical part of XOFFSET_ORDINARY_RECORDS. Physical disjointness
     // catches a [[no_unique_address]] member that shares storage, but not one
@@ -1606,6 +1643,8 @@ namespace XOffsetDatastructure {
                 // This copies only sizeof(T) INLINE bytes, never its dynamic
                 // payload. memcpy explicitly supplies implicit object creation;
                 // member-only construction would not begin a nonimplicit T.
+                // The void* cast marks the raw copy of a record that is not
+                // trivially copyable as deliberate (Clang -Wnontrivial-memcall).
                 std::memcpy(static_cast<void*>(destination), static_cast<const void*>(&source), sizeof(T));
                 stable_erase_rebase_subobjects(destination, source);
             }
@@ -1683,6 +1722,9 @@ namespace XOffsetDatastructure {
     };
     struct XSaveOptions {
         XWireEmission emission = XWireEmission::automatic;
+        // Permit this verified save in a hardened pin scope. Pending frees are
+        // settled in the output while the source retains its borrowed storage.
+        bool scoped_checkpoint = false;
     };
 
     // Options of save_compact / save_compact_into.
@@ -1724,6 +1766,8 @@ namespace XOffsetDatastructure {
         // delta that the receiver applies with one copy per block. For key
         // deltas to receivers where apply time counts more than bytes.
         bool whole_blocks = false;
+        // Permit this send in a hardened pin scope, from a settled snapshot.
+        bool scoped_checkpoint = false;
     };
     // What one save_delta_into wrote.
     struct XDeltaStats {
@@ -2352,6 +2396,11 @@ namespace XOffsetDatastructure {
             static constexpr bool value = explain_member_types<K, explain_seen<Seen...>>::value &&
                                           explain_member_types<V, explain_seen<Seen...>>::value;
         };
+        // The alternatives of an XVariant (its own member is bytes_).
+        template <typename... Ts, typename... Seen>
+        struct explain_member_types<XVariant<Ts...>, explain_seen<Seen...>> {
+            static constexpr bool value = (explain_member_types<std::remove_cv_t<Ts>, explain_seen<Seen...>>::value && ...);
+        };
         // True, after the member walk above (checked before any other
         // property of T, so a std or pointer member is the first error).
         template <typename T>
@@ -2368,6 +2417,27 @@ namespace XOffsetDatastructure {
         template <typename T, std::size_t... I>
         consteval bool explain_wire_members(std::index_sequence<I...>) {
             return (explain_wire_admission<schema::member_type_t<T, I>>() && ...);
+        }
+
+        // An XVariant alternative (named by the instantiation context).
+        template <typename A>
+        consteval bool explain_xvariant_alternative() {
+            if constexpr (is_xvariant_spare_v<A>) {
+                return true;
+            } else if constexpr (!is_wire_admitted_impl<A>::value) {
+                return explain_wire_admission<A>();
+            } else {
+                static_assert(!wire_value_needs_validation<A>::value,
+                    "XOffset wire type: an XVariant alternative must be a type every byte pattern of "
+                    "which is valid and that owns no block: no XString, XVector, XSet, XMap or bool at "
+                    "any depth. Use std::uint8_t or an enum instead of bool, and a record of XOptional "
+                    "fields for values with containers.");
+                return !wire_value_needs_validation<A>::value;
+            }
+        }
+        template <typename... As>
+        consteval bool explain_xvariant_alternatives(variant_detail::list<As...>*) {
+            return (explain_xvariant_alternative<As>() && ...);
         }
 
         // The compile-time diagnostic of the send and receive entry points:
@@ -2427,6 +2497,8 @@ namespace XOffsetDatastructure {
                     "XOffset wire type: std::array<T, 0> is not a wire type (standard libraries give it "
                     "different sizes). Remove the member.");
                 return false;
+            } else if constexpr (is_xvariant_v<U>) {
+                return explain_xvariant_alternatives(static_cast<typename U::alternatives*>(nullptr));
             } else if constexpr (std::is_class_v<U>) {
                 if constexpr (std::is_polymorphic_v<U>) {
                     static_assert(wire_explain_false<U>,

@@ -1,4 +1,4 @@
-# XOffsetDatastructure Deployment Guide (2.0.0-preview.6)
+# XOffsetDatastructure Deployment Guide (2.0.0-preview.7)
 
 This guide is for engineers integrating XOffset into servers and clients. It covers the
 prerequisites for releases, security and networking. API usage is in [USER_GUIDE.md](USER_GUIDE.md),
@@ -337,6 +337,6 @@ Dictionaries use `contrib/zstd_dict` (separate C++17 component, zstd 1.5.x; see 
 - [ ] Clients use a smaller `maximum_capacity` or `XBufferPool`
 - [ ] There is authentication outside the library (TLS or signatures) and business field checks
 - [ ] The number of concurrent buffers and the total memory budget are limited
-- [ ] Each buffer, with its proxies, handles and delta baselines, is used by one thread at a time, reads included; one state goes to many connections as one saved copy, and builds with `XOFFSET_HARDENED=1` save after an `edit()` scope, not inside it ([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer))
+- [ ] Each buffer, with its proxies, handles and delta baselines, is used by one thread at a time, reads included; one state goes to many connections as one saved copy, and builds with `XOFFSET_HARDENED=1` save, send and clone outside pin scopes (`edit`, `read`, `build`): inside one those calls are refused with `borrowed`, and compact saves and explicit checkpoints are available ([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer))
 - [ ] Client links chose compression per section 6.1 (zstd-3 for large snapshots, dictionary or batching for small messages, lz4 when CPU is tight), with a limit on the decompressed length
 - [ ] When using dictionaries: both ends compare the dictionary id, the dictionary is bound to the schema, and it is retrained with a new id when the schema changes

@@ -1940,13 +1940,14 @@ namespace XOffsetDatastructure {
             // back to (an aggregate argument is built in memory by some
             // compilers, ahead of the short path).
             XOFFSET_DETAIL_INLINE static std::uint32_t options_word(XDeltaOptions o) noexcept {
-                return std::uint32_t(o.digest) | std::uint32_t(o.touched_only) << 1 | std::uint32_t(o.whole_blocks) << 2;
+                return std::uint32_t(o.digest) | std::uint32_t(o.touched_only) << 1 | std::uint32_t(o.whole_blocks) << 2 |
+                       std::uint32_t(o.scoped_checkpoint) << 3;
             }
             template <typename T>
             XOFFSET_DETAIL_NOINLINE static vstatus save_into_span_v(XBuffer& xbuf, std::span<char> out,
                                                                     XDeltaBaseline& b, std::uint32_t word,
                                                                     std::size_t& out_size) {
-                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0};
+                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0, (word & 8u) != 0};
                 std::string& delta = b.pending_;
                 if (delta.empty()) {
                     XDeltaStats stats{};
@@ -1976,7 +1977,7 @@ namespace XOffsetDatastructure {
             template <typename T>
             XOFFSET_DETAIL_NOINLINE static std::size_t save_into_span(XBuffer& xbuf, std::span<char> out,
                                                                       XDeltaBaseline& b, std::uint32_t word) {
-                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0};
+                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0, (word & 8u) != 0};
                 std::string& delta = b.pending_;
                 if (delta.empty()) {
                     b.pending_stats_ = xbuf.template save_delta_into<T>(delta, b, options);
@@ -4366,6 +4367,7 @@ namespace XOffsetDatastructure {
         static_assert(!has_implicit_padding_v<T>,
             "XOFFSET_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
+        refuse_pinned_emit("save_delta<T>()", &out, options.scoped_checkpoint);
         // The short path first: its token holds only for this content and a
         // root of T that passed the general path's checks when the baseline
         // paired, and a recorded failure drops it (the general path then
@@ -4436,6 +4438,7 @@ namespace XOffsetDatastructure {
 #endif
         XDeltaStats stats{};
         return detail::try_v_into(stats, [&]() -> detail::vstatus {
+            XOFFSET_VTRY(refuse_pinned_emit_v("save_delta<T>()", &out, options.scoped_checkpoint));
             if (!options.digest && !options.whole_blocks) [[likely]] {
                 if (detail::DeltaAccess::publish_touches<T>(*this, baseline, out, stats)) [[likely]]
                     return detail::vok();
@@ -4449,6 +4452,7 @@ namespace XOffsetDatastructure {
                                                                XDeltaOptions options) {
         // (A recorded failure drops the touch log's token: the short path
         // does not apply then, and the general one refuses.)
+        refuse_pinned_emit("save_delta<T>()", nullptr, options.scoped_checkpoint);
         std::size_t n = 0;
         if (!options.digest && !options.whole_blocks &&
             detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
@@ -4466,6 +4470,7 @@ namespace XOffsetDatastructure {
 #endif
         std::size_t n = 0;
         return detail::try_v_into(n, [&]() -> detail::vstatus {
+            XOFFSET_VTRY(refuse_pinned_emit_v("save_delta<T>()", nullptr, options.scoped_checkpoint));
             if (!options.digest && !options.whole_blocks &&
                 detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
                 return detail::vok();
