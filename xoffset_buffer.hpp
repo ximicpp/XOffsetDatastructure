@@ -120,6 +120,7 @@ namespace XOffsetDatastructure {
             template<class T, bool Band> static bool save_small_into(XBufferCore&, std::string&, XWireEmission);
             template<class T> static void save_into_general(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_general_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static vstatus save_zero_into_v(XBufferCore&, std::string&);
             template<class T> static bool save_watched_into(XBufferCore&, std::string&);
             template<class T> static vstatus save_watched_into_v(XBufferCore&, std::string&, bool&);
             template<class T> static bool save_root_spare_into(XBufferCore&, std::string&);
@@ -975,6 +976,12 @@ namespace XOffsetDatastructure {
             if (this->has_deferred_frees()) [[unlikely]] {
                 std::string out;
                 XOFFSET_VREQUIRE(detail::VerifiedPathsAccess::save_quarantined_into_v<T>(*this, out, options));
+                return out;
+            }
+            if (options.emission == XWireEmission::zero_runs && this->arena() &&
+                this->arena()->used_end >= detail::wire_zero_scan_min_payload) {
+                std::string out;
+                XOFFSET_VREQUIRE(detail::VerifiedPathsAccess::save_zero_into_v<T>(*this, out));
                 return out;
             }
             require_typed_root_access("save_verified<T>(): unverified payload cannot be relabeled as verified");

@@ -6,8 +6,10 @@ of this file and in the pull requests.
 ## Unreleased
 
 - The independent-project candidate based on upstream `2.0.0-preview.8` is packaged as
-  `2.0.0-readiness.5`. The full version identifies its checkpoint option layouts in CMake,
+  `2.0.0-readiness.6`. The full version identifies its checkpoint option layouts in CMake,
   the source and install archives, and the existing per-image version check.
+- Explicit zero-run saves of a large sparse image size the output from its contents.
+  Repeated publications reuse the caller’s string and retain independent snapshots.
 - C++20 verified sends of a dense image initialize the output string directly from the arena.
   Returning a new string and writing into a retained string use the same copy.
 - On Darwin, large verified outputs check whether the destination pages are resident. A cold

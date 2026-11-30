@@ -1,5 +1,5 @@
 {
-  "archive_root": "xoffsetdatastructure-2.0.0-readiness.5",
+  "archive_root": "xoffsetdatastructure-2.0.0-readiness.6",
   "dependency_lock": {
     "include_trees": {
       "external/boost/libs/config/include": "1840c63a8e130b742d6f8148acaf9706a566ccf1791d2afd6eb9462465c2aaf8",
@@ -32,9 +32,9 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 81208,
+      "bytes": 81379,
       "mode": 420,
-      "sha256": "631d14612b8a048fa082a1ca703032e683276b6cdf8f167f3018136f26697bf5"
+      "sha256": "f1a86efee19e0a1304c67c9020a51384d405ac321f645c08f2d1fd821ac220b5"
     },
     "CMakeLists.txt": {
       "bytes": 8715,
@@ -64,7 +64,7 @@
     "README.md": {
       "bytes": 5052,
       "mode": 420,
-      "sha256": "98410f242810cb3f18f580c60a0fa46a31fb4e15621869fa6a483afe9224c5dd"
+      "sha256": "7a3e8474a4167442361f2096e00e4b464b1d06b25fa4de8312fed11cbd1bba6e"
     },
     "SECURITY.md": {
       "bytes": 3176,
@@ -74,7 +74,7 @@
     "XOFFSET_VERSION": {
       "bytes": 18,
       "mode": 420,
-      "sha256": "94c2e920027115f0f6895c6199001800a941791181a9c04190d381c13b95a0e0"
+      "sha256": "3a6b498bff0595f8abd3cc126f56aeed43e7020b13b9ea3be6ab9f1f3ba96916"
     },
     "bench/cppcon2024/README.md": {
       "bytes": 15649,
@@ -449,7 +449,7 @@
     "docs/ALPHA_COMPATIBILITY.md": {
       "bytes": 10888,
       "mode": 420,
-      "sha256": "49692901ed6767780c9488b41996b7d9107e062db352946a33df735b2eea361c"
+      "sha256": "d232b86c0f34d2634be665e67c2268799ab437f5379441bcfed28e1b6ff96b19"
     },
     "docs/ARCHIVED_EVIDENCE.md": {
       "bytes": 2693,
@@ -464,7 +464,7 @@
     "docs/BUILD_AND_PLATFORMS.md": {
       "bytes": 11887,
       "mode": 420,
-      "sha256": "8067ececfec1a6ad0583f48711085792ad836bec1926342e86681dba3366b17f"
+      "sha256": "320ea936c1b218d218c639057c7370ce19c5c80b19516b4878418510a59dbdc6"
     },
     "docs/CLIENT_TARGETS.md": {
       "bytes": 9924,
@@ -504,7 +504,7 @@
     "docs/PACKAGING.md": {
       "bytes": 23934,
       "mode": 420,
-      "sha256": "c93fe170ee6fa3ea51eae88a66570a97d8b81363e05120c3c66e04155a673cff"
+      "sha256": "d180ed46f245061391f7ceb52db02b7b88dc2c436202088a5784abd3280a95c6"
     },
     "docs/PERFORMANCE.md": {
       "bytes": 22437,
@@ -547,9 +547,9 @@
       "sha256": "6e19674d9c7fb521214e3e79eca9628e839802305a5acde25bdf587a05900859"
     },
     "docs/USER_GUIDE.md": {
-      "bytes": 87325,
+      "bytes": 87537,
       "mode": 420,
-      "sha256": "7eb3a5bf3245616c55d99d4e285dfc4bf625730b583ce2cf5ce7784c16edd954"
+      "sha256": "d4a3ec01121e1bfb40ad0a721d600fa29abecf0d22a18f034e426c2f1cd975db"
     },
     "docs/V2_THREAT_MODEL.md": {
       "bytes": 34062,
@@ -5812,9 +5812,9 @@
       "sha256": "fcc83525c709a8e611cdf8080814edc0369ef3c812ce505d2d9de62eeaee307b"
     },
     "tests/test_verified_paths.cpp": {
-      "bytes": 21155,
+      "bytes": 22210,
       "mode": 420,
-      "sha256": "b706728189cf5fdc9df9a35e972348324dcb6b5e5256f57a534fca5f7157e7f4"
+      "sha256": "e29aed7e46b295b2746b99e31deafd5216b1fc2fbdc112d4c703bfe2e9e3a4ec"
     },
     "tests/test_version.cpp": {
       "bytes": 5147,
@@ -5862,9 +5862,9 @@
       "sha256": "ccbcef3cc14d62107401caeb828cc1dddd779c4b91a304880456dd3ebd06aa70"
     },
     "tests/test_wire_populate.cpp": {
-      "bytes": 9463,
+      "bytes": 11141,
       "mode": 420,
-      "sha256": "3f3b3449bd01fd9386b03dd2d53cdc442604ecf14ba594fbc7512069f6ee28be"
+      "sha256": "1579348f1984fb91c6ef3df5dc0d09286b8443ac76fda4c3717ab1e4d056946c"
     },
     "tests/test_wire_validation.cpp": {
       "bytes": 36736,
@@ -6097,9 +6097,9 @@
       "sha256": "c3fec0e5393ba977e1d136d842fed945c981e6c432b3998b87da7adea54a7419"
     },
     "xoffset_buffer.hpp": {
-      "bytes": 107898,
+      "bytes": 108322,
       "mode": 420,
-      "sha256": "44e829272b6927d7698273bef4adc9add7774c4b00e0de5016084c0dd043ae1b"
+      "sha256": "68bd147620b296ab7088dbf339a05cb8af4b93157a0499821b2de657c1845382"
     },
     "xoffset_compactor.hpp": {
       "bytes": 12210,
@@ -6222,14 +6222,14 @@
       "sha256": "8c988433625af73e49999b0ae6ca27cf200e309af1c26b4442e6b7cbe67935ea"
     },
     "xoffset_verified_paths.hpp": {
-      "bytes": 102582,
+      "bytes": 106177,
       "mode": 420,
-      "sha256": "4764fca809b07ff9aabc17f92aeef61d48a1b906c08871c74998265566da488b"
+      "sha256": "8bff7791e5a4495494a97871dced4ccc4ed5027cc6741b0be11240390cae3d7d"
     },
     "xoffset_version.hpp": {
       "bytes": 1881,
       "mode": 420,
-      "sha256": "53bf22fa6b13dda8e4945cfeba0bbc4e2f9a2ebd9d00622657b4357b58cbaa75"
+      "sha256": "dac43ba55d3f2b6aca65fff7cb21b20348b19cb3edd7850ddfe2d2927d0e47b3"
     },
     "xoffset_virtual_memory.hpp": {
       "bytes": 44493,
@@ -6237,9 +6237,9 @@
       "sha256": "3288de3d7386e47305855ad1095168ac5cd3b43a6e8dca47e9b37832f593252e"
     },
     "xoffset_wire.hpp": {
-      "bytes": 144763,
+      "bytes": 150064,
       "mode": 420,
-      "sha256": "09e806e061ce0c538915e2f0cc2beaadd9e8d4a1d2b3b9b58b063cfea830c98d"
+      "sha256": "7f77d14eba595e84418de1cb5d2ac45bee0c5f34e92be6298e710a5cf6518a78"
     },
     "xoffsetdatastructure.hpp": {
       "bytes": 716,
@@ -6259,5 +6259,5 @@
     "offline_build": "full/storage CMake and package validation use bundled dependency bytes; caller provides compatible compiler, SDK, CMake and standard library",
     "validation_limits": "validate_vm.py native full/storage are supported entry points; historical wire bundles and full developer-test discovery are outside this distribution"
   },
-  "version": "2.0.0-readiness.5"
+  "version": "2.0.0-readiness.6"
 }

@@ -1,4 +1,4 @@
-# XOffsetDatastructure User Guide (2.0.0-readiness.5, wire format 3.0)
+# XOffsetDatastructure User Guide (2.0.0-readiness.6, wire format 3.0)
 
 This guide is for users of the library. It explains how to define types, build,
 modify, save and load them, and the constraints you must follow.
@@ -623,7 +623,10 @@ in.read([](const Profile& r) { print(r.name.view()); });   // read plain members
 - Zero-run omission, `save_verified<Profile>(XSaveOptions{.emission = XWireEmission::zero_runs})`
   (`save_verified_into` takes the same option), skips all-zero runs of at least 64 bytes
   (container slack, holes, zero fields); the receiver fills zeros at the original offsets, the
-  loaded payload is byte-identical to a dense wire, and slack is kept. The cost is one extra scan
+  loaded payload is byte-identical to a dense wire, and slack is kept. A fresh string for a large
+  image starts with a sampled reservation. The encoder checks the full image and retries with
+  its measured length if needed. Reusing a string keeps adequate caller-provided capacity.
+  The cost includes a scan
   of the payload when sending; when the payload is under 4 KiB or the saving is less than
   max(256 B, 1/16 of the payload) it falls back to dense. It always sends the image, so it never
   compacts a churned buffer: with the 2024 `Character` from 3 KB up, after a read/write pass,

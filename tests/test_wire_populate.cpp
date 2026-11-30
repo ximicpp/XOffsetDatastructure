@@ -114,12 +114,42 @@ void check_independent_outputs(Buffer& source) {
          Buffer::load(next).plain_root().data[last] == values[last], "independent dense values changed");
     values[last] = original;
 }
+// Keep two independent wires from a large zero-filled array. Exercise both a
+// stale destination table and more entries than fit in the encoder's local table.
+void check_zero_outputs() {
+    auto buffer = make(1u << 17);
+    auto& values = buffer.plain_root().data;
+    std::fill(values.begin(), values.end(), 0);
+    const xo::XSaveOptions options{.emission = xo::XWireEmission::zero_runs};
+    auto zero = buffer.save_verified(options);
+    auto checked = buffer.try_save_verified(options);
+    need(checked && *checked == zero && zero.size() < 256 && zero.capacity() < 4096 &&
+         checked->capacity() < 4096, "tiny zero wire retained the full image");
+    std::string reused, reference;
+    reference.reserve(buffer.arena()->used_end);
+    for (unsigned parity : {0u, 1u}) {
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = (i / 16u) % 2u == parity ? i + 1u : 0u;
+        buffer.save_verified_into(reference, options);
+        auto written = buffer.try_save_verified_into(reused, options);
+        need(written && reused == reference && buffer.save_verified(options) == reference,
+             "changed zero-run table or owning output differs");
+        const auto capacity = reused.capacity();
+        buffer.save_verified_into(reused, options);
+        need(reused == reference && reused.capacity() == capacity, "hot zero-run output changed");
+    }
+    auto old = Buffer::load(zero);
+    const auto& cells = old.plain_root().data;
+    need(cells.size() == values.size() && std::all_of(cells.begin(), cells.end(), [](auto v) { return v == 0; }),
+         "subsequent edits changed the held zero snapshot");
+}
 } // namespace
 
 int main() {
     auto big = make(3u << 17);  // 3 MiB of payload
     auto small = make(1u << 15); // 256 KiB
     check_independent_outputs(big);
+    check_zero_outputs();
 #if defined(__linux__)
     // Every output of at least 1 MiB is a fresh mapping: glibc without its
     // dynamic threshold; sanitizer allocators map large blocks anyway (and

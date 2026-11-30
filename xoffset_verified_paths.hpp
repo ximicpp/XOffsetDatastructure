@@ -342,6 +342,77 @@ namespace detail {
         return handled;
     }
 
+    // Large explicit zero-run saves. The ordinary dense and automatic paths
+    // do not sample the image or allocate a second string.
+    template<class T>
+    XOFFSET_DETAIL_NOINLINE vstatus VerifiedPathsAccess::save_zero_into_v(XBufferCore& source, std::string& out) {
+        const auto token = identity(source);
+        XBufferCore* current = nullptr;
+        XWireHeader header{};
+        auto resolve = [&]() -> vstatus {
+            XOFFSET_VTRY(owner_v(token, current));
+            XOFFSET_VTRY(save_check_alias_v(out, *current));
+            return header_v<T>(*current, header);
+        };
+        XOFFSET_VTRY(resolve());
+        const auto initial = header;
+        const auto used = static_cast<std::size_t>(initial.used_bytes);
+        auto image = [&]() { return static_cast<const char*>(current->get_address()); };
+        if (out.capacity() >= used) {
+            (void)write_zero_wire_reserved(out, header, image());
+            return vok();
+        }
+        std::size_t needed;
+        if (out.capacity() >= sizeof(header)) {
+            needed = try_reuse_zero_wire(out, header, image());
+            if (needed <= out.capacity()) return vok();
+        } else {
+            needed = first_zero_wire_reservation(image(), used);
+        }
+        // Growing a private string preserves the previous output on an allocation
+        // failure or owner change. A scalar edit can change sparsity without
+        // changing used_bytes, so the encoder checks its actual capacity every time.
+        std::string staged;
+        auto recheck = [&]() -> vstatus {
+            XOFFSET_VTRY(resolve());
+            if (header.used_bytes != initial.used_bytes || header.free_dir != initial.free_dir ||
+                header.free_bytes != initial.free_bytes)
+                XOFFSET_VFAIL(XException, XErrc::invalid_state, "save_verified_into: source changed while reserving output");
+            return vok();
+        };
+        for (unsigned attempt = 0; ; ++attempt) {
+            if (needed > staged.max_size())
+                XOFFSET_VFAIL_STD(std::length_error, XErrc::length_error, "save_verified_into: output exceeds string limit");
+#if XOFFSET_NO_EXCEPTIONS
+            staged.reserve(needed);
+#else
+            try {
+                staged.reserve(needed);
+            } catch (const std::bad_alloc&) {
+                if (attempt != 0 || out.capacity() >= sizeof(header)) throw;
+                XOFFSET_VTRY(recheck());
+                // A sampled reservation can exceed an allocator's budget even
+                // when the actual wire fits. Retry only for a smaller exact size.
+                const auto exact = scan_wire_zero_runs(image(), used, [](std::size_t, const auto&) {});
+                if (exact.bytes >= needed) throw;
+                staged.reserve(exact.bytes);
+            }
+#endif
+            XOFFSET_VTRY(recheck());
+            needed = write_zero_wire_reserved(staged, header, image());
+            if (needed <= staged.capacity()) break;
+            // A second miss requires an intervening edit. The dense upper bound
+            // guarantees that the next attempt fits for any values of this shape.
+            if (attempt != 0) needed = used;
+        }
+        if (staged.capacity() > 256 && staged.size() < staged.capacity() / 2u) {
+            staged.shrink_to_fit();
+            XOFFSET_VTRY(recheck());
+        }
+        out.swap(staged);
+        return vok();
+    }
+
     template<class T>
     XOFFSET_DETAIL_NOINLINE vstatus VerifiedPathsAccess::save_into_general_v(XBufferCore& source, std::string& out,
                                                                              XSaveOptions options) {
@@ -349,6 +420,8 @@ namespace detail {
         // and no owner to resolve: refused as save_verified refuses it.
         if (!source.arena()) [[unlikely]]
             XOFFSET_VFAIL(XException, XErrc::no_root, "save_verified_into<T>(): no root object of requested type");
+        if (options.emission == XWireEmission::zero_runs && source.arena()->used_end >= wire_zero_scan_min_payload)
+            return save_zero_into_v<T>(source, out);
         // 512 or more free bytes that still go as the image (below the
         // compact share, below one run): the small path's copy.
         if ((options.emission == XWireEmission::automatic || options.emission == XWireEmission::free_runs) &&

@@ -1,5 +1,6 @@
 #include "xoffsetdatastructure.hpp"
 #include "xoffset_receiver.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdlib>
@@ -169,6 +170,30 @@ void into_owner_callbacks() {
         if(action==0 || action==1) need(to->get_address()==base,"record did not follow actual moved payload");
         if(action==3) need(source.epoch()==epoch && source.get_address()==base,"in-place callback changed identity unexpectedly");
     }
+}
+
+void zero_values_change_during_reserve() {
+    auto source = make();
+    typed = &source;
+    auto& blob = source.plain_root().blob;
+    blob.resize(65536);
+    std::fill(blob.begin(), blob.end(), 0);
+    const xo::XSaveOptions options{.emission = xo::XWireEmission::zero_runs};
+    const auto before = source.save_verified(options);
+    std::string out = "previous";
+    {
+        Arm arm([] {
+            auto& bytes = typed->plain_root().blob;
+            std::fill(bytes.begin(), bytes.end(), std::uint8_t{7});
+        });
+        auto result = source.try_save_verified_into(out, options);
+        need(result && host::calls == 1, "zero-run reserve did not observe the changed values");
+    }
+    need(out.size() > before.size() && out == source.save_verified(options),
+         "zero-run retry lost data after scalar edits");
+    auto prior = xo::TypedXBuffer<PathsRoot>::load(before);
+    need(prior.plain_root().blob.back() == 0, "retained sparse snapshot changed");
+    typed = nullptr;
 }
 
 void into_alias_and_unverified() {
@@ -389,7 +414,7 @@ int main(int argc,char** argv) {try {
         need(bool(f)||f.eof(),"wire read failed");auto source=xo::XBuffer::load_verified<PathsRoot>(wire);
         check(source.root<PathsRoot>());return 0;
     }
-    into_exact_hot_and_oom();into_owner_callbacks();into_alias_and_unverified();
+    into_exact_hot_and_oom();into_owner_callbacks();zero_values_change_during_reserve();into_alias_and_unverified();
     hole_table_paths();
     compact_string_storage(false);
     compact_string_storage(true);

@@ -2228,15 +2228,16 @@ namespace XOffsetDatastructure {
         inline constexpr std::size_t wire_zero_scan_min_payload = 4096;
         inline constexpr std::size_t wire_zero_min_saving = 256;
 
-        // Writes the extent table of `image` (8-aligned, `used` a multiple
-        // of 8) at `table` and returns the extent count, or 0 when no run is
-        // skipped. The table never exceeds `used` - 40 bytes: every extent
-        // but the first holds at least one nonzero word, and every skipped
-        // run is at least 64 bytes. The first extent starts at 40 and holds
-        // at least the word there. Block 0 holds the header (whose magic is
-        // never zero), so no run starts in it.
-        inline std::size_t wire_zero_run_extents(const char* image, std::size_t used,
-                                                 char* table, std::uint64_t& skipped) noexcept {
+        struct WireZeroLayout {
+            std::size_t extents;
+            std::size_t bytes;
+        };
+
+        // Every omitted run is at least 64 bytes. The visitor sees the original
+        // candidate table in order, including when the savings select dense output.
+        template<class Emit>
+        inline WireZeroLayout scan_wire_zero_runs(const char* image, std::size_t used, Emit emit_entry) noexcept {
+            if (used < wire_zero_scan_min_payload) return {0, used};
             auto word = [&](std::size_t at) noexcept {
                 std::uint64_t w;
                 std::memcpy(&w, image + at, sizeof(w));
@@ -2251,13 +2252,13 @@ namespace XOffsetDatastructure {
             auto emit = [&](std::size_t begin, std::size_t end) noexcept {
                 const std::uint32_t entry[2] = {static_cast<std::uint32_t>(begin),
                                                 static_cast<std::uint32_t>(end - begin)};
-                std::memcpy(table + count * 8u, entry, sizeof(entry));
+                emit_entry(count, entry);
                 ++count;
             };
-            skipped = 0;
+            std::uint64_t skipped = 0;
             const std::size_t blocks = used / 64u;
             for (std::size_t b = 0; b < blocks;) {
-                if (!block_zero(b)) { ++b; continue; }
+                if (word(b * 64u) != 0 || !block_zero(b)) { ++b; continue; }
                 std::size_t start = b * 64u;
                 while (start > cursor && word(start - 8u) == 0) start -= 8u;
                 std::size_t e = b + 1u;
@@ -2273,10 +2274,39 @@ namespace XOffsetDatastructure {
                 // The block holding `stop` has a nonzero word at `stop`.
                 b = stop / 64u + 1u;
             }
-            if (count == 0) return 0;
+            if (!count) return {0, used};
             if (cursor < used) emit(cursor, used);
-            return count;
+            const auto stored = used - static_cast<std::size_t>(skipped) + count * 8u;
+            if (used - stored < (std::max)(wire_zero_min_saving, used / 16u)) return {0, used};
+            return {count, stored};
         }
+
+        // The extent table, when present, is already in the destination.
+        inline std::size_t write_wire_body(char* out, XWireHeader header, const char* image,
+                                           std::size_t extents, [[maybe_unused]] std::size_t stored) noexcept {
+            const auto used = static_cast<std::size_t>(header.used_bytes);
+            char* at = out + sizeof(XWireHeader);
+#if defined(__APPLE__)
+            advise_cold_wire_output(out, stored);
+#endif
+            header.extent_count = static_cast<std::uint32_t>(extents);
+            std::memcpy(out, &header, sizeof(header));
+            const auto copier = wire_copier(used);
+            if (extents == 0) {
+                copier.copy(at, image + XWIRE_PAYLOAD_BEGIN, used - XWIRE_PAYLOAD_BEGIN);
+                return used;
+            }
+            const char* table = at;
+            at += extents * 8u;
+            for (std::size_t i = 0; i < extents; ++i) {
+                std::uint32_t entry[2];
+                std::memcpy(entry, table + i * 8u, sizeof(entry));
+                copier.copy(at, image + entry[0], entry[1]);
+                at += entry[1];
+            }
+            return static_cast<std::size_t>(at - out);
+        }
+
 
         // Writes the wire of the image at `image` (`header`: its header with
         // the sender's fingerprint; extent_count is set here) into `out`,
@@ -2304,33 +2334,99 @@ namespace XOffsetDatastructure {
                     const std::uint32_t entry[2] = {begin, static_cast<std::uint32_t>(used - begin)};
                     std::memcpy(at, entry, sizeof(entry));
                 }
-                at = out + sizeof(XWireHeader);
             } else if (emission == XWireEmission::zero_runs && used >= wire_zero_scan_min_payload) {
-                extents = wire_zero_run_extents(image, used, at, skipped);
-                if (extents && skipped - extents * 8u < (std::max)(std::uint64_t(wire_zero_min_saving),
-                                                                    std::uint64_t(used / 16u)))
-                    extents = 0;
+                const auto layout = scan_wire_zero_runs(image, used, [&](std::size_t i, const auto& entry) {
+                    std::memcpy(at + i * sizeof(entry), entry, sizeof(entry));
+                });
+                return write_wire_body(out, header, image, layout.extents, layout.bytes);
             }
-#if defined(__APPLE__)
-            const auto wire_size = extents ? used - static_cast<std::size_t>(skipped) + extents * 8u : used;
-            advise_cold_wire_output(out, wire_size);
+            return write_wire_body(out, header, image, extents,
+                                   extents ? used - static_cast<std::size_t>(skipped) + extents * 8u : used);
+        }
+
+        // Estimate only the first reservation. A sample may miss an entire live
+        // region; the complete scan determines both the wire size and all offsets.
+        inline std::size_t first_zero_wire_reservation(const char* image, std::size_t used) noexcept {
+            if (used < wire_zero_scan_min_payload) return used;
+            const auto blocks = used / 64u;
+            const auto samples = (std::min)(std::size_t(256), blocks / 8u);
+            std::size_t nonzero = 0;
+            for (std::uint32_t i = 0; i < samples; ++i) {
+                const auto first = std::uint64_t(i) * blocks / samples;
+                const auto end = std::uint64_t(i + 1u) * blocks / samples;
+                // Vary the sampled cache line within each stratum for periodic layouts.
+                const auto block = first + ((i + 1u) * 2654435761u) % (end - first);
+                std::uint64_t words[8];
+                std::memcpy(words, image + static_cast<std::size_t>(block) * 64u, sizeof(words));
+                nonzero += (words[0] | words[1] | words[2] | words[3] |
+                            words[4] | words[5] | words[6] | words[7]) != 0;
+            }
+            if (!nonzero) return 128;
+            // Allow for extent entries and two additional sampled lines.
+            const auto estimate = std::uint64_t(used) * (nonzero + 2u) * 9u / (samples * 8u);
+            return static_cast<std::size_t>((std::min)(std::uint64_t(used), estimate + 128u));
+        }
+
+        template<class Write>
+        inline void resize_zero_wire(std::string& out, std::size_t size, Write write) {
+#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
+            out.resize_and_overwrite(size, write);
+#else
+            out.resize(size);
+            out.resize(write(out.data(), size));
 #endif
-            header.extent_count = static_cast<std::uint32_t>(extents);
-            std::memcpy(out, &header, sizeof(header));
-            const auto copier = wire_copier(used);
-            if (extents == 0) {
-                copier.copy(at, image + XWIRE_PAYLOAD_BEGIN, used - XWIRE_PAYLOAD_BEGIN);
-                return used;
-            }
-            const char* table = at;
-            at += extents * 8u;
-            for (std::size_t i = 0; i < extents; ++i) {
-                std::uint32_t entry[2];
-                std::memcpy(entry, table + i * 8u, sizeof(entry));
-                copier.copy(at, image + entry[0], entry[1]);
-                at += entry[1];
-            }
-            return static_cast<std::size_t>(at - out);
+        }
+
+        // A miss writes only to an uncommitted string, then reports the exact
+        // capacity needed. All accepted entries fit in the published wire.
+        inline std::size_t write_zero_wire_reserved(std::string& out, XWireHeader header, const char* image) {
+            const auto used = static_cast<std::size_t>(header.used_bytes);
+            const auto limit = (std::min)(out.capacity(), used);
+            std::size_t needed = used;
+            auto write = [&](char* dest, std::size_t) noexcept -> std::size_t {
+                const auto slots = (limit - sizeof(header)) / 8u;
+                const auto layout = scan_wire_zero_runs(image, used, [&](std::size_t i, const auto& entry) {
+                    if (i < slots) std::memcpy(dest + sizeof(header) + i * sizeof(entry), entry, sizeof(entry));
+                });
+                needed = layout.bytes;
+                if (needed > limit) return 0;
+                return write_wire_body(dest, header, image, layout.extents, needed);
+            };
+            resize_zero_wire(out, limit, write);
+            return needed;
+        }
+
+        // Inspect a caller's existing string without changing it before a possible
+        // allocation. Repeated saves can keep even a large table if every entry
+        // matches. On a different layout, keep small tables on the stack.
+        inline std::size_t try_reuse_zero_wire(std::string& out, XWireHeader header, const char* image) {
+            std::array<char, 64 * 8> table;
+            const auto previous_slots = out.size() >= sizeof(header) ? (out.size() - sizeof(header)) / 8u : 0u;
+            std::uint64_t difference = 0;
+            const auto layout = scan_wire_zero_runs(image, header.used_bytes, [&](std::size_t i, const auto& entry) {
+                const auto offset = sizeof(header) + i * sizeof(entry);
+                if (i < table.size() / sizeof(entry))
+                    std::memcpy(table.data() + i * sizeof(entry), entry, sizeof(entry));
+                if (i < previous_slots) {
+                    std::uint64_t previous, next;
+                    std::memcpy(&previous, out.data() + offset, sizeof(previous));
+                    std::memcpy(&next, entry, sizeof(next));
+                    difference |= previous ^ next;
+                } else {
+                    difference |= 1u;
+                }
+            });
+            if (layout.bytes > out.capacity()) return layout.bytes;
+            auto write = [&](char* dest, std::size_t) noexcept {
+                if (layout.extents && difference != 0) {
+                    if (layout.extents > table.size() / 8u)
+                        return write_wire(dest, header, image, XWireEmission::zero_runs, {});
+                    std::memcpy(dest + sizeof(header), table.data(), layout.extents * 8u);
+                }
+                return write_wire_body(dest, header, image, layout.extents, layout.bytes);
+            };
+            resize_zero_wire(out, layout.bytes, write);
+            return layout.bytes;
         }
 
 #if !defined(__cpp_lib_string_resize_and_overwrite) || __cpp_lib_string_resize_and_overwrite < 202110L
