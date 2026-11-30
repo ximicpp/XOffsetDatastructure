@@ -1009,8 +1009,7 @@ namespace XOffsetDatastructure {
                 return detail::write_wire(output, header, base, options.emission, gaps);
             });
 #else
-            out.resize(output_size);
-            out.resize(detail::write_wire(out.data(), header, base, options.emission, gaps));
+            detail::write_wire_string_cxx20(out, output_size, header, base, options.emission, gaps);
 #endif
             return out;
         }

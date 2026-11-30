@@ -450,8 +450,7 @@ namespace detail {
             return write_wire(destination, final_header, base, emission, gaps);
         });
 #else
-        out.resize(final_size);
-        out.resize(write_wire(out.data(), final_header, base, emission, gaps));
+        write_wire_string_cxx20(out, final_size, final_header, base, emission, gaps);
 #endif
         return vok();
     }

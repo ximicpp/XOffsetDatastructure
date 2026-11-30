@@ -104,7 +104,7 @@ include(FetchContent)
 FetchContent_Declare(
     xoffsetdatastructure
     # Place the verified candidate source archive under vendor/.
-    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.4.tar.gz"
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.5.tar.gz"
 )
 set(XOFFSET_CXX_STANDARD 20 CACHE STRING "" FORCE)
 FetchContent_MakeAvailable(xoffsetdatastructure)

@@ -2332,6 +2332,23 @@ namespace XOffsetDatastructure {
             }
             return static_cast<std::size_t>(at - out);
         }
+
+#if !defined(__cpp_lib_string_resize_and_overwrite) || __cpp_lib_string_resize_and_overwrite < 202110L
+        // In C++20 resize() initializes the new characters. A known dense
+        // image can initialize them directly from the source in one copy.
+        inline void write_wire_string_cxx20(std::string& out, std::size_t output_size, XWireHeader header,
+                                            const char* image, XWireEmission emission, const WireGaps& gaps) {
+            if (gaps.extent_count == 0 &&
+                (emission != XWireEmission::zero_runs || output_size < wire_zero_scan_min_payload)) {
+                out.assign(image, output_size);
+                header.extent_count = 0;
+                std::memcpy(out.data(), &header, sizeof(header));
+                return;
+            }
+            out.resize(output_size);
+            out.resize(write_wire(out.data(), header, image, emission, gaps));
+        }
+#endif
     }
 
     namespace detail {

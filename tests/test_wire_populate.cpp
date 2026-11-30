@@ -55,9 +55,7 @@ namespace xo = XOffsetDatastructure;
 #if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
 #define XOFFSET_TEST_FRESH_OUTPUT 1
 #else
-// Without resize_and_overwrite (C++20) save_verified() sizes its output with
-// resize(), which zeroes it: the output is resident before the copy and is
-// never populated. The build-matrix report measures that cost.
+// A known dense C++20 output uses string::assign and requests no prefetch.
 #define XOFFSET_TEST_FRESH_OUTPUT 0
 #endif
 
@@ -96,11 +94,32 @@ std::string resident_copy(Buffer& b, std::size_t size_hint) {
     b.save_verified_into(out);
     return out;
 }
+// Exercise both owning overloads and both reusable-output overloads while a
+// caller retains a previous snapshot of the same large, subsequently edited image.
+void check_independent_outputs(Buffer& source) {
+    const xo::XSaveOptions options{.emission = xo::XWireEmission::dense};
+    auto& values = source.plain_root().data;
+    const auto last = values.size() - 1;
+    const auto original = values[last];
+    const auto first = source.save_verified(options);
+    auto checked = source.try_save_verified(options);
+    need(checked && *checked == first, "owning dense outputs disagree");
+    values[last] ^= 1u;
+    std::string next;
+    source.save_verified_into(next, options);
+    auto capacity = next.capacity();
+    auto result = source.try_save_verified_into(next, options);
+    need(result && next.capacity() == capacity && next != first, "reused dense output differs");
+    need(Buffer::load(first).plain_root().data[last] == original &&
+         Buffer::load(next).plain_root().data[last] == values[last], "independent dense values changed");
+    values[last] = original;
+}
 } // namespace
 
 int main() {
     auto big = make(3u << 17);  // 3 MiB of payload
     auto small = make(1u << 15); // 256 KiB
+    check_independent_outputs(big);
 #if defined(__linux__)
     // Every output of at least 1 MiB is a fresh mapping: glibc without its
     // dynamic threshold; sanitizer allocators map large blocks anyway (and
@@ -125,10 +144,10 @@ int main() {
         need(loaded.save_verified() == wire, "populated wire does not round-trip");
     }
 #else
-    {   // A zeroed (resident) output: not populated, same bytes.
+    {   // C++20 copies dense source characters directly.
         h::calls = 0;
         const auto wire = big.save_verified();
-        need(wire == reference && h::calls == 0, "zeroed output populated or different");
+        need(wire == reference && h::calls == 0, "direct string copy requested prefetch or differed");
         auto loaded = Buffer::load(wire);
         need(loaded.save_verified() == wire, "wire does not round-trip");
     }
@@ -161,7 +180,7 @@ int main() {
     }
 #endif
     std::cout << "test_wire_populate: " << (XOFFSET_TEST_FRESH_OUTPUT ? 4 : 3) << " groups passed (" << big_size << " B wire"
-              << (XOFFSET_TEST_FRESH_OUTPUT ? "" : ", zeroed outputs") << ")\n";
+              << (XOFFSET_TEST_FRESH_OUTPUT ? "" : ", direct string copies") << ")\n";
 #elif defined(__APPLE__)
     namespace h = populate_hook;
     const auto reference = big.save_verified();
