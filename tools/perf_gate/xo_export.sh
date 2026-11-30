@@ -66,4 +66,8 @@ if [ ! -e "$B/.complete" ]; then
 fi
 mkdir -p "$DEST/external/boost"
 cp -R "$B/LICENSE_1_0.txt" "$B/libs" "$DEST/external/boost/"
+# A commit from before the 2.0.0 rename gets the same scripted rename (tools/rename/README.md).
+if [ -f "$DEST/xoffsetdatastructure.hpp" ] && [ ! -e "$DEST/xbuffer.hpp" ]; then
+    python3 "$(dirname "$0")/../rename/rename_to_xbuffer.py" --export "$DEST" --quiet
+fi
 echo "exported $full (tree $(git -C "$X" rev-parse "$full^{tree}")) typelayout $tl boost $bl -> $DEST"

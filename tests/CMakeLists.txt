@@ -937,3 +937,12 @@ foreach(variant IN LISTS xbuffer_config_check_variants)
         LABELS "config_check"
         PASS_REGULAR_EXPRESSION "${expected}")
 endforeach()
+# A documented switch defined under its name from before 2.0.0 (XOFFSET_*) stops the
+# build (xbuffer_config.hpp) instead of being ignored.
+add_executable(config_check_old_name_fail EXCLUDE_FROM_ALL config_check/old_switch_name.cpp)
+configure_xbuffer_target(config_check_old_name_fail)
+add_test(NAME config_check_old_name_fail
+    COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target config_check_old_name_fail --config $<CONFIG>)
+set_tests_properties(config_check_old_name_fail PROPERTIES
+    LABELS "config_check"
+    PASS_REGULAR_EXPRESSION "a switch is defined under its old name")

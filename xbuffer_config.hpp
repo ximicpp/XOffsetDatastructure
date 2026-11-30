@@ -4,6 +4,21 @@
 // C++17; includes only xbuffer_version.hpp (the version macros).
 #include "xbuffer_version.hpp"
 
+// ---- Old switch names -----------------------------------------------------------
+// The library was XOffsetDatastructure before 2.0.0, and its switches were spelled
+// XOFFSET_*. An old -DXOFFSET_...= would now be ignored without a word, so a build that
+// still defines one of the documented switches under its old name stops here.
+#if defined(XOFFSET_CHECK_SORTED) || defined(XOFFSET_CHECK_UPLINK) || defined(XOFFSET_FORCE_FULL_CHECK) || \
+    defined(XOFFSET_HARDENED) || defined(XOFFSET_NO_CONFIG_CHECK) || defined(XOFFSET_NO_EXCEPTIONS) || \
+    defined(XOFFSET_PIN_QUARANTINE) || defined(XOFFSET_SAVE_SELF_CHECK) || defined(XOFFSET_SCRUB_ERASED) || \
+    defined(XOFFSET_SCRUB_PADDING) || defined(XOFFSET_SCRUB_POPPED) || defined(XOFFSET_SCRUB_RESET) || \
+    defined(XOFFSET_SLOT_MAX_BYTES) || defined(XOFFSET_SLOT_RETAIN_BYTES) || defined(XOFFSET_SYNC_CHECKS) || \
+    defined(XOFFSET_THREAD_CACHES) || defined(XOFFSET_USE_PMR) || defined(XOFFSET_DEFAULT_MAXIMUM_CAPACITY) || \
+    defined(XOFFSET_OWNER_MAP_SHARED) || defined(XOFFSET_REJECT_IMPLICIT_PADDING) || \
+    defined(XOFFSET_SCHEMA_BACKEND_DESCRIBE)
+#  error "XBuffer: a switch is defined under its old name XOFFSET_*; the library is XBuffer since 2.0.0 and the switch is now XBUFFER_* (same suffix, CHANGELOG 'Renamed to XBuffer')"
+#endif
+
 // ---- Platform ---------------------------------------------------------------
 // 64-bit little-endian only, with the scalar representation every supported ABI
 // shares: xbuffer_arena.hpp refuses anything else at compile time, and there is no

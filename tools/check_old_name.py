@@ -49,6 +49,20 @@ KEEP = [
 
 # (file, pattern): spans of one file that keep an old spelling, and why.
 ALLOWED_LINES = [
+    # the #error that stops a build defining a documented switch under its old name
+    ("xbuffer_config.hpp", re.compile(r"defined\(XOFFSET_[A-Z_]+\)|old name XOFFSET_\*|-DXOFFSET_\.\.\.=|"
+                                      r"XOffsetDatastructure before 2\.0\.0|XOFFSET_\*")),
+    ("tests/config_check/old_switch_name.cpp", re.compile(r"XOFFSET_CHECK_UPLINK|XOFFSET_\*|XOffsetDatastructure")),
+    ("tests/CMakeLists.txt", re.compile(r"\(XOFFSET_\*\)")),
+    # gate tools that build a commit from before the rename detect it by its umbrella header
+    ("tools/perf_gate/perf_gate.py", re.compile(r"xoffsetdatastructure\.hpp")),
+    ("tools/perf_gate/xo_export.sh", re.compile(r"xoffsetdatastructure\.hpp")),
+    ("tools/validation_differential.sh", re.compile(r"xoffsetdatastructure\.hpp")),
+    # archived runs (bench/cppcon2024/results/) name the library by its old bench id
+    ("bench/cppcon2024/summarize.py", re.compile(r'"xoffset"')),
+    # the frozen F header inside an archived tarball (docs/validation/) keeps its file name
+    ("tools/tests/test_stage3_wire_generator.py", re.compile(r'"final/xoffsetdatastructure\.hpp"')),
+    ("tools/tests/test_stage3_candidates_index.py", re.compile(r'"final/xoffsetdatastructure\.hpp"')),
 ]
 
 

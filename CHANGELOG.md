@@ -5,6 +5,29 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Renamed to XBuffer. The library was XOffsetDatastructure; from 2.0.0 every name follows the new
+  one (`tools/rename/rename_to_xbuffer.py` did the rename, `tools/rename/README.md`):
+
+  | Before | From 2.0.0 |
+  | --- | --- |
+  | namespace `XOffsetDatastructure` | `xbuffer` |
+  | CMake package `XOffsetDatastructure` (`find_package`, `lib/cmake/...`, `share/...`) | `XBuffer` |
+  | targets `XOffset::xoffset`, `XOffset::storage` | `XBuffer::xbuffer`, `XBuffer::storage` |
+  | umbrella header `xoffsetdatastructure.hpp`, FetchContent name | `xbuffer.hpp`, `xbuffer` |
+  | headers `xoffset_*.hpp` | `xbuffer_*.hpp` |
+  | macros, CMake options and environment variables `XOFFSET_*` | `XBUFFER_*` (same suffix) |
+  | version file `XOFFSET_VERSION`, archive `xoffsetdatastructure-<version>.tar.gz` | `XBUFFER_VERSION`, `xbuffer-<version>.tar.gz` |
+  | class `TypedXBuffer<T>` | `XBuffer<T>` |
+  | class `XBuffer` (untyped) | `XUntypedBuffer` |
+
+  There is no compatibility layer (no namespace alias, forwarding headers or old macro names). A
+  build that still defines a documented switch under its old name (`-DXOFFSET_CHECK_UPLINK=0`,
+  `-DXOFFSET_NO_EXCEPTIONS=1`, ...) stops with an `#error` instead of silently getting the default.
+  Frozen headers written by the freeze tool (`xbuffer_schema_freeze.hpp`) spell the namespace, so
+  regenerate checked-in ones. Kept as they were: the handshake schema names `"xoffset.hello"` and
+  `"xoffset.hello.ack"`, the wire magic, and every byte of the wire. Wire 3.0, Delta 2.0, shared
+  delta 2.0 and every schema fingerprint are unchanged, so 2.0.0 exchanges data with every preview
+  on the same schemas. Released entries below keep the names of their release.
 - iOS: `cmake/toolchains/ios-simulator.cmake` and `ios-device.cmake` default to deployment target
   15.0 (was 14.0), and the documented iOS minimum is iOS 15. The libc++ of the iOS SDK of Xcode 27.2
   raises `#warning "The selected platform is no longer supported by libc++"` in every translation unit
@@ -15,7 +38,7 @@ of this file and in the pull requests.
   project's deployment target. A macOS project that embedded an earlier preview without setting
   `CMAKE_OSX_DEPLOYMENT_TARGET` was built for macOS 12.0 as a whole (every target, also ones that do
   not link the library, so for example `std::to_chars` for `double` was unavailable). It now keeps its
-  own target, and `XOFFSET_USE_PMR` follows that target (1 from macOS 14). The library's own top-level
+  own target, and `XBUFFER_USE_PMR` follows that target (1 from macOS 14). The library's own top-level
   C++20 / C++23 build still defaults to macOS 12.0. `tests/package_consumer` fails when the embedded
   library changes `CMAKE_OSX_DEPLOYMENT_TARGET`.
 

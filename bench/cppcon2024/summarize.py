@@ -28,6 +28,8 @@ def load(paths):
             if line.startswith("#") or not line.strip():
                 continue
             lib, metric, value = line.rsplit(maxsplit=2)
+            # runs archived before the 2.0.0 rename (results/) name the library "xoffset"
+            lib = lib.replace("xoffset", "xbuffer")
             vals.setdefault((lib, metric), []).append(float(value))
     return {k: statistics.median(v) for k, v in vals.items()}, len(paths)
 

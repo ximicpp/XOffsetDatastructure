@@ -157,7 +157,19 @@ def export_tree(repo: Path, sha: str, dest: Path):
                              check=True, capture_output=True).stdout
     (dest / "external/typelayout").mkdir(parents=True, exist_ok=True)
     subprocess.run(["tar", "-x", "-C", str(dest / "external/typelayout")], input=archive, check=True)
+    rename_old_tree(dest)
     return tl_sha
+
+
+RENAME_TOOL = Path(__file__).resolve().parents[1] / "rename" / "rename_to_xbuffer.py"
+
+
+def rename_old_tree(dest: Path):
+    """A tree from before the 2.0.0 rename (it has xoffsetdatastructure.hpp) gets the same
+    scripted rename (tools/rename/README.md), so that the head's benchmark sources build
+    against it. The rename changes no machine code."""
+    if (dest / "xoffsetdatastructure.hpp").is_file() and not (dest / "xbuffer.hpp").exists():
+        subprocess.run([sys.executable, str(RENAME_TOOL), "--export", str(dest), "--quiet"], check=True)
 
 
 def cmd_prepare(a):

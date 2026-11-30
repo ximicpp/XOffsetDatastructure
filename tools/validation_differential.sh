@@ -29,6 +29,20 @@ cxx=${CXX:-g++}
 read -r -a lang <<< "${XBUFFER_DIFF_FLAGS:--std=c++26 -freflection}"
 read -r -a base_lang <<< "${XBUFFER_DIFF_BASE_FLAGS:-${lang[*]}}"
 mkdir -p "$out"
+# A checkout from before the 2.0.0 rename (it still has xoffsetdatastructure.hpp) is
+# compared through a copy that got the same scripted rename (tools/rename/README.md),
+# so that HEAD's harness builds against it.
+renamed() {   # <role> <checkout>: prints the directory to build against
+    if [[ -f $2/xoffsetdatastructure.hpp && ! -e $2/xbuffer.hpp ]]; then
+        rm -rf "$out/$1-renamed"
+        cp -R "$2" "$out/$1-renamed"
+        python3 "$(dirname "$0")/rename/rename_to_xbuffer.py" --export "$out/$1-renamed" --quiet >&2
+        printf '%s\n' "$out/$1-renamed"
+    else
+        printf '%s\n' "$2"
+    fi
+}
+base=$(renamed base "$base")
 format_major() {   # <checkout>: XWIRE_FORMAT_MAJOR, or the image format major it names
     grep -ohE '(XWIRE_FORMAT_MAJOR|image_format_major) = [0-9]+' "$1"/xbuffer_wire.hpp "$1"/xbuffer_arena.hpp 2>/dev/null |
         grep -oE '[0-9]+$' | head -n 1
