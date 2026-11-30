@@ -143,6 +143,38 @@ void check_zero_outputs() {
     need(cells.size() == values.size() && std::all_of(cells.begin(), cells.end(), [](auto v) { return v == 0; }),
          "subsequent edits changed the held zero snapshot");
 }
+// Reuse the same dense-capacity string as the extent table grows from a
+// cleared string or a tiny wire, then moves without changing payload size.
+void check_highwater_zero_outputs() {
+    auto buffer = make(1u << 15);
+    auto& values = buffer.plain_root().data;
+    const xo::XSaveOptions options{.emission = xo::XWireEmission::zero_runs};
+    auto out = buffer.save_verified({.emission = xo::XWireEmission::dense});
+    const auto capacity = out.capacity();
+    out.clear();
+    std::string first;
+    for (unsigned phase : {0u, 1u, 2u, 0u, 3u}) {
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = phase != 0u && (i / 16u) % 4u == phase ? i + 1u : 0u;
+        auto expected = buffer.save_verified(options);
+        auto status = buffer.try_save_verified_into(out, options);
+        need(status && out.size() >= sizeof(xo::XWireHeader) && out == expected &&
+             out.capacity() == capacity && out.c_str()[out.size()] == '\0',
+             "high-water zero-run output or capacity differs");
+        xo::XWireHeader header{};
+        std::memcpy(&header, out.data(), sizeof(header));
+        need(phase == 0u ? out.size() < 256 : header.extent_count > 64u,
+             "high-water fixture did not exercise a tiny wire or a large extent table");
+        if (first.empty()) first = out;
+    }
+    auto received = Buffer::load(out);
+    auto original = Buffer::load(first);
+    const auto& current = received.plain_root().data;
+    const auto& before = original.plain_root().data;
+    need(std::equal(values.begin(), values.end(), current.begin(), current.end()) &&
+         before.size() == values.size() && std::all_of(before.begin(), before.end(), [](auto v) { return v == 0; }),
+         "high-water snapshots did not survive source edits");
+}
 } // namespace
 
 int main() {
@@ -150,6 +182,7 @@ int main() {
     auto small = make(1u << 15); // 256 KiB
     check_independent_outputs(big);
     check_zero_outputs();
+    check_highwater_zero_outputs();
 #if defined(__linux__)
     // Every output of at least 1 MiB is a fresh mapping: glibc without its
     // dynamic threshold; sanitizer allocators map large blocks anyway (and

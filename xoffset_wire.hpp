@@ -2430,6 +2430,26 @@ namespace XOffsetDatastructure {
         }
 
 #if !defined(__cpp_lib_string_resize_and_overwrite) || __cpp_lib_string_resize_and_overwrite < 202110L
+        // The caller already has capacity for the dense image. Grow the
+        // writable prefix only when an extent needs space, then resize to the
+        // stored wire size. Every extent carries at least one 8-byte word of
+        // payload, so doubling the table space fits within the final wire.
+        inline void write_zero_wire_reused_cxx20(std::string& out, XWireHeader header, const char* image) {
+            auto writable = out.size();
+            auto* destination = out.data();
+            const auto layout = scan_wire_zero_runs(image, header.used_bytes, [&](std::size_t i, const auto& entry) {
+                const auto table_bytes = (i + 1u) * sizeof(entry);
+                if (sizeof(header) + table_bytes > writable) {
+                    writable = sizeof(header) + 2u * table_bytes;
+                    out.resize(writable);
+                    destination = out.data();
+                }
+                std::memcpy(destination + sizeof(header) + table_bytes - sizeof(entry), entry, sizeof(entry));
+            });
+            out.resize(layout.bytes);
+            write_wire_body(out.data(), header, image, layout.extents, layout.bytes);
+        }
+
         // In C++20 resize() initializes the new characters. A known dense
         // image can initialize them directly from the source in one copy.
         inline void write_wire_string_cxx20(std::string& out, std::size_t output_size, XWireHeader header,

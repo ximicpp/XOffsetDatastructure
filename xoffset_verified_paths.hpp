@@ -359,6 +359,12 @@ namespace detail {
         const auto used = static_cast<std::size_t>(initial.used_bytes);
         auto image = [&]() { return static_cast<const char*>(current->get_address()); };
         if (out.capacity() >= used) {
+#if !defined(__cpp_lib_string_resize_and_overwrite) || __cpp_lib_string_resize_and_overwrite < 202110L
+            if (out.size() < used) {
+                write_zero_wire_reused_cxx20(out, header, image());
+                return vok();
+            }
+#endif
             (void)write_zero_wire_reserved(out, header, image());
             return vok();
         }
