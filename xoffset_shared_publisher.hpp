@@ -1274,12 +1274,7 @@ namespace XOffsetDatastructure::xsync {
         std::vector<Entry> e_;
         std::uint32_t ml_tick_ = kSyncNever;
         std::conditional_t<kRing, std::int64_t, std::uint32_t> ml_ = 0;
-#if defined(_MSC_VER) && !defined(__clang__)
-        [[msvc::no_unique_address]]
-#else
-        [[no_unique_address]]
-#endif
-        std::conditional_t<kSparse, XSyncSlots, sd_detail::NoSparseIndex> sparse_;
+        XOFFSET_DETAIL_NO_UNIQUE_ADDRESS std::conditional_t<kSparse, XSyncSlots, sd_detail::NoSparseIndex> sparse_;
     };
 
 } // namespace XOffsetDatastructure::xsync

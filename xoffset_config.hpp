@@ -69,6 +69,14 @@
 #define XOFFSET_DETAIL_COLD
 #define XOFFSET_DETAIL_LAMBDA_INLINE
 #endif
+// Empty policy members use the spelling supported by the target ABI.
+// clang-cl uses the MSVC spelling as well as cl.
+#if defined(_MSC_VER)
+#define XOFFSET_DETAIL_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
+#else
+#define XOFFSET_DETAIL_NO_UNIQUE_ADDRESS [[no_unique_address]]
+#endif
+
 // A value the optimizer must take as it is, in one register: a pointer that
 // several loads use stays one address instead of being selected again for
 // each (LLVM folds an offset into a select of a string's two buffers).

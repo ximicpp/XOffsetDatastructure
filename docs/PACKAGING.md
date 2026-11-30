@@ -196,7 +196,7 @@ full is requested. The install config exposes `XOffsetDatastructure_VERSION` (fr
 `SameMajorVersion` matching (`same-major-version`); **prereleases conservatively reject numeric,
 `EXACT` and range requests** (`exact-full-version-only`) so CMake never takes a prerelease for a
 stable version (find unversioned and compare `XOffsetDatastructure_VERSION` with `STREQUAL`).
-This branch identifies the build with scoped checkpoints as `2.0.0-readiness.1`.
+This branch identifies the build with scoped checkpoints as `2.0.0-readiness.2`.
 
 Code that does not go through CMake reads the same version from the headers: `xoffset_version.hpp`
 (included by every library header, storage included) defines `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
@@ -214,7 +214,7 @@ include(FetchContent)
 FetchContent_Declare(
     xoffsetdatastructure
     # Place the verified candidate source archive under vendor/.
-    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.1.tar.gz"
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.2.tar.gz"
 )
 set(XOFFSET_CXX_STANDARD 20 CACHE STRING "" FORCE)
 FetchContent_MakeAvailable(xoffsetdatastructure)
