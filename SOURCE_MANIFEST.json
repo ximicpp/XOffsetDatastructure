@@ -1,5 +1,5 @@
 {
-  "archive_root": "xoffsetdatastructure-2.0.0-readiness.6",
+  "archive_root": "xoffsetdatastructure-2.0.0-readiness.7",
   "dependency_lock": {
     "include_trees": {
       "external/boost/libs/config/include": "1840c63a8e130b742d6f8148acaf9706a566ccf1791d2afd6eb9462465c2aaf8",
@@ -32,9 +32,9 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 81379,
+      "bytes": 81549,
       "mode": 420,
-      "sha256": "f1a86efee19e0a1304c67c9020a51384d405ac321f645c08f2d1fd821ac220b5"
+      "sha256": "331d78d293f272f16a0a22117fd02149b60a5a0a6c517aedef880dc79fa330b6"
     },
     "CMakeLists.txt": {
       "bytes": 8715,
@@ -64,7 +64,7 @@
     "README.md": {
       "bytes": 5052,
       "mode": 420,
-      "sha256": "7a3e8474a4167442361f2096e00e4b464b1d06b25fa4de8312fed11cbd1bba6e"
+      "sha256": "265d8e98163de88a8965fc82fd4564223216450ca77b1674caedf33bebf34cc1"
     },
     "SECURITY.md": {
       "bytes": 3176,
@@ -74,7 +74,7 @@
     "XOFFSET_VERSION": {
       "bytes": 18,
       "mode": 420,
-      "sha256": "3a6b498bff0595f8abd3cc126f56aeed43e7020b13b9ea3be6ab9f1f3ba96916"
+      "sha256": "25d75692ed48d18e4048aa4a6991a8e2b98d40671e02c62af6658988f958c79e"
     },
     "bench/cppcon2024/README.md": {
       "bytes": 15649,
@@ -449,7 +449,7 @@
     "docs/ALPHA_COMPATIBILITY.md": {
       "bytes": 10888,
       "mode": 420,
-      "sha256": "d232b86c0f34d2634be665e67c2268799ab437f5379441bcfed28e1b6ff96b19"
+      "sha256": "d75f024b715185877fa5ae1b4a95498a8500115c03ee3c834089446e898f4d98"
     },
     "docs/ARCHIVED_EVIDENCE.md": {
       "bytes": 2693,
@@ -464,7 +464,7 @@
     "docs/BUILD_AND_PLATFORMS.md": {
       "bytes": 11887,
       "mode": 420,
-      "sha256": "320ea936c1b218d218c639057c7370ce19c5c80b19516b4878418510a59dbdc6"
+      "sha256": "959854304e04f27a14fdceb6151c060839d2e1c42a87ba2be574b5182348ba8f"
     },
     "docs/CLIENT_TARGETS.md": {
       "bytes": 9924,
@@ -504,7 +504,7 @@
     "docs/PACKAGING.md": {
       "bytes": 23934,
       "mode": 420,
-      "sha256": "d180ed46f245061391f7ceb52db02b7b88dc2c436202088a5784abd3280a95c6"
+      "sha256": "d8255be671b4e4349230d7cb37d2b3254f03abca5c46fe700287bb0616c42ab9"
     },
     "docs/PERFORMANCE.md": {
       "bytes": 22437,
@@ -549,7 +549,7 @@
     "docs/USER_GUIDE.md": {
       "bytes": 87537,
       "mode": 420,
-      "sha256": "d4a3ec01121e1bfb40ad0a721d600fa29abecf0d22a18f034e426c2f1cd975db"
+      "sha256": "c48d38b486ec8da09af9239b36afe6da30d50d68d6f3f48dec4db943d428038b"
     },
     "docs/V2_THREAT_MODEL.md": {
       "bytes": 34062,
@@ -5687,9 +5687,9 @@
       "sha256": "af03fda47c6d421cc408f9777c4e24674155b2c9280741c707d5aca1729a48bb"
     },
     "tests/test_shared_delta_format.cpp": {
-      "bytes": 10064,
+      "bytes": 11596,
       "mode": 420,
-      "sha256": "68a4038a002ce98008b9c1f96be10dd9d72a3576009fee34a9ceea0811aa25e9"
+      "sha256": "5abb5ba683fa829fcda2aebe2a9e5b78f3119110346c39dcac037220fe5e424b"
     },
     "tests/test_shared_delta_publisher.cpp": {
       "bytes": 34638,
@@ -6207,9 +6207,9 @@
       "sha256": "28717a7ff3c8854d2d912035ae1e7f26a682d8e19741ee6e087b87ab09638b9f"
     },
     "xoffset_shared_delta.hpp": {
-      "bytes": 108824,
+      "bytes": 109703,
       "mode": 420,
-      "sha256": "a33e4a170c734d1480dc936d46a0cc568a30b94a17256b0b8f592551eab0ed08"
+      "sha256": "3fdd59f22eb541f6432c63a6d16732174da2f53f48e7e57c45f12bd74a37fdb4"
     },
     "xoffset_shared_publisher.hpp": {
       "bytes": 64429,
@@ -6229,7 +6229,7 @@
     "xoffset_version.hpp": {
       "bytes": 1881,
       "mode": 420,
-      "sha256": "dac43ba55d3f2b6aca65fff7cb21b20348b19cb3edd7850ddfe2d2927d0e47b3"
+      "sha256": "8dd986e31fe581d2336436142fcb3d000aa150b19e627f796e9229daca6bd978"
     },
     "xoffset_virtual_memory.hpp": {
       "bytes": 44493,
@@ -6259,5 +6259,5 @@
     "offline_build": "full/storage CMake and package validation use bundled dependency bytes; caller provides compatible compiler, SDK, CMake and standard library",
     "validation_limits": "validate_vm.py native full/storage are supported entry points; historical wire bundles and full developer-test discovery are outside this distribution"
   },
-  "version": "2.0.0-readiness.6"
+  "version": "2.0.0-readiness.7"
 }

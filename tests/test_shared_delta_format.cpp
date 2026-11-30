@@ -9,6 +9,7 @@
 #define XOFFSET_FORCE_FULL_CHECK 0
 #include "../xoffset_receiver.hpp"
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,10 @@ namespace xo = XOffsetDatastructure;
 namespace xs = XOffsetDatastructure::xsync;
 
 namespace sdf {
+struct FixedChange {
+    std::uint32_t id, flags, owner;
+    std::uint64_t first, second, third;
+};
 struct Head { std::int64_t tick{}; std::uint32_t seq{}; };
 struct Item {
     std::uint32_t hp{};
@@ -31,6 +36,7 @@ struct Item {
 };
 struct View { Head head; xo::XVector<Item> items; };
 } // namespace sdf
+XOFFSET_RECORD(sdf::FixedChange, id, flags, owner, first, second, third)
 XOFFSET_RECORD(sdf::Head, tick, seq)
 XOFFSET_RECORD(sdf::Item, hp, on, pos, name, marks)
 XOFFSET_RECORD(sdf::View, head, items)
@@ -53,6 +59,29 @@ void same_bytes(std::string_view got, std::string_view want, const char* what) {
     if (got == want) return;
     std::fprintf(stderr, "test_shared_delta_format: %s\n  got  %s\n  want %s\n", what, hex(got).c_str(), hex(want).c_str());
     std::exit(1);
+}
+
+// The XS mask precedes just the selected field bytes, in declaration order.
+void check_fixed_change_masks() {
+    using Body = xs::XRecordBody<sdf::FixedChange>;
+    const sdf::FixedChange value{1, 2, 3, 4, 5, 6};
+    const auto bytes_of = [](const auto& field) {
+        return std::string_view(reinterpret_cast<const char*>(&field), sizeof(field));
+    };
+    const std::array fields{bytes_of(value.id), bytes_of(value.flags), bytes_of(value.owner),
+                            bytes_of(value.first), bytes_of(value.second), bytes_of(value.third)};
+    for (unsigned mask = 1; mask < (1u << fields.size()); ++mask) {
+        std::string expected(1, static_cast<char>(mask));
+        for (std::size_t i = 0; i < fields.size(); ++i)
+            if (mask & (1u << i)) expected.append(fields[i]);
+        std::array<char, 1 + sizeof(value)> encoded{};
+        const auto* end = Body::put_change(encoded.data(), value, mask);
+        same_bytes({encoded.data(), static_cast<std::size_t>(end - encoded.data())}, expected, "fixed change");
+        if (Body::check_change(encoded.data(), end) != end) fail("fixed change length");
+        sdf::FixedChange result{};
+        if (Body::apply_change(encoded.data(), result) != end || Body::changed(result, {}) != mask)
+            fail("fixed change fields");
+    }
 }
 
 // The client: items keyed by id in slots of its own view.
@@ -144,6 +173,7 @@ std::string_view bytes(const unsigned char* p, std::size_t n) { return {reinterp
 } // namespace
 
 int main() {
+    check_fixed_change_masks();
     // Sender.
     auto server = make();
     auto base = make();

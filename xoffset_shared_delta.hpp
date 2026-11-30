@@ -1007,6 +1007,20 @@ namespace XOffsetDatastructure::xsync {
         }
         XOFFSET_DETAIL_INLINE static std::size_t plain_change_bytes(std::uint64_t mask) noexcept {
             using M = members;
+            constexpr auto four_byte = M::template plain_size_mask<4>;
+            constexpr auto eight_byte = M::template plain_size_mask<8>;
+            // Several 4- and 8-byte fields need two independent selected-field counts.
+            if constexpr (M::N <= 6 && M::plain_bool_mask == 0 && (four_byte | eight_byte) == M::all &&
+                          std::popcount(four_byte) >= 2 && std::popcount(eight_byte) >= 2) {
+                static constexpr auto layout = [] {
+                    std::array<std::uint8_t, std::size_t(1) << M::N> table{};
+                    for (std::size_t i = 1; i != table.size(); ++i) {
+                        table[i] = static_cast<std::uint8_t>(table[i & (i - 1)] + M::sizes[std::countr_zero(i)]);
+                    }
+                    return table;
+                }();
+                return layout[mask & M::all];
+            }
             std::size_t bytes = plain_size_room<1>(mask) + plain_size_room<2>(mask)
                               + plain_size_room<4>(mask) + plain_size_room<8>(mask);
             if constexpr (M::plain_other_mask != 0) {
