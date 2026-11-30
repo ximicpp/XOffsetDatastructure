@@ -7,7 +7,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(XOFFSET_CONSUMER_COMPONENT storage CACHE STRING "storage or full")
 if(DEFINED XOFFSET_SOURCE)
+    # The embedded library must leave the embedder's deployment target alone.
+    set(osx_target_before "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(osx_target_cache_before "$CACHE{CMAKE_OSX_DEPLOYMENT_TARGET}")
     add_subdirectory("${XOFFSET_SOURCE}" dependency)
+    if(NOT "${CMAKE_OSX_DEPLOYMENT_TARGET}" STREQUAL "${osx_target_before}")
+        message(FATAL_ERROR "Subproject changed CMAKE_OSX_DEPLOYMENT_TARGET from "
+                            "'${osx_target_before}' to '${CMAKE_OSX_DEPLOYMENT_TARGET}'")
+    endif()
+    if(NOT "$CACHE{CMAKE_OSX_DEPLOYMENT_TARGET}" STREQUAL "${osx_target_cache_before}")
+        message(FATAL_ERROR "Subproject changed the cache entry CMAKE_OSX_DEPLOYMENT_TARGET from "
+                            "'${osx_target_cache_before}' to '$CACHE{CMAKE_OSX_DEPLOYMENT_TARGET}'")
+    endif()
     foreach(option XOFFSET_BUILD_TESTS XOFFSET_BUILD_TOOLS XOFFSET_BUILD_EXAMPLES XOFFSET_INSTALL)
         if(${option})
             message(FATAL_ERROR "Subproject unexpectedly enabled ${option}")
