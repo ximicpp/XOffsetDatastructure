@@ -235,11 +235,11 @@ void nearby_packet_slots() {
             auto result = save(block);
             need(!result && result.code() == xo::XErrc::invalid_state, "one-byte overlap with selected donor");
         }
-        auto near = slot.subspan(7, want.size());
-        auto need_more = save(near.first(near.size() - 1));
+        auto packet = slot.subspan(7, want.size());
+        auto need_more = save(packet.first(packet.size() - 1));
         need(need_more && *need_more == want.size() && owner.copy_bytes() == before && wire == wire_before,
              "nearby short packet or rejected overlap changed a donor");
-        auto got = save(near);
+        auto got = save(packet);
         std::string expected_slot(slot.size(), 'P');
         expected_slot.replace(7, want.size(), want);
         need(got && *got == want.size() && std::string_view(slot.data(), slot.size()) == expected_slot,

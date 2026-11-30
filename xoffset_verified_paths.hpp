@@ -1709,9 +1709,9 @@ namespace detail {
     XOFFSET_DETAIL_NOINLINE vstatus grow_compact_string_v(std::string& out, std::size_t offset,
             const T& root, std::uint32_t slack, const ComposeSet<M...>& set, std::size_t hint) {
         // A small frame can be captured in one walk, even on its first send.
-        char small[2048];
+        char stack_wire[2048];
         std::unique_ptr<char, decltype(&std::free)> heap(nullptr, &std::free);
-        auto room = sizeof(small);
+        auto room = sizeof(stack_wire);
         if (hint > room) {
             heap.reset(static_cast<char*>(std::malloc(hint)));
             if (heap) room = hint;
@@ -1720,7 +1720,7 @@ namespace detail {
             return slack == 0 ? write_compact_wire<true>(dst, limit, root, 0, set)
                               : write_compact_wire<false>(dst, limit, root, slack, set);
         };
-        char* data = heap ? heap.get() : small;
+        char* data = heap ? heap.get() : stack_wire;
         const auto captured = capture(data, room);
         const auto size = captured ? captured : measure_composed(root, XBufferCore::MAX_PAYLOAD, slack, set);
         if (size == 0)
