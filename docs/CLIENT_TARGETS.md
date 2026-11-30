@@ -37,7 +37,7 @@ for clang-cl.
 | Windows x64 | clang-cl 19 with the same STL and SDK | C++20 | `cmake/toolchains/clang-cl-x86_64.cmake`, CTest under wine |
 | Windows x64 | MinGW-w64 GCC 13.2, `-static` | C++20 | CTest under wine |
 | macOS arm64 | Apple clang 21, deployment target macOS 12.0+ (`XOFFSET_USE_PMR=0` below 14.0) | C++20, C++23 | Native on a Mac, `tools/native_targets.sh macos` |
-| iOS simulator | Apple clang 21, deployment target iOS 14.0+ (`XOFFSET_USE_PMR=0` below 17.0) | C++20 | `ios-simulator.cmake`, CTest via `simctl spawn` |
+| iOS simulator | Apple clang 21, deployment target iOS 15.0+ (`XOFFSET_USE_PMR=0` below 17.0) | C++20 | `ios-simulator.cmake`, CTest via `simctl spawn` |
 | Linux x86-64 | GCC 13 / 16, Clang 18, P2996 Clang | C++20, C++23 | Matrix and ASan columns of `tools/local_validate.sh` |
 
 On every target the full CTest passes (including the no-exception `*_noexc` programs) and the corpus
@@ -73,6 +73,12 @@ imports):
   `com.apple.developer.kernel.extended-virtual-addressing` (`XO_IOS_EXTENDED_VA=1`) on a physical iPhone,
   and Android 15+ 16 KB page / ARM64 MTE hardware.
 
+**iOS deployment target 15.0 (2026-11-30).** Since 2026-11-30 the iOS columns build at deployment
+target 15.0 (the default of `ios-simulator.cmake` and `ios-device.cmake`): the libc++ of the iOS SDK
+of Xcode 27.2 no longer supports lower targets and raises `#warning "The selected platform is no
+longer supported by libc++"` in every translation unit, which the warnings-as-errors tests turn into a
+build failure. The rows above measured at `minos 14.0` are kept as dated history.
+
 ### Notes per target
 
 - **Android**: test builds default to API 28 (failure injection uses `aligned_alloc`); the library does
@@ -86,7 +92,7 @@ imports):
 - **MinGW GCC**: emulated TLS breaks the per-thread caches at thread exit, so they are off
   (`XOFFSET_THREAD_CACHES=0`).
 - **macOS / iOS**: Apple's system libc++ exports `std::pmr` only from macOS 14 / iOS 17. On lower
-  deployment targets (macOS 12+ / iOS 14+), `XOFFSET_USE_PMR` automatically defaults to `0` and uses
+  deployment targets (macOS 12+ / iOS 15+), `XOFFSET_USE_PMR` automatically defaults to `0` and uses
   the header-only `XMemoryResource` backed by global `operator new/delete` with no `<memory_resource>`
   dependency (setting `-DXOFFSET_USE_PMR=1` on older Apple targets remains a compile error).
 - **Windows checkouts**: set `core.autocrlf false` and `core.eol lf` before checkout, or the dependency

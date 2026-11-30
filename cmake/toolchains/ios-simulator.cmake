@@ -13,8 +13,10 @@ set(CMAKE_SYSTEM_NAME iOS)
 set(CMAKE_OSX_SYSROOT iphonesimulator)
 set(CMAKE_OSX_ARCHITECTURES arm64)
 # A cache entry: project() would otherwise create an empty one over a plain variable.
+# The libc++ of the current Xcode SDK (27.2) warns in every translation unit below iOS 15.0
+# ("The selected platform is no longer supported by libc++").
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "Minimum iOS deployment version" FORCE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 15.0 CACHE STRING "Minimum iOS deployment version" FORCE)
 endif()
 # Plain executables, not app bundles, so simctl spawn can run them.
 set(CMAKE_MACOSX_BUNDLE OFF)

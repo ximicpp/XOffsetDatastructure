@@ -5,6 +5,20 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- iOS: `cmake/toolchains/ios-simulator.cmake` and `ios-device.cmake` default to deployment target
+  15.0 (was 14.0), and the documented iOS minimum is iOS 15. The libc++ of the iOS SDK of Xcode 27.2
+  raises `#warning "The selected platform is no longer supported by libc++"` in every translation unit
+  below iOS 15.0, so the warnings-as-errors tests failed to build at 14.0 and the iOS simulator column
+  had not built since 2026-11-29. The library code is unchanged; a project may still pass its own
+  `CMAKE_OSX_DEPLOYMENT_TARGET`.
+- macOS: embedding the library (`FetchContent`, `add_subdirectory`) no longer sets the embedding
+  project's deployment target. A macOS project that embedded an earlier preview without setting
+  `CMAKE_OSX_DEPLOYMENT_TARGET` was built for macOS 12.0 as a whole (every target, also ones that do
+  not link the library, so for example `std::to_chars` for `double` was unavailable). It now keeps its
+  own target, and `XOFFSET_USE_PMR` follows that target (1 from macOS 14). The library's own top-level
+  C++20 / C++23 build still defaults to macOS 12.0. `tests/package_consumer` fails when the embedded
+  library changes `CMAKE_OSX_DEPLOYMENT_TARGET`.
+
 ## 2.0.0-preview.8: game server demo iteration, clang-cl builds again with warnings as errors
 
 Eighth preview of 2.0.0: the API, the wire format and the delta format may still change until the
