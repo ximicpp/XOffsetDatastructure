@@ -8,6 +8,9 @@ section 7 covers the **iPhone**: library tests, wire corpus, SLG timing and memo
 
 ## 1. What is tested
 
+The Android and iOS device scripts on this page use a Git checkout with the map-state demo.
+For the source archive's standalone client suite, see [CLIENT_TARGETS.md](CLIENT_TARGETS.md).
+
 `tools/device/android_device.sh` does four things on the phone. The first two are the same checks that
 already pass on the Android emulator; the last two are performance and memory on the phone:
 

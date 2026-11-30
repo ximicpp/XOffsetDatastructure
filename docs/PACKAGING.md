@@ -24,17 +24,19 @@ no `.git`. Every relative link in a Markdown file of the archive resolves inside
 refuses to create or audit an archive with a link that has no target. `prepare_release.py check-closure
 --source-dir .` runs the same closure checks on a checkout without its dependency trees (the `meta` step
 of `tools/local_validate.sh` runs it on the tracked files of every PR). It is not a complete Boost distribution, nor an offline research archive containing all
-historical raw evidence. `VALIDATION_RUNNER.md` in the source archive keeps some historical entry-point
-notes; the run entry points included in this archive are native full/storage and package validation;
-historical wire fixtures, date-specific Windows/network runners and experiment tools are outside the
-distribution.
+historical raw evidence. The runnable entries include native full/storage and package validation
+and the [K8 client runner](CLIENT_TARGETS.md). K8 ships the project toolchain files, MSVC Wine
+launchers, the Android ADB runner and the optional iOS test host. The caller supplies the SDK and
+compiler, an appropriate runtime or device, and a corpus from the Linux server build for wire
+comparison. The source archive carries historical entry-point notes for Git-only validation,
+device demo and experiment workflows.
 
 ## Requirements
 
 | Target | Minimum requirements |
 | --- | --- |
 | `XOffset::storage` | C++17, CMake 3.13+, Linux/macOS/Windows VM APIs, thread support |
-| `XOffset::xoffset` (C++20 / C++23 field-list) | GCC 13+, Clang 18+, Apple clang 21+ (macOS 12+ / iOS 14+, automatic `XOFFSET_USE_PMR=0` below macOS 14 / iOS 17), Android NDK Clang (API 28+ for tests), MSVC 19.44 (`/Zc:preprocessor`), clang-cl, or MinGW-w64 GCC; CMake 3.20+; 64-bit little-endian; zero external submodules |
+| `XOffset::xoffset` (C++20 / C++23 field-list) | GCC 13+, Clang 18+, Apple clang 21+ (macOS 12+ / iOS 15+, automatic `XOFFSET_USE_PMR=0` below macOS 14 / iOS 17), Android NDK Clang (API 28+ for tests), MSVC 19.44 (`/Zc:preprocessor`), clang-cl, or MinGW-w64 GCC; CMake 3.20+; 64-bit little-endian; zero external submodules |
 | `XOffset::xoffset` (C++26 reflection) | GCC 16+ (`-freflection`, libstdc++) or P2996 Clang (`-freflection -fexpansion-statements`, matching libc++); CMake 3.30+; 64-bit little-endian |
 | The maintained Python validation entry points and their tests | Python 3.10+; storage JUnit validation needs CMake/CTest 3.21+ and full C++26 needs 3.30+; the C++ library has no Python run-time dependency |
 

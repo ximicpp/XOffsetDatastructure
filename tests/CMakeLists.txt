@@ -859,7 +859,6 @@ endforeach()
 include("${PROJECT_SOURCE_DIR}/cmake/XOffsetFourPathTests.cmake")
 # These are mandatory configure-time checks, not runtime test programs.
 xoffset_check_polymorphic_rejection()
-xoffset_test_host_modules()
 xoffset_write_test_inventory()
 
 
@@ -947,3 +946,6 @@ foreach(variant IN LISTS xoffset_config_check_variants)
         LABELS "config_check"
         PASS_REGULAR_EXPRESSION "${expected}")
 endforeach()
+
+# The Apple configuration checks above are also executable CTest cases.
+xoffset_test_host_modules()
