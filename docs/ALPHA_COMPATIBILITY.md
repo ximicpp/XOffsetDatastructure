@@ -1,7 +1,7 @@
-# 2.0.0-preview.8 compatibility and input boundaries
+# 2.0.0-readiness.1 compatibility and input boundaries
 
-(The file name dates from the alpha period and is kept for link stability.) This release is the first
-public preview of XOffset V2: Semantic Versioning starts with the final 2.0.0, and until then the API
+(The file name dates from the alpha period and is kept for link stability.) This branch candidate builds on upstream `2.0.0-preview.8`.
+For XOffset V2, Semantic Versioning starts with the final 2.0.0, and until then the API
 and the wire format may still change (`docs/RELEASING.md` section 1.1; the `internal-3.x` and
 `internal-4.x` tags are pre-public internal iterations). Teams pin their compiler,
 schemas and wire format 3.0 (`docs/WIRE_FORMAT.md`) and run release acceptance tests for their
@@ -13,7 +13,7 @@ claimed.
 ## Version and toolchain
 
 `XOFFSET_VERSION` at the source root (`share/XOffsetDatastructure/VERSION` after install) is the single
-text source of the full version `2.0.0-preview.8`; the CMake project's numeric version is `2.0.0`.
+text source of the full version `2.0.0-readiness.1`; the CMake project's numeric version is `2.0.0`.
 Installed consumers of stable releases (from the final 2.0.0) can request any compatible version of the same major version:
 
 ```cmake
@@ -24,13 +24,13 @@ Or discover unversioned and assert an exact identifier (required for prereleases
 
 ```cmake
 find_package(XOffsetDatastructure CONFIG REQUIRED COMPONENTS full)
-if(NOT XOffsetDatastructure_VERSION STREQUAL "2.0.0-preview.8")
-    message(FATAL_ERROR "This consumer requires XOffsetDatastructure 2.0.0-preview.8")
+if(NOT XOffsetDatastructure_VERSION STREQUAL "2.0.0-readiness.1")
+    message(FATAL_ERROR "This consumer requires XOffsetDatastructure 2.0.0-readiness.1")
 endif()
 ```
 
 Storage consumers use `COMPONENTS storage` and `XOffset::storage` instead. Stable releases use
-`SameMajorVersion` compatibility; prereleases (`-(alpha|beta|preview|rc).N`, such as this preview) reject numeric, `EXACT` and
+`SameMajorVersion` compatibility; prereleases (`-(alpha|beta|preview|rc|readiness).N`, such as this preview) reject numeric, `EXACT` and
 version-range lookups so a prerelease is never taken for a stable version. In source builds the full
 version variable is `XOFFSET_VERSION_FULL`.
 

@@ -196,6 +196,7 @@ full is requested. The install config exposes `XOffsetDatastructure_VERSION` (fr
 `SameMajorVersion` matching (`same-major-version`); **prereleases conservatively reject numeric,
 `EXACT` and range requests** (`exact-full-version-only`) so CMake never takes a prerelease for a
 stable version (find unversioned and compare `XOffsetDatastructure_VERSION` with `STREQUAL`).
+This branch identifies the build with scoped checkpoints as `2.0.0-readiness.1`.
 
 Code that does not go through CMake reads the same version from the headers: `xoffset_version.hpp`
 (included by every library header, storage included) defines `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
@@ -212,8 +213,8 @@ Source consumption via `FetchContent` (recommended for C++20/C++23 projects):
 include(FetchContent)
 FetchContent_Declare(
     xoffsetdatastructure
-    # The release's source archive (about 3 MB): no Git history, no submodules.
-    URL https://github.com/ximicpp/XOffsetDatastructure/archive/refs/tags/v2.0.0-preview.8.tar.gz
+    # Place the verified candidate source archive under vendor/.
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.1.tar.gz"
 )
 set(XOFFSET_CXX_STANDARD 20 CACHE STRING "" FORCE)
 FetchContent_MakeAvailable(xoffsetdatastructure)
@@ -226,7 +227,7 @@ Or via `add_subdirectory(path/to/XOffsetDatastructure)` followed by
 
 ## Install contents and licenses
 
-- A **C++20 / C++23 full install** installs all 31 `xoffset*.hpp` headers under `include/`, CMake config
+- A **C++20 / C++23 full install** installs all 32 `xoffset*.hpp` headers under `include/`, CMake config
   files under `lib/cmake/XOffsetDatastructure/`, `share/XOffsetDatastructure/xoffset-third-party-manifest.txt`
   recording zero third-party dependencies, and the project MIT license under
   `share/XOffsetDatastructure/licenses/LICENSE`. `tools/prepare_release.py pack-prefix --component full`

@@ -278,6 +278,9 @@ class ReleaseArchiveTests(unittest.TestCase):
             "XOFFSET_DETAIL_VERSION_PRERELEASE_CODE": "9000000"})
         self.assertEqual(A.version_header_macros("3.1.4-rc.2")["XOFFSET_DETAIL_VERSION_PRERELEASE_CODE"], "4000002")
         self.assertEqual(A.version_header_macros("2.0.0-preview.6")["XOFFSET_VERSION_PRERELEASE"], '"preview.6"')
+        for kind, code in (("preview", "3000001"), ("rc", "4000001"), ("readiness", "5000001")):
+            full = "2.0.0-" + kind + ".1"
+            self.assertEqual(A.version_header_macros(full)["XOFFSET_DETAIL_VERSION_PRERELEASE_CODE"], code)
         self.assertEqual(A.version_header_errors(version_header(), A.VERSION), [])
         stale = version_header("0.9.0")
         self.write(A.VERSION_HEADER, stale)

@@ -19,7 +19,7 @@ def write_version(source, full):
     """XOFFSET_VERSION and the xoffset_version.hpp that agrees with it (CMake configure checks both)."""
     (source / "XOFFSET_VERSION").write_text(full + "\n", encoding="utf-8", newline="\n")
     major, minor, patch, kind, number = MODULE.VERSION_PATTERN.fullmatch(full).groups()
-    code = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4}[kind] * 1000000 + int(number) if kind else 9000000
+    code = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4, "readiness": 5}[kind] * 1000000 + int(number) if kind else 9000000
     (source / "xoffset_version.hpp").write_text(
         "#define XOFFSET_VERSION_MAJOR " + major + "\n#define XOFFSET_VERSION_MINOR " + minor +
         "\n#define XOFFSET_VERSION_PATCH " + patch + '\n#define XOFFSET_VERSION_PRERELEASE "' +
@@ -218,6 +218,11 @@ class PackageAuditTests(unittest.TestCase):
         preview = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
         self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
         self.assertIn("2.0.0-preview.1|2.0.0|preview.1", preview.stdout)
+        write_version(self.source, "2.0.0-readiness.1")
+        self.assertEqual(MODULE.read_version(self.source)["prerelease"], "readiness.1")
+        candidate = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
+        self.assertEqual(candidate.returncode, 0, candidate.stdout + candidate.stderr)
+        self.assertIn("2.0.0-readiness.1|2.0.0|readiness.1", candidate.stdout)
         for version in ("1.0", "1.0.0-", "1.0.0-gamma.1", "0.1.0-alpha", "00.1.0-alpha.1", "0.1.0-alpha.01",
                         "0.1.0-alpha.1\n0.1.0-alpha.2"):
             with self.subTest(version=version):

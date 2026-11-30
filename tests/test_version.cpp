@@ -81,8 +81,9 @@ int main() {
         need(dot != std::string::npos, "prerelease is KIND.NUMBER");
         const std::string kind = prerelease.substr(0, dot);
         const long number = std::stol(prerelease.substr(dot + 1));
-        const long kind_code = kind == "alpha" ? 1 : kind == "beta" ? 2 : kind == "preview" ? 3 : kind == "rc" ? 4 : 0;
-        need(kind_code != 0, "prerelease kind is alpha, beta, preview or rc");
+        const long kind_code = kind == "alpha" ? 1 : kind == "beta" ? 2 :
+                               kind == "preview" ? 3 : kind == "rc" ? 4 : kind == "readiness" ? 5 : 0;
+        need(kind_code != 0, "prerelease kind is alpha, beta, preview, rc or readiness");
         need(code == kind_code * 1000000 + number, "code = kind * 1000000 + number");
     }
     if (failures != 0) return 1;

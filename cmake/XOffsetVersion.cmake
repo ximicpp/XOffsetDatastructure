@@ -1,12 +1,12 @@
 # XOFFSET_VERSION is the sole complete release identifier (not named VERSION:
 # on case-insensitive file systems that file shadows the standard <version> header).
 # It is installed as share/XOffsetDatastructure/VERSION. A release is MAJOR.MINOR.PATCH,
-# a prerelease adds -(alpha|beta|preview|rc).NUMBER. Numeric CMake versions cannot express
+# a prerelease adds -(alpha|beta|preview|rc|readiness).NUMBER. Numeric CMake versions cannot express
 # prerelease identity; do not infer API/ABI compatibility from this part.
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../XOFFSET_VERSION" XOFFSET_VERSION_FULL)
 string(STRIP "${XOFFSET_VERSION_FULL}" XOFFSET_VERSION_FULL)
-if(NOT XOFFSET_VERSION_FULL MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(alpha|beta|preview|rc)\\.(0|[1-9][0-9]*))?$")
-    message(FATAL_ERROR "XOFFSET_VERSION must be MAJOR.MINOR.PATCH with at most one prerelease identifier -(alpha|beta|preview|rc).NUMBER, without leading zeros")
+if(NOT XOFFSET_VERSION_FULL MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(alpha|beta|preview|rc|readiness)\\.(0|[1-9][0-9]*))?$")
+    message(FATAL_ERROR "XOFFSET_VERSION must be MAJOR.MINOR.PATCH with at most one prerelease identifier -(alpha|beta|preview|rc|readiness).NUMBER, without leading zeros")
 endif()
 set(XOFFSET_VERSION_MAJOR "${CMAKE_MATCH_1}")
 set(XOFFSET_VERSION_MINOR "${CMAKE_MATCH_2}")
@@ -32,6 +32,7 @@ set(_xoffset_version_kind_alpha 1)
 set(_xoffset_version_kind_beta 2)
 set(_xoffset_version_kind_preview 3)
 set(_xoffset_version_kind_rc 4)
+set(_xoffset_version_kind_readiness 5)
 if(CMAKE_MATCH_4)
     math(EXPR _xoffset_version_code "${_xoffset_version_kind_${CMAKE_MATCH_5}} * 1000000 + ${CMAKE_MATCH_6}")
 else()

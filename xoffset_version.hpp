@@ -5,11 +5,11 @@
 // (docs/RELEASING.md). C++17 and C; includes nothing.
 //
 //   XOFFSET_VERSION_MAJOR, _MINOR, _PATCH   integers
-//   XOFFSET_VERSION_PRERELEASE              "preview.8"; "" for a stable release
-//   XOFFSET_VERSION_STRING                  "2.0.0-preview.8"
+//   XOFFSET_VERSION_PRERELEASE              "readiness.1"; "" for a stable release
+//   XOFFSET_VERSION_STRING                  "2.0.0-readiness.1"
 //   XOFFSET_VERSION_AT_LEAST(major, minor, patch)
 //       compares major.minor.patch only: a prerelease of X.Y.Z answers like
-//       X.Y.Z (2.0.0-preview.8 is "at least 2.0.0")
+//       X.Y.Z (2.0.0-readiness.1 is "at least 2.0.0")
 //
 // The configuration check of xoffset_config.hpp includes the version, so a
 // program whose translation units see different XOffset versions is refused.
@@ -19,8 +19,8 @@
 #define XOFFSET_VERSION_MAJOR 2
 #define XOFFSET_VERSION_MINOR 0
 #define XOFFSET_VERSION_PATCH 0
-#define XOFFSET_VERSION_PRERELEASE "preview.8"
-#define XOFFSET_VERSION_STRING "2.0.0-preview.8"
+#define XOFFSET_VERSION_PRERELEASE "readiness.1"
+#define XOFFSET_VERSION_STRING "2.0.0-readiness.1"
 
 #define XOFFSET_VERSION_AT_LEAST(major, minor, patch)                          \
     (XOFFSET_VERSION_MAJOR > (major) ||                                        \
@@ -29,8 +29,8 @@
        (XOFFSET_VERSION_MINOR == (minor) && XOFFSET_VERSION_PATCH >= (patch)))))
 
 // Detail, for the configuration check: the prerelease as one integer, kind
-// times 1000000 plus its number (alpha 1, beta 2, preview 3, rc 4, stable 9),
+// times 1000000 plus its number (alpha 1, beta 2, preview 3, rc 4, readiness 5, stable 9),
 // so a stable release sorts above its prereleases.
-#define XOFFSET_DETAIL_VERSION_PRERELEASE_CODE 3000008
+#define XOFFSET_DETAIL_VERSION_PRERELEASE_CODE 5000001
 
 #endif // X_OFFSET_VERSION_HPP

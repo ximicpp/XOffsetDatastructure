@@ -1,6 +1,6 @@
 # XOffsetDatastructure
 
-**2.0.0-preview.8** · C++20 / C++26 · header-only · 64-bit little-endian
+**2.0.0-readiness.1** (based on upstream `2.0.0-preview.8`) · C++20 / C++26 · header-only · 64-bit little-endian
 (preview: API and wire format may change before 2.0.0)
 
 C++ structs, strings, vectors and maps live in one buffer that uses relative offsets.
@@ -65,19 +65,20 @@ widens to **12x–39x** and `FlatBuffers` to **46x–57x**.
 
 ## Use it
 
+Place `xoffsetdatastructure-2.0.0-readiness.1.tar.gz` from this candidate in your project’s `vendor/` directory.
+
 ```cmake
 include(FetchContent)
 FetchContent_Declare(xoffsetdatastructure
-    URL https://github.com/ximicpp/XOffsetDatastructure/archive/refs/tags/v2.0.0-preview.8.tar.gz)
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xoffsetdatastructure-2.0.0-readiness.1.tar.gz")
 set(XOFFSET_CXX_STANDARD 20 CACHE STRING "" FORCE) # zero external deps: GCC 13+, Clang 18+, Apple Clang 21+, MSVC 19.44+
 FetchContent_MakeAvailable(xoffsetdatastructure)
 target_link_libraries(my_app PRIVATE XOffset::xoffset)
 ```
 
 C++20 / C++23 uses only the C++ standard library (`XOFFSET_RECORD` per struct). For C++26
-reflection (GCC 16+ or P2996 Clang, no `XOFFSET_RECORD` required), use the release archive
-([xoffsetdatastructure-2.0.0-preview.8.tar.gz](https://github.com/ximicpp/XOffsetDatastructure/releases/download/v2.0.0-preview.8/xoffsetdatastructure-2.0.0-preview.8.tar.gz),
-which bundles pinned dependencies) with `XOFFSET_CXX_STANDARD=26`.
+reflection (GCC 16+ or P2996 Clang, no `XOFFSET_RECORD` required), use the same archive with
+`XOFFSET_CXX_STANDARD=26`. It includes the pinned reflection dependencies.
 
 Next: [GETTING_STARTED.md](docs/GETTING_STARTED.md) ·
 [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) · [USER_GUIDE.md](docs/USER_GUIDE.md) ·

@@ -7,10 +7,11 @@ maintainer after validation and the release PR pass (pushing tags from automated
 ## 1. Version numbers
 
 - `XOFFSET_VERSION` at the repository root is the only version source: `MAJOR.MINOR.PATCH`, plus
-  `-(alpha|beta|preview|rc).N` for prereleases, no leading zeros. CMake and the packaging tools fail on a
-  malformed value.
+  `-(alpha|beta|preview|rc|readiness).N` for prereleases, no leading zeros. CMake and the packaging tools fail on a
+  malformed value. The `readiness.N` series identifies candidates built on this branch. Advance
+  `N` when distributing a changed public header set so mixed versions can be detected.
 - `xoffset_version.hpp` carries the same version as macros (`XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
-  `_PRERELEASE`, `_STRING` and the detail prerelease code: alpha 1, beta 2, preview 3, rc 4, stable 9,
+  `_PRERELEASE`, `_STRING` and the detail prerelease code: alpha 1, beta 2, preview 3, rc 4, readiness 5, stable 9,
   times 1000000 plus the number). It is checked in, not generated; CMake configure, the `meta` step of
   `tools/local_validate.sh` and `tools/prepare_release.py` (create, audit, pack-prefix) refuse a tree
   whose header disagrees with `XOFFSET_VERSION`.

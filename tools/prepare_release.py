@@ -22,7 +22,7 @@ import sys
 import tarfile
 import zlib
 
-VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|preview|rc)\.(0|[1-9][0-9]*))?")
+VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|preview|rc|readiness)\.(0|[1-9][0-9]*))?")
 
 
 def read_version(source):
@@ -36,7 +36,7 @@ def read_version(source):
 
 VERSION, VERSION_NUMERIC, VERSION_PRERELEASE = read_version(Path(__file__).resolve().parents[1])
 VERSION_HEADER = "xoffset_version.hpp"
-PRERELEASE_KINDS = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4}
+PRERELEASE_KINDS = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4, "readiness": 5}
 
 
 def version_header_macros(full):

@@ -5,6 +5,10 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- The independent-project candidate based on upstream `2.0.0-preview.8` is packaged as
+  `2.0.0-readiness.1`. The full version identifies its checkpoint option layouts in CMake,
+  the source and install archives, and the existing per-image version check.
+
 - The public wire validator builds with the P2996 Clang missing-field warning promoted
   to an error. Its granule bitmaps are still initialized on first use.
 
