@@ -5,15 +5,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>XOffset Test</string>
+	<string>XBuffer Test</string>
 	<key>CFBundleExecutable</key>
-	<string>xoffset_test_host</string>
+	<string>xbuffer_test_host</string>
 	<key>CFBundleIdentifier</key>
 	<string>@XO_HOST_BUNDLE_ID@</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>xoffset_test_host</string>
+	<string>xbuffer_test_host</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

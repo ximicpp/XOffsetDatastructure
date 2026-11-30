@@ -1,5 +1,5 @@
 // ============================================================================
-// XOffsetDatastructure - Comprehensive Demo (C++26 Reflection Version)
+// XBuffer - Comprehensive Demo (C++26 Reflection Version)
 // Purpose: Showcase the main features and C++26 reflection capabilities
 // ============================================================================
 
@@ -15,13 +15,13 @@
 #else
 #define HAS_CHRONO 0
 #endif
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include <boost/typelayout.hpp>
 #include "game_data.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
-XOFFSET_REGISTER_SCHEMA_NAME(GameData, "example.GameData")
+XBUFFER_REGISTER_SCHEMA_NAME(GameData, "example.GameData")
 
 // ============================================================================
 // Demo Utilities
@@ -58,8 +58,8 @@ void demo_basic_usage() {
     print_section("1. Basic Usage - Creating and Accessing Data");
     
     // Create buffer
-    print_subsection("Creating XBuffer with 4KB");
-    XBuffer xbuf(4096);
+    print_subsection("Creating XUntypedBuffer with 4KB");
+    XUntypedBuffer xbuf(4096);
     print_check("Buffer created");
     
     // Create game data
@@ -127,7 +127,7 @@ void demo_memory_management() {
     print_subsection("Initial Buffer");
     // Pinned (VM) storage: grow() keeps the root address. A default small
     // buffer starts on a movable slot, where grow() may move it.
-    XBuffer xbuf(1024, XBuffer::maximum_capacity(XBuffer::DEFAULT_MAXIMUM_CAPACITY)
+    XUntypedBuffer xbuf(1024, XUntypedBuffer::maximum_capacity(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY)
         .with_storage(XStorage::Pinned));
     auto stats = xbuf.stats();
     print_info("Total Size", std::to_string(stats.total_size) + " bytes");
@@ -174,7 +174,7 @@ void demo_memory_management() {
     // cached pointer directly. If yes, it re-finds the root object once.
     print_subsection("XHandle - Safe Pointer Access");
     
-    XBuffer hbuf(2048);
+    XUntypedBuffer hbuf(2048);
     hbuf.make<GameData>();
     
     // Create a handle — no manual pointer management needed
@@ -194,7 +194,7 @@ void demo_memory_management() {
     print_check("XHandle survived shrink_to_fit()");
     
     // make_handle() — create + handle in one call
-    XBuffer hbuf2(1024);
+    XUntypedBuffer hbuf2(1024);
     auto h2 = hbuf2.make_handle<GameData>();
     h2->player_name = "OneCall";
     h2->level = 42;
@@ -210,7 +210,7 @@ void demo_serialization() {
     print_section("3. Serialization - Save and Load");
     
     print_subsection("Creating Source Data");
-    XBuffer src_buf(2048);
+    XUntypedBuffer src_buf(2048);
     auto* src_game = src_buf.make<GameData>();
     src_game->player_name = "SavedHero";
     src_game->player_id = 99999;
@@ -227,7 +227,7 @@ void demo_serialization() {
     print_check("Serialized to " + std::to_string(binary_data.size()) + " bytes");
     
     print_subsection("Deserializing from Binary");
-    XBuffer dst_buf = XBuffer::load_verified<GameData>(binary_data);
+    XUntypedBuffer dst_buf = XUntypedBuffer::load_verified<GameData>(binary_data);
     
     if (dst_buf.has_root<GameData>()) {
         auto& dst_game = dst_buf.root<GameData>();
@@ -300,7 +300,7 @@ void demo_automatic_compaction() {
     print_section("5. Automatic Memory Compaction (C++26 Reflection)");
     
     print_subsection("Creating Fragmented Buffer");
-    XBuffer xbuf(8192);  // 8KB buffer
+    XUntypedBuffer xbuf(8192);  // 8KB buffer
     
     // Create game data with items
     auto* game = xbuf.make<GameData>();
@@ -345,8 +345,8 @@ void demo_automatic_compaction() {
     print_subsection("Automatic Compaction (C++26 Reflection)");
     std::cout << "  Using XCompactor::compact<GameData>()\n\n";
     
-    // Compact using C++26 reflection — returns XBuffer directly
-    XBuffer compacted = XCompactor::compact<GameData>(xbuf);
+    // Compact using C++26 reflection — returns XUntypedBuffer directly
+    XUntypedBuffer compacted = XCompactor::compact<GameData>(xbuf);
     
     auto stats_after = compacted.stats();
     long long size_delta =
@@ -414,7 +414,7 @@ void demo_performance() {
     print_info("Compatibility", "x86-64, ARM64");
     
     print_subsection("Benchmarking Example");
-    XBuffer xbuf(65536);  // 64KB buffer for 1000 items
+    XUntypedBuffer xbuf(65536);  // 64KB buffer for 1000 items
     
 #if HAS_CHRONO
     auto start = std::chrono::high_resolution_clock::now();
@@ -496,7 +496,7 @@ int main() {
     std::cout << R"(
 +======================================================================+
 |                                                                      |
-|     XOffsetDatastructure - Comprehensive Demo (C++26 Edition)      |
+|     XBuffer - Comprehensive Demo (C++26 Edition)      |
 |                                                                      |
 |     Offset-Based Data Structures with C++26 Reflection              |
 |                                                                      |

@@ -17,7 +17,7 @@ SPEC.loader.exec_module(A)
 
 
 def version_header(full=A.VERSION):
-    """An xoffset_version.hpp that agrees with the version string full."""
+    """An xbuffer_version.hpp that agrees with the version string full."""
     return "".join("#define " + name + " " + value + "\n"
                    for name, value in A.version_header_macros(full).items()).encode()
 
@@ -31,7 +31,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         self.source.mkdir()
         for name in A.REQUIRED_FILES:
             self.write(name, b"// synthetic fixture\n")
-        self.write("XOFFSET_VERSION", (A.VERSION + "\n").encode())
+        self.write("XBUFFER_VERSION", (A.VERSION + "\n").encode())
         self.write(A.VERSION_HEADER, version_header())
         self.write("tests/CMakeLists.txt", b"# fixture\n")
         self.write("examples/CMakeLists.txt", b"# fixture\n")
@@ -48,10 +48,10 @@ class ReleaseArchiveTests(unittest.TestCase):
         for name in A.DEPENDENCY_LICENSES:
             self.write(name, b"synthetic license\n")
             licenses[name] = A.sha(b"synthetic license\n")
-        lock = "set(XOFFSET_DEPENDENCY_TREES\n" + "".join('  "' + name + "|" + digest + '"\n' for name, digest in trees.items()) + ")\n"
-        lock += "set(XOFFSET_DEPENDENCY_LICENSES\n" + "".join('  "' + name + "|" + digest + '"\n' for name, digest in licenses.items()) + ")\n"
-        lock += "".join("set(XOFFSET_" + name.upper() + "_REVISION " + revision + ")\n" for name, revision in A.EXPECTED_REVISIONS.items())
-        self.write("cmake/XOffsetDependencyLock.cmake", lock.encode())
+        lock = "set(XBUFFER_DEPENDENCY_TREES\n" + "".join('  "' + name + "|" + digest + '"\n' for name, digest in trees.items()) + ")\n"
+        lock += "set(XBUFFER_DEPENDENCY_LICENSES\n" + "".join('  "' + name + "|" + digest + '"\n' for name, digest in licenses.items()) + ")\n"
+        lock += "".join("set(XBUFFER_" + name.upper() + "_REVISION " + revision + ")\n" for name, revision in A.EXPECTED_REVISIONS.items())
+        self.write("cmake/XBufferDependencyLock.cmake", lock.encode())
 
     def write(self, name, data):
         path = self.source / name
@@ -88,22 +88,22 @@ class ReleaseArchiveTests(unittest.TestCase):
         prefix = self.root / ("prefix-" + suffix)
         with_deps = (component == "full" and cxx_standard == "26")
         payload = {name: b"// synthetic fixture\n" for name in A.install_required(component, with_deps=with_deps)}
-        payload["share/XOffsetDatastructure/VERSION"] = (A.VERSION + "\n").encode()
+        payload["share/XBuffer/VERSION"] = (A.VERSION + "\n").encode()
         payload["include/" + A.VERSION_HEADER] = version_header()
         config = {
-            "XOffsetDatastructure_VERSION": '"' + A.VERSION + '"',
-            "XOffsetDatastructure_VERSION_NUMERIC": '"' + A.VERSION_NUMERIC + '"',
-            "XOffsetDatastructure_VERSION_PRERELEASE": '"' + A.VERSION_PRERELEASE + '"',
-            "XOffsetDatastructure_IS_PRERELEASE": "TRUE" if A.VERSION_PRERELEASE else "FALSE",
-            "XOffsetDatastructure_VERSION_COMPATIBILITY": '"' + ("exact-full-version-only" if A.VERSION_PRERELEASE else "same-major-version") + '"',
-            "XOffsetDatastructure_full_FOUND": "ON" if component == "full" else "OFF",
-            "XOffsetDatastructure_storage_FOUND": "TRUE",
-            "XOffsetDatastructure_CXX_STANDARD": '"' + cxx_standard + '"',
+            "XBuffer_VERSION": '"' + A.VERSION + '"',
+            "XBuffer_VERSION_NUMERIC": '"' + A.VERSION_NUMERIC + '"',
+            "XBuffer_VERSION_PRERELEASE": '"' + A.VERSION_PRERELEASE + '"',
+            "XBuffer_IS_PRERELEASE": "TRUE" if A.VERSION_PRERELEASE else "FALSE",
+            "XBuffer_VERSION_COMPATIBILITY": '"' + ("exact-full-version-only" if A.VERSION_PRERELEASE else "same-major-version") + '"',
+            "XBuffer_full_FOUND": "ON" if component == "full" else "OFF",
+            "XBuffer_storage_FOUND": "TRUE",
+            "XBuffer_CXX_STANDARD": '"' + cxx_standard + '"',
         }
-        payload["lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake"] = "".join("set(" + key + " " + value + ")\n" for key, value in config.items()).encode()
-        payload["lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfigVersion.cmake"] = ('set(PACKAGE_VERSION "' + A.VERSION + '")\n').encode()
-        targets = ["XOffset::storage"] + (["XOffset::xoffset"] if component == "full" else [])
-        payload["lib/cmake/XOffsetDatastructure/XOffsetTargets.cmake"] = "".join("add_library(" + target + " INTERFACE IMPORTED)\n" for target in targets).encode()
+        payload["lib/cmake/XBuffer/XBufferConfig.cmake"] = "".join("set(" + key + " " + value + ")\n" for key, value in config.items()).encode()
+        payload["lib/cmake/XBuffer/XBufferConfigVersion.cmake"] = ('set(PACKAGE_VERSION "' + A.VERSION + '")\n').encode()
+        targets = ["XBuffer::storage"] + (["XBuffer::xbuffer"] if component == "full" else [])
+        payload["lib/cmake/XBuffer/XBufferTargets.cmake"] = "".join("add_library(" + target + " INTERFACE IMPORTED)\n" for target in targets).encode()
         if component == "full" and cxx_standard == "26":
             lines = ["Boost " + A.EXPECTED_REVISIONS["boost"], "TypeLayout " + A.EXPECTED_REVISIONS["typelayout"], ""]
             for tree, members in self.tree_members.items():
@@ -111,15 +111,15 @@ class ReleaseArchiveTests(unittest.TestCase):
                 lines.append("[" + tree + "] " + A.sha(records.encode()))
                 for name, data in sorted(members.items()):
                     lines.append(name + " " + A.sha(data))
-                    payload["include/xoffset-deps/" + name] = data
+                    payload["include/xbuffer-deps/" + name] = data
                 lines.append("")
             for name in A.DEPENDENCY_LICENSES:
                 data = (self.source / name).read_bytes()
-                payload["share/XOffsetDatastructure/licenses/" + name.removeprefix("external/")] = data
+                payload["share/XBuffer/licenses/" + name.removeprefix("external/")] = data
                 lines.append(name + " " + A.sha(data))
-            payload["share/XOffsetDatastructure/xoffset-third-party-manifest.txt"] = ("\n".join(lines) + "\n").encode()
+            payload["share/XBuffer/xbuffer-third-party-manifest.txt"] = ("\n".join(lines) + "\n").encode()
         elif component == "full":
-            payload["share/XOffsetDatastructure/xoffset-third-party-manifest.txt"] = (
+            payload["share/XBuffer/xbuffer-third-party-manifest.txt"] = (
                 "None (C++" + cxx_standard + " field-list build uses only the C++ standard library)\n"
             ).encode()
         for name, data in payload.items():
@@ -129,7 +129,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         return prefix
 
     def test_deterministic_working_files_and_normalized_metadata(self):
-        self.write("xoffsetdatastructure.hpp", b"// current uncommitted working bytes\n")
+        self.write("xbuffer.hpp", b"// current uncommitted working bytes\n")
         self.write(".git/HEAD", b"obsolete-unrelated-commit")
         self.write("build/private-binary", b"not distributed")
         self.write("docs/validation/history.tar.gz", b"not distributed")
@@ -141,7 +141,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         self.assertEqual(archive.read_bytes(), other.read_bytes())
         self.assertEqual((first / "SHA256SUMS").read_bytes(), (second / "SHA256SUMS").read_bytes())
         _, payload, manifest_data = A.read_archive(archive)
-        self.assertEqual(payload["xoffsetdatastructure.hpp"], b"// current uncommitted working bytes\n")
+        self.assertEqual(payload["xbuffer.hpp"], b"// current uncommitted working bytes\n")
         self.assertFalse(any(name.startswith((".git/", "build/", "docs/validation/")) for name in payload
                              if name not in A.REQUIRED_FILES))
         self.assertNotIn("docs/validation/history.tar.gz", payload)
@@ -187,7 +187,7 @@ class ReleaseArchiveTests(unittest.TestCase):
 
     def test_version_dependency_license_and_cpp_closure_fail_closed(self):
         for name, data, expected in (
-                ("XOFFSET_VERSION", b"0.1.0\n", "VERSION differs"),
+                ("XBUFFER_VERSION", b"0.1.0\n", "VERSION differs"),
                 (A.DEPENDENCY_TREES[0] + "/boost/typelayout/fixture.hpp", b"changed", "content mismatch"),
                 (A.DEPENDENCY_LICENSES[0], b"changed", "license mismatch"),
                 ("tests/missing.cpp", b'#include "absent.hpp"\n', "include missing"),
@@ -255,7 +255,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         self.assertIn("docs/GAME_SERVER_ARCHITECTURE.md", A.DOC_FILES)
         self.assertIn("demo/gameserver/README.md", A.DOC_FILES)
         self.assertIn("demo/gameserver", A.UNDISTRIBUTED_SUBDIRECTORIES)
-        self.write("CMakeLists.txt", b"if(XOFFSET_BUILD_GAMESERVER_DEMO)\n  add_subdirectory(demo/gameserver)\nendif()\n")
+        self.write("CMakeLists.txt", b"if(XBUFFER_BUILD_GAMESERVER_DEMO)\n  add_subdirectory(demo/gameserver)\nendif()\n")
         self.write("docs/GAME_SERVER_ARCHITECTURE.md", b"[demo](../demo/gameserver/README.md)\n")
         self.write("demo/gameserver/README.md", b"[doc](../../docs/GAME_SERVER_ARCHITECTURE.md)\n")
         self.write("demo/gameserver/src/gateway.cpp", b"int main() {}\n")
@@ -272,22 +272,22 @@ class ReleaseArchiveTests(unittest.TestCase):
         result = A.check_closure(Path(__file__).resolve().parents[2])
         self.assertEqual(result["errors"], [])
 
-    def test_version_header_must_agree_with_xoffset_version(self):
+    def test_version_header_must_agree_with_xbuffer_version(self):
         self.assertEqual(A.version_header_macros("2.0.0"), {
-            "XOFFSET_VERSION_MAJOR": "2", "XOFFSET_VERSION_MINOR": "0", "XOFFSET_VERSION_PATCH": "0",
-            "XOFFSET_VERSION_PRERELEASE": '""', "XOFFSET_VERSION_STRING": '"2.0.0"',
-            "XOFFSET_DETAIL_VERSION_PRERELEASE_CODE": "9000000"})
-        self.assertEqual(A.version_header_macros("3.1.4-rc.2")["XOFFSET_DETAIL_VERSION_PRERELEASE_CODE"], "4000002")
-        self.assertEqual(A.version_header_macros("2.0.0-preview.6")["XOFFSET_VERSION_PRERELEASE"], '"preview.6"')
+            "XBUFFER_VERSION_MAJOR": "2", "XBUFFER_VERSION_MINOR": "0", "XBUFFER_VERSION_PATCH": "0",
+            "XBUFFER_VERSION_PRERELEASE": '""', "XBUFFER_VERSION_STRING": '"2.0.0"',
+            "XBUFFER_DETAIL_VERSION_PRERELEASE_CODE": "9000000"})
+        self.assertEqual(A.version_header_macros("3.1.4-rc.2")["XBUFFER_DETAIL_VERSION_PRERELEASE_CODE"], "4000002")
+        self.assertEqual(A.version_header_macros("2.0.0-preview.6")["XBUFFER_VERSION_PRERELEASE"], '"preview.6"')
         self.assertEqual(A.version_header_errors(version_header(), A.VERSION), [])
         stale = version_header("0.9.0")
         self.write(A.VERSION_HEADER, stale)
-        with self.assertRaisesRegex(ValueError, "xoffset_version.hpp disagrees with XOFFSET_VERSION"):
+        with self.assertRaisesRegex(ValueError, "xbuffer_version.hpp disagrees with XBUFFER_VERSION"):
             A.create(self.source, self.root / "never-created")
         self.assertFalse((self.root / "never-created").exists())
         errors = A.check_closure(self.source)["errors"]
-        self.assertTrue(errors and all("xoffset_version.hpp disagrees" in e for e in errors), errors)
-        self.write(A.VERSION_HEADER, version_header() + b"#define XOFFSET_VERSION_MAJOR 9\n")
+        self.assertTrue(errors and all("xbuffer_version.hpp disagrees" in e for e in errors), errors)
+        self.write(A.VERSION_HEADER, version_header() + b"#define XBUFFER_VERSION_MAJOR 9\n")
         self.assertIn("found", A.check_closure(self.source)["errors"][0])
         # audit: an archive whose header was replaced (manifest recomputed) is refused too.
         self.write(A.VERSION_HEADER, version_header())
@@ -298,16 +298,16 @@ class ReleaseArchiveTests(unittest.TestCase):
                               for name, data in sorted(payload.items())}}
         bad = self.root / "stale-header.tar.gz"
         bad.write_bytes(A.canonical_gzip(A.canonical_tar(payload, A.json_bytes(manifest))))
-        with self.assertRaisesRegex(ValueError, "xoffset_version.hpp disagrees"):
+        with self.assertRaisesRegex(ValueError, "xbuffer_version.hpp disagrees"):
             A.audit(bad)
 
     def test_install_prefix_version_header_must_agree(self):
         prefix = self.make_prefix("storage")
         (prefix / "include" / A.VERSION_HEADER).write_bytes(version_header("0.9.0"))
-        with self.assertRaisesRegex(ValueError, "installed include/xoffset_version.hpp disagrees"):
+        with self.assertRaisesRegex(ValueError, "installed include/xbuffer_version.hpp disagrees"):
             A.create_install_package(prefix, "storage", self.root / "never-packed")
         (prefix / "include" / A.VERSION_HEADER).unlink()
-        with self.assertRaisesRegex(ValueError, "installed package is missing: include/xoffset_version.hpp"):
+        with self.assertRaisesRegex(ValueError, "installed package is missing: include/xbuffer_version.hpp"):
             A.create_install_package(prefix, "storage", self.root / "never-packed")
 
     def test_source_mutation_is_not_published(self):
@@ -422,21 +422,21 @@ class ReleaseArchiveTests(unittest.TestCase):
                 self.assertEqual(audit["component"], component)
                 extracted = A.extract(Path(result["archive"]), self.root / ("extracted-" + component))
                 root = Path(extracted["source_dir"])
-                self.assertTrue((root / "lib/cmake/XOffsetDatastructure/XOffsetTargets.cmake").is_file())
-                self.assertEqual((root / "share/XOffsetDatastructure/VERSION").read_text().strip(), A.VERSION)
-                self.assertEqual((root / "include/xoffsetdatastructure.hpp").exists(), component == "full")
+                self.assertTrue((root / "lib/cmake/XBuffer/XBufferTargets.cmake").is_file())
+                self.assertEqual((root / "share/XBuffer/VERSION").read_text().strip(), A.VERSION)
+                self.assertEqual((root / "include/xbuffer.hpp").exists(), component == "full")
 
     def test_crlf_prefix_metadata_parses_without_changing_bound_bytes(self):
         prefix = self.make_prefix("storage")
-        for path in (prefix / "lib/cmake/XOffsetDatastructure").glob("*.cmake"):
+        for path in (prefix / "lib/cmake/XBuffer").glob("*.cmake"):
             path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
         result = A.create_install_package(prefix, "storage", self.root / "crlf-package")
         _, payload, _ = A.read_archive(Path(result["archive"]))
-        key = "lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake"
+        key = "lib/cmake/XBuffer/XBufferConfig.cmake"
         self.assertEqual(payload[key], (prefix / key).read_bytes())
         self.assertIn(b"\r\n", payload[key])
         with (prefix / key).open("ab") as stream:
-            stream.write(('set(XOffsetDatastructure_VERSION "' + A.VERSION + '")\r\n').encode())
+            stream.write(('set(XBuffer_VERSION "' + A.VERSION + '")\r\n').encode())
         with self.assertRaisesRegex(ValueError, "component/version"):
             A.create_install_package(prefix, "storage", self.root / "duplicate-declaration")
 
@@ -444,10 +444,10 @@ class ReleaseArchiveTests(unittest.TestCase):
         full = self.make_prefix("full")
         with self.assertRaisesRegex(ValueError, "component/version"):
             A.create_install_package(full, "storage", self.root / "wrong-component")
-        changes = [("share/XOffsetDatastructure/CHANGELOG.md", None, "missing"),
+        changes = [("share/XBuffer/CHANGELOG.md", None, "missing"),
                    ("bin/unwanted.dll", b"binary", "unexpected"),
-                   ("share/XOffsetDatastructure/VERSION", b"0.1.0", "VERSION differs"),
-                   ("include/xoffset-deps/boost/typelayout/fixture.hpp", b"changed", "bytes differ")]
+                   ("share/XBuffer/VERSION", b"0.1.0", "VERSION differs"),
+                   ("include/xbuffer-deps/boost/typelayout/fixture.hpp", b"changed", "bytes differ")]
         for name, data, expected in changes:
             path = full / name
             old = path.read_bytes() if path.exists() else None
@@ -465,7 +465,7 @@ class ReleaseArchiveTests(unittest.TestCase):
 
     def test_prefix_symbolic_link_is_rejected(self):
         prefix = self.make_prefix("storage")
-        target = prefix / "share/XOffsetDatastructure/CHANGELOG.md"
+        target = prefix / "share/XBuffer/CHANGELOG.md"
         target.unlink()
         try:
             target.symlink_to(self.source / "CHANGELOG.md")
@@ -483,14 +483,14 @@ class ReleaseArchiveTests(unittest.TestCase):
                 self.assertEqual(audit["component"], "full")
                 extracted = A.extract(Path(result["archive"]), self.root / ("extracted-full-cpp" + std))
                 root = Path(extracted["source_dir"])
-                self.assertTrue((root / "include/xoffsetdatastructure.hpp").is_file())
-                self.assertFalse((root / "include/xoffset-deps").exists())
-                self.assertFalse((root / "share/XOffsetDatastructure/licenses/boost").exists())
-                self.assertFalse((root / "share/XOffsetDatastructure/licenses/typelayout").exists())
+                self.assertTrue((root / "include/xbuffer.hpp").is_file())
+                self.assertFalse((root / "include/xbuffer-deps").exists())
+                self.assertFalse((root / "share/XBuffer/licenses/boost").exists())
+                self.assertFalse((root / "share/XBuffer/licenses/typelayout").exists())
 
     def test_zero_dependency_full_prefix_rejects_mismatched_standard_stray_deps_and_bad_manifest(self):
         prefix = self.make_prefix("full", cxx_standard="20")
-        config_path = prefix / "lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake"
+        config_path = prefix / "lib/cmake/XBuffer/XBufferConfig.cmake"
         orig_config = config_path.read_bytes()
         for bad_std in ("23", "26"):
             config_path.write_bytes(orig_config.replace(b'"20"', ('"' + bad_std + '"').encode()))
@@ -499,11 +499,11 @@ class ReleaseArchiveTests(unittest.TestCase):
         config_path.write_bytes(orig_config)
 
         stray_cases = [
-            ("include/xoffset-deps/boost/core/fixture.hpp", b"// stray\n", "unexpected"),
-            ("share/XOffsetDatastructure/licenses/boost/LICENSE_1_0.txt", b"license\n", "unexpected"),
-            ("share/XOffsetDatastructure/xoffset-third-party-manifest.txt",
+            ("include/xbuffer-deps/boost/core/fixture.hpp", b"// stray\n", "unexpected"),
+            ("share/XBuffer/licenses/boost/LICENSE_1_0.txt", b"license\n", "unexpected"),
+            ("share/XBuffer/xbuffer-third-party-manifest.txt",
              b"None (C++17 field-list build uses only the C++ standard library)\n", "missing"),
-            ("include/xoffset_buffer.hpp", None, "missing"),
+            ("include/xbuffer_buffer.hpp", None, "missing"),
         ]
         for rel, data, expected in stray_cases:
             path = prefix / rel

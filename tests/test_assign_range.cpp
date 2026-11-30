@@ -12,8 +12,8 @@
 #include <string>
 #include <type_traits>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
-namespace xo = XOffsetDatastructure;
+#include "xbuffer.hpp"
+namespace xo = xbuffer;
 namespace fd = xo::fixed_detail;
 namespace dt = xo::detail;
 namespace host_oom { bool forbidden = false; unsigned attempts = 0; }
@@ -35,15 +35,15 @@ struct BulkRoot {
     xo::XString blocker;
     xo::XVector<BulkAttr> attrs;
 };
-XOFFSET_RECORD_DERIVED(BulkAttr, (), key, value)
-XOFFSET_RECORD_DERIVED(BulkRoot, (), numbers, donor, fixed_bytes, bytes, blocker, attrs)
-XOFFSET_REGISTER_SCHEMA_NAME(BulkRoot, "test.v4.bulk-replacement.v1")
+XBUFFER_RECORD_DERIVED(BulkAttr, (), key, value)
+XBUFFER_RECORD_DERIVED(BulkRoot, (), numbers, donor, fixed_bytes, bytes, blocker, attrs)
+XBUFFER_REGISTER_SCHEMA_NAME(BulkRoot, "test.v4.bulk-replacement.v1")
 struct PadRec { std::uint32_t id; std::uint64_t value; };
-XOFFSET_RECORD_DERIVED(PadRec, (), id, value)
+XBUFFER_RECORD_DERIVED(PadRec, (), id, value)
 static_assert(xo::has_implicit_padding_v<PadRec> && sizeof(PadRec) == 16);
 struct PadRoot { xo::XVector<PadRec> dst, src; };
-XOFFSET_RECORD_DERIVED(PadRoot, (), dst, src)
-XOFFSET_REGISTER_SCHEMA_NAME(PadRoot, "test.v4.bulk-copy-assign.v1")
+XBUFFER_RECORD_DERIVED(PadRoot, (), dst, src)
+XBUFFER_REGISTER_SCHEMA_NAME(PadRoot, "test.v4.bulk-copy-assign.v1")
 struct WithDefaultCallback {
     static inline unsigned calls = 0;
     std::uint32_t value;
@@ -70,9 +70,9 @@ static_assert(sizeof(xo::XVector<std::uint8_t>) == 12 && sizeof(xo::XVector<std:
 namespace {
 void need(bool value, const char* what) { if (!value) throw std::runtime_error(what); }
 auto policy(std::size_t maximum = 32u << 20) {
-    return xo::XBuffer::maximum_capacity(maximum).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(maximum).with_growth(xo::XGrowPolicy::Automatic);
 }
-auto make_buffer(std::size_t initial = 1u << 20) { return xo::XBuffer::create<BulkRoot>(initial, policy()); }
+auto make_buffer(std::size_t initial = 1u << 20) { return xo::XUntypedBuffer::create<BulkRoot>(initial, policy()); }
 template<class T> auto descriptor(const T& value) {
     static_assert(sizeof(T) == 12); std::array<unsigned char, 12> result{};
     std::memcpy(result.data(), &value, 12); return result;
@@ -100,14 +100,14 @@ bool has_hole(const xo::XBufferCore& b, const void* p, std::uint32_t bytes) {
 std::size_t holes_of_size(const xo::XBufferCore& b, std::uint32_t bytes) {
     std::size_t count = 0; b.for_each_free_block([&](xo::XBufferCore::WireHole h) { count += h.bytes == bytes; }); return count;
 }
-void roundtrip(xo::XBuffer& b) {
+void roundtrip(xo::XUntypedBuffer& b) {
     auto& root = b.root<BulkRoot>(); const auto n = values(root.numbers); const auto v = values(root.bytes);
     const auto f = values(root.fixed_bytes); const auto nested = root.attrs.size() ? values(root.attrs[0].value) : std::vector<std::uint8_t>{};
-    auto loaded = xo::XBuffer::load_verified<BulkRoot>(b.save_verified<BulkRoot>(), policy()); auto& copy = loaded.root<BulkRoot>();
+    auto loaded = xo::XUntypedBuffer::load_verified<BulkRoot>(b.save_verified<BulkRoot>(), policy()); auto& copy = loaded.root<BulkRoot>();
     need(values(copy.numbers) == n && values(copy.bytes) == v && values(copy.fixed_bytes) == f, "bulk roundtrip");
     if (root.attrs.size()) need(values(copy.attrs[0].value) == nested, "bulk nested roundtrip");
     assign(copy.numbers, std::vector<std::uint32_t>(97, 13));
-    auto again = xo::XBuffer::load_verified<BulkRoot>(loaded.save_verified<BulkRoot>(), policy());
+    auto again = xo::XUntypedBuffer::load_verified<BulkRoot>(loaded.save_verified<BulkRoot>(), policy());
     need(values(again.root<BulkRoot>().numbers) == std::vector<std::uint32_t>(97, 13), "bulk mutate reloaded");
 }
 void self_subrange_overlap_and_empty() {
@@ -164,7 +164,7 @@ void no_default_constructor_and_no_alias_staging() {
     std::destroy_at(v);
 }
 void failed_growth_keeps_old_descriptor_and_source() {
-    auto fixed=xo::XBuffer::create<BulkRoot>(32768,xo::XBuffer::maximum_capacity(32768));
+    auto fixed=xo::XUntypedBuffer::create<BulkRoot>(32768,xo::XUntypedBuffer::maximum_capacity(32768));
     auto& root=fixed.root<BulkRoot>(); assign(root.bytes,std::vector<std::uint8_t>(17,9));
     auto before=descriptor(root.bytes); const auto source=std::vector<std::uint8_t>(65536,17); bool caught=false;
     try { assign(root.bytes,source); } catch(const xo::XBadAlloc&) { caught=true; }
@@ -224,8 +224,8 @@ void bulk_workload_operation_gate_and_lifecycle() {
 // capacity holds the source (storage kept; with the scrub switches the padding
 // is zeroed (M6) and so is the shrunk tail (M4)), and by regrowth otherwise.
 void copy_assign_in_place_and_regrow() {
-    auto policy64 = policy(); auto b = xo::XBuffer::create<PadRoot>(1u << 16, policy64);
-    auto foreign = xo::XBuffer::create<PadRoot>(1u << 16, policy64);
+    auto policy64 = policy(); auto b = xo::XUntypedBuffer::create<PadRoot>(1u << 16, policy64);
+    auto foreign = xo::XUntypedBuffer::create<PadRoot>(1u << 16, policy64);
     auto& r = b.root<PadRoot>(); auto& f = foreign.root<PadRoot>();
     for (std::uint32_t i = 0; i < 6; ++i) r.dst.push_back(PadRec{i, 100u + i});
     r.dst.reserve(8);
@@ -238,18 +238,18 @@ void copy_assign_in_place_and_regrow() {
     const auto* bytes = reinterpret_cast<const unsigned char*>(r.dst.data());
     for (std::uint32_t i = 0; i < 3; ++i) {
         need(r.dst[i].id == 50u + i && r.dst[i].value == 500u + i, "in-place copy values");
-#if XOFFSET_SCRUB_PADDING
+#if XBUFFER_SCRUB_PADDING
         for (unsigned k = 4; k < 8; ++k) need(bytes[i * 16u + k] == 0, "in-place copy kept source padding");
 #endif
     }
-#if XOFFSET_SCRUB_ERASED && XOFFSET_SCRUB_PADDING
+#if XBUFFER_SCRUB_ERASED && XBUFFER_SCRUB_PADDING
     for (std::size_t k = 3 * 16; k < std::size_t(cap) * 16; ++k) need(bytes[k] == 0, "in-place copy left the shrunk tail");
 #endif
     r.dst = r.dst;
     need(r.dst.size() == 3 && r.dst[2].id == 52u && r.dst.data() == p, "self copy");
     r.dst = r.src;
     need(r.dst.empty() && r.dst.capacity() == cap && r.dst.data() == p, "empty source changed storage");
-#if XOFFSET_SCRUB_ERASED && XOFFSET_SCRUB_PADDING
+#if XBUFFER_SCRUB_ERASED && XBUFFER_SCRUB_PADDING
     for (std::size_t k = 0; k < std::size_t(cap) * 16; ++k) need(bytes[k] == 0, "empty source left elements");
 #else
     (void)bytes;
@@ -258,7 +258,7 @@ void copy_assign_in_place_and_regrow() {
     r.dst = f.src;
     need(r.dst.size() == 12 && r.dst.capacity() >= 12 && r.dst[11].value == 511u && r.dst.data() != p,
          "regrowth copy");
-    auto loaded = xo::XBuffer::load_verified<PadRoot>(b.save_verified<PadRoot>(), policy64);
+    auto loaded = xo::XUntypedBuffer::load_verified<PadRoot>(b.save_verified<PadRoot>(), policy64);
     need(loaded.root<PadRoot>().dst.size() == 12 && loaded.root<PadRoot>().dst[5].id == 55u, "copy roundtrip");
 }
 void iterator_assign_paths() {

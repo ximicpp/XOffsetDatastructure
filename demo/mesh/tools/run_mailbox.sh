@@ -39,7 +39,7 @@ HERE=$REPO/demo/mesh/tools
 BUILD_ROOT=${XMESH_BUILD_ROOT:-$REPO/build/mesh}
 OUT=$REPO/build/mesh-mailbox
 NDK=${ANDROID_NDK:-/opt/android-ndk-r29}
-MSVC_ROOT=${XOFFSET_MSVC_ROOT:-/opt/msvc}
+MSVC_ROOT=${XBUFFER_MSVC_ROOT:-/opt/msvc}
 LABEL=${XMESH_LABEL:-cross-$(date -u +%Y%m%d-%H%M)}
 STEP=${1:-}
 [ $# -gt 0 ] && shift
@@ -58,7 +58,7 @@ case "$STEP" in plan|pre|post|fake-mac) ;; *) sed -n '2,36p' "$0"; exit 2 ;; esa
 # shellcheck source=mesh_columns.sh
 . "$HERE/mesh_columns.sh"
 export WINEDEBUG=-all
-export XOFFSET_MSVC_ROOT=$MSVC_ROOT
+export XBUFFER_MSVC_ROOT=$MSVC_ROOT
 HUB=$BUILD_ROOT/hub/bin/Release/xo_hub
 [ -x "$HUB" ] || { echo "no hub at $HUB (run_mesh.sh --build-only first)" >&2; exit 1; }
 PLAN=$OUT/plan

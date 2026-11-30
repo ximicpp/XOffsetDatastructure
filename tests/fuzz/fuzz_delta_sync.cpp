@@ -1,5 +1,5 @@
-// libFuzzer target for the delta sync receiver (xoffset_delta.hpp,
-// docs/DELTA_SYNC.md): XBuffer::try_apply_delta_verified / apply_delta_verified
+// libFuzzer target for the delta sync receiver (xbuffer_delta.hpp,
+// docs/DELTA_SYNC.md): XUntypedBuffer::try_apply_delta_verified / apply_delta_verified
 // on a replica that holds a verified state, the entry a client or a storage
 // server feeds with bytes from the network.
 //
@@ -41,7 +41,7 @@
 // The state the replica holds is built from the second input byte (a seed)
 // before the input applies, so a saved crash replays alone.
 //
-// Build: -DXOFFSET_BUILD_FUZZERS=ON (libFuzzer); fuzz_delta_sync_replay is the
+// Build: -DXBUFFER_BUILD_FUZZERS=ON (libFuzzer); fuzz_delta_sync_replay is the
 // same file linked with replay_main.cpp (any compiler).
 #include "v2_fuzz_core.hpp"
 
@@ -67,9 +67,9 @@ struct View {
     xo::XMap<std::uint32_t, std::int64_t> score;
 };
 } // namespace dfz
-XOFFSET_RECORD(dfz::Unit, id, owner, x, y, hp, state, alive, name, buffs)
-XOFFSET_RECORD(dfz::View, tick, live, slots, watched, score)
-XOFFSET_REGISTER_SCHEMA_NAME(dfz::View, "fuzz.delta.view")
+XBUFFER_RECORD(dfz::Unit, id, owner, x, y, hp, state, alive, name, buffs)
+XBUFFER_RECORD(dfz::View, tick, live, slots, watched, score)
+XBUFFER_REGISTER_SCHEMA_NAME(dfz::View, "fuzz.delta.view")
 
 namespace {
 // Input reader: bytes past the end read as 0.
@@ -87,13 +87,13 @@ struct In {
 
 void need(bool ok, const std::string& what) { if (!ok) fail("delta: " + what); }
 
-std::string payload_of(const xo::XBuffer& b) {
+std::string payload_of(const xo::XUntypedBuffer& b) {
     const auto* sm = b.arena();
     if (!sm) return {};
     return std::string(static_cast<const char*>(b.get_address()), static_cast<std::size_t>(sm->used_end));
 }
 
-std::vector<std::pair<std::uint32_t, std::uint32_t>> holes_of(const xo::XBuffer& b) {
+std::vector<std::pair<std::uint32_t, std::uint32_t>> holes_of(const xo::XUntypedBuffer& b) {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
     if (!b.arena()) return out;
     b.for_each_free_block([&](xo::XBufferCore::WireHole h) { out.emplace_back(h.offset, h.bytes); });
@@ -118,17 +118,17 @@ std::string dump(const dfz::View& v) {
 }
 
 template <class Root>
-bool has_state(xo::TypedXBuffer<Root>& b) { return b.arena() && b.has_root(); }
+bool has_state(xo::XBuffer<Root>& b) { return b.arena() && b.has_root(); }
 
 template <class Root>
-std::string dump_of(xo::TypedXBuffer<Root>& b) { return has_state(b) ? dump(b.plain_root()) : std::string("<none>"); }
+std::string dump_of(xo::XBuffer<Root>& b) { return has_state(b) ? dump(b.plain_root()) : std::string("<none>"); }
 
-// XOFFSET_FUZZ_STATS=1: at exit, applies by outcome and receiver check
+// XBUFFER_FUZZ_STATS=1: at exit, applies by outcome and receiver check
 // (key, none, in_place, full), to see that a corpus reaches the fast paths.
 struct Stats {
     std::size_t rejected = 0, accepted[4] = {}, admitted = 0, admit_rejected = 0;
     ~Stats() {
-        const char* e = std::getenv("XOFFSET_FUZZ_STATS");
+        const char* e = std::getenv("XBUFFER_FUZZ_STATS");
         if (!e || !*e) return;
         std::fprintf(stderr, "fuzz_delta_sync: rejected %zu, accepted key %zu none %zu in_place %zu full %zu; "
                      "admit accepted %zu rejected %zu\n",
@@ -139,7 +139,7 @@ struct Stats {
 // One apply through both entries, with the checks of the header comment.
 // `key` says whether `d` is (claims to be) a key delta (flag bit 0).
 template <class Root>
-xo::XStatus apply_checked(xo::TypedXBuffer<Root>& rep, const std::string& d, xo::XDeltaCursor& cur,
+xo::XStatus apply_checked(xo::XBuffer<Root>& rep, const std::string& d, xo::XDeltaCursor& cur,
                           const std::string& where) {
     const bool had = has_state(rep);
     const auto before = payload_of(rep);
@@ -149,9 +149,9 @@ xo::XStatus apply_checked(xo::TypedXBuffer<Root>& rep, const std::string& d, xo:
     const auto before_stream = cur.stream();
     const bool key = d.size() > 3 && (static_cast<unsigned char>(d[3]) & 1u);
 
-    std::optional<xo::TypedXBuffer<Root>> twin;
+    std::optional<xo::XBuffer<Root>> twin;
     if (had) twin.emplace(rep.clone());
-    else twin.emplace(xo::TypedXBuffer<Root>(4096, xo::XBuffer::maximum_capacity(kLimit)));
+    else twin.emplace(xo::XBuffer<Root>(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)));
     auto twin_cursor = cur;
     std::optional<xo::XError> thrown;
     try {
@@ -161,11 +161,11 @@ xo::XStatus apply_checked(xo::TypedXBuffer<Root>& rep, const std::string& d, xo:
     }
 
     // Trust tier admit on another clone, before the replica changes.
-    std::optional<xo::TypedXBuffer<Root>> admitted;
+    std::optional<xo::XBuffer<Root>> admitted;
     if (had) admitted.emplace(rep.clone());
-    else admitted.emplace(xo::TypedXBuffer<Root>(4096, xo::XBuffer::maximum_capacity(kLimit)));
+    else admitted.emplace(xo::XBuffer<Root>(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)));
     auto admit_cursor = cur;
-    static xo::XReceiver<xo::XLink::from_server> rx(xo::XBuffer::maximum_capacity(kLimit));
+    static xo::XReceiver<xo::XLink::from_server> rx(xo::XUntypedBuffer::maximum_capacity(kLimit));
     static_assert(!xo::detail::force_full_check, "the harness needs the real admit");
     const xo::XStatus a = rx.apply_delta(*admitted, d, admit_cursor);
 
@@ -362,16 +362,16 @@ void mutate(dfz::View& v, std::mt19937_64& rng, unsigned kind) {
 // ---------------------------------------------------------------------------
 template <class Root>
 struct Fixture {
-    xo::TypedXBuffer<Root> src;
+    xo::XBuffer<Root> src;
     xo::XDeltaBaseline base;
-    xo::TypedXBuffer<Root> rep;
+    xo::XBuffer<Root> rep;
     xo::XDeltaCursor cur;
     std::mt19937_64 rng;
 
     Fixture(std::uint8_t seed, unsigned warm)
-        : src(xo::TypedXBuffer<Root>::create(4096, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic))),
+        : src(xo::XBuffer<Root>::create(4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic))),
           base(0x5eedull * 2 + 1 + seed * 2ull),
-          rep(4096, xo::XBuffer::maximum_capacity(kLimit)),
+          rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)),
           rng(0xde17a000ull + seed) {
         fill(src.plain_root(), rng);
         for (unsigned step = 0; step <= warm; ++step) {
@@ -446,7 +446,7 @@ void run_key(std::uint8_t seed, In& in) {
     std::string d = header_for(f, in, flags, true);
     d += in.rest();
     apply_checked(f.rep, d, f.cur, "key onto replica");
-    xo::TypedXBuffer<Root> empty(4096, xo::XBuffer::maximum_capacity(kLimit));
+    xo::XBuffer<Root> empty(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
     xo::XDeltaCursor ec;
     apply_checked(empty, d, ec, "key onto empty");
 }
@@ -456,7 +456,7 @@ void run_bare(std::uint8_t seed, In& in) {
     Fixture<Root> f(seed, in.u8() % 3);
     const std::string d = in.rest();
     apply_checked(f.rep, d, f.cur, "bare onto replica");
-    xo::TypedXBuffer<Root> empty(4096, xo::XBuffer::maximum_capacity(kLimit));
+    xo::XBuffer<Root> empty(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
     xo::XDeltaCursor ec;
     apply_checked(empty, d, ec, "bare onto empty");
 }
@@ -472,7 +472,7 @@ void run_stream(std::uint8_t seed, In& in) {
         else if (op % 16 == 1) { f.src.reset(); fill(f.src.plain_root(), f.rng); }
         else if (op % 16 != 2) {
             mutate(f.src.plain_root(), f.rng, op >> 4);
-            // The sender relayouts its content (XBuffer::relayout): the next
+            // The sender relayouts its content (XUntypedBuffer::relayout): the next
             // delta of a copy baseline compares everything, a touches one
             // sends a key delta, and the replica takes the new layout.
             if (op % 16 == 3) {
@@ -547,7 +547,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 // Seeds: for each schema and mode a few inputs, plus every mode's real
 // deltas written as bare inputs (mode 2), so the fuzzer starts from valid
 // block and hole sections.
-extern "C" int XOffsetFuzzWriteSeeds(const char* dir) {
+extern "C" int XBufferFuzzWriteSeeds(const char* dir) {
     std::filesystem::create_directories(dir);
     std::size_t count = 0;
     auto put = [&](const std::string& bytes) {

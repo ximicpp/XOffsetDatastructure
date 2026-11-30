@@ -8,17 +8,17 @@
 #include <string>
 #include <string_view>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct HotRoot {
     XVector<XString> strings;
     XVector<std::int32_t> ints;
     XVector<std::uint64_t> wides;
 };
-XOFFSET_RECORD_DERIVED(HotRoot, (), strings, ints, wides)
-XOFFSET_REGISTER_SCHEMA_NAME(HotRoot, "test.HotPathConstants")
+XBUFFER_RECORD_DERIVED(HotRoot, (), strings, ints, wides)
+XBUFFER_REGISTER_SCHEMA_NAME(HotRoot, "test.HotPathConstants")
 
 namespace {
 
@@ -43,7 +43,7 @@ std::string pattern(std::size_t length, unsigned seed) {
 } // namespace
 
 int main() {
-    auto buf = XBuffer::create<HotRoot>(64 * 1024, XBuffer::maximum_capacity(std::size_t(16) << 20).with_growth(XGrowPolicy::Automatic));
+    auto buf = XUntypedBuffer::create<HotRoot>(64 * 1024, XUntypedBuffer::maximum_capacity(std::size_t(16) << 20).with_growth(XGrowPolicy::Automatic));
     auto& root = buf.root<HotRoot>();
     root.strings.emplace_back();
     auto& s = root.strings[0];
@@ -128,7 +128,7 @@ int main() {
     }
 
     // The wire round trip keeps every value.
-    auto copy = XBuffer::load_verified<HotRoot>(buf.save_verified<HotRoot>());
+    auto copy = XUntypedBuffer::load_verified<HotRoot>(buf.save_verified<HotRoot>());
     const auto& back = copy.root<HotRoot>();
     assert(back.strings.size() == root.strings.size());
     for (std::uint32_t i = 0; i < back.strings.size(); ++i) assert(back.strings[i].view() == root.strings[i].view());

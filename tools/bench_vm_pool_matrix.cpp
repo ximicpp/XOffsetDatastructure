@@ -53,9 +53,9 @@ inline int munmap_counted(void* p,std::size_t n) {
 }
 #endif
 }
-#include "xoffset_virtual_memory.hpp"
-using Storage=XOffsetDatastructure::detail::VirtualMemoryStorage;
-using Pool=XOffsetDatastructure::detail::VmStoragePool;
+#include "xbuffer_virtual_memory.hpp"
+using Storage=xbuffer::detail::VirtualMemoryStorage;
+using Pool=xbuffer::detail::VmStoragePool;
 using Clock=std::chrono::steady_clock;
 constexpr std::size_t KiB=1024, MiB=1024*KiB;
 void require(bool value,const char* message) { if(!value) throw std::runtime_error(message); }
@@ -220,7 +220,7 @@ void write(Result& r) {
     bool first=true;for(const auto& item:r.metrics){if(!first)std::cout<<',';first=false;std::cout<<'"'<<item.first<<"\":"<<item.second;}std::cout<<"},\"samples\":{";
     first=true;for(const auto& item:r.samples){if(!first)std::cout<<',';first=false;std::cout<<'"'<<item.first<<"\":[";bool first_value=true;for(auto v:item.second){if(!first_value)std::cout<<',';first_value=false;std::cout<<v;}std::cout<<']';}
     std::cout<<"},\"diagnostics\":";
-#if defined(XOFFSET_POOL_DIAGNOSTICS)
+#if defined(XBUFFER_POOL_DIAGNOSTICS)
     auto d=r.diagnostic;std::cout<<"{\"scans\":"<<d.scans<<",\"locks\":"<<d.locks<<",\"wait_ns\":"<<d.wait_ns<<",\"hold_ns\":"<<d.hold_ns
         <<",\"mmap_calls\":"<<d.mmap_calls<<",\"mprotect_calls\":"<<d.mprotect_calls<<",\"munmap_calls\":"<<d.munmap_calls<<'}';
 #else

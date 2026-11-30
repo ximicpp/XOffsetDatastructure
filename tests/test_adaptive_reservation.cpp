@@ -10,7 +10,7 @@
 #include <memory>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct SmallData {
     int id;
@@ -18,13 +18,13 @@ struct SmallData {
     XString name;
     XVector<int> numbers;
 
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template<typename Alloc>
     SmallData(Alloc alloc) : name(alloc), numbers(alloc) {}
 #endif
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(SmallData, (), id, value, name, numbers)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(SmallData, (), id, value, name, numbers)
 #endif
 
 bool test_default_reservation() {
@@ -34,9 +34,9 @@ bool test_default_reservation() {
 
     // An initial size above SLOT_MAX (or a Pinned request) reserves the
     // whole maximum; a smaller one starts on a movable slot (R1).
-    const auto pinned = XBuffer::maximum_capacity(default_limit).with_storage(XStorage::Pinned);
+    const auto pinned = XUntypedBuffer::maximum_capacity(default_limit).with_storage(XStorage::Pinned);
     for (const auto initial_size : {4096u, 1024u * 1024u}) {
-        XBuffer buf = initial_size > XBufferCore::SLOT_MAX ? XBuffer(initial_size) : XBuffer(initial_size, pinned);
+        XUntypedBuffer buf = initial_size > XBufferCore::SLOT_MAX ? XUntypedBuffer(initial_size) : XUntypedBuffer(initial_size, pinned);
         assert(buf.storage_kind() == XStorageKind::Vm);
         assert(buf.maximum_capacity() == default_limit);
         assert(buf.reserved_capacity() == default_limit);
@@ -47,7 +47,7 @@ bool test_default_reservation() {
         assert(buf.reserved_bytes() >= buf.maximum_capacity());
     }
     if (XBufferCore::SLOT_MAX != 0) {
-        XBuffer slot(4096);
+        XUntypedBuffer slot(4096);
         assert(slot.storage_kind() == XStorageKind::MovableSlot);
         assert(slot.maximum_capacity() == default_limit && slot.get_size() == 4096);
         // 4096 + the 64-byte slot header: the 8 KiB class.
@@ -55,7 +55,7 @@ bool test_default_reservation() {
     }
 
     // An initial arena larger than the default must still fit its reservation.
-    XBuffer large(default_limit + 4096);
+    XUntypedBuffer large(default_limit + 4096);
     assert(large.maximum_capacity() == default_limit + 4096);
     assert(large.reserved_capacity() == large.maximum_capacity());
     assert(large.get_size() == default_limit + 4096);
@@ -70,24 +70,24 @@ bool test_capacity_policies() {
 
     // A legacy hint is not a maximum: the default maximum applies, so a
     // small initial size starts on a movable slot and grow() may move it.
-    XBuffer legacy_small(4096, XBuffer::max_capacity(small_limit));
+    XUntypedBuffer legacy_small(4096, XUntypedBuffer::max_capacity(small_limit));
     assert(legacy_small.maximum_capacity() == XBufferCore::DEFAULT_MAXIMUM_CAPACITY);
     const auto legacy_epoch = legacy_small.epoch();
     assert(legacy_small.grow(2 * small_limit - legacy_small.get_size()));
     assert(legacy_small.get_size() > small_limit);
     assert(legacy_small.address_stable() || legacy_small.epoch() != legacy_epoch);
 
-    XBuffer legacy_large(4096, XBuffer::max_capacity(large_hint));
+    XUntypedBuffer legacy_large(4096, XUntypedBuffer::max_capacity(large_hint));
     assert(legacy_large.maximum_capacity() == large_hint);
     assert(legacy_large.reserved_capacity() == large_hint);
     assert(legacy_large.accessible_bytes() < legacy_large.reserved_bytes());
 
-    XBuffer limited(4096, XBuffer::maximum_capacity(small_limit));
+    XUntypedBuffer limited(4096, XUntypedBuffer::maximum_capacity(small_limit));
     assert(limited.maximum_capacity() == small_limit);
     assert(limited.reserved_capacity() == small_limit);
     bool rejected = false;
     try {
-        XBuffer invalid(4096, XBuffer::maximum_capacity(1024));
+        XUntypedBuffer invalid(4096, XUntypedBuffer::maximum_capacity(1024));
     } catch (const XBadAlloc&) {
         rejected = true;
     }
@@ -100,13 +100,13 @@ bool test_many_small_buffers() {
     std::cout << "\n[TEST] 10,000 buffers with explicit 64 KiB limits\n";
     constexpr int count = 10000;
     constexpr auto limit = 64ULL * 1024;
-    std::vector<std::unique_ptr<XBuffer>> buffers;
+    std::vector<std::unique_ptr<XUntypedBuffer>> buffers;
     buffers.reserve(count);
     std::size_t total_reserved = 0;
     std::size_t total_accessible = 0;
 
     for (int i = 0; i < count; ++i) {
-        auto buf = std::make_unique<XBuffer>(4096, XBuffer::maximum_capacity(limit));
+        auto buf = std::make_unique<XUntypedBuffer>(4096, XUntypedBuffer::maximum_capacity(limit));
         assert(buf->maximum_capacity() == limit);
         assert(buf->reserved_capacity() == limit);
         assert(buf->get_size() == 4096);
@@ -144,7 +144,7 @@ bool test_stable_growth_and_round_trip() {
     std::cout << "\n[TEST] Stable growth, continued mutation, and save/load\n";
     // Pinned: a 256 KiB maximum with Explicit growth would otherwise start
     // on a movable slot, and this test checks that growth keeps the address.
-    XBuffer buf(4096, XBuffer::maximum_capacity(256 * 1024).with_storage(XStorage::Pinned));
+    XUntypedBuffer buf(4096, XUntypedBuffer::maximum_capacity(256 * 1024).with_storage(XStorage::Pinned));
     auto* data = buf.make<SmallData>();
     data->id = 42;
     data->value = 12.5;
@@ -173,7 +173,7 @@ bool test_stable_growth_and_round_trip() {
     assert(buf.get_address() == base);
     assert(buf.epoch() == epoch);
     assert(handle.get() == data);
-    XBuffer loaded = XBuffer::load_unverified(saved);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(saved);
     auto& loaded_data = loaded.unsafe_root<SmallData>();
     assert(loaded_data.id == 42);
     assert(loaded_data.value == 12.5);
@@ -187,7 +187,7 @@ bool test_stable_growth_and_round_trip() {
 bool test_hard_capacity_failure() {
     std::cout << "\n[TEST] Growth stops at the hard maximum\n";
     constexpr auto limit = 64ULL * 1024;
-    XBuffer buf(4096, XBuffer::maximum_capacity(limit));
+    XUntypedBuffer buf(4096, XUntypedBuffer::maximum_capacity(limit));
     auto* data = buf.make<SmallData>();
     data->id = 99;
     data->name = "at_limit";
@@ -214,9 +214,9 @@ bool test_hard_capacity_failure() {
 }
 
 bool test_typed_buffer_capacity() {
-    std::cout << "\n[TEST] TypedXBuffer capacity policies\n";
+    std::cout << "\n[TEST] XBuffer capacity policies\n";
     constexpr auto limit = 64ULL * 1024;
-    TypedXBuffer<SmallData> limited(4096, XBuffer::maximum_capacity(limit));
+    XBuffer<SmallData> limited(4096, XUntypedBuffer::maximum_capacity(limit));
     assert(limited.maximum_capacity() == limit);
     auto* data = limited.make();
     data->id = 123;
@@ -229,9 +229,9 @@ bool test_typed_buffer_capacity() {
     assert(&limited.plain_root() == data);
     assert(limited.plain_root().id == 123);
 
-    TypedXBuffer<SmallData> legacy(4096, XBuffer::max_capacity(limit));
+    XBuffer<SmallData> legacy(4096, XUntypedBuffer::max_capacity(limit));
     assert(legacy.maximum_capacity() == XBufferCore::DEFAULT_MAXIMUM_CAPACITY);
-    TypedXBuffer<SmallData> ordinary(4096);
+    XBuffer<SmallData> ordinary(4096);
     assert(ordinary.maximum_capacity() == XBufferCore::DEFAULT_MAXIMUM_CAPACITY);
     ordinary.make()->id = 456;
     assert(ordinary.plain_root().id == 456);

@@ -11,23 +11,23 @@
 #include <iostream>
 #include <string>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct RegrowRoot {
     XVector<std::uint64_t> values;
     XVector<std::uint64_t> other;
 };
-XOFFSET_RECORD_DERIVED(RegrowRoot, (), values, other)
-XOFFSET_REGISTER_SCHEMA_NAME(RegrowRoot, "test.RegrowRoot")
+XBUFFER_RECORD_DERIVED(RegrowRoot, (), values, other)
+XBUFFER_REGISTER_SCHEMA_NAME(RegrowRoot, "test.RegrowRoot")
 
 namespace {
 
-using Buffer = TypedXBuffer<RegrowRoot>;
+using Buffer = XBuffer<RegrowRoot>;
 
-XBuffer::MaximumCapacity growable() {
-    return XBuffer::maximum_capacity(std::size_t(32) << 20).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity growable() {
+    return XUntypedBuffer::maximum_capacity(std::size_t(32) << 20).with_growth(XGrowPolicy::Automatic);
 }
 
 std::size_t used_end(Buffer& buffer) { return buffer.arena()->used_end; }
@@ -116,7 +116,7 @@ int main() {
         assert(c.save_verified() == d.save_verified());
     }
 
-    // A reset before the reload. Without XOFFSET_SCRUB_RESET the reset leaves
+    // A reset before the reload. Without XBUFFER_SCRUB_RESET the reset leaves
     // the old content past the new used_end, so the reload may not take
     // [used_end, logical) for zero: growth after it must still expose zero
     // bytes only (deltas applied to the reloaded content rely on it).

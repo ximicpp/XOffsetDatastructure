@@ -63,7 +63,7 @@ make install
 log gcc stage 1
 GCC_CONF=(--target=$TARGET --prefix="$PREFIX" --enable-languages=c,c++
     --enable-threads=posix --disable-multilib --disable-nls --disable-libstdcxx-pch
-    --disable-werror --enable-checking=release --with-pkgversion="XOffset MinGW-w64 GCC $GCC_VER")
+    --disable-werror --enable-checking=release --with-pkgversion="XBuffer MinGW-w64 GCC $GCC_VER")
 mkdir -p "$WORK/gcc" && cd "$WORK/gcc"
 "$GCC_SRC/configure" "${GCC_CONF[@]}"
 make -j"$JOBS" all-gcc && make install-gcc

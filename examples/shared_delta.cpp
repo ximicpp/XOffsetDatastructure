@@ -5,15 +5,15 @@
 // each client's units their slots in that client's view and writes the slot
 // as the op's id, so the client indexes its view directly (no id lookup);
 // it applies the messages with XReceiver<XLink::from_server>::apply_sync.
-// The server side is the publisher (xoffset_shared_publisher.hpp): a
+// The server side is the publisher (xbuffer_shared_publisher.hpp): a
 // dirty-bit table for the units, a connection state per client, and one
 // message per client and tick.
 //
 // Client B joins two ticks late (a key message), then loses a message: the
 // next one is rejected with delta_base_mismatch, B asks for a key message and
 // is back in step one tick later.
-#include "../xoffset_receiver.hpp"
-#include "../xoffset_shared_publisher.hpp"
+#include "../xbuffer_receiver.hpp"
+#include "../xbuffer_shared_publisher.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -26,14 +26,14 @@
 #include <utility>
 #include <vector>
 
-using namespace XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+using namespace xbuffer;
+namespace xs = xbuffer::xsync;
 
 // The root record (table 0): carried whole by every message.
 struct Head {
     std::uint64_t tick;
 };
-XOFFSET_RECORD(Head, tick)
+XBUFFER_RECORD(Head, tick)
 
 struct Unit {
     std::uint32_t id;
@@ -41,26 +41,26 @@ struct Unit {
     std::int32_t hp;
     XString name;
 };
-XOFFSET_RECORD(Unit, id, x, hp, name)
+XBUFFER_RECORD(Unit, id, x, hp, name)
 
 struct View {
     Head head;
     XVector<Unit> units;
 };
-XOFFSET_RECORD(View, head, units)
-XOFFSET_REGISTER_SCHEMA_NAME(View, "example.SharedView")
+XBUFFER_RECORD(View, head, units)
+XBUFFER_REGISTER_SCHEMA_NAME(View, "example.SharedView")
 
 // Table numbers: part of the protocol between server and client.
 enum : unsigned { kHead = 0, kUnit = 1 };
 using UnitBody = xs::XRecordBody<Unit>;
 
-static XBuffer make_view() {
-    return XBuffer::create<View>(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+static XUntypedBuffer make_view() {
+    return XUntypedBuffer::create<View>(4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
 }
 
 // ---- server -------------------------------------------------------------------
 
-// The publisher (xoffset_shared_publisher.hpp) keeps what the server needs
+// The publisher (xbuffer_shared_publisher.hpp) keeps what the server needs
 // per connection: the version and the client's free slots (a hot part of a
 // cache line or two, and a cold part for the stream and the rest).
 using Conn = xs::XSyncConn<xs::XSyncFreeSlots<kUnit, 16>>;   // up to 16 free slots in the hot part
@@ -78,8 +78,8 @@ struct ClientState {
 };
 
 struct Server {
-    XBuffer world = make_view();
-    XBuffer base = make_view();   // the images: what every holder of a unit has
+    XUntypedBuffer world = make_view();
+    XUntypedBuffer base = make_view();   // the images: what every holder of a unit has
     xs::XSyncPublisher pub;
     Units units;
     xs::XSyncOut msg;
@@ -173,7 +173,7 @@ struct ViewTarget {
     using tables = std::tuple<Head, Unit>;
     template <unsigned K> static constexpr bool keyed = K == kUnit;
 
-    XBuffer* buf;
+    XUntypedBuffer* buf;
     std::vector<bool> held;   // slot held (the full check asks; admit takes the server's word)
 
     View& v() { return buf->root<View>(); }
@@ -201,7 +201,7 @@ struct ViewTarget {
 
 struct Client {
     const char* name;
-    XBuffer view = make_view();
+    XUntypedBuffer view = make_view();
     xs::XSyncCursor cursor;
     ViewTarget t{&view, {}};
 
@@ -247,7 +247,7 @@ int main() {
 
     ClientState sa(0, 30, 0xA11CE), sb(20, 60, 0xB0B);
     Client a("A"), b("B");
-    XReceiver<XLink::from_server> rx(XBuffer::maximum_capacity(1 << 20));
+    XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
 
     bool ok = true;
     for (int tick = 1; tick <= 8; ++tick) {

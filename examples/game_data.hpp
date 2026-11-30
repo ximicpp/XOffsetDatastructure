@@ -1,9 +1,9 @@
 #ifndef GAME_DATA_HPP_
 #define GAME_DATA_HPP_
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // Plain aggregate used by examples, tests, and signature export.
 struct alignas(8) Item {

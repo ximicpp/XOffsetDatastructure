@@ -14,14 +14,14 @@ in as their own commit, never mixed into a baseline change.
 
 ```
 cmake -S bench/slg -B build/slg -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_CXX_COMPILER=g++ -DSLG_WITH_XOFFSET=ON \
+  -DCMAKE_CXX_COMPILER=g++ -DSLG_WITH_XBUFFER=ON \
   -DCEREAL_INCLUDE=<cereal-v1.3.2>/include      # or -DCMAKE_PREFIX_PATH=...
 cmake --build build/slg --target slg_bench
 ```
 
-- `XOFFSET_ROOT` defaults to this repository; pass it to measure another checkout.
+- `XBUFFER_ROOT` defaults to this repository; pass it to measure another checkout.
 - GCC 16 or P2996 Clang for the default reflection build. On native Windows,
-  use MSVC with `-DXOFFSET_CXX_STANDARD=23` for the field-list build.
+  use MSVC with `-DXBUFFER_CXX_STANDARD=23` for the field-list build.
   Formats are found, never downloaded: cereal (header),
   protobuf (`find_package`), FlatBuffers (`flatc`), and optionally zpp_bits
   (`-DZPP_BITS_INCLUDE`) and cista (`-DCISTA_INCLUDE`). A format that is not
@@ -32,7 +32,7 @@ cmake --build build/slg --target slg_bench
 Run the SLG regression tests with the native compiler:
 
 ```
-cmake -S bench/slg -B build/slg-native -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=23 -DSLG_WITH_XOFFSET=ON -DSLG_BUILD_REGRESSION_TESTS=ON
+cmake -S bench/slg -B build/slg-native -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=23 -DSLG_WITH_XBUFFER=ON -DSLG_BUILD_REGRESSION_TESTS=ON
 cmake --build build/slg-native --config Release --target slg_regression_tests
 ctest --test-dir build/slg-native -C Release --output-on-failure --no-tests=error
 ```
@@ -47,7 +47,7 @@ python3 bench/slg/tools/analyze.py raw.jsonl
 
 `SLG_REUSE=1` is protocol (c), the one PERF_GOAL uses: one long-lived
 encoder/decoder state per message slot for every format. FlatBuffers decodes
-through `verified_root` (the Verifier runs); XOffset uses `reload_verified`.
+through `verified_root` (the Verifier runs); XBuffer uses `reload_verified`.
 
 ## Demo case set (`SLG_CASES=demo`)
 
@@ -100,7 +100,7 @@ other formats (the PERF_GOAL gates keep the default A/B/C/D set):
     U*.send fills and encodes one client's delta, U*.recv receives it, U*.apply
     applies it to the held view through the client's id index. Each client
     holds its view object as a real client would: zpp_bits and the std formats
-    hold the decoded object, cista its pointer, and XOffset (2026-11-04) the
+    hold the decoded object, cista its pointer, and XBuffer (2026-11-04) the
     root reference, refreshed in snap_recv, the only point where the view's
     epoch changes, so U*.apply starts at the root rather than looking it up in
     the arena for every delta (-DSLG_RP_CHECK checks each use, off by default).
@@ -110,9 +110,9 @@ other formats (the PERF_GOAL gates keep the default A/B/C/D set):
     held views with more than 16 marches, and swap-and-erase handles shorter
     lists and deltas with a single kind of march change.
   M: 10,000 units, 1,500 clients, 1,000 marches, 4 ticks per cycle. Bytes
-  include zstd-3 and, for XOffset, the save_compact pull.
-- native delta (XOffset only, `XDeltaBaseline::key_delta_into`), keys N*
-  beside U*: the server keeps each static client's view in an XBuffer in
+  include zstd-3 and, for XBuffer, the save_compact pull.
+- native delta (XBuffer only, `XDeltaBaseline::key_delta_into`), keys N*
+  beside U*: the server keeps each static client's view in an XUntypedBuffer in
   stable slots (a record that leaves zeroes its slot, the lowest free slot is
   reused, tiles stay in place), mutates it in place (N*.send) and writes one
   `save_delta_into` against that client's baseline (N*.diff); the client
@@ -123,7 +123,7 @@ other formats (the PERF_GOAL gates keep the default A/B/C/D set):
   (untimed, like the other formats' first pull). Each view reserves 1.5x the
   average units in a viewport plus 32 and a quarter of all marches plus 32.
   `tools/analyze.py` compares N* with the other formats' U*.
-- native browse delta (XOffset only, report only, 2026-11-05, 3.4 line C item
+- native browse delta (XBuffer only, report only, 2026-11-05, 3.4 line C item
   P3), keys NB beside EB: the server keeps each browsing client's view as for
   N* and moves it with the client's rectangle every tick, so a pan sends only
   what entered or left it. Units and marches come from the same tracker as U*
@@ -146,7 +146,7 @@ other formats (the PERF_GOAL gates keep the default A/B/C/D set):
   the first view is a key delta before the first round (untimed).
   `SLG_NATIVE_OFF=1` drops NB with the other native rows, `SLG_NB_OFF=1` NB alone
   (for A/B runs of the other stages). Under valgrind the
-  demo set with native rows now needs `SLG_XOFFSET_CAP_MIB=16` (the extra
+  demo set with native rows now needs `SLG_XBUFFER_CAP_MIB=16` (the extra
   views pass valgrind's address-space limit at 256 MiB per buffer).
 - the player's own data (`include/slg/login.hpp`): L, a client logs in and
   gets its whole player once (256 online players at M, a quarter log in again
@@ -156,7 +156,7 @@ other formats (the PERF_GOAL gates keep the default A/B/C/D set):
   A patch (LD and SD) copies each army whole when the model's patch holds the
   same army type (copy constructor; every format, every platform).
   SD, the dirty-module save to storage (all armies and items as a PlayerPatch).
-  XOffset native: LK login key delta, LN self deltas, SN delta to what storage
+  XBuffer native: LK login key delta, LN self deltas, SN delta to what storage
   holds; every native receiver is checked equal to the application-level one.
   After each LN round, `LN.relayout` asks each online player's server buffer
   `relayout_advised()` and calls `relayout()` when it is true (the count is
@@ -171,22 +171,22 @@ other formats (the PERF_GOAL gates keep the default A/B/C/D set):
   troop counts) are drawn from the held player before the timer, as game logic
   (2026-11-16); `UL.send` is the client's write of those values + encode, `UL.recv` the server's receive with the checks it runs on client
   data plus the read of every field. The rivals decode as everywhere else
-  here (FlatBuffers' Verifier runs; cista in its format's mode); `xoffset`
+  here (FlatBuffers' Verifier runs; cista in its format's mode); `xbuffer`
   reloads with the full check through `XReceiver<XLink::from_client>`
-  (same as `reload_verified`); `xoffset_trusted` reads the wire in place
+  (same as `reload_verified`); `xbuffer_trusted` reads the wire in place
   through `XReceiver<XLink::from_client>::view` (`XCheck::bounds`, read-only)
   and also times `ULF.recv`, the full-check reload of the same wire plus the
   same read, in the same process (order alternating by message), for the
   bounds / full ratio. Bytes `UL.order`, `UL.order_zstd` (`ULZ.send`), count
   `UL.orders`. Runs after the login case; `SLG_UL_OFF=1` drops it. New keys
   only. Each client keeps one order and refills it: the std and cista
-  runners `clear()` one `March`; XOffset writes the order directly into a
+  runners `clear()` one `March`; XBuffer writes the order directly into a
   dense V2 frame (`detail::FlatRecordWriter`, sized slots: one frame per
   troop count up to four keeps its header and vector head, longer orders use
   a grown frame), byte-identical to `save_compact` (tests/uplink_frame_test.cpp,
   tests/uplink_order_paths_test.cpp). Same code on every platform.
 
-XOffset's A adapter (both case sets) calls `prefetch_for_update()` on the two
+XBuffer's A adapter (both case sets) calls `prefetch_for_update()` on the two
 players' buffers when the battle result starts arriving, inside the timed
 A.res_decode: a public cache hint that changes nothing, so A.apply does not
 pay the cold allocator lines one after another. The other formats have no
@@ -206,12 +206,12 @@ the player edits before LD were already untimed. Byte sizes that compress
 (EB.window_zstd, the compact sizes, U*.delta_zstd) are computed after each
 round's timed loop, so zstd never runs between two timed deliveries.
 
-Native and application-level XOffset rows come from separate processes
+Native and application-level XBuffer rows come from separate processes
 (2026-11-03): the native stages run interleaved with the application-level
 ones, per delivery, so whichever runs second finds the world and the player
 warm. `SLG_NATIVE_OFF=1` skips N*, LK, LN and SN; the formal runs take every
 application-level row from such processes and the native rows from a
-`--formats xoffset` process with them on. The native view update writes a
+`--formats xbuffer` process with them on. The native view update writes a
 unit whole only when it is new to the view; otherwise it writes the fields
 the world marked dirty this tick (`touch(u, bits)`, `MapWorld::dirty`), as a
 game server's dirty flags, and every client's native delta goes into one
@@ -219,7 +219,7 @@ shared buffer (thread "design and implement delta sync").
 
 Fairness review (thread "fairness review of the three comparison classes", 2026-11-03): the std model's
 maps (items, research, buildings, resources) are `stdm::smap`, a sorted flat
-map (one vector of pairs) written in `model_std.hpp`, like XOffset's and
+map (one vector of pairs) written in `model_std.hpp`, like XBuffer's and
 cista's (were `std::map`; briefly `boost::container::flat_map`, which needs
 Boost.Move and Boost.Assert outside the dependency lock and ran 5-15% slower
 for the rivals). FlatBuffers
@@ -228,7 +228,7 @@ allocation per list once warm). The storage process runs only the
 format's own check where one exists without the application model
 (FlatBuffers' Verifier, protobuf's parse; the others decode). All three
 runners prefetch the two armies before A.apply with the same
-`prefetch_army_for_apply` (army, heroes, troops, buffs; 2026-11-04: XOffset's
+`prefetch_army_for_apply` (army, heroes, troops, buffs; 2026-11-04: XBuffer's
 earlier `prefetch_for_update()` allocator-line hint was dropped, since the
 troop-only write-back does not allocate and the hint cost ~11% of A). LK.recv includes the query, as
 L.recv. The native slot bookkeeping (`n_plan`) is timed in N*.send; its unit
@@ -268,11 +268,11 @@ so earlier batches and the perf gate compare as before.
   are trusted, so the main columns use the rivals' no-check modes where they
   have one: `flatbuffers_noverify` (no Verifier) and `cista_unchecked`
   (`cista::mode::CAST`), run as formats of their own (`run_v5_split.sh` adds
-  them); the checked rows are report only. XOffset keeps its checked paths
+  them); the checked rows are report only. XBuffer keeps its checked paths
   (`reload_verified`, `try_apply_delta_verified`) until its trust-tier
   interface lands.
-- XOffset trust tier, whole wires (3.4 P1, `xoffset_receiver.hpp`): format
-  `xoffset_trusted` is `xoffset` with every reuse-protocol whole-wire receive
+- XBuffer trust tier, whole wires (3.4 P1, `xbuffer_receiver.hpp`): format
+  `xbuffer_trusted` is `xbuffer` with every reuse-protocol whole-wire receive
   (A, B, S, SD, L, EB, LD, U* and their warm-device stages, D) through
   `XReceiver<XLink::server_peer>` (server <-> server) or
   `XReceiver<XLink::from_server>` (a client) with `XCheck::admit`, instead of
@@ -280,9 +280,9 @@ so earlier batches and the perf gate compare as before.
   LN, N*, NB, SN) go through the same receivers' `apply_delta` (3.4 P2:
   admit, no map of checked bytes; `SN.check_admit` and no `NB.check_*`
   counts). Builds with `NDEBUG` (otherwise
-  `XOFFSET_FORCE_FULL_CHECK` makes admit the full check). Its rows are the
-  XOffset main column of the application-level cases and class 1
-  (`pool_v6.py`); `xoffset` (full check) is report only.
+  `XBUFFER_FORCE_FULL_CHECK` makes admit the full check). Its rows are the
+  XBuffer main column of the application-level cases and class 1
+  (`pool_v6.py`); `xbuffer` (full check) is report only.
   Since 2026-11-10 (3.5 W4) the clients' view deltas (U*.recv, U*W.recv) are
   read in place instead: `XReceiver<XLink::from_server>::view` (admit: the
   framing and the root inside the payload) and the delta is applied from the
@@ -292,7 +292,7 @@ so earlier batches and the perf gate compare as before.
   counts the live bytes of every `operator new` (one counter for every format
   and platform, malloc's own overhead not counted); `--mode mem --out m.jsonl`
   runs 2 cycles and writes `MEM.*`: `MEM.player` per resident player (std
-  formats: what a deep copy allocates; cista: its buffer; XOffset: arena used,
+  formats: what a deep copy allocates; cista: its buffer; XBuffer: arena used,
   plus `MEM.player_arena` and `MEM.player_reserved`), per client the
   application-level delta's `MEM.U*.interest` (the tracker) and
   `MEM.U*.held_index`, and the native delta's `MEM.N*.view`, `.baseline`,
@@ -304,13 +304,13 @@ so earlier batches and the perf gate compare as before.
   (mappings), and `PROC.base_*` sampled before any format's setup. Run one
   format per process (the numbers belong to the process); `SLG_PROC_SMAPS=<file>`
   also keeps a copy of `/proc/self/smaps` for diagnosis. Never time this run.
-  XOffset layout for the gate (2026-11-11): player, battle and report buffers
-  are `XBuffer::relocating()` (a slot, a move when one outgrows it), held
+  XBuffer layout for the gate (2026-11-11): player, battle and report buffers
+  are `XUntypedBuffer::relocating()` (a slot, a move when one outgrows it), held
   views a fixed 128 KiB slot (`kHeldMax`); the shard keeps 256 MiB. At scale M
   page tables went from 13.1 to 5.6 MiB (0.84% of RSS; the gate is 1%).
 
 D3 shared deltas (2026-11-04, thread "shared-delta prototype design", doc X5MZPWya7DWFzdCughpZqL;
-`xoffset_shared_delta.hpp`, XS 1.0 in 3.5-3.6, XS 2.0 since 4.0, docs/SHARED_DELTA.md). XOffset and (since
+`xbuffer_shared_delta.hpp`, XS 1.0 in 3.5-3.6, XS 2.0 since 4.0, docs/SHARED_DELTA.md). XBuffer and (since
 4.0 W1, below) zpp_bits, class 3 only;
 `SLG_D3=1` runs D3 alone (no N*), `SLG_D3=2` both, unset none (keys and stage
 ranges as before); `SLG_NATIVE_OFF` turns D3 off too. The server keeps one image of every entity as its
@@ -327,7 +327,7 @@ enters the view and gives back the slots of those that left after the
 message (both timed in `D*.send`; the connection's lines are prefetched when
 the send starts and first used by the enter sections, which come last); the
 tracker keeps each entity's slot next to what the client holds (untimed).
-The send goes through the library's publisher (`xoffset_shared_publisher.hpp`,
+The send goes through the library's publisher (`xbuffer_shared_publisher.hpp`,
 4.0 W2 step 3): a dirty-bit table for units, a ring image table for marches,
 a dense one for tiles, `XSyncConn` as `D3Conn` and one `XSyncMessage` per
 delivery, one call per table and kind with the tracker's lists
@@ -360,9 +360,9 @@ Bookkeeping added for it, untimed: the tracker's fresh flags
 changed-unit and changed-tile lists.
 
 D3 rival (4.0 W1, 2026-11-12, `adapters/zpp_bits_shared.hpp`): the format
-`zpp_bits` has D rows too, the same keys under `SLG_D3=1`, so XOffset's D3 is
+`zpp_bits` has D rows too, the same keys under `SLG_D3=1`, so XBuffer's D3 is
 compared with a rival that also encodes each entity once per tick instead of
-once per client. Same split as XOffset's D3: the shared tracker decides who
+once per client. Same split as XBuffer's D3: the shared tracker decides who
 sees what, and the holder count follows the same rule (+1 per enter sent, -1
 per leave). `D*.pub`: every changed unit some view holds is brought up to date
 in the server's image (its dirty members copied from the world) and encoded
@@ -381,7 +381,7 @@ second variant: a held unit that changed gets a change body (id, uint64 dirty
 mask, only the masked members, each as zpp_bits writes it), entering units
 stay whole, and the client decodes the masked members over its record; its
 send takes the tracker's two unit lists and prefetches their entries first,
-as XOffset's does (2026-11-13). No other row changes: without `SLG_D3` the
+as XBuffer's does (2026-11-13). No other row changes: without `SLG_D3` the
 zpp_bits runner runs no D code.
 
 Batches: `run_v5_split.sh` and `pool_v5.py` (project files,
@@ -390,7 +390,7 @@ slg-cases-v3-20261102/).
 ## Transport-model columns (`SLG_XPORT=1`, report only)
 
 ```
-SLG_REUSE=1 SLG_CASES=demo SLG_NATIVE_OFF=1 SLG_XPORT=1 slg_bench --mode bench --scale M --cycles 21 --formats xoffset_trusted --out x_xoffset_trusted_1.jsonl
+SLG_REUSE=1 SLG_CASES=demo SLG_NATIVE_OFF=1 SLG_XPORT=1 slg_bench --mode bench --scale M --cycles 21 --formats xbuffer_trusted --out x_xbuffer_trusted_1.jsonl
 python3 tools/perf_gate/xport_columns.py <dir>       # or: XPORT=1 tools/perf_gate/repro_scorecard.sh ...
 ```
 
@@ -399,11 +399,11 @@ instead of their usual keys, with one transport model for every format
 (`bench/runner.hpp`): a send ends with every wire byte copied into one reused,
 prefaulted transport buffer (the socket's kernel buffer); a receive starts by
 reading that buffer into memory the receiver owns: a read buffer it then decodes
-or reloads from (std formats, XOffset `XReceiver::reload`), or cista's held
+or reloads from (std formats, XBuffer `XReceiver::reload`), or cista's held
 buffer, which it deserializes in place. S's storage resend of its kept bytes is
 untimed. Without `SLG_XPORT` nothing changes. These columns are not scored;
 4.0 W3 step 0 (2026-11-12) used them to measure a borrowed send and a trusted
-direct receive for XOffset, which missed the 20% gate (send +10%, receive -2%),
+direct receive for XBuffer, which missed the 20% gate (send +10%, receive -2%),
 so only the columns were kept.
 
 ## Instruction counts (CI performance gate)

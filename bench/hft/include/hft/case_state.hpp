@@ -2,7 +2,7 @@
 // the busiest instruments and the metrics row of every instrument, and
 // applies every update of the window in place.
 //
-//   xo     hft::State in one XBuffer (root pointer held)
+//   xo     hft::State in one XUntypedBuffer (root pointer held)
 //   std    hft::StdState (std::vector), the form the encoding formats decode into
 //   cista  hft::cm::State (cista offset vectors)
 //   pool   hft::PoolState: the hand-written fixed-capacity pool
@@ -68,8 +68,8 @@ void drive(const Feed& feed, Region& seed, Region& win, F&& apply) {
     win.end();
 }
 
-inline XBuffer::MaximumCapacity state_capacity() {
-    return XBuffer::maximum_capacity(std::size_t(1) << 30).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity state_capacity() {
+    return XUntypedBuffer::maximum_capacity(std::size_t(1) << 30).with_growth(XGrowPolicy::Automatic);
 }
 
 inline int run_state(const Args& a, const Feed& feed) {
@@ -81,7 +81,7 @@ inline int run_state(const Args& a, const Feed& feed) {
     std::size_t snapshot_bytes = 0;
     BookStats st;
     if (model == "xo") {
-        XBuffer buf = XBuffer::create<State>(std::size_t(16) << 20, state_capacity());
+        XUntypedBuffer buf = XUntypedBuffer::create<State>(std::size_t(16) << 20, state_capacity());
         State* s = &buf.root<State>();
         init_state(*s, feed.symbol, books);
         Applier<State> ap;

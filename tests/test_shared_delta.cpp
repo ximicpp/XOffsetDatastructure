@@ -1,4 +1,4 @@
-// Record bodies of shared deltas (xoffset_shared_delta.hpp, XS 2.0).
+// Record bodies of shared deltas (xbuffer_shared_delta.hpp, XS 2.0).
 //
 // One server record set, its shared baseline, and a client that holds the
 // same records in another layout (other slots, other arena positions).
@@ -16,8 +16,8 @@
 // of a message (head, root, sections; ops copied, under another id, up to N
 // bytes, in reserved room; encoded in place). No try/catch: also built as
 // test_shared_delta_noexc.
-#include "xoffsetdatastructure.hpp"
-#include "xoffset_shared_delta.hpp"
+#include "xbuffer.hpp"
+#include "xbuffer_shared_delta.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -28,8 +28,8 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+namespace xo = xbuffer;
+namespace xs = xbuffer::xsync;
 
 namespace sdt {
 struct Inner { std::int32_t a{}; bool f{}; std::int64_t b{}; };
@@ -50,12 +50,12 @@ struct Rec {
 };
 struct Holder { std::int64_t tick{}; xo::XVector<Rec> recs; xo::XString junk; };
 } // namespace sdt
-XOFFSET_RECORD(sdt::Inner, a, f, b)
-XOFFSET_RECORD(sdt::Elem, k, on, s)
-XOFFSET_RECORD(sdt::Bag, n, label, on)
-XOFFSET_RECORD(sdt::Rec, id, flag, d, in, name, list, nums, tag, small, arr, bag)
-XOFFSET_RECORD(sdt::Holder, tick, recs, junk)
-XOFFSET_REGISTER_SCHEMA_NAME(sdt::Holder, "test.shared_delta.holder")
+XBUFFER_RECORD(sdt::Inner, a, f, b)
+XBUFFER_RECORD(sdt::Elem, k, on, s)
+XBUFFER_RECORD(sdt::Bag, n, label, on)
+XBUFFER_RECORD(sdt::Rec, id, flag, d, in, name, list, nums, tag, small, arr, bag)
+XBUFFER_RECORD(sdt::Holder, tick, recs, junk)
+XBUFFER_REGISTER_SCHEMA_NAME(sdt::Holder, "test.shared_delta.holder")
 
 namespace {
 using RB = xs::XRecordBody<sdt::Rec>;
@@ -68,17 +68,17 @@ using IB = xs::XRecordBody<sdt::Inner>;
 
 constexpr std::size_t kRecs = 12;
 
-xo::XBuffer make(std::size_t recs, std::string_view junk = {}) {
-    auto b = xo::XBuffer::create<sdt::Holder>(4096, xo::XBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(xo::XGrowPolicy::Automatic));
+xo::XUntypedBuffer make(std::size_t recs, std::string_view junk = {}) {
+    auto b = xo::XUntypedBuffer::create<sdt::Holder>(4096, xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(xo::XGrowPolicy::Automatic));
     if (!junk.empty()) b.root<sdt::Holder>().junk = junk;
     b.root<sdt::Holder>().recs.resize(recs);
     return b;
 }
 
-bool verifies(xo::XBuffer& b) {
+bool verifies(xo::XUntypedBuffer& b) {
     std::string w;
     b.save_verified_into<sdt::Holder>(w);
-    return bool(xo::XBuffer::try_load_verified<sdt::Holder>(w));
+    return bool(xo::XUntypedBuffer::try_load_verified<sdt::Holder>(w));
 }
 
 std::string random_text(std::mt19937& rng) {

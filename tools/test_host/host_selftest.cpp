@@ -1,4 +1,4 @@
-// Test host self-check (CTest test_host_new_forwarding, with -DXOFFSET_TEST_HOST=ON):
+// Test host self-check (CTest test_host_new_forwarding, with -DXBUFFER_TEST_HOST=ON):
 // a hosted program's replacement of operator new also serves the C++ runtime
 // library's own allocations, as in an ordinary executable (host_new.cpp). The
 // message of std::runtime_error is allocated inside libstdc++ / libc++.

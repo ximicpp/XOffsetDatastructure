@@ -18,11 +18,11 @@
 //   message bytes from every version.
 //
 // Field lists, so every build (C++20 clients too) runs it. Built with
-// XOFFSET_FORCE_FULL_CHECK=0 so admit is the real admit path. No exception
+// XBUFFER_FORCE_FULL_CHECK=0 so admit is the real admit path. No exception
 // of its own: also built as test_schema_family_xs_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
-#include "../xoffset_receiver.hpp"
-#include "../xoffset_shared_delta.hpp"
+#define XBUFFER_FORCE_FULL_CHECK 0
+#include "../xbuffer_receiver.hpp"
+#include "../xbuffer_shared_delta.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -34,8 +34,8 @@
 #include <type_traits>
 #include <utility>
 
-namespace xo = XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+namespace xo = xbuffer;
+namespace xs = xbuffer::xsync;
 
 namespace {
 int failures = 0;
@@ -113,38 +113,38 @@ struct View { Head head; xo::XVector<Unit> units; xo::XVector<Tile> tiles; };
 } // namespace v3
 } // namespace fxs
 
-XOFFSET_RECORD(fxs::v1::Head, tick, seq, spare)
-XOFFSET_RECORD(fxs::v1::Pos, x, y, spare)
-XOFFSET_RECORD(fxs::v1::Unit, hp, on, kind, more, pos, name, marks, spare)
-XOFFSET_RECORD(fxs::v1::Tile, owner, kind, spare)
-XOFFSET_RECORD(fxs::v1::View, head, units, tiles)
-XOFFSET_RECORD(fxs::v2::Head, tick, seq, phase)
-XOFFSET_RECORD(fxs::v2::Pos, x, y, z, spare)
-XOFFSET_RECORD(fxs::v2::Unit, hp, on, kind, team, elite, pos, name, marks, shield, spare)
-XOFFSET_RECORD(fxs::v2::Tile, owner, kind, level, flags)
-XOFFSET_RECORD(fxs::v2::View, head, units, tiles)
-XOFFSET_RECORD(fxs::v3::Pos, x, y, z, facing)
-XOFFSET_RECORD(fxs::v3::Unit, hp, on, kind, team, elite, pos, name, marks, shield, speed)
-XOFFSET_RECORD(fxs::v3::View, head, units, tiles)
-XOFFSET_RECORD(fxs::span_spare::CleanSub, tag, pad, val)
-XOFFSET_RECORD(fxs::span_spare::V1, id, s1, s2, sub_spare)
-XOFFSET_RECORD(fxs::span_spare::V2, id, big, sub)
-XOFFSET_REGISTER_SCHEMA_NAME(fxs::span_spare::V1, "test.fxs.SpanSpare")
-XOFFSET_REGISTER_SCHEMA_NAME(fxs::span_spare::V2, "test.fxs.SpanSpare")
-XOFFSET_SCHEMA_FAMILY(fxs::span_spare::V2, fxs::span_spare::V1)
+XBUFFER_RECORD(fxs::v1::Head, tick, seq, spare)
+XBUFFER_RECORD(fxs::v1::Pos, x, y, spare)
+XBUFFER_RECORD(fxs::v1::Unit, hp, on, kind, more, pos, name, marks, spare)
+XBUFFER_RECORD(fxs::v1::Tile, owner, kind, spare)
+XBUFFER_RECORD(fxs::v1::View, head, units, tiles)
+XBUFFER_RECORD(fxs::v2::Head, tick, seq, phase)
+XBUFFER_RECORD(fxs::v2::Pos, x, y, z, spare)
+XBUFFER_RECORD(fxs::v2::Unit, hp, on, kind, team, elite, pos, name, marks, shield, spare)
+XBUFFER_RECORD(fxs::v2::Tile, owner, kind, level, flags)
+XBUFFER_RECORD(fxs::v2::View, head, units, tiles)
+XBUFFER_RECORD(fxs::v3::Pos, x, y, z, facing)
+XBUFFER_RECORD(fxs::v3::Unit, hp, on, kind, team, elite, pos, name, marks, shield, speed)
+XBUFFER_RECORD(fxs::v3::View, head, units, tiles)
+XBUFFER_RECORD(fxs::span_spare::CleanSub, tag, pad, val)
+XBUFFER_RECORD(fxs::span_spare::V1, id, s1, s2, sub_spare)
+XBUFFER_RECORD(fxs::span_spare::V2, id, big, sub)
+XBUFFER_REGISTER_SCHEMA_NAME(fxs::span_spare::V1, "test.fxs.SpanSpare")
+XBUFFER_REGISTER_SCHEMA_NAME(fxs::span_spare::V2, "test.fxs.SpanSpare")
+XBUFFER_SCHEMA_FAMILY(fxs::span_spare::V2, fxs::span_spare::V1)
 
-XOFFSET_REGISTER_SCHEMA_NAME(fxs::v1::View, "test.family_xs.View")
-XOFFSET_REGISTER_SCHEMA_NAME(fxs::v2::View, "test.family_xs.View")
-XOFFSET_REGISTER_SCHEMA_NAME(fxs::v3::View, "test.family_xs.View")
+XBUFFER_REGISTER_SCHEMA_NAME(fxs::v1::View, "test.family_xs.View")
+XBUFFER_REGISTER_SCHEMA_NAME(fxs::v2::View, "test.family_xs.View")
+XBUFFER_REGISTER_SCHEMA_NAME(fxs::v3::View, "test.family_xs.View")
 
 // The records a shared delta sends declare their families too: a change
 // body numbers the members of the first version.
-XOFFSET_SCHEMA_FAMILY(fxs::v2::Head, fxs::v1::Head)
-XOFFSET_SCHEMA_FAMILY(fxs::v2::Unit, fxs::v1::Unit)
-XOFFSET_SCHEMA_FAMILY(fxs::v3::Unit, fxs::v2::Unit)
-XOFFSET_SCHEMA_FAMILY(fxs::v2::Tile, fxs::v1::Tile)
-XOFFSET_SCHEMA_FAMILY(fxs::v2::View, fxs::v1::View)
-XOFFSET_SCHEMA_FAMILY(fxs::v3::View, fxs::v2::View)
+XBUFFER_SCHEMA_FAMILY(fxs::v2::Head, fxs::v1::Head)
+XBUFFER_SCHEMA_FAMILY(fxs::v2::Unit, fxs::v1::Unit)
+XBUFFER_SCHEMA_FAMILY(fxs::v3::Unit, fxs::v2::Unit)
+XBUFFER_SCHEMA_FAMILY(fxs::v2::Tile, fxs::v1::Tile)
+XBUFFER_SCHEMA_FAMILY(fxs::v2::View, fxs::v1::View)
+XBUFFER_SCHEMA_FAMILY(fxs::v3::View, fxs::v2::View)
 
 namespace {
 using U1 = fxs::v1::Unit;
@@ -241,7 +241,7 @@ void copy_bytes(R& r, const W& w) {
 // Slots made up front in a buffer that never grows, so references stay.
 struct Units {
     static constexpr std::size_t kSlots = 1024;
-    xo::XBuffer buf = xo::XBuffer::create<fxs::v3::View>(std::size_t(1) << 21, xo::XBuffer::maximum_capacity(std::size_t(1) << 21));
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<fxs::v3::View>(std::size_t(1) << 21, xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 21));
     std::size_t used = 0;
     Units() { buf.root<fxs::v3::View>().units.resize(kSlots); }
     template <class U> U& make() {
@@ -423,8 +423,8 @@ using tile_of = std::remove_cvref_t<decltype(std::declval<V&>().tiles[0])>;
 template <class V>
 using head_of = decltype(V::head);
 
-xo::XBuffer::MaximumCapacity cap() {
-    return xo::XBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(xo::XGrowPolicy::Automatic);
+xo::XUntypedBuffer::MaximumCapacity cap() {
+    return xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 // A client of version V: units and tiles keyed by id in slots of its view.
@@ -432,7 +432,7 @@ template <class V>
 struct Client {
     using tables = std::tuple<head_of<V>, unit_of<V>, tile_of<V>>;
     template <unsigned K> static constexpr bool keyed = K != 0;
-    xo::XBuffer buf = xo::XBuffer::create<V>(4096, cap());
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<V>(4096, cap());
     std::map<std::uint32_t, std::int64_t> idx[3];
     V& view() { return buf.root<V>(); }
     template <unsigned K> std::int64_t find(std::uint32_t id) {
@@ -469,7 +469,7 @@ template <class V>
 Script<V> run_server(bool newer) {
     using U = unit_of<V>;
     using T = tile_of<V>;
-    xo::XBuffer b = xo::XBuffer::create<V>(std::size_t(1) << 16, cap());
+    xo::XUntypedBuffer b = xo::XUntypedBuffer::create<V>(std::size_t(1) << 16, cap());
     V& v = b.root<V>();
     v.head.tick = 100;
     v.head.seq = 1;
@@ -497,7 +497,7 @@ Script<V> run_server(bool newer) {
     }
     out.key = std::string(msg.view());
 
-    xo::XBuffer pb = xo::XBuffer::create<V>(std::size_t(1) << 16, cap());
+    xo::XUntypedBuffer pb = xo::XUntypedBuffer::create<V>(std::size_t(1) << 16, cap());
     V& prev = pb.root<V>();
     prev.units.resize(5);
     for (std::uint32_t i = 1; i < 5; ++i) copy_bytes(prev.units[i], v.units[i]);

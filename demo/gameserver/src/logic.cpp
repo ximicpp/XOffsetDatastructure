@@ -2,7 +2,7 @@
 //
 // Threads:
 //   - N shard threads, each with its own event loop (net.hpp). A shard owns
-//     its entities (players with their cities, alliances): one TypedXBuffer
+//     its entities (players with their cities, alliances): one XBuffer
 //     per entity, used by that thread only. Each gateway has one link to
 //     each shard, and a player's frames travel on the link to its shard
 //     (shard_index in game.hpp). A command is read in place in the link's
@@ -78,8 +78,8 @@
 #include "gs/migrate.hpp"
 #include "gs/net.hpp"
 #include "gs/store.hpp"
-#include "xoffset_handshake.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer_handshake.hpp"
+#include "xbuffer_receiver.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -225,10 +225,10 @@ public:
 
 private:
     struct OwnedPlayer {
-        OwnedPlayer(TypedXBuffer<PlayerRecord> p, TypedXBuffer<game::City> c, XDeltaRecord record)
+        OwnedPlayer(XBuffer<PlayerRecord> p, XBuffer<game::City> c, XDeltaRecord record)
             : player(std::move(p)), city(std::move(c)), player_base(record), city_base(record) {}
-        TypedXBuffer<PlayerRecord> player;
-        TypedXBuffer<game::City> city;
+        XBuffer<PlayerRecord> player;
+        XBuffer<game::City> city;
         XDeltaBaseline player_base;  // what the client holds
         XDeltaBaseline city_base;
         std::uint32_t gateway = 0;   // the gateway the player is bound to: the only one whose commands run
@@ -337,7 +337,7 @@ private:
     // One l_downlink frame written in place; the offset of its flags byte in
     // c.out, or npos when nothing was written.
     template <typename T>
-    std::size_t write_downlink(Conn& c, std::uint64_t player_id, std::uint32_t last_seq, TypedXBuffer<T>& buffer,
+    std::size_t write_downlink(Conn& c, std::uint64_t player_id, std::uint32_t last_seq, XBuffer<T>& buffer,
                                XDeltaBaseline& base, Stream s, std::uint8_t flags);
     void result(std::uint32_t gateway, std::uint64_t player_id, std::uint32_t seq, Result r);
     void login_fail(std::uint32_t gateway, std::uint64_t player_id, LoginFail why, std::uint32_t node = 0);
@@ -363,7 +363,7 @@ private:
     std::unordered_map<std::uint64_t, OwnedPlayer> players_;
     std::unordered_map<std::uint64_t, Loading> loading_;    // player -> its claim in flight
     std::unordered_map<std::uint64_t, Arriving> arriving_;  // player -> its transfer
-    std::unordered_map<std::uint64_t, TypedXBuffer<game::Alliance>> alliances_;
+    std::unordered_map<std::uint64_t, XBuffer<game::Alliance>> alliances_;
     std::unordered_map<std::uint64_t, std::string> alliance_tokens_;
     std::unordered_set<std::uint64_t> alliances_claiming_;
     std::size_t alliances_owned_ = 0;  // alliances this shard serves (loaded or not)
@@ -377,9 +377,9 @@ private:
     bool rebalancing_ = false;
     std::unordered_set<std::uint64_t> rebalance_tried_;        // players this rebalance tried to move already
     std::size_t detached_ = 0;                                 // players with detached_us set
-    TypedXBuffer<game::ConfigTable> config_ = TypedXBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
+    XBuffer<game::ConfigTable> config_ = XBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
     XReceiver<XLink::server_peer> peer_rx_{grow_to(kAllianceLimit)};                      // Redis, other nodes
-    XReceiver<XLink::from_client> client_rx_{XBuffer::maximum_capacity(kCommandLimit)};  // client commands
+    XReceiver<XLink::from_client> client_rx_{XUntypedBuffer::maximum_capacity(kCommandLimit)};  // client commands
     std::vector<std::uint64_t> aligned_;  // a command wire that arrived misaligned, copied (not expected)
     std::string frame_;                   // a small frame body being built
 };
@@ -756,7 +756,7 @@ void Shard::alliance_claimed(std::uint64_t aid, const std::string& token, LoadRe
         next_boot_us_ = now_us() + 1'000'000;
         return;
     }
-    auto a = TypedXBuffer<game::Alliance>::try_create(1024, grow_to(kAllianceLimit));
+    auto a = XBuffer<game::Alliance>::try_create(1024, grow_to(kAllianceLimit));
     if (!a) {
         release_only(EntityKind::alliance, aid, token);
         next_boot_us_ = now_us() + 1'000'000;
@@ -1138,8 +1138,8 @@ constexpr std::size_t kDownlinkHead = 16;
 constexpr std::size_t kDownlinkFlags = 9;
 
 std::optional<Shard::OwnedPlayer> Shard::make_owned() {
-    auto p = TypedXBuffer<PlayerRecord>::try_create(1024, grow_to(kPlayerLimit));
-    auto c = TypedXBuffer<game::City>::try_create(512, grow_to(kCityLimit));
+    auto p = XBuffer<PlayerRecord>::try_create(1024, grow_to(kPlayerLimit));
+    auto c = XBuffer<game::City>::try_create(512, grow_to(kCityLimit));
     if (!p || !c) return std::nullopt;
     return OwnedPlayer(std::move(*p), std::move(*c), node_.options().baseline);
 }
@@ -1148,7 +1148,7 @@ std::optional<Shard::OwnedPlayer> Shard::make_owned() {
 // header and head. One that does not fit the room reserved is kept by the
 // baseline and written by the next call, into enough room.
 template <typename T>
-std::size_t Shard::write_downlink(Conn& c, std::uint64_t player_id, std::uint32_t last_seq, TypedXBuffer<T>& buffer,
+std::size_t Shard::write_downlink(Conn& c, std::uint64_t player_id, std::uint32_t last_seq, XBuffer<T>& buffer,
                                   XDeltaBaseline& base, Stream s, std::uint8_t flags) {
     std::size_t room = delta_room_;
     for (;;) {
@@ -1331,7 +1331,7 @@ void Shard::command(std::uint64_t player_id, std::uint32_t gateway, std::uint32_
     switch (game::CommandKind(c.kind)) {
         case game::CommandKind::collect: {
             const std::int32_t farm = building_level(*e, game::Building::farm);
-            TypedXBuffer<PlayerRecord>& pb = e->player;
+            XBuffer<PlayerRecord>& pb = e->player;
             pb.edit([&](PlayerRecord& p) {
                 pb.touch_set(p.gold, p.gold + 100);
                 pb.touch_set(p.food, p.food + 50 * farm);
@@ -1748,7 +1748,7 @@ void Shard::transferred(std::uint64_t player_id, const std::string& token, LoadR
 }
 
 bool Shard::reload_config(const std::string& wire) {
-    auto t = TypedXBuffer<game::ConfigTable>::try_create(512, grow_to(kConfigLimit));
+    auto t = XBuffer<game::ConfigTable>::try_create(512, grow_to(kConfigLimit));
     if (!t || !peer_rx_.reload(*t, wire)) return false;
     config_ = std::move(*t);
     config_version.set(std::int64_t(config_.read([](const game::ConfigTable& c) { return c.version; })));
@@ -2036,7 +2036,7 @@ std::string Node::metrics() {
             double(loop_.open_connections()), node_label);
     // The library's slot storage, process-wide: its chunks stay mapped and free slots are kept for
     // reuse, so a node's memory after its first intake of migrated players is a high-water mark.
-    const XSlotStorageStats slots = XBuffer::slot_storage_stats();
+    const XSlotStorageStats slots = XUntypedBuffer::slot_storage_stats();
     m.gauge("gs_slot_chunks", "4 MiB chunks mapped by the library's slot storage (never unmapped).",
             double(slots.chunks), node_label);
     m.gauge("gs_slot_carved_bytes", "Bytes of those chunks handed out as slots so far.", double(slots.carved_bytes),
@@ -2044,7 +2044,7 @@ std::string Node::metrics() {
     m.gauge("gs_slot_free_slots", "Free slots kept for reuse in the slot storage's global lists.",
             double(slots.global_free_slots), node_label);
     m.gauge("gs_slot_free_dirty_bytes",
-            "Dirtied bytes of those free slots; pages above XOFFSET_SLOT_RETAIN_BYTES are discarded.",
+            "Dirtied bytes of those free slots; pages above XBUFFER_SLOT_RETAIN_BYTES are discarded.",
             double(slots.global_free_dirty_bytes), node_label);
     process_metrics(m);
     return m.str();

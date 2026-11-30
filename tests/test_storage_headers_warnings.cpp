@@ -1,21 +1,21 @@
-// Warning guard for the C++17 OS layer (XOffset::storage). This translation
+// Warning guard for the C++17 OS layer (XBuffer::storage). This translation
 // unit includes every header that target ships and calls the slot and page
 // paths. tests/CMakeLists.txt builds it as C++17 with -Wall -Wextra
 // -Wpedantic on GCC and Clang and /W3 on MSVC, warnings as errors, so a C++20
 // spelling in these headers (MSVC C5051 for [[likely]], Clang
 // -Wc++20-attribute-extensions, ...) fails the build instead of reaching
 // C++17 users.
-#include "../xoffset_version.hpp"
-#include "../xoffset_config.hpp"
-#include "../xoffset_error.hpp"
-#include "../xoffset_slot_storage.hpp"
-#include "../xoffset_virtual_memory.hpp"
+#include "../xbuffer_version.hpp"
+#include "../xbuffer_config.hpp"
+#include "../xbuffer_error.hpp"
+#include "../xbuffer_slot_storage.hpp"
+#include "../xbuffer_virtual_memory.hpp"
 
 #include <cstdio>
 #include <cstring>
 #include <string>
 
-using namespace XOffsetDatastructure::detail;
+using namespace xbuffer::detail;
 
 namespace {
 int failures = 0;
@@ -43,7 +43,7 @@ int main() {
         need(!pages.empty() && pages.size() == bytes.size(), "page owner");
         need(std::memcmp(pages.data(), bytes.data(), bytes.size()) == 0, "page bytes");
     }
-    need(XOFFSET_VERSION_MAJOR == 2, "version header");
+    need(XBUFFER_VERSION_MAJOR == 2, "version header");
 
     if (failures != 0) return 1;
     std::puts("test_storage_headers_warnings: passed");

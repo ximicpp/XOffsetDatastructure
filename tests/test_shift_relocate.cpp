@@ -3,7 +3,7 @@
 // reserve move the whole live run to the new block with one memcpy. Content must
 // match a std model after every operation, and every state must survive a
 // full save_verified/load_verified round trip. test_v2_golden pins the bytes.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace shift {
 // Explicit pad: brace-initialized temporaries would otherwise copy indeterminate
@@ -63,16 +63,16 @@ struct StdRec {
     std::int32_t tail{};
 };
 } // namespace shift
-XOFFSET_RECORD_DERIVED(shift::Troop, (), type, count, wounded, pad)
-XOFFSET_RECORD_DERIVED(shift::Rec, (), id, active, name, troops, res, tag0, tag1, tail)
-XOFFSET_RECORD_DERIVED(shift::Root, (), version, recs)
-XOFFSET_RECORD_DERIVED(shift::PlainRec, (), id, active, name, troops, res, tag0, tag1, tail)
-XOFFSET_RECORD_DERIVED(shift::PlainRoot, (), version, recs)
+XBUFFER_RECORD_DERIVED(shift::Troop, (), type, count, wounded, pad)
+XBUFFER_RECORD_DERIVED(shift::Rec, (), id, active, name, troops, res, tag0, tag1, tail)
+XBUFFER_RECORD_DERIVED(shift::Root, (), version, recs)
+XBUFFER_RECORD_DERIVED(shift::PlainRec, (), id, active, name, troops, res, tag0, tag1, tail)
+XBUFFER_RECORD_DERIVED(shift::PlainRoot, (), version, recs)
 
-XOFFSET_REGISTER_SCHEMA_NAME(shift::Root, "test.shift.root")
-XOFFSET_REGISTER_SCHEMA_NAME(shift::PlainRoot, "test.shift.plain")
+XBUFFER_REGISTER_SCHEMA_NAME(shift::Root, "test.shift.root")
+XBUFFER_REGISTER_SCHEMA_NAME(shift::PlainRoot, "test.shift.plain")
 
-namespace XOffsetDatastructure {
+namespace xbuffer {
 // Audited source above: ordinary members only, no bases, unions or
 // [[no_unique_address]]. This is the raw/future domain's explicit contract,
 // which the SHIFT path reuses.
@@ -161,7 +161,7 @@ template <class Root> void compare(const Root& root, const std::vector<StdRec>& 
 }
 
 auto policy() {
-    return xo::XBuffer::maximum_capacity(std::size_t(64) << 20).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(std::size_t(64) << 20).with_growth(xo::XGrowPolicy::Automatic);
 }
 } // namespace
 
@@ -169,7 +169,7 @@ auto policy() {
 template <class Root> std::vector<std::string> run() {
     std::vector<std::string> wires;
     Rng rng{20261021};
-    xo::XBuffer buf = xo::XBuffer::create<Root>(16 * 1024, policy());
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<Root>(16 * 1024, policy());
     std::vector<StdRec> model;
     std::int64_t next_id = 1;
     for (int i = 0; i < 64; ++i) {
@@ -221,7 +221,7 @@ template <class Root> std::vector<std::string> run() {
             }
             compare(buf.root<Root>(), model, "mutate");
             std::string wire = buf.save_verified<Root>();
-            xo::XBuffer loaded = xo::XBuffer::load_verified<Root>(wire, policy());
+            xo::XUntypedBuffer loaded = xo::XUntypedBuffer::load_verified<Root>(wire, policy());
             compare(loaded.root<Root>(), model, "reload");
             if (loaded.save_verified<Root>() != wire) fail("write-read-write bytes differ");
             wires.push_back(wire);
@@ -231,7 +231,7 @@ template <class Root> std::vector<std::string> run() {
     }
     compare(buf.root<Root>(), model, "final");
     buf.root<Root>().recs.clear();
-    xo::XBuffer empty = xo::XBuffer::load_verified<Root>(buf.save_verified<Root>(), policy());
+    xo::XUntypedBuffer empty = xo::XUntypedBuffer::load_verified<Root>(buf.save_verified<Root>(), policy());
     if (empty.root<Root>().recs.size() != 0) fail("clear");
     wires.push_back(buf.save_verified<Root>());
     return wires;
@@ -244,7 +244,7 @@ template <class Root> std::vector<std::string> run() {
 // and per-element wires must match byte for byte.
 template <class Root> std::string erase_tail_sizes() {
     Rng rng{20261026};
-    xo::XBuffer buf = xo::XBuffer::create<Root>(64 * 1024, policy());
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<Root>(64 * 1024, policy());
     std::vector<StdRec> model;
     for (std::int64_t id = 1; id <= 1400; ++id) {
         model.push_back(make(rng, id));
@@ -282,7 +282,7 @@ template <class Root> std::string erase_tail_sizes() {
         }
     }
     std::string wire = buf.save_verified<Root>();
-    xo::XBuffer loaded = xo::XBuffer::load_verified<Root>(wire, policy());
+    xo::XUntypedBuffer loaded = xo::XUntypedBuffer::load_verified<Root>(wire, policy());
     compare(loaded.root<Root>(), model, "erase tail sizes reload");
     return wire;
 }
@@ -348,10 +348,10 @@ int rebase_overflow(std::string_view mode) {
 // hold the live content only.
 template <class Root> std::string comparable(const std::string& wire) {
     constexpr std::size_t header = sizeof(xo::XWireHeader);
-#if XOFFSET_SCRUB_ERASED && XOFFSET_SCRUB_POPPED
+#if XBUFFER_SCRUB_ERASED && XBUFFER_SCRUB_POPPED
     return wire.substr(header);
 #else
-    xo::XBuffer loaded = xo::XBuffer::load_verified<Root>(wire, policy());
+    xo::XUntypedBuffer loaded = xo::XUntypedBuffer::load_verified<Root>(wire, policy());
     return loaded.save_compact<Root>().substr(header);
 #endif
 }

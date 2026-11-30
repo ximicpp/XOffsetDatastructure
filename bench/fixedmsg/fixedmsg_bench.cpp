@@ -7,10 +7,10 @@
 //
 // Paths (one per process):
 //   raw            header {seq_first, count} + records; reader casts in place
-//   xo             XOffset today: reset<Batch>, assign_range, save_verified_into;
+//   xo             XBuffer today: reset<Batch>, assign_range, save_verified_into;
 //                  each reader reload_verified<Batch> into its own buffer
-//   xo_root        k = 1 only: the record itself is the XOffset root
-//   fixed          xoffset_fixed_message.hpp: write_fixed_batch / view_fixed_batch
+//   xo_root        k = 1 only: the record itself is the XBuffer root
+//   fixed          xbuffer_fixed_message.hpp: write_fixed_batch / view_fixed_batch
 //   copy_floor     raw wire, but each reader first copies the slot into its
 //                  own buffer: the floor of any copy-in receive
 // k = 0 sends single records without a batch header (raw / fixed / xo_root).
@@ -24,13 +24,13 @@
 #include <random>
 #include <string>
 #include <vector>
-#include "xoffset_fixed_message.hpp"
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer_fixed_message.hpp"
+#include "xbuffer.hpp"
 #if defined(FIXEDMSG_IR)
 #include <valgrind/callgrind.h>
 #endif
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct alignas(8) NormUpdate {
     uint64_t ts;
@@ -52,8 +52,8 @@ struct alignas(8) Batch {
     XVector<NormUpdate> updates;
 };
 
-XOFFSET_REGISTER_SCHEMA_NAME(NormUpdate, "bench.NormUpdate.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(Batch, "bench.NormBatch.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(NormUpdate, "bench.NormUpdate.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(Batch, "bench.NormBatch.v1")
 
 struct RawHeader { uint64_t seq_first; uint32_t count; uint32_t pad; };
 
@@ -97,13 +97,13 @@ int main(int argc, char** argv) {
 
     std::vector<std::string> ring(kRing);
     for (auto& s : ring) s.reserve(16384);
-    std::optional<XBuffer> pub, rdr[kReaders];
+    std::optional<XUntypedBuffer> pub, rdr[kReaders];
     if (pk_ == XO) {
-        pub.emplace(XBuffer::create<Batch>(16384));
-        for (auto& r : rdr) r.emplace(XBuffer::create<Batch>(16384));
+        pub.emplace(XUntypedBuffer::create<Batch>(16384));
+        for (auto& r : rdr) r.emplace(XUntypedBuffer::create<Batch>(16384));
     } else if (pk_ == XO_ROOT) {
-        pub.emplace(XBuffer::create<NormUpdate>(4096));
-        for (auto& r : rdr) r.emplace(XBuffer::create<NormUpdate>(4096));
+        pub.emplace(XUntypedBuffer::create<NormUpdate>(4096));
+        for (auto& r : rdr) r.emplace(XUntypedBuffer::create<NormUpdate>(4096));
     }
     std::vector<std::string> copy_buf(kReaders);
     for (auto& c : copy_buf) c.reserve(16384);

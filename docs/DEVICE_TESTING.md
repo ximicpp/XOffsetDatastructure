@@ -73,9 +73,9 @@ Requirements: 64-bit (arm64-v8a), Android 9 or newer.
 ## 4. Pulling this version
 
 ```sh
-git clone --branch v2.0.0-preview.8 --depth 1 https://github.com/ximicpp/XOffsetDatastructure.git xoffset-2.0.0-preview.8
-cd xoffset-2.0.0-preview.8
-cat XOFFSET_VERSION          # 2.0.0-preview.8
+git clone --branch v2.0.0-preview.8 --depth 1 https://github.com/ximicpp/XOffsetDatastructure.git xbuffer-2.0.0-preview.8
+cd xbuffer-2.0.0-preview.8
+cat XBUFFER_VERSION          # 2.0.0-preview.8
 git rev-parse HEAD           # matches the commit in the release record
 ```
 
@@ -160,7 +160,7 @@ bash tools/device/ios_device.sh device out-iphone --steps build,info,ctest,slg,m
   directory is the `~/xo-device/2.0.0-preview.8-<first 7 of commit>/ref-corpus` produced by the Android script in
   section 5 (written by Linux GCC 16 C++26).
 - To compare `slg` with FlatBuffers, add `--fb-include <include directory of flatbuffers 25.12.19>` and
-  `--fb-generated <directory containing slg_generated.h>`; without them only XOffset is measured.
+  `--fb-generated <directory containing slg_generated.h>`; without them only XBuffer is measured.
 - Only the `net` and `clients` steps use `--server-host` (the Mac's address on the same Wi-Fi:
   `ipconfig getifaddr en0`); the first time a "Local Network" permission prompt appears; tap allow within
   3 minutes. The demo on iPhone is not among the steps in this version.
@@ -199,8 +199,8 @@ the memory limit being measured.
 | internal-3.2.0-rc.1 (5d9f63d), 2026-10-28 | Xiaomi M2102K1C, Android 11, arm64-v8a | Compile-fail tests 15/15, CTest 114/114, reference wires byte-identical, both demo clients passed ([record](validation/2026-10-28-rc1-platform/README.md)) |
 | 3.2.x (e61ebdc6), 2026-10-29 | iPhone 15 Pro Max, iOS 26.6.2 | Resident test host: CTest 138/138, 24 reference wires byte-identical, slg verify and memory probe passed, both demo clients passed |
 | main (c304e1f7, Wire 3.0), 2026-11-24 | Xiaomi M2102K1C, Android 11, arm64-v8a, 4 KB pages (NDK r27, zero submodules) | Full CTest 206/206 (C++20 `PMR=1`) + 9/9 (C++23 `PMR=0`), 27/27 Wire 3.0 corpus byte-identical across 6 platforms, `xo_slg_bench` verify, `xo_mem_probe` (`--single` 2047 MiB, 16 GiB / 64 GiB VA), `test_v2_fuzz` 11,505 cases 0 inconsistencies |
-| main (c304e1f7, Wire 3.0), 2026-11-24 | iPhone 15 Pro Max, iOS 26.6.2, arm64, 16 KB pages (`minos 14.0`, `XOFFSET_USE_PMR=0`) | Resident test host: CTest 207/207, 0 `std::pmr` imports, 27/27 Wire 3.0 corpus byte-identical across 6 platforms, `xo_slg_bench` verify, `test_v2_fuzz` 11,505 cases 0 inconsistencies, default VA `xo_mem_probe` (`--single` 2047 MiB, `--va 64` 56 buffers / 3.5 GiB VA) |
+| main (c304e1f7, Wire 3.0), 2026-11-24 | iPhone 15 Pro Max, iOS 26.6.2, arm64, 16 KB pages (`minos 14.0`, `XBUFFER_USE_PMR=0`) | Resident test host: CTest 207/207, 0 `std::pmr` imports, 27/27 Wire 3.0 corpus byte-identical across 6 platforms, `xo_slg_bench` verify, `test_v2_fuzz` 11,505 cases 0 inconsistencies, default VA `xo_mem_probe` (`--single` 2047 MiB, `--va 64` 56 buffers / 3.5 GiB VA) |
 
 On the iPhone, SLG M scale against FlatBuffers 25.12.19 on the same phone (3 runs pooled, geometric
 mean / one-sided 95% upper bound): A 0.305 / 0.322, B 0.179 / 0.183, C 0.252 / 0.267, D 0.858 / 0.909.
-XOffset's wire is larger (B about 64%, D about 25%). Compare phone numbers only with the same phone.
+XBuffer's wire is larger (B about 64%, D about 25%). Compare phone numbers only with the same phone.

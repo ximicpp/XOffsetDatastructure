@@ -1,9 +1,9 @@
-# Map state demo (demo/mapstate/INTERFACES.md). Built only with -DXOFFSET_BUILD_DEMOS=ON.
+# Map state demo (demo/mapstate/INTERFACES.md). Built only with -DXBUFFER_BUILD_DEMOS=ON.
 # OWNER: integration thread. Other threads ask before changing target lists.
 #
 # MAPDEMO_CLIENT_ONLY=ON builds mapdemo_client alone: the client targets
 # (MinGW, MSVC, Android NDK, iOS Simulator, macOS) build it with
-# XOFFSET_CXX_STANDARD=20 and the XOFFSET_RECORD field lists, while A and B
+# XBUFFER_CXX_STANDARD=20 and the XBUFFER_RECORD field lists, while A and B
 # run on Linux. MAPDEMO_WITH_ZSTD=ON (default) builds zstd 1.5.7 from its
 # release tarball, pinned by SHA-256, for the compressed snapshot encoding;
 # point MAPDEMO_ZSTD_URL at a local copy of the same tarball to build offline.
@@ -29,7 +29,7 @@ set(MAPDEMO_ZSTD_URL "https://github.com/facebook/zstd/releases/download/v1.5.7/
 function(mapdemo_common_library name)
     add_library(${name} STATIC src/net.cpp src/metrics.cpp src/checks.cpp src/codec.cpp)
     target_include_directories(${name} PUBLIC include)
-    target_link_libraries(${name} PUBLIC xoffset_common)
+    target_link_libraries(${name} PUBLIC xbuffer_common)
     if(WIN32)
         target_link_libraries(${name} PUBLIC ws2_32)
         # std::fopen is standard C++; the MSVC CRT deprecation warning does not apply.
@@ -43,7 +43,7 @@ function(mapdemo_common_library name)
         target_compile_definitions(${name} PUBLIC MAPDEMO_WITH_ZSTD=1)
         # Event stream: contrib/zstd_dict (dictionary frames, batches) and the
         # event dictionary, embedded at configure time (below).
-        target_sources(${name} PRIVATE "${MAPDEMO_ZSTD_DICT_DIR}/xoffset_zstd_dict.cpp" "${MAPDEMO_EVENT_DICT_CPP}")
+        target_sources(${name} PRIVATE "${MAPDEMO_ZSTD_DICT_DIR}/xbuffer_zstd_dict.cpp" "${MAPDEMO_EVENT_DICT_CPP}")
         target_include_directories(${name} PUBLIC "${MAPDEMO_ZSTD_DICT_DIR}")
     endif()
 endfunction()
@@ -152,10 +152,10 @@ if(MAPDEMO_V1_CLIENT)
 endif()
 if(MAPDEMO_NOEXC_CLIENT)
     mapdemo_common_library(mapdemo_common_noexc)
-    xoffset_disable_exceptions(mapdemo_common_noexc)
+    xbuffer_disable_exceptions(mapdemo_common_noexc)
     mapdemo_client_target(mapdemo_client_noexc mapdemo_common_noexc)
-    xoffset_disable_exceptions(mapdemo_client_noexc)
+    xbuffer_disable_exceptions(mapdemo_client_noexc)
     message(STATUS "mapdemo: mapdemo_client_noexc builds without exceptions")
 endif()
 
-xoffset_test_host_modules()
+xbuffer_test_host_modules()

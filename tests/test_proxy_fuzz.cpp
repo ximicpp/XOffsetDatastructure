@@ -4,7 +4,7 @@
 // reset, emplace and write again), batch operations, edit / read /
 // batch scopes (nested too), growth past the first reservation (buffers start
 // at 4 KiB, so almost every few insertions move them, and some batches cross
-// 1 MiB), XBuffer moves and swaps, reset and reload, destruction with proxies
+// 1 MiB), XUntypedBuffer moves and swaps, reset and reload, destruction with proxies
 // still held, and injected mapping / commit / registration failures. Every
 // operation runs against a std model of the same data:
 //   - nothing may crash (run it under ASan + UBSan, and in stress mode);
@@ -27,8 +27,8 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "xbuffer.hpp"
+using namespace xbuffer;
 
 struct Player {
     std::int32_t id{0};
@@ -38,7 +38,7 @@ struct Player {
     XOptional<std::int32_t> rank;
     XOptional<XString> tag;
 };
-XOFFSET_RECORD(Player, id, level, name, items, rank, tag)
+XBUFFER_RECORD(Player, id, level, name, items, rank, tag)
 struct Root {
     XVector<std::int32_t> ints;
     XVector<Player> players;
@@ -47,8 +47,8 @@ struct Root {
     XString title;
     std::int64_t counter{0};
 };
-XOFFSET_RECORD(Root, ints, players, map, set, title, counter)
-XOFFSET_REGISTER_SCHEMA_NAME(Root, "test.proxy_fuzz.Root")
+XBUFFER_RECORD(Root, ints, players, map, set, title, counter)
+XBUFFER_REGISTER_SCHEMA_NAME(Root, "test.proxy_fuzz.Root")
 
 namespace {
 
@@ -141,7 +141,7 @@ std::string make_name(std::mt19937_64& rng) {
 
 // ---- the harness --------------------------------------------------------------
 struct Slot {
-    std::optional<XBuffer> buf;
+    std::optional<XUntypedBuffer> buf;
     std::uint64_t lin = 0;          // the model it holds (0: none)
 };
 struct HeldInts { std::uint64_t lin; IntsRef ref; };
@@ -192,8 +192,8 @@ private:
     }
     void create(std::size_t i) {
         auto& s = slots_[i];
-        auto cap = XBuffer::relocating().with_reserve(chance(80) ? 4096 : 0);
-        s.buf.emplace(XBuffer::create<Root>(64, cap));
+        auto cap = XUntypedBuffer::relocating().with_reserve(chance(80) ? 4096 : 0);
+        s.buf.emplace(XUntypedBuffer::create<Root>(64, cap));
         s.lin = next_lin_++;
         models_[s.lin] = Model{};
     }
@@ -640,7 +640,7 @@ private:
     // Plain references inside an edit scope; each operation's effect is
     // read back from the container (with exceptions the failing operation
     // ends the scope; without, it has no effect and the scope goes on).
-    void raw_ops(Root& r, Model& m, XBuffer& b, int depth) {
+    void raw_ops(Root& r, Model& m, XUntypedBuffer& b, int depth) {
         const int n = 1 + int(pick(30));
         for (int i = 0; i < n; ++i) {
             switch (pick(depth < 2 ? 9 : 7)) {
@@ -904,7 +904,7 @@ private:
         g_op = "errors";
         auto [s, m] = target();
         if (!s) return;
-        XBuffer& b = *s->buf;
+        XUntypedBuffer& b = *s->buf;
         if (b.ok()) {
             // Record a failure: a write past the end.
             auto players = b.ref<Root>().field<&Root::players>();
@@ -914,7 +914,7 @@ private:
         // A failed buffer emits nothing, and allocating operations fail.
         auto ints = b.ref<Root>().field<&Root::ints>();
         std::string wire;
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
         // save_verified_into would call the fatal handler; the XStatus
         // entry reports the failure.
         const XStatus tried = b.try_save_verified_into<Root>(wire);

@@ -32,14 +32,14 @@
 #include <utility>
 
 #if defined(MAPDEMO_WITH_ZSTD)
-#include "xoffset_zstd_dict.hpp"
+#include "xbuffer_zstd_dict.hpp"
 #endif
 
 namespace mapdemo::client {
 namespace {
 
-XBuffer build_sample(std::uint32_t units) {
-    XBuffer b = XBuffer::create<ViewSnapshot>(4096 + std::size_t(units) * 96, cap_snapshot());
+XUntypedBuffer build_sample(std::uint32_t units) {
+    XUntypedBuffer b = XUntypedBuffer::create<ViewSnapshot>(4096 + std::size_t(units) * 96, cap_snapshot());
     ViewSnapshot& s = b.root<ViewSnapshot>();
     s.request_id = 77;
     s.tick = 1234;
@@ -65,7 +65,7 @@ XBuffer build_sample(std::uint32_t units) {
 }
 
 std::string request_wire() {
-    XBuffer req = XBuffer::create<ViewRequest>(256, cap_view_request());
+    XUntypedBuffer req = XUntypedBuffer::create<ViewRequest>(256, cap_view_request());
     ViewRequest& r = req.root<ViewRequest>();
     r.request_id = 77;
     r.scene_id = kSceneId;
@@ -84,7 +84,7 @@ std::string try_accept(codec::Decompressor& unzstd, const std::string& payload, 
             return "codec: " + decoded.error().message;
         wire = &plain;
     }
-    XResult<XBuffer> b = XBuffer::try_load_verified<ViewSnapshot>(*wire, cap_snapshot());
+    XResult<XUntypedBuffer> b = XUntypedBuffer::try_load_verified<ViewSnapshot>(*wire, cap_snapshot());
     if (!b) return "verify: " + b.error().message;
     if (digest != nullptr) *digest = checks::snapshot_digest(b->root<ViewSnapshot>());
     return std::string();
@@ -137,10 +137,10 @@ std::string drop_last(std::string s) {
 
 // Sample UnitEvent wires like A's: ids 0, 100, 200, ..., short and long names.
 std::vector<std::string> build_events(std::uint32_t count, std::uint32_t path_points = 0,
-                                      XBuffer::MaximumCapacity max_bytes = cap_event()) {
+                                      XUntypedBuffer::MaximumCapacity max_bytes = cap_event()) {
     std::vector<std::string> wires;
     for (std::uint32_t i = 0; i < count; ++i) {
-        XBuffer b = XBuffer::create<UnitEvent>(512, max_bytes);
+        XUntypedBuffer b = XUntypedBuffer::create<UnitEvent>(512, max_bytes);
         UnitEvent& e = b.root<UnitEvent>();
         e.tick = 1240;
         e.unit_id = i * kEventIdModulo;
@@ -169,8 +169,8 @@ std::string try_accept_events(codec::EventDecoder& dec, codec::EventEncoding e, 
     std::vector<std::string_view> wires;
     if (Status s = dec.decode(e, payload, wires); !s) return "codec: " + s.error().message;
     for (std::string_view w : wires) {
-        XResult<XBuffer> b =
-            XBuffer::try_load_verified<UnitEvent>(std::as_bytes(std::span<const char>(w.data(), w.size())), cap_event());
+        XResult<XUntypedBuffer> b =
+            XUntypedBuffer::try_load_verified<UnitEvent>(std::as_bytes(std::span<const char>(w.data(), w.size())), cap_event());
         if (!b) return "verify: " + b.error().message;
     }
     if (digest != nullptr) {
@@ -211,11 +211,11 @@ std::string rewrite_dict_frame(const std::string& payload, F&& f) {
     // count (1 byte: 1), length (1-2 bytes), the frame.
     std::size_t pos = 1;
     std::uint32_t len = 0;
-    if (!xoffset_zstd_dict::get_varint32(payload, pos, len)) return payload;
+    if (!xbuffer_zstd_dict::get_varint32(payload, pos, len)) return payload;
     std::string frame = payload.substr(pos, len);
     f(frame);
     std::string out(1, '\x01');
-    xoffset_zstd_dict::put_varint(frame.size(), out);
+    xbuffer_zstd_dict::put_varint(frame.size(), out);
     return out + frame;
 }
 #endif
@@ -327,7 +327,7 @@ void run_event_self_check(CheckLog& log, const std::string& wrong_schema_wire) {
         else expect_events_refused(log, dec, "events_zdict_truncated_wire", E::Dict, wrong);
     }
 #if defined(MAPDEMO_WITH_ZSTD)
-    namespace zd = xoffset_zstd_dict;
+    namespace zd = xbuffer_zstd_dict;
     {   // zstd without a dictionary: the snapshot rules (content size required).
         Result<std::string> unsized = codec::zstd_frame_without_size(wires[0]);
         if (!unsized) log.fail("events_zstd_no_content_size", unsized.error().message);
@@ -374,7 +374,7 @@ void run_event_self_check(CheckLog& log, const std::string& wrong_schema_wire) {
                               rewrite_dict_frame(one, [](std::string& f) { f.insert(0, "\x28\xb5\x2f\xfd", 4); }));
     }
     {   // A wire over kCapEvent: refused from the frame header, before decoding.
-        const std::vector<std::string> big = build_events(1, 600, XBuffer::maximum_capacity(2 * kCapEvent).with_growth(XGrowPolicy::Automatic));
+        const std::vector<std::string> big = build_events(1, 600, XUntypedBuffer::maximum_capacity(2 * kCapEvent).with_growth(XGrowPolicy::Automatic));
         std::string p;
         if (Status s = enc.encode(E::Dict, views_of(big), p); !s) log.fail("events_dict_over_cap", s.error().message);
         else expect_events_refused(log, dec, "events_dict_over_cap", E::Dict, p);
@@ -433,7 +433,7 @@ Result<int> run_self_check(const Options& opt) {
     codec::Decompressor unzstd;
     codec::Compressor zstd;
 
-    XBuffer sample = build_sample(200);
+    XUntypedBuffer sample = build_sample(200);
     const std::uint64_t want = checks::snapshot_digest(sample.root<ViewSnapshot>());
     const std::string dense = sample.save_verified<ViewSnapshot>();
     const std::string compact = sample.save_compact<ViewSnapshot>(XCompactOptions{0});
@@ -483,7 +483,7 @@ Result<int> run_self_check(const Options& opt) {
     }
     {   // Write-back. The names are made non-empty first: a write-back must
         // pass the rules A applies (checks::edit_sanity_of).
-        XBuffer named = build_sample(50);
+        XUntypedBuffer named = build_sample(50);
         for (VisibleUnit& u : named.root<ViewSnapshot>().units)
             if (u.name.view().empty()) u.name = std::string_view("u" + std::to_string(u.id));
         const std::string base = named.save_compact<ViewSnapshot>(XCompactOptions{0});
@@ -497,13 +497,13 @@ Result<int> run_self_check(const Options& opt) {
             const std::uint64_t edited = checks::snapshot_digest(h.view());
             const checks::Result rules_ok = checks::edit_sanity_of(h.view());
             h.save_verified_into(up);
-            XResult<XBuffer> in = XBuffer::try_load_verified<ViewSnapshot>(up, XBuffer::maximum_capacity(net::kEditLimit));
+            XResult<XUntypedBuffer> in = XUntypedBuffer::try_load_verified<ViewSnapshot>(up, XUntypedBuffer::maximum_capacity(net::kEditLimit));
             if (!rules_ok.ok) why = "edit_sanity_of: " + rules_ok.detail;
             else if (!in) why = "write-back wire refused: " + in.error().message;
             else if (checks::snapshot_digest(in->root<ViewSnapshot>()) != edited) why = "digest differs at A";
             else {
                 fwd = in->save_compact<ViewSnapshot>(XCompactOptions{0});
-                XResult<XBuffer> out = XBuffer::try_load_verified<ViewSnapshot>(fwd, XBuffer::maximum_capacity(net::kEditLimit));
+                XResult<XUntypedBuffer> out = XUntypedBuffer::try_load_verified<ViewSnapshot>(fwd, XUntypedBuffer::maximum_capacity(net::kEditLimit));
                 if (!out) why = "rebuilt wire refused: " + out.error().message;
                 else if (checks::snapshot_digest(out->root<ViewSnapshot>()) != edited) why = "digest differs after the rebuild";
             }
@@ -521,7 +521,7 @@ Result<int> run_self_check(const Options& opt) {
         // one (one hp and the tick), one that grows the vector; then a delta
         // after a lost one is refused and empties the holder, and the key
         // delta A sends after the KEY request applies again.
-        XBuffer src = build_sample(200);
+        XUntypedBuffer src = build_sample(200);
         ViewSnapshot& s = src.root<ViewSnapshot>();
         XDeltaBaseline base;
         XDeltaCursor cursor;
@@ -570,7 +570,7 @@ Result<int> run_self_check(const Options& opt) {
         }
     }
 
-    // The XOffset wire: truncation, every header byte, the wrong schema.
+    // The XBuffer wire: truncation, every header byte, the wrong schema.
     expect_refused(log, unzstd, "dense_truncated", drop_last(dense), false);
     expect_refused(log, unzstd, "compact_truncated", drop_last(compact), false);
     expect_refused(log, unzstd, "empty_payload", std::string(), false);

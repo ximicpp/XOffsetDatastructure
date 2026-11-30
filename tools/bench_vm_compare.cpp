@@ -1,7 +1,7 @@
-// Compile this identical harness against 07d6499 with XOFFSET_BENCH_VM=0,
-// and against the stable VM worktree with XOFFSET_BENCH_VM=1. Reflection,
+// Compile this identical harness against 07d6499 with XBUFFER_BENCH_VM=0,
+// and against the stable VM worktree with XBUFFER_BENCH_VM=1. Reflection,
 // schema admission and verified-wire validation remain enabled in both builds.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -25,11 +25,11 @@
 #include <unistd.h>
 #endif
 
-#ifndef XOFFSET_BENCH_VM
-#error "Set XOFFSET_BENCH_VM to 0 (vector baseline) or 1 (stable VM)."
+#ifndef XBUFFER_BENCH_VM
+#error "Set XBUFFER_BENCH_VM to 0 (vector baseline) or 1 (stable VM)."
 #endif
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using Clock = std::chrono::steady_clock;
 
 struct VmBenchRoot {
@@ -37,7 +37,7 @@ struct VmBenchRoot {
     XVector<std::uint32_t> values;
 };
 struct VmBenchScalarRoot { std::uint64_t value{}; };
-XOFFSET_REGISTER_SCHEMA_NAME(VmBenchRoot, "bench.stable-vm.Root.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(VmBenchRoot, "bench.stable-vm.Root.v1")
 
 namespace {
 constexpr std::size_t KiB = 1024;
@@ -188,7 +188,7 @@ std::uint32_t value_at(std::size_t index) {
     return static_cast<std::uint32_t>(index) * 2654435761u ^ 0xa53179bdu;
 }
 
-std::uint64_t verify_values(XBuffer& buffer, std::size_t count) {
+std::uint64_t verify_values(XUntypedBuffer& buffer, std::size_t count) {
     const auto& root = buffer.root<VmBenchRoot>();
     require(root.marker == root_marker, "root marker changed");
     require(root.values.size() == count, "vector length changed");
@@ -206,18 +206,18 @@ std::uint64_t hash_wire(const std::string& wire) {
     return h;
 }
 
-XBuffer configured_buffer(std::size_t initial, std::size_t cap, bool default_policy) {
-#if XOFFSET_BENCH_VM
-    if (default_policy) return XBuffer(initial);
-    return XBuffer(initial, XBuffer::maximum_capacity(cap));
+XUntypedBuffer configured_buffer(std::size_t initial, std::size_t cap, bool default_policy) {
+#if XBUFFER_BENCH_VM
+    if (default_policy) return XUntypedBuffer(initial);
+    return XUntypedBuffer(initial, XUntypedBuffer::maximum_capacity(cap));
 #else
-    if (default_policy) return XBuffer(initial);
-    return XBuffer(initial, XBuffer::max_capacity(cap));
+    if (default_policy) return XUntypedBuffer(initial);
+    return XUntypedBuffer(initial, XUntypedBuffer::max_capacity(cap));
 #endif
 }
 
-std::size_t accessible_extent(const XBuffer& buffer) {
-#if XOFFSET_BENCH_VM
+std::size_t accessible_extent(const XUntypedBuffer& buffer) {
+#if XBUFFER_BENCH_VM
     return buffer.accessible_bytes();
 #else
     // Not an OS residency measurement: vector owns this allocated capacity.
@@ -225,11 +225,11 @@ std::size_t accessible_extent(const XBuffer& buffer) {
 #endif
 }
 
-void capture_buffer(Result& r, const XBuffer& buffer) {
+void capture_buffer(Result& r, const XUntypedBuffer& buffer) {
     r.final_logical_bytes = buffer.get_size();
     r.final_reserved_bytes = buffer.reserved_capacity();
     r.final_accessible_bytes = accessible_extent(buffer);
-#if XOFFSET_BENCH_VM
+#if XBUFFER_BENCH_VM
     r.final_reserved_mapping_bytes = buffer.reserved_bytes();
 #else
     r.final_reserved_mapping_bytes = buffer.reserved_capacity();
@@ -244,7 +244,7 @@ void capture_memory_after(Result& r) {
     r.memory_peak = r.memory_after;
 }
 
-void record_growth(Result& r, XBuffer& buffer, std::size_t extra) {
+void record_growth(Result& r, XUntypedBuffer& buffer, std::size_t extra) {
     const auto old_address = reinterpret_cast<std::uintptr_t>(buffer.get_address());
     const auto old_size = buffer.get_size();
     const auto old_accessible = accessible_extent(buffer);
@@ -254,7 +254,7 @@ void record_growth(Result& r, XBuffer& buffer, std::size_t extra) {
     require(ok, "grow failed; requested reserve/capacity or OS resources are insufficient");
     r.growth_samples_ms.push_back(milliseconds(from, to));
     r.newly_exposed_bytes += extra;
-#if XOFFSET_BENCH_VM
+#if XBUFFER_BENCH_VM
     const auto enabled_extra = accessible_extent(buffer) - old_accessible;
     if (enabled_extra) ++r.vm_enable_calls_est;
     r.vm_enabled_bytes_est += enabled_extra;
@@ -282,7 +282,7 @@ Result grow_workload(const Args& args) {
     r.growth_samples_ms.reserve((args.size - initial_small + 4 * MiB - 1) / (4 * MiB));
     r.memory_before = memory_now();
     auto buffer = configured_buffer(initial_small, cap,
-        !same_reserve && !XOFFSET_BENCH_VM);
+        !same_reserve && !XBUFFER_BENCH_VM);
     r.initial_reserved_bytes = buffer.reserved_capacity();
     buffer.make<VmBenchScalarRoot>()->value = root_marker;
     const std::size_t tail_start = static_cast<std::size_t>(buffer.arena()->used_end);
@@ -330,7 +330,7 @@ Result append_workload(const Args& args) {
     r.operation_samples_ms.reserve((args.size + append_batch - 1) / append_batch);
     r.growth_samples_ms.reserve(32);
     r.memory_before = memory_now();
-    auto buffer = configured_buffer(initial, cap, !preallocated && !XOFFSET_BENCH_VM);
+    auto buffer = configured_buffer(initial, cap, !preallocated && !XBUFFER_BENCH_VM);
     r.initial_reserved_bytes = buffer.reserved_capacity();
     auto* root = buffer.make<VmBenchRoot>();
     root->marker = root_marker;
@@ -380,13 +380,13 @@ Result many_workload(const Args& args) {
     r.initial_logical_bytes = initial_small;
     r.operation_samples_ms.reserve(args.size);
     r.total_requested_payload_bytes = args.size * allocations_per_buffer * sizeof(std::uint64_t);
-    std::vector<std::unique_ptr<XBuffer>> buffers;
+    std::vector<std::unique_ptr<XUntypedBuffer>> buffers;
     buffers.reserve(args.size);
     std::vector<std::uint64_t*> pointers(args.size * allocations_per_buffer);
     r.memory_before = memory_now();
     auto from = Clock::now();
     for (std::size_t i = 0; i < args.size; ++i) {
-        auto buffer = std::make_unique<XBuffer>(configured_buffer(initial_small, cap, !same_reserve));
+        auto buffer = std::make_unique<XUntypedBuffer>(configured_buffer(initial_small, cap, !same_reserve));
         buffer->make<VmBenchScalarRoot>()->value = root_marker ^ i;
         buffers.push_back(std::move(buffer));
     }
@@ -438,7 +438,7 @@ Result many_workload(const Args& args) {
     return r;
 }
 
-XBuffer prepared_transport_buffer(const Args& args, Result& r) {
+XUntypedBuffer prepared_transport_buffer(const Args& args, Result& r) {
     require(args.size % sizeof(std::uint32_t) == 0,
             "transport size must be a multiple of four payload bytes");
     const auto initial = add_bytes(multiply_bytes(args.size, 2), MiB);
@@ -485,7 +485,7 @@ Result save_workload(const Args& args) {
     r.wire_reserved_bytes = static_cast<std::size_t>(h.reserved_bytes);
     r.checksum = hash_wire(wire);
     (void)verify_values(buffer, args.size / sizeof(std::uint32_t));
-    auto loaded = XBuffer::load_verified<VmBenchRoot>(wire);
+    auto loaded = XUntypedBuffer::load_verified<VmBenchRoot>(wire);
     (void)verify_values(loaded, args.size / sizeof(std::uint32_t));
     r.memory_after_validation = memory_now();
     return r;
@@ -545,10 +545,10 @@ Result load_workload(const Args& args) {
     r.checksum = hash_wire(wire);
     r.memory_before = memory_now();
     const auto from = Clock::now();
-#if XOFFSET_BENCH_VM
-    auto loaded = XBuffer::load_verified<VmBenchRoot>(wire, XBuffer::maximum_capacity(cap));
+#if XBUFFER_BENCH_VM
+    auto loaded = XUntypedBuffer::load_verified<VmBenchRoot>(wire, XUntypedBuffer::maximum_capacity(cap));
 #else
-    auto loaded = XBuffer::load_verified<VmBenchRoot>(wire);
+    auto loaded = XUntypedBuffer::load_verified<VmBenchRoot>(wire);
 #endif
     r.elapsed_ms = milliseconds(from, Clock::now());
     r.initial_reserved_bytes = loaded.reserved_capacity();
@@ -627,7 +627,7 @@ Result cycle_workload(const Args& args) {
     r.wire_reserved_bytes = h.reserved_bytes;
     r.checksum = *first_checksum;
     (void)verify_values(buffer, args.size / sizeof(std::uint32_t));
-    auto loaded = XBuffer::load_verified<VmBenchRoot>(last_wire);
+    auto loaded = XUntypedBuffer::load_verified<VmBenchRoot>(last_wire);
     (void)verify_values(loaded, args.size / sizeof(std::uint32_t));
     r.memory_after_validation = memory_now();
     return r;
@@ -672,7 +672,7 @@ void print_samples(std::ostream& out, const std::vector<double>& values) {
 void print_result(const Result& r) {
     auto& out = std::cout;
     out << std::setprecision(12) << '{';
-    out << "\"schema_version\":1,\"variant\":" << json_string(XOFFSET_BENCH_VM ? "stable_vm" : "vector_07d6499")
+    out << "\"schema_version\":1,\"variant\":" << json_string(XBUFFER_BENCH_VM ? "stable_vm" : "vector_07d6499")
         << ",\"workload\":" << json_string(r.args.workload)
         << ",\"size\":" << r.args.size
         << ",\"requested_reserve_bytes\":" << r.args.reserve

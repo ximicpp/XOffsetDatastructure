@@ -3,7 +3,7 @@
 // The client builds with and without exceptions (mapdemo_client and
 // mapdemo_client_noexc; -fno-exceptions, MSVC /EHs-c-), as engine clients
 // do, so the client side never throws: the network calls it uses (net.hpp
-// try_*), the snapshot codec (codec.hpp) and the XOffset receive path
+// try_*), the snapshot codec (codec.hpp) and the XBuffer receive path
 // (try_load_verified / try_reload_verified) return an Error instead. The
 // servers keep exceptions and use the throwing network calls.
 #pragma once

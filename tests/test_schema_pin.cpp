@@ -2,7 +2,7 @@
 // text; the pinned text is the same signature that feeds the wire schema hash.
 // The mismatch case is tests/schema_pin/pin_mismatch.cpp, which must fail to
 // compile (CTest schema_pin_mismatch).
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include "schema_pin/pin_schema.hpp"
 
 #include <cstdlib>
@@ -11,10 +11,10 @@
 #include <string>
 #include <string_view>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
-XOFFSET_PIN_SCHEMA(pin::Inner, "record[s:20,a:4]{@0:u32,@4:bool,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}}");
-XOFFSET_PIN_SCHEMA(pin::Root,
+XBUFFER_PIN_SCHEMA(pin::Inner, "record[s:20,a:4]{@0:u32,@4:bool,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}}");
+XBUFFER_PIN_SCHEMA(pin::Root,
     "record[s:80,a:8]{@0:u64,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10},@20:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:20,a:4]{@0:u32,@4:bool,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}}>,@32:xflatset[s:12,a:4]{data:rel32,size:u32,capacity:u32}<i32>,@44:xflatmap[s:12,a:4]{data:rel32,size:u32,capacity:u32}<xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10},u64>,@56:array[3]<enum<u8char>>,@64:f64,@72:i16}");
 
 namespace {
@@ -26,20 +26,20 @@ namespace {
 
 int main() {
     // Block scope works too.
-    XOFFSET_PIN_SCHEMA(pin::Inner, "record[s:20,a:4]{@0:u32,@4:bool,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}}");
+    XBUFFER_PIN_SCHEMA(pin::Inner, "record[s:20,a:4]{@0:u32,@4:bool,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}}");
 
     const auto line = xo::schema_pin<pin::Root>("pin::Root");
     // wire_abi_signature returns the text by value; keep it alive for the view.
     const auto signature_text = xo::wire_abi_signature<pin::Root>();
     const std::string_view signature(signature_text);
-    if (line != "XOFFSET_PIN_SCHEMA(pin::Root, \"" + std::string(signature) + "\");")
+    if (line != "XBUFFER_PIN_SCHEMA(pin::Root, \"" + std::string(signature) + "\");")
         fail("schema_pin<T>() does not reproduce the pin line: " + line);
     static_assert(xo::detail::schema_pin_matches<pin::Root>(
         std::string_view(xo::wire_abi_signature<pin::Root>())));
     static_assert(!xo::detail::schema_pin_matches<pin::Root>("record[s:8,a:8]{@0:u64}"));
 
     // The pin is exactly the layout that the wire schema hash covers.
-    auto buffer = xo::TypedXBuffer<pin::Root>::create(4096);
+    auto buffer = xo::XBuffer<pin::Root>::create(4096);
     const auto wire = buffer.save_verified();
     xo::XWireHeader header{};
     std::memcpy(&header, wire.data(), sizeof(header));

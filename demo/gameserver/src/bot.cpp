@@ -48,8 +48,8 @@
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
 #include "gs/redis.hpp"
-#include "xoffset_handshake.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer_handshake.hpp"
+#include "xbuffer_receiver.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -223,7 +223,7 @@ private:
 };
 
 std::string command_wire(std::uint64_t player, game::CommandKind kind) {
-    auto b = TypedXBuffer<game::Command>::create(256, XBuffer::maximum_capacity(kCommandLimit));
+    auto b = XBuffer<game::Command>::create(256, XUntypedBuffer::maximum_capacity(kCommandLimit));
     b.root().player_id() = player;
     b.root().kind() = std::uint32_t(kind);
     return b.save_verified(XSaveOptions{.emission = XWireEmission::dense});
@@ -832,7 +832,7 @@ void Runner::verify() {
     }
     // Saves are the servers' own data: an operator tool reads them at the
     // trusted tier.
-    XReceiver<XLink::server_peer> rx(XBuffer::maximum_capacity(kPlayerLimit));
+    XReceiver<XLink::server_peer> rx(XUntypedBuffer::maximum_capacity(kPlayerLimit));
     // A random sample over all bots, so every node and shard is in it.
     std::vector<std::size_t> order(bots_.size());
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -873,7 +873,7 @@ void Runner::verify() {
 
 // A player replica (wire) of release P against the save.
 template <typename P>
-bool replica_matches(XReceiver<XLink::server_peer>& rx, const std::string& wire, TypedXBuffer<game::Player>& save) {
+bool replica_matches(XReceiver<XLink::server_peer>& rx, const std::string& wire, XBuffer<game::Player>& save) {
     auto v = rx.load_typed<P>(wire);
     return v && save.read([&](const game::Player& s) { return v->read([&](const P& r) { return same_player(s, r); }); });
 }
@@ -904,7 +904,7 @@ int check_replica(const Options& o) {
     }
     auto ps_bytes = redis.get(player_key(o.first_player));
     auto cs_bytes = redis.get(city_key(o.first_player));
-    XReceiver<XLink::server_peer> rx(XBuffer::maximum_capacity(kPlayerLimit));
+    XReceiver<XLink::server_peer> rx(XUntypedBuffer::maximum_capacity(kPlayerLimit));
     if (!ps_bytes || !cs_bytes) {
         std::printf("no save of %llu in redis\nFAILED\n", ull(o.first_player));
         return 1;

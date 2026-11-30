@@ -1,4 +1,4 @@
-// The shared-delta publisher (xoffset_shared_publisher.hpp): a server with
+// The shared-delta publisher (xbuffer_shared_publisher.hpp): a server with
 // the three kinds of tables (units in an XSyncDirtyTable with their images in
 // a buffer, mobs in a ring XSyncImageTable, cells in a dense fixed one) and
 // connections whose views move, compared with its clients after every
@@ -18,12 +18,12 @@
 //   message that freed it), a body written once per tick for all holders,
 //   key bodies shared by the connections entering in one tick, the ring
 //   reusing a dead mob's place and doubling for a live one, entry sizes.
-// With XOFFSET_SYNC_CHECKS (on without NDEBUG) contract 2 is verified every
-// tick. Built with XOFFSET_FORCE_FULL_CHECK=0 so admit is the real admit
+// With XBUFFER_SYNC_CHECKS (on without NDEBUG) contract 2 is verified every
+// tick. Built with XBUFFER_FORCE_FULL_CHECK=0 so admit is the real admit
 // path. No exception of its own: also built as test_shared_delta_publisher_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
-#include "xoffset_receiver.hpp"
-#include "xoffset_shared_publisher.hpp"
+#define XBUFFER_FORCE_FULL_CHECK 0
+#include "xbuffer_receiver.hpp"
+#include "xbuffer_shared_publisher.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -39,7 +39,7 @@
 #include <vector>
 
 namespace pt {
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 struct Pos { std::int32_t x{}; std::int32_t y{}; };
 struct Root { std::int64_t tick{}; std::uint32_t seq{}; };
 struct Unit {
@@ -61,19 +61,19 @@ struct View {
     xo::XVector<Cell> cells;
 };
 } // namespace pt
-XOFFSET_RECORD(pt::Pos, x, y)
-XOFFSET_RECORD(pt::Root, tick, seq)
-XOFFSET_RECORD(pt::Unit, id, hp, alive, pos, name, buffs, level)
-XOFFSET_RECORD(pt::Mob, id, x, y, t)
-XOFFSET_RECORD(pt::Cell, terrain, owner)
-XOFFSET_RECORD(pt::Units, units)
-XOFFSET_RECORD(pt::View, root, units, mobs, cells)
-XOFFSET_REGISTER_SCHEMA_NAME(pt::Units, "test.shared_publisher.units")
-XOFFSET_REGISTER_SCHEMA_NAME(pt::View, "test.shared_publisher.view")
+XBUFFER_RECORD(pt::Pos, x, y)
+XBUFFER_RECORD(pt::Root, tick, seq)
+XBUFFER_RECORD(pt::Unit, id, hp, alive, pos, name, buffs, level)
+XBUFFER_RECORD(pt::Mob, id, x, y, t)
+XBUFFER_RECORD(pt::Cell, terrain, owner)
+XBUFFER_RECORD(pt::Units, units)
+XBUFFER_RECORD(pt::View, root, units, mobs, cells)
+XBUFFER_REGISTER_SCHEMA_NAME(pt::Units, "test.shared_publisher.units")
+XBUFFER_REGISTER_SCHEMA_NAME(pt::View, "test.shared_publisher.view")
 
 namespace {
 using namespace pt;
-namespace xs = XOffsetDatastructure::xsync;
+namespace xs = xbuffer::xsync;
 enum : unsigned { kRoot = 0, kUnit = 1, kMob = 2, kCell = 3 };
 // Unit members by bit (declaration order).
 enum : unsigned { bId, bHp, bAlive, bPos, bName, bBuffs, bLevel };
@@ -85,8 +85,8 @@ constexpr std::size_t kCells = 24;
 }
 template <class T> bool same(const T& a, const T& b) { return xs::XRecordBody<T>::same(a, b); }
 
-xo::XBuffer make_units(std::size_t n) {
-    auto b = xo::XBuffer::create<Units>(1 << 16, xo::XBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Automatic));
+xo::XUntypedBuffer make_units(std::size_t n) {
+    auto b = xo::XUntypedBuffer::create<Units>(1 << 16, xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Automatic));
     b.root<Units>().units.resize(n);
     return b;
 }
@@ -94,7 +94,7 @@ xo::XBuffer make_units(std::size_t n) {
 using UnitTable = xs::XSyncDirtyTable<kUnit, Unit, 96, 160>;
 using MobTable = xs::XSyncImageTable<kMob, Mob, xs::XSyncRing<&Mob::id>, true, 64>;
 using CellTable = xs::XSyncImageTable<kCell, Cell, xs::XSyncDense, false>;
-static_assert(UnitTable::entry_size == (XOFFSET_SYNC_CHECKS ? 64 : 56));
+static_assert(UnitTable::entry_size == (XBUFFER_SYNC_CHECKS ? 64 : 56));
 static_assert(MobTable::entry_size == 64);
 static_assert(CellTable::entry_size == 40);
 
@@ -103,7 +103,7 @@ static_assert(CellTable::entry_size == 40);
 template <bool Full> struct Target {
     using tables = std::tuple<Root, Unit, Mob, Cell>;
     template <unsigned K> static constexpr bool keyed = K == kUnit || K == kMob;
-    xo::XBuffer* buf;
+    xo::XUntypedBuffer* buf;
     std::vector<std::uint8_t> uheld, mheld;
     Root root{};
     View& v() { return buf->root<View>(); }
@@ -140,7 +140,7 @@ template <bool Full> struct Target {
 };
 
 template <bool Full> struct Client {
-    xo::XBuffer buf = xo::XBuffer::create<View>(4096, xo::XBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Automatic));
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<View>(4096, xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Automatic));
     Target<Full> t{&buf};
     xs::XSyncCursor cur;
     Client() { buf.root<View>().cells.resize(kCells); }
@@ -150,9 +150,9 @@ template <bool Full> struct Client {
         t.uheld.clear(); t.mheld.clear();
     }
 };
-using FromServer = XOffsetDatastructure::XReceiver<XOffsetDatastructure::XLink::from_server>;
+using FromServer = xbuffer::XReceiver<xbuffer::XLink::from_server>;
 FromServer& receiver() {
-    static FromServer rx(XOffsetDatastructure::XBuffer::maximum_capacity(std::size_t(1) << 24));
+    static FromServer rx(xbuffer::XUntypedBuffer::maximum_capacity(std::size_t(1) << 24));
     return rx;
 }
 
@@ -170,7 +170,7 @@ template <class Conn> struct Server {
     std::mt19937 rng;
     std::size_t nu;
     std::int32_t uw, mw;
-    xo::XBuffer world, images;
+    xo::XUntypedBuffer world, images;
     std::vector<std::uint64_t> dirty;
     std::vector<std::int32_t> changed, changed_cells;
     std::vector<Mob> mobs;              // live, any order; the ref is the index
@@ -270,7 +270,7 @@ template <class Conn> struct Server {
 
     template <bool Full> void apply(Client<Full>& c, long step) {
         if (xs::is_key(out.view())) c.reset();
-        const auto r = Full ? receiver().apply_sync<XOffsetDatastructure::XCheck::full>(out.view(), c.cur, c.t)
+        const auto r = Full ? receiver().apply_sync<xbuffer::XCheck::full>(out.view(), c.cur, c.t)
                             : receiver().apply_sync(out.view(), c.cur, c.t);
         if (!r) {
             std::fprintf(stderr, "%s\n", r.error().message.c_str());
@@ -370,7 +370,7 @@ template <class Conn> struct Server {
                 if (pick(60) == 0) l.key = true;   // reconnects now
                 send(l, step);
             }
-#if XOFFSET_SYNC_CHECKS
+#if XBUFFER_SYNC_CHECKS
             units.verify_delivered(pub);
 #endif
             for (std::size_t i = 0; i < nu; ++i) {   // hold counts = the connections holding the unit

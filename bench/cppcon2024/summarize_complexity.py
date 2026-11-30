@@ -5,7 +5,7 @@ import sys
 from collections import defaultdict
 
 LIBS = [
-    "XOffset",
+    "XBuffer",
     "zpp::bits",
     "FlatBuffers",
     "cista raw",
@@ -14,7 +14,7 @@ LIBS = [
     "MessagePack",
     "Protocol Buffers",
 ]
-XO_VARIANTS = ["XOffset", "XOffset (compacted)", "XOffset (unreserved)"]
+XO_VARIANTS = ["XBuffer", "XBuffer (compacted)", "XBuffer (unreserved)"]
 
 
 def main() -> int:
@@ -57,8 +57,8 @@ def main() -> int:
     print("\n## 1A. L1d-resident iso-byte (3 KB): Flat-3KB vs Rich-3KB (`trusted_reuse`, ns)\n")
     print("| Library | Flat-3KB | Rich-3KB | Rich/Flat | Flat ratio | Rich ratio | Rich varied | varied ratio | Rich fresh | fresh ratio |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    xf3, xr3 = med("Flat-3KB", "trusted_reuse", "XOffset"), med("Rich-3KB", "trusted_reuse", "XOffset")
-    xv3, xfr3 = med("Rich-3KB", "varied_reuse", "XOffset"), med("Rich-3KB", "fresh_trusted", "XOffset")
+    xf3, xr3 = med("Flat-3KB", "trusted_reuse", "XBuffer"), med("Rich-3KB", "trusted_reuse", "XBuffer")
+    xv3, xfr3 = med("Rich-3KB", "varied_reuse", "XBuffer"), med("Rich-3KB", "fresh_trusted", "XBuffer")
     for lib in LIBS:
         f3, r3 = med("Flat-3KB", "trusted_reuse", lib), med("Rich-3KB", "trusted_reuse", lib)
         v3, fr3 = med("Rich-3KB", "varied_reuse", lib), med("Rich-3KB", "fresh_trusted", lib)
@@ -67,8 +67,8 @@ def main() -> int:
     print("\n## 1B. Commercial character (12 KB): Flat-12KB vs Rich-12KB (`trusted_reuse`, ns)\n")
     print("| Library | Flat-12KB | Rich-12KB | Rich/Flat | Flat ratio | Rich ratio | Rich varied | varied ratio | Rich fresh | fresh ratio |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    xf12, xr12 = med("Flat-12KB", "trusted_reuse", "XOffset"), med("Rich-12KB", "trusted_reuse", "XOffset")
-    xv12, xfr12 = med("Rich-12KB", "varied_reuse", "XOffset"), med("Rich-12KB", "fresh_trusted", "XOffset")
+    xf12, xr12 = med("Flat-12KB", "trusted_reuse", "XBuffer"), med("Rich-12KB", "trusted_reuse", "XBuffer")
+    xv12, xfr12 = med("Rich-12KB", "varied_reuse", "XBuffer"), med("Rich-12KB", "fresh_trusted", "XBuffer")
     for lib in LIBS:
         f12, r12 = med("Flat-12KB", "trusted_reuse", lib), med("Rich-12KB", "trusted_reuse", lib)
         v12, fr12 = med("Rich-12KB", "varied_reuse", lib), med("Rich-12KB", "fresh_trusted", lib)
@@ -77,8 +77,8 @@ def main() -> int:
     print("\n## 2. Server-to-server handoff (`Receive -> Mutate -> Send`, 16 varied players) & In-place `rw_rich` (ns)\n")
     print("| Library | Rich-3KB hop (trusted) | ratio | Rich-3KB hop (checked) | Rich-12KB hop (trusted) | ratio | Rich-12KB hop (checked) | ratio | Rich-12KB rw_rich |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    xht3 = med("Rich-3KB", "hop_trusted", "XOffset")
-    xht12, xhc12 = med("Rich-12KB", "hop_trusted", "XOffset"), med("Rich-12KB", "hop_checked", "XOffset")
+    xht3 = med("Rich-3KB", "hop_trusted", "XBuffer")
+    xht12, xhc12 = med("Rich-12KB", "hop_trusted", "XBuffer"), med("Rich-12KB", "hop_checked", "XBuffer")
     for lib in LIBS:
         ht3, hc3 = med("Rich-3KB", "hop_trusted", lib), med("Rich-3KB", "hop_checked", lib)
         ht12, hc12 = med("Rich-12KB", "hop_trusted", lib), med("Rich-12KB", "hop_checked", lib)
@@ -91,7 +91,7 @@ def main() -> int:
     print("\n## 3. Equal-check tier: `checked_reuse`, `varied_checked`, and `fresh_checked` (ns)\n")
     print("| Library | Rich-3KB checked | Rich-3KB varied | Rich-3KB fresh | Rich-12KB checked | Rich-12KB varied | ratio | Rich-12KB fresh | ratio |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    xvc12, xfc12 = med("Rich-12KB", "varied_checked", "XOffset"), med("Rich-12KB", "fresh_checked", "XOffset")
+    xvc12, xfc12 = med("Rich-12KB", "varied_checked", "XBuffer"), med("Rich-12KB", "fresh_checked", "XBuffer")
     for lib in LIBS:
         vc12, fc12 = med("Rich-12KB", "varied_checked", lib), med("Rich-12KB", "fresh_checked", lib)
         print(
@@ -100,7 +100,7 @@ def main() -> int:
             f"{fmt(vc12)} | {ratio(vc12, xvc12)} | {fmt(fc12)} | {ratio(fc12, xfc12)} |"
         )
 
-    print("\n## 4. XOffset arena layout variants (reserved vs compacted vs unreserved)\n")
+    print("\n## 4. XBuffer arena layout variants (reserved vs compacted vs unreserved)\n")
     print("| Workload | Variant | wire_raw / zstd3 | trusted_reuse | varied_reuse | fresh_trusted | fresh_checked | hop_trusted | hop_checked | varied_checked |")
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for w in ("Rich-3KB", "Rich-12KB"):
@@ -125,13 +125,13 @@ def main() -> int:
         print(f"| {lib} | {wz('Flat-3KB')} | {wz('Rich-3KB')} | {wz('Flat-12KB')} | {wz('Rich-12KB')} | {sp('Rich-3KB')} | {sp('Rich-12KB')} |")
 
     print("\n## 6. Read-only zero-copy view (send + view without unpack, ns)\n")
-    print("| Workload | Tier | XOffset | FlatBuffers | cista raw | cista offset | Cap'n Proto |")
+    print("| Workload | Tier | XBuffer | FlatBuffers | cista raw | cista offset | Cap'n Proto |")
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
     capnp = "Cap'n Proto"
     for w in ("Rich-3KB", "Rich-12KB"):
         for m in ("view_admit", "view_bounds"):
             print(
-                f"| {w} | `{m}` | {fmt(med(w,m,'XOffset'))} | {fmt(med(w,m,'FlatBuffers'))} | "
+                f"| {w} | `{m}` | {fmt(med(w,m,'XBuffer'))} | {fmt(med(w,m,'FlatBuffers'))} | "
                 f"{fmt(med(w,m,'cista raw'))} | {fmt(med(w,m,'cista offset'))} | {fmt(med(w,m,capnp))} |"
             )
     return 0

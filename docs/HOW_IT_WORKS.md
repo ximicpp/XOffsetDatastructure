@@ -10,9 +10,9 @@ One header, shared by the server and every client build:
 
 ```cpp
 // game_protocol.hpp
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <cstdint>
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Unit {
     std::uint32_t id;
@@ -20,27 +20,27 @@ struct Unit {
     XString name;
     XSpare<8> spare{};                        // bytes a later version can add fields in
 };
-XOFFSET_RECORD(Unit, id, x, y, hp, name, spare)   // global scope, right after the type
+XBUFFER_RECORD(Unit, id, x, y, hp, name, spare)   // global scope, right after the type
 
 struct WorldView {
     std::uint64_t tick;
     XVector<Unit> units;
     XSpare<20> spare{};
 };
-XOFFSET_RECORD(WorldView, tick, units, spare)
-XOFFSET_REGISTER_SCHEMA_NAME(WorldView, "game.WorldView")   // one stable name per root type
+XBUFFER_RECORD(WorldView, tick, units, spare)
+XBUFFER_REGISTER_SCHEMA_NAME(WorldView, "game.WorldView")   // one stable name per root type
 ```
 
 Reserve `XSpare` bytes in the first release: a later version that only adds
 fields in them talks to the old one with no conversion, in both directions
 ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)). Every connection starts
-with the schema handshake (`xoffset_handshake.hpp`), which refuses a peer of
+with the schema handshake (`xbuffer_handshake.hpp`), which refuses a peer of
 another generation.
 
 The server builds and changes the state in place, then sends the arena bytes:
 
 ```cpp
-auto world = TypedXBuffer<WorldView>::create(4096, XBuffer::maximum_capacity(1 << 20));
+auto world = XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20));
 
 auto units = world.root().units();              // a proxy: stays valid if the buffer grows
 auto u = units.emplace_back();
@@ -62,10 +62,10 @@ The client receives into a buffer it keeps, reads plain members, and can
 change and send the data again:
 
 ```cpp
-#include "xoffset_receiver.hpp"
+#include "xbuffer_receiver.hpp"
 
-XReceiver<XLink::from_server> rx{XBuffer::maximum_capacity(1 << 20)};
-auto held = TypedXBuffer<WorldView>::create(4096, XBuffer::maximum_capacity(1 << 20));
+XReceiver<XLink::from_server> rx{XUntypedBuffer::maximum_capacity(1 << 20)};
+auto held = XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20));
 
 if (XStatus s = rx.reload(held, wire); !s) {     // no exceptions needed
     ask_for_whole_state();
@@ -119,9 +119,9 @@ server to client (`server_to_client.cpp`), deltas (`delta_sync.cpp`,
    bytes into its own buffer and carries on: one copy on each end, no encode
    or decode, and the receiver keeps editing in place.
 4. **The schema is the C++ type.** Each record's field list (written once with
-   `XOFFSET_RECORD`, or derived by C++26 reflection) gives a layout signature
+   `XBUFFER_RECORD`, or derived by C++26 reflection) gives a layout signature
    and a 64-bit fingerprint. The wire carries the fingerprint, and the receiver
-   rejects a wire whose fingerprint differs. `XOFFSET_PIN_SCHEMA` fixes the
+   rejects a wire whose fingerprint differs. `XBUFFER_PIN_SCHEMA` fixes the
    layout text in the shared header so a client compiler that would lay a type
    out differently fails to compile. Types with raw pointers, references or
    virtual functions are rejected at compile time.
@@ -135,7 +135,7 @@ server to client (`server_to_client.cpp`), deltas (`delta_sync.cpp`,
 6. **Speed first by default.** Hardening that costs time on mutate and send
    (zeroing removed elements, padding and a reset buffer, delayed reuse inside
    `edit()`, save self-checks) is off by default and turned on together with
-   `-DXOFFSET_HARDENED=1`. Without it, bytes of elements a container removed,
+   `-DXBUFFER_HARDENED=1`. Without it, bytes of elements a container removed,
    and of what a reused buffer held before `reset()`, can travel in
    `save_verified` output; use `save_compact` or a hardened
    build where a receiver must not see them

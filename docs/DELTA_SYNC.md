@@ -9,8 +9,8 @@ offsets, which mean the same thing on every 64-bit little-endian target (the
 wire rule of [WIRE_FORMAT.md](WIRE_FORMAT.md)). After a delta applies, the
 receiver's payload is the sender's payload byte for byte.
 
-Header: `xoffset_delta.hpp` (included by `xoffsetdatastructure.hpp`). Both schema backends (C++26 reflection,
-C++20 `XOFFSET_RECORD` field lists) and builds without exceptions.
+Header: `xbuffer_delta.hpp` (included by `xbuffer.hpp`). Both schema backends (C++26 reflection,
+C++20 `XBUFFER_RECORD` field lists) and builds without exceptions.
 
 ## 1. Use
 
@@ -31,7 +31,7 @@ base.reset();                            // next delta is a key delta again
 Receiver:
 
 ```cpp
-XBuffer view(4096, XBuffer::maximum_capacity(1 << 20));   // or a default XBuffer
+XUntypedBuffer view(4096, XUntypedBuffer::maximum_capacity(1 << 20));   // or a default XUntypedBuffer
 XDeltaCursor cursor;                     // which state `view` holds
 if (XStatus r = view.try_apply_delta_verified<View>(d, cursor); !r) {
     ask_sender_for_key_delta();          // r.code(), r.error().message say why
@@ -39,15 +39,15 @@ if (XStatus r = view.try_apply_delta_verified<View>(d, cursor); !r) {
 const View& v = view.root<View>();       // read in place
 ```
 
-`TypedXBuffer<T>` has the same members without `<T>`. `apply_delta_verified`
+`XBuffer<T>` has the same members without `<T>`. `apply_delta_verified`
 throws what `try_apply_delta_verified` returns.
 
 On a trusted link (server to server, server to client) the receiver takes
-deltas through `XReceiver` (`xoffset_receiver.hpp`, section 3, "Trusted
+deltas through `XReceiver` (`xbuffer_receiver.hpp`, section 3, "Trusted
 links"), which checks only the delta's framing:
 
 ```cpp
-XReceiver<XLink::from_server> rx(XBuffer::maximum_capacity(1 << 20));
+XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
 if (XStatus r = rx.apply_delta<View>(view, d, cursor); !r) ask_sender_for_key_delta();
 ```
 
@@ -368,7 +368,7 @@ holds, so a full apply on the same cursor after admits (`apply_delta<T,
 XCheck::full>`, or `try_apply_delta_verified`) verifies the whole payload once
 and builds the map again; the map is never built over a payload that was
 only admitted. `XReceiver<XLink::from_client>` applies with the full check
-only (`admit` does not compile), and `XOFFSET_FORCE_FULL_CHECK=1` (the default
+only (`admit` does not compile), and `XBUFFER_FORCE_FULL_CHECK=1` (the default
 without `NDEBUG` and under ASan or TSan) makes admit the full check.
 
 ## 4. Guarantees
@@ -411,7 +411,7 @@ without `NDEBUG` and under ASan or TSan) makes admit the full check.
 - **Touch what you change** (only with `touched_only`): section 1.
 - **Same fingerprint on both ends.** Deltas carry no schema conversion. The
   fingerprint is checked on the key delta (`schema_mismatch`,
-  `root_type_mismatch`). The schema handshake (`xoffset_handshake.hpp`,
+  `root_type_mismatch`). The schema handshake (`xbuffer_handshake.hpp`,
   `examples/schema_handshake.cpp`) answers `same` only when both ends work in
   one generation: the same version, or versions of one add-only family, which
   have the same bytes and take the same deltas
@@ -471,7 +471,7 @@ that holds many replicas keeps one copy, warm in cache, instead of one per
 replica (`XDeltaCursor::release_scratch()` frees it); likewise the scratch
 of writing one (the changed blocks, the runs, the blocks to compare) is
 shared by a thread's baselines (`XDeltaBaseline::release()`). Where
-`XOFFSET_THREAD_CACHES` is 0 (GCC on MinGW and Cygwin) each cursor and
+`XBUFFER_THREAD_CACHES` is 0 (GCC on MinGW and Cygwin) each cursor and
 baseline keeps its own.
 
 Viewport-like model in `tests/test_delta_sync.cpp` (120 units in 128 stable

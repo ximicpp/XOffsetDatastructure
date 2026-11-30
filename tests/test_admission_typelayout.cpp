@@ -1,24 +1,24 @@
-// K0 admission cross test (C++26 only): XOffset's own admission
-// (xoffset_admission.hpp, walking the schema field interface) must give the
+// K0 admission cross test (C++26 only): XBuffer's own admission
+// (xbuffer_admission.hpp, walking the schema field interface) must give the
 // same answer as TypeLayout's is_byte_copy_safe, which the library used
 // before it stopped including TypeLayout.
 //
 // Compared per type: the recursive predicate (what a member walk sees), and
-// for everything but XOffset's containers the top-level trait as well. The
-// containers are specialized by XOffset (element must be admitted), which
+// for everything but XBuffer's containers the top-level trait as well. The
+// containers are specialized by XBuffer (element must be admitted), which
 // TypeLayout no longer sees.
 
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <boost/typelayout.hpp>
 #include "../tools/signature_catalog.hpp"
-#include "../bench/slg/include/slg/model_xoffset.hpp"
+#include "../bench/slg/include/slg/model_xbuffer.hpp"
 
 #include <array>
 #include <cstdint>
 #include <iostream>
 #include <utility>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace admission_cases {
     enum class Color : std::uint8_t { red, green };
@@ -63,17 +63,17 @@ namespace {
         const bool xo_walk = xo::admission_detail::byte_copy_safe<T>();
         const bool tl_walk = boost::typelayout::detail::is_byte_copy_safe_impl<T>();
         if (xo_walk != tl_walk) {
-            std::cout << "  MISMATCH " << name << ": XOffset walk " << xo_walk << ", TypeLayout " << tl_walk << "\n";
+            std::cout << "  MISMATCH " << name << ": XBuffer walk " << xo_walk << ", TypeLayout " << tl_walk << "\n";
             ++failures;
         }
         if (top_level && xo::is_byte_copy_safe_v<T> != boost::typelayout::is_byte_copy_safe_v<T>) {
-            std::cout << "  MISMATCH " << name << " (top level): XOffset " << xo::is_byte_copy_safe_v<T>
+            std::cout << "  MISMATCH " << name << " (top level): XBuffer " << xo::is_byte_copy_safe_v<T>
                       << ", TypeLayout " << boost::typelayout::is_byte_copy_safe_v<T> << "\n";
             ++failures;
         }
     }
 
-    // XOffset's containers: walk equal, top level = walk && element(s) admitted.
+    // XBuffer's containers: walk equal, top level = walk && element(s) admitted.
     template <class C, class... E>
     void container(const char* name) {
         same<C>(name, false);
@@ -88,9 +88,9 @@ namespace {
 
 int main() {
     using namespace admission_cases;
-#define XOFFSET_ADMISSION_SAME(Type, Name) same<Type>(Name);
-    XOFFSET_SIGNATURE_TYPE_LIST(XOFFSET_ADMISSION_SAME)
-#undef XOFFSET_ADMISSION_SAME
+#define XBUFFER_ADMISSION_SAME(Type, Name) same<Type>(Name);
+    XBUFFER_SIGNATURE_TYPE_LIST(XBUFFER_ADMISSION_SAME)
+#undef XBUFFER_ADMISSION_SAME
 
     same<bool>("bool"); same<char>("char"); same<std::byte>("byte"); same<std::int64_t>("i64");
     same<double>("f64"); same<long double>("long double"); same<char32_t>("char32");

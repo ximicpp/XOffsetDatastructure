@@ -7,19 +7,19 @@ validation `tools/local_validate.sh`). When changing the behavior of any promise
 fail first.
 
 There are two builds: the server's C++26 reflection build and the client's C++20/C++23 field-list build
-(`XOFFSET_RECORD`). Tests marked "reflection build only" do not compile in the field-list build
+(`XBUFFER_RECORD`). Tests marked "reflection build only" do not compile in the field-list build
 (`test-inventory.json` records them as `cxx26_only_not_built`); all other tests run in both builds.
 
 | Promise | Contents | Tests | What they test |
 |---|---|---|---|
 | K0 | Relocatable: the payload holds no absolute addresses, and after any change it can be moved as a whole to any address and read and written there | `test_type_safety` (reflection build only), `test_inheritance` | Types with raw pointers, member pointers, function pointers, vtables or `std::string`/`std::vector` are rejected by compile-time admission (`is_byte_copy_safe_v`) |
-| | | `test_admission_typelayout` (reflection build only) | XOffset's own admission agrees with TypeLayout's `is_byte_copy_safe_v` |
+| | | `test_admission_typelayout` (reflection build only) | XBuffer's own admission agrees with TypeLayout's `is_byte_copy_safe_v` |
 | | | `test_schema_describe` | In the field-list build, records with a field list are admitted as usual; types that cannot have a field list, such as `std::string` and polymorphic types, are not admitted |
-| | | Configure-time check `polymorphic_rejection` (`cmake/XOffsetBuildChecks.cmake`) | Calling `XBuffer::make<T>` with a polymorphic type must fail to compile with the error `Type is not byte-copy safe`; a positive control runs first to rule out a broken toolchain |
+| | | Configure-time check `polymorphic_rejection` (`cmake/XBufferBuildChecks.cmake`) | Calling `XUntypedBuffer::make<T>` with a polymorphic type must fail to compile with the error `Type is not byte-copy safe`; a positive control runs first to rule out a broken toolchain |
 | | | `test_stability_contract` (parts of K3 and K5), `test_v2_golden` | Load the output into a buffer at a new address, then read, modify and send again; write-read-write is byte-identical |
 | | | `test_clone`, `test_v2_fuzz` (copy check) | A modified buffer with holes is copied as a whole to another address with `clone()` / `clone_into()`, without a wire: bytes, free table and re-save are the same, and the same later changes produce the same bytes |
 | K1 | Schemas are plain C++ aggregates, no IDL: the server derives layout and fingerprint by reflection, the client adds one field-list line | `test_zero_boilerplate`, `test_reflection_core`, `test_reflection_advanced`, `test_type_signatures` (all reflection build only) | Aggregates can be created, read and saved with no boilerplate; reflection walks the members; signature text |
-| | | `test_schema_describe` | One set of `XOFFSET_RECORD` records (with derivation, enums, `std::array`, each container): in the reflection build the macro checks the field list entry by entry and the library's own field lists are compared with reflection; in the field-list build the signatures equal the fixed text written by reflection, and `save_verified` / `load_verified` round-trip |
+| | | `test_schema_describe` | One set of `XBUFFER_RECORD` records (with derivation, enums, `std::array`, each container): in the reflection build the macro checks the field list entry by entry and the library's own field lists are compared with reflection; in the field-list build the signatures equal the fixed text written by reflection, and `save_verified` / `load_verified` round-trip |
 | | | `schema_describe_*_fail` (omitted, order, duplicate, array, padding, enum, undescribed; the reflection build also has promise) | Missing, misordered or duplicate entries, members missed at arrays or padding, enums without a fixed underlying type, missing field lists, and violations of the plain-record promise fail the build with the expected error |
 | | | `describe_dump_slg` (reflection build only) | The field lists printed by `tools/describe_dump` via reflection equal those committed in `bench/slg` word for word |
 | | | `test_v2_golden` | The wire bytes of a fixed model are fixed (size + FNV-1a), and write-read-write is byte-identical |
@@ -38,7 +38,7 @@ There are two builds: the server's C++26 reflection build and the client's C++20
 | K7 | Object representation is the same across compilers and platforms; once a user schema's signature is pinned, a mismatch fails the build | `check_compat`, `check_signature_regeneration`, `check_signature_matrix` | The signatures of 3 test types on 4 target platforms match the baseline |
 | | | `test_cross_compiler_wire` + CI job `cross-compiler-wire` | The 5 corpus wires written by P2996 Clang and GCC 16 are byte-identical and pass `load_verified` on each other |
 | | | CI job `gcc16` | GCC 16 runs the full CTest |
-| | | `test_schema_pin`, `schema_pin_mismatch` | After a user schema's signature is pinned with `XOFFSET_PIN_SCHEMA`, compilation passes when the layout matches the pinned value; otherwise the build fails with an error containing `XOffset schema pin mismatch (K7)`. Both builds run them, so the build also fails on the clients' native compilers (NDK Clang, MSVC, clang-cl, MinGW GCC) |
+| | | `test_schema_pin`, `schema_pin_mismatch` | After a user schema's signature is pinned with `XBUFFER_PIN_SCHEMA`, compilation passes when the layout matches the pinned value; otherwise the build fails with an error containing `XBuffer schema pin mismatch (K7)`. Both builds run them, so the build also fails on the clients' native compilers (NDK Clang, MSVC, clang-cl, MinGW GCC) |
 
 ## K8 (core promise, since 2026-11-04)
 
@@ -48,7 +48,7 @@ client target runs `tools/native_targets.sh` once:
 
 | Check | What it tests | Status (internal-4.2.0 and internal-4.3.0) |
 |---|---|---|
-| Full CTest on the target (Release) | The tests of K0–K7 above that run in both builds pass on the target's compiler and standard library | Windows x64 (native MSVC 19.44 C++20 and C++23, 214/214 each), macOS 12.0 arm64 (Apple clang 21, C++20 and C++23, 214/214 each) and the iOS 14.0 simulator (Apple clang 21, C++20, 214/214) all pass on internal-4.2.0; physical real devices verified on 2026-11-24 with Wire 3.0: Android 11 arm64-v8a (NDK 27, 206/206) and iPhone 15 Pro Max arm64 (`minos 14.0`, `XOFFSET_USE_PMR=0`, 207/207) ([CLIENT_TARGETS.md](CLIENT_TARGETS.md), [DEVICE_TESTING.md](DEVICE_TESTING.md)). On internal-4.3.0 the cloud Wine/QEMU columns (MSVC 19.44 C++20 and C++23, clang-cl 19 and MinGW GCC 16 under Wine; Android NDK r29 and r30 under QEMU) pass 247/247 each plus 52 no-exceptions tests |
+| Full CTest on the target (Release) | The tests of K0–K7 above that run in both builds pass on the target's compiler and standard library | Windows x64 (native MSVC 19.44 C++20 and C++23, 214/214 each), macOS 12.0 arm64 (Apple clang 21, C++20 and C++23, 214/214 each) and the iOS 14.0 simulator (Apple clang 21, C++20, 214/214) all pass on internal-4.2.0; physical real devices verified on 2026-11-24 with Wire 3.0: Android 11 arm64-v8a (NDK 27, 206/206) and iPhone 15 Pro Max arm64 (`minos 14.0`, `XBUFFER_USE_PMR=0`, 207/207) ([CLIENT_TARGETS.md](CLIENT_TARGETS.md), [DEVICE_TESTING.md](DEVICE_TESTING.md)). On internal-4.3.0 the cloud Wine/QEMU columns (MSVC 19.44 C++20 and C++23, clang-cl 19 and MinGW GCC 16 under Wine; Android NDK r29 and r30 under QEMU) pass 247/247 each plus 52 no-exceptions tests |
 | Reading the reference corpus | All 27 corpus files written by the server's C++26 reflection build are accepted by the target's `load_verified` | Accepted by all of the targets above (27/27 Wire 3.0 files across Linux, Windows, macOS, iOS simulator, physical Android 11 and physical iPhone 15 Pro Max; on internal-4.3.0 also every cloud column, 8 builds, 64 reads) |
 | Writing the corpus, `diff -r` | The corpus written by the target is byte-identical to the reference | Byte-identical on all of the targets above |
 | Engine macros (`test_engine_macros`, `test_engine_macros_noexc`, in the full CTest) | The client headers build and run after the function-like macros engines define first (Unreal Engine's `check`, `verify`, `ensure`, `LIKELY`; Apple `AssertMacros.h`'s `check`, `verify`, `require`) | Added in internal-4.3.0; runs wherever the full CTest runs |
@@ -73,7 +73,7 @@ clients both compared with the server model after every message; rejection cases
 duplicate entries; including no-exception builds), `test_shared_delta_format` (byte-exact golden files for
 XS 2.0, the sender and both receive tiers), `fuzz_shared_delta` (pre-release ASan fuzz),
 `receiver_from_client_sync_fail` (`apply_sync` on `from_client` does not compile); the publisher (since
-4.0, `xoffset_shared_publisher.hpp`): `test_shared_delta_publisher` (a random world runs several ticks,
+4.0, `xbuffer_shared_publisher.hpp`): `test_shared_delta_publisher` (a random world runs several ticks,
 each message is received by full and admit clients and compared with the server; slot allocation order, no
 reuse within one message, spilling to the cold region and slot numbers above 255, reuse and growth of the
 march ring; including no-exception builds), `test_shared_delta_publisher_errors` (one error case per

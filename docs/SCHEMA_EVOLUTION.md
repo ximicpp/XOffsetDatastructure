@@ -15,14 +15,14 @@ wire is simply the wire written by the old program.
 
 | Header | Which end | Contents |
 | --- | --- | --- |
-| `xoffset_schema_family.hpp` (in `xoffsetdatastructure.hpp`) | Both | `XSpare<N>`, `XOFFSET_SCHEMA_FAMILY` (sections 2 to 5) |
-| `xoffset_handshake.hpp` | Both | Handshake messages `XSchemaHello` / `XSchemaHelloAck`, `make_schema_hello`, `accept_schema_hello`, `read_schema_ack`, `peek_wire_fingerprint` |
-| `xoffset_evolution.hpp` | Server or offline tool | Loading stored data of an older generation: `XOFFSET_SCHEMA_LINEAGE`, `evolve_load_verified`, `evolve`, hooks, `evolve_plan` (section 6) |
-| `xoffset_schema_freeze.hpp` | Server build | Optional: freezing a version at release, checking the lock file in CTest (section 7) |
+| `xbuffer_schema_family.hpp` (in `xbuffer.hpp`) | Both | `XSpare<N>`, `XBUFFER_SCHEMA_FAMILY` (sections 2 to 5) |
+| `xbuffer_handshake.hpp` | Both | Handshake messages `XSchemaHello` / `XSchemaHelloAck`, `make_schema_hello`, `accept_schema_hello`, `read_schema_ack`, `peek_wire_fingerprint` |
+| `xbuffer_evolution.hpp` | Server or offline tool | Loading stored data of an older generation: `XBUFFER_SCHEMA_LINEAGE`, `evolve_load_verified`, `evolve`, hooks, `evolve_plan` (section 6) |
+| `xbuffer_schema_freeze.hpp` | Server build | Optional: freezing a version at release, checking the lock file in CTest (section 7) |
 
-The first two compile in the C++20 field-list build (`XOFFSET_RECORD`) and the reflection build, with and
+The first two compile in the C++20 field-list build (`XBUFFER_RECORD`) and the reflection build, with and
 without exceptions; the field-name digest and every check are the same under both backends.
-`xoffset_evolution.hpp` and `xoffset_schema_freeze.hpp` need the C++26 reflection backend (GCC 16, P2996
+`xbuffer_evolution.hpp` and `xbuffer_schema_freeze.hpp` need the C++26 reflection backend (GCC 16, P2996
 Clang); including them under the field-list backend fails to compile.
 
 ## 1. The rule
@@ -103,7 +103,7 @@ if (!peer.accepted()) close();            // the ack names the refused root type
    lists:
 
 ```cpp
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 namespace game_v1 {  // as released: 24 and 40 bytes
 struct Hero { std::int32_t id{}; XString name; XSpare<8> spare{}; };
 struct Player { std::uint64_t uid{}; XVector<Hero> heroes; std::int32_t level{}; XSpare<16> spare{}; };
@@ -112,24 +112,24 @@ namespace game {     // the new version: star at byte 16 of Hero, vip at byte 24
 struct Hero { std::int32_t id{}; XString name; std::int32_t star{}; XSpare<4> spare{}; };
 struct Player { std::uint64_t uid{}; XVector<Hero> heroes; std::int32_t level{}; std::int64_t vip{}; XSpare<8> spare{}; };
 }
-XOFFSET_RECORD(game_v1::Hero, id, name, spare)
-XOFFSET_RECORD(game_v1::Player, uid, heroes, level, spare)
-XOFFSET_RECORD(game::Hero, id, name, star, spare)
-XOFFSET_RECORD(game::Player, uid, heroes, level, vip, spare)
-XOFFSET_REGISTER_SCHEMA_NAME(game_v1::Player, "game.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(game::Player, "game.Player")   // the same name: the fingerprint covers it
+XBUFFER_RECORD(game_v1::Hero, id, name, spare)
+XBUFFER_RECORD(game_v1::Player, uid, heroes, level, spare)
+XBUFFER_RECORD(game::Hero, id, name, star, spare)
+XBUFFER_RECORD(game::Player, uid, heroes, level, vip, spare)
+XBUFFER_REGISTER_SCHEMA_NAME(game_v1::Player, "game.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(game::Player, "game.Player")   // the same name: the fingerprint covers it
 
-XOFFSET_SCHEMA_FAMILY(game::Player, game_v1::Player)
+XBUFFER_SCHEMA_FAMILY(game::Player, game_v1::Player)
 ```
 
-- A family is a chain: each version names the one before it (`XOFFSET_SCHEMA_FAMILY(v3, v2)`,
-  `XOFFSET_SCHEMA_FAMILY(v2, v1)`). The check recurses through nested records and container elements, so
+- A family is a chain: each version names the one before it (`XBUFFER_SCHEMA_FAMILY(v3, v2)`,
+  `XBUFFER_SCHEMA_FAMILY(v2, v1)`). The check recurses through nested records and container elements, so
   one declaration on the root covers the tree; the nested records need none for whole wires and image
   deltas.
 - Declare it on every type whose numbering travels: the root (its fingerprint) and every record a shared
   delta (XS) sends as an entity or as the root record (its change bodies).
 - A version that breaks the rule does not compile. The message names the rule and the field, for example
-  `XOFFSET_SCHEMA_FAMILY: a field of the previous version moved to another offset; fields keep their place
+  `XBUFFER_SCHEMA_FAMILY: a field of the previous version moved to another offset; fields keep their place
   (at stats.def)` (C++26; C++20 and MSVC report each rule in its own `static_assert`).
   `schema_family_successor_v<New, Prev>` asks the same question without failing.
 - The versions of one family are one generation: never list two of them in one lineage (section 6).
@@ -213,9 +213,9 @@ through it:
 
 ```cpp
 // Global scope: the older generations whose stored data still loads, oldest first.
-XOFFSET_SCHEMA_LINEAGE(game::Player, game_g1::Player, game_g2::Player)
+XBUFFER_SCHEMA_LINEAGE(game::Player, game_g1::Player, game_g2::Player)
 
-TypedXBuffer<game::Player> p = evolve_load_verified<game::Player>(stored, XBuffer::maximum_capacity(1 << 24));
+XBuffer<game::Player> p = evolve_load_verified<game::Player>(stored, XUntypedBuffer::maximum_capacity(1 << 24));
 ```
 
 - Each entry is the **last** version of that generation's family (it names every field the generation
@@ -248,7 +248,7 @@ order:
 Fields the default rules cannot handle get a hook, one per pair of adjacent generations:
 
 ```cpp
-template <> struct XOffsetDatastructure::xevolve<game_g2::Player, game::Player> {
+template <> struct xbuffer::xevolve<game_g2::Player, game::Player> {
     static constexpr std::string_view handles[] = {"gold", "nick", "display_name"};
     static void upgrade(const game_g2::Player& from, game::Player& to, XEvolveContext& ctx) {
         to.gold = ctx.widen<std::int64_t>(from.gold);
@@ -285,24 +285,24 @@ types still fit what was released. The project links a small program of its own:
 
 ```cpp
 #include "game_schema.hpp"
-#include "xoffset_schema_freeze.hpp"
+#include "xbuffer_schema_freeze.hpp"
 int main(int argc, char** argv) {
-    return XOffsetDatastructure::schema_freeze_main<game::Player, game::Chat>(argc, argv);
+    return xbuffer::schema_freeze_main<game::Player, game::Chat>(argc, argv);
 }
 ```
 
 - `schema_freeze freeze <label> <namespace> <header> <lock>`: run at release; it writes the snapshot
-  header (with schema name registration and `XOFFSET_PIN_SCHEMA`, so changing a frozen type fails to
+  header (with schema name registration and `XBUFFER_PIN_SCHEMA`, so changing a frozen type fails to
   compile) and appends this version to the end of the lock file. Records and enums that did not change
   are not copied: the snapshot writes `using Item = game_v1::Item;`. Every record newly defined in the
-  snapshot has an `XOFFSET_RECORD` line, so clients without reflection (the C++20 field-list build) can
+  snapshot has an `XBUFFER_RECORD` line, so clients without reflection (the C++20 field-list build) can
   include the snapshot directly and work in that version; C++26 builds check these lines with reflection.
   `tests/test_schema_snapshot.cpp` checks this in every build and verifies that the fingerprint and
   field-name digest computed by the client match the lock file.
 - `schema_freeze check <lock>`: put it in CTest so it runs on every build. It fails when a root type has a
   frozen fingerprint under field names of no version of its family (a rename), and when its fingerprint
   changed since the last frozen version while it declares neither a family with that version
-  (`XOFFSET_SCHEMA_FAMILY`) nor a new generation after it (`XOFFSET_SCHEMA_LINEAGE`). It reports each root
+  (`XBUFFER_SCHEMA_FAMILY`) nor a new generation after it (`XBUFFER_SCHEMA_LINEAGE`). It reports each root
   as equal to, adding fields to, or a new generation after the last frozen version.
 - An `XVariant` field is written with every alternative and every `XVariantSpare<N, A>` reserve, in the
   declared order, so the snapshot has the same signature.

@@ -1,5 +1,5 @@
 // Decision-first production API regression; root executes normal/SAN only.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <array>
 #include <atomic>
 #include <cstdlib>
@@ -79,7 +79,7 @@ void* operator new[](std::size_t n,std::align_val_t a,const std::nothrow_t&) noe
 void operator delete(void* p,std::align_val_t,const std::nothrow_t&) noexcept { host::release(p,true); }
 void operator delete[](void* p,std::align_val_t,const std::nothrow_t&) noexcept { host::release(p,true); }
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace fd = xo::fixed_detail;
 namespace track {
 inline bool active = false;
@@ -99,12 +99,12 @@ struct EraseRecord {
         }
     }
 };
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct is_byte_copy_safe<EraseRecord> : std::true_type {};
 }
 // User-provided destructor makes this outer class nonimplicit-lifetime. The
 // explicit customization, not member-only placement, starts the COMPLETE T.
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct StableEraseRelocator<EraseRecord> {
     static constexpr bool enabled = true;
     static void relocate_construct(EraseRecord* destination, EraseRecord& source) noexcept {
@@ -124,10 +124,10 @@ template<> struct StableEraseRelocator<EraseRecord> {
 struct ImplicitNested { xo::XString first; xo::XString second; };
 struct ImplicitRecord { std::uint32_t id{}; xo::XString name; xo::XVector<std::uint32_t> values;
                         ImplicitNested nested; std::uint32_t raw[3]{}; };
-XOFFSET_RECORD_DERIVED(ImplicitNested, (), first, second)
-XOFFSET_RECORD_DERIVED(EraseRecord, (), id, name, values)
-XOFFSET_RECORD_DERIVED(ImplicitRecord, (), id, name, values, nested, raw)
-namespace XOffsetDatastructure {
+XBUFFER_RECORD_DERIVED(ImplicitNested, (), first, second)
+XBUFFER_RECORD_DERIVED(EraseRecord, (), id, name, values)
+XBUFFER_RECORD_DERIVED(ImplicitRecord, (), id, name, values, nested, raw)
+namespace xbuffer {
 // Audited source above has no bases or [[no_unique_address]]. Offsets below
 // independently confirm non-overlap for the actual compiler's ordinary layout.
 template<> struct StableEraseOrdinaryMembers<ImplicitRecord> : std::true_type {};
@@ -141,29 +141,29 @@ struct VolatileRecord { volatile std::uint32_t value; };
 struct OwningBase { xo::XString value; };
 struct DerivedOwning : OwningBase { std::uint32_t id; };
 struct OverlapUnapproved { [[no_unique_address]] xo::XString value; };
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct StableEraseOrdinaryMembers<VolatileRecord> : std::true_type {};
 template<> struct StableEraseOrdinaryMembers<DerivedOwning> : std::true_type {};
 }
 struct UncustomizedRecord { xo::XString name; ~UncustomizedRecord() noexcept {} };
 struct OptedUserDestructor { xo::XString name; ~OptedUserDestructor() noexcept {} };
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct StableEraseOrdinaryMembers<OptedUserDestructor> : std::true_type {};
 }
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct is_byte_copy_safe<UncustomizedRecord> : std::true_type {};
 template<> struct is_byte_copy_safe<OptedUserDestructor> : std::true_type {};
 }
 struct EraseRoot { xo::XVector<EraseRecord> records; xo::XVector<std::uint32_t> numbers;
                    xo::XVector<ImplicitRecord> implicit_records; };
-XOFFSET_RECORD_DERIVED(OwningBase, (), value)
-XOFFSET_RECORD_DERIVED(VolatileRecord, (), value)
-XOFFSET_RECORD_DERIVED(DerivedOwning, (OwningBase), id)
-XOFFSET_RECORD_DERIVED(OverlapUnapproved, (), value)
-XOFFSET_RECORD_DERIVED(UncustomizedRecord, (), name)
-XOFFSET_RECORD_DERIVED(OptedUserDestructor, (), name)
-XOFFSET_RECORD_DERIVED(EraseRoot, (), records, numbers, implicit_records)
-XOFFSET_REGISTER_SCHEMA_NAME(EraseRoot,"four-paths.stable-erase.v1")
+XBUFFER_RECORD_DERIVED(OwningBase, (), value)
+XBUFFER_RECORD_DERIVED(VolatileRecord, (), value)
+XBUFFER_RECORD_DERIVED(DerivedOwning, (OwningBase), id)
+XBUFFER_RECORD_DERIVED(OverlapUnapproved, (), value)
+XBUFFER_RECORD_DERIVED(UncustomizedRecord, (), name)
+XBUFFER_RECORD_DERIVED(OptedUserDestructor, (), name)
+XBUFFER_RECORD_DERIVED(EraseRoot, (), records, numbers, implicit_records)
+XBUFFER_REGISTER_SCHEMA_NAME(EraseRoot,"four-paths.stable-erase.v1")
 struct Always { template<class T> bool operator()(const T&) const { return true; } };
 template<class V> concept Erasable = requires(V& values) { values.stable_erase_if(Always{}); };
 struct ThrowingDestructor { ~ThrowingDestructor() noexcept(false) {} };
@@ -172,7 +172,7 @@ static_assert(Erasable<xo::XVector<EraseRecord>>);
 static_assert(!Erasable<xo::XVector<ThrowingDestructor>>);
 static_assert(!Erasable<xo::XVector<std::string>>);
 static_assert(!Erasable<xo::XVector<UncustomizedRecord>>);
-#if XOFFSET_SCHEMA_REFLECTION // its user destructor is a promise without reflection (XString member)
+#if XBUFFER_SCHEMA_REFLECTION // its user destructor is a promise without reflection (XString member)
 static_assert(!Erasable<xo::XVector<OptedUserDestructor>>);
 #endif
 static_assert(!fd::stable_erase_supported<volatile std::uint32_t>());
@@ -186,18 +186,18 @@ static_assert(!std::is_implicit_lifetime_v<EraseRecord>);
 // does not assert a different value for the actual SDK's std builtin trait.
 static_assert(std::is_aggregate_v<ImplicitRecord>);
 static_assert(fd::stable_erase_implicit_lifetime<ImplicitRecord>());
-#if XOFFSET_SCHEMA_REFLECTION // its user destructor is a promise without reflection (XString member)
+#if XBUFFER_SCHEMA_REFLECTION // its user destructor is a promise without reflection (XString member)
 static_assert(!fd::stable_erase_implicit_lifetime<OptedUserDestructor>());
 #endif
-static_assert(XOffsetDatastructure::is_byte_copy_safe_v<ImplicitRecord>);
+static_assert(xbuffer::is_byte_copy_safe_v<ImplicitRecord>);
 static_assert(xo::is_wire_admitted_v<EraseRoot>);
 static_assert(Erasable<xo::XVector<ImplicitRecord>>);
 
 namespace {
 void need(bool value,const char* message) { if (!value) throw std::runtime_error(message); }
-auto policy() { return xo::XBuffer::maximum_capacity(4u<<20).with_growth(xo::XGrowPolicy::Automatic); }
+auto policy() { return xo::XUntypedBuffer::maximum_capacity(4u<<20).with_growth(xo::XGrowPolicy::Automatic); }
 auto make(unsigned count=17) {
-    auto buffer=xo::XBuffer::create<EraseRoot>(65536,policy());
+    auto buffer=xo::XUntypedBuffer::create<EraseRoot>(65536,policy());
     auto& root=buffer.root<EraseRoot>();
     root.records.resize(count); root.numbers.resize(count);
     for(unsigned i=0;i<count;++i) {
@@ -270,12 +270,12 @@ void stable_values_payloads_and_counts() {
             need(track::destructors[id]==expected,"removed/moved-source destructor count differs");
         }
         auto wire=buffer.save_verified<EraseRoot>();
-        auto loaded=xo::XBuffer::load_verified<EraseRoot>(wire,policy());
+        auto loaded=xo::XUntypedBuffer::load_verified<EraseRoot>(wire,policy());
         need(loaded.root<EraseRoot>().records.size()==kept,"reload size differs");
         for(unsigned i=0;i<kept;++i)verify(loaded.root<EraseRoot>().records[i],survivors[i]);
         // Both old and reloaded containers remain mutable under public APIs.
         loaded.root<EraseRoot>().records.emplace_back().name="usable-after-erase";
-        auto twice=xo::XBuffer::load_verified<EraseRoot>(loaded.save_verified<EraseRoot>(),policy());
+        auto twice=xo::XUntypedBuffer::load_verified<EraseRoot>(loaded.save_verified<EraseRoot>(),policy());
         need(twice.root<EraseRoot>().records.size()==kept+1 &&
              twice.root<EraseRoot>().records.back().name=="usable-after-erase","post-reload mutation failed");
     }
@@ -316,13 +316,13 @@ void implicit_outer_lifetime_path() {
              r.nested.first.data()==nested[id][0] && r.nested.second.data()==nested[id][1],
              "ordinary nested outer lifetime/rebase differs");
         for(unsigned j=0;j<3;++j)need(r.raw[j]==id*10+j,"trivial array contents differ");}
-    auto loaded=xo::XBuffer::load_verified<EraseRoot>(buffer.save_verified<EraseRoot>(),policy());
+    auto loaded=xo::XUntypedBuffer::load_verified<EraseRoot>(buffer.save_verified<EraseRoot>(),policy());
     need(loaded.root<EraseRoot>().implicit_records.size()==7,"implicit aggregate reload failed");
 }
-xo::XBuffer* handler_source{};xo::XBuffer* handler_destination{};
+xo::XUntypedBuffer* handler_source{};xo::XUntypedBuffer* handler_destination{};
 void move_owner_handler() { *handler_destination=std::move(*handler_source); }
 void bitmap_new_handler_owner_move() {
-    auto source=make();xo::XBuffer destination;
+    auto source=make();xo::XUntypedBuffer destination;
     auto& records=source.root<EraseRoot>().records;const auto* payload=records[3].name.data();
     handler_source=&source;handler_destination=&destination;
     const auto old=std::set_new_handler(move_owner_handler);
@@ -333,7 +333,7 @@ void bitmap_new_handler_owner_move() {
     need(host::handler_calls==1 && host::failures==1 && removed==3,"real bitmap new_handler path not exercised");
     const auto& retained=destination.root<EraseRoot>().records;
     need(retained.size()==14 && retained[0].id==3 && retained[0].name.data()==payload,"owner move invalidated payload or witness");
-    auto reloaded=xo::XBuffer::load_verified<EraseRoot>(destination.save_verified<EraseRoot>(),policy());
+    auto reloaded=xo::XUntypedBuffer::load_verified<EraseRoot>(destination.save_verified<EraseRoot>(),policy());
     need(reloaded.root<EraseRoot>().records.front().id==3,"moved owner result failed verified reload");
 }
 }

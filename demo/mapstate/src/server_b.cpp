@@ -3,7 +3,7 @@
 // Blocking single-connection loop. B owns no state across steps: every
 // StepReq is verified into an arena, advanced one step in place inside that
 // arena, saved and returned. B never advances anything on its own.
-//   --buffers fresh: load_verified into a new XBuffer, save_verified, destroy.
+//   --buffers fresh: load_verified into a new XUntypedBuffer, save_verified, destroy.
 //   --buffers reuse: reload_verified into the one buffer B keeps,
 //                    save_verified_into a kept string; payload strings are
 //                    handed back to the connection. Same bytes either way.
@@ -112,7 +112,7 @@ int run(const Options& opt) {
     std::fprintf(stderr, "b: A connected, buffers=%s\n", buffer_mode_name(opt.buffers));
 
     const bool reuse = opt.buffers == BufferMode::Reuse;
-    XBuffer kept;          // reuse: the one arena every step is reloaded into
+    XUntypedBuffer kept;          // reuse: the one arena every step is reloaded into
     bool kept_ready = false;
     std::string out;       // reuse: the output string, capacity kept
     std::uint64_t steps = 0;
@@ -129,13 +129,13 @@ int run(const Options& opt) {
         rec.add("b.in_bytes", double(req.payload.size()));
 
         metrics::Stopwatch sw;
-        XBuffer fresh;
-        XBuffer& buf = reuse ? kept : fresh;
+        XUntypedBuffer fresh;
+        XUntypedBuffer& buf = reuse ? kept : fresh;
         try {
             if (reuse && kept_ready) {
                 kept.reload_verified<UnitStateBatch>(req.payload);
             } else {
-                buf = XBuffer::load_verified<UnitStateBatch>(req.payload, cap_batch());
+                buf = XUntypedBuffer::load_verified<UnitStateBatch>(req.payload, cap_batch());
                 kept_ready = reuse;
             }
         } catch (const std::exception& e) {
@@ -183,7 +183,7 @@ int run(const Options& opt) {
             conn.recycle_rx(std::move(req.payload));
         } else {
             sw.restart();
-            fresh = XBuffer();
+            fresh = XUntypedBuffer();
             std::string().swap(req.payload);
             std::string().swap(out);
             rec.add("b.destroy_us", sw.us());

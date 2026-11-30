@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extra tables for the premises sweep: bytes, XOffset cost vs wire bytes, dirt crossovers
+"""Extra tables for the premises sweep: bytes, XBuffer cost vs wire bytes, dirt crossovers
 by interpolation between observed points.  usage: sweep_extra.py RAW_DIR > extra.md"""
 import math
 import os
@@ -14,7 +14,7 @@ def main():
     ns, info = load(sys.argv[1])
     procs = sorted({p for d in ns.values() for p in d})
 
-    print("## Bytes (report only): zstd-3, XOffset ÷ rival\n")
+    print("## Bytes (report only): zstd-3, XBuffer ÷ rival\n")
     rivals = ["zpp_bits", "cista_raw_unchecked", "flatbuffers_noverify", "protobuf", "cereal"]
     print("| k | XO raw | XO zstd | " + " | ".join(f"{SHORT[r]} zstd" for r in rivals) + " | " + " | ".join(f"÷ {SHORT[r]}" for r in rivals) + " | XO raw ÷ zpp raw |")
     print("|" + " --- |" * (3 + 2 * len(rivals) + 1))
@@ -40,8 +40,8 @@ def main():
             print(f"| {s} | {d} | {xi['bytes']:.0f} | {xi['bytes_z']:.0f} | {xi['bytes_zero_runs']:.0f} | {xi['bytes_compact_z']:.0f} | {zz:.0f} | {xi['bytes_z'] / zz:.2f} | {xi['bytes_compact_z'] / zz:.2f} |")
     print()
 
-    # XOffset cost as a function of wire bytes (all clean and dirty points)
-    print("## XOffset admit send+receive cost vs wire bytes (every clean and dirty sender)\n")
+    # XBuffer cost as a function of wire bytes (all clean and dirty points)
+    print("## XBuffer admit send+receive cost vs wire bytes (every clean and dirty sender)\n")
     print("| source | wire B | 3 × wire (working set) | admit ns | B per ns | full ns |")
     print("| --- | ---: | ---: | ---: | ---: | ---: |")
     pts = []

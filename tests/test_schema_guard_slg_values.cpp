@@ -4,7 +4,7 @@
 #include <array>
 #include <limits>
 template<class T,class F> void check(F mutate) {
-    using B=XOffsetDatastructure::TypedXBuffer<T>;
+    using B=xbuffer::XBuffer<T>;
     auto a=B::create(1u<<20,xsg_slg::cap()), b=B::create(1u<<20,xsg_slg::cap());
     xsg_slg::fill(a.plain_root()); xsg_slg::fill(b.plain_root());
     if(!xsg_slg::values_equal(a.plain_root(),b.plain_root())) fail("semantic comparison rejected equal roots");

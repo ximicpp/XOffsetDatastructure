@@ -1,4 +1,4 @@
-# XOffsetDatastructure Image and Wire Format
+# XBuffer Image and Wire Format
 
 This document describes wire format 3.0. A buffer's memory and its wire are
 the same bytes: the image. A dense wire is the image as it is; a sparse wire
@@ -64,7 +64,7 @@ a string's, but a type that int and unsigned element stores cannot alias, so a
 
 **Owner by address.** A head does not name the image it belongs to; that is
 the image it lies in. `detail::OwnerMap` keeps one byte per 4 MiB granule of
-the 48-bit address space: 0 for no XOffset region, otherwise bit 7 is set and
+the 48-bit address space: 0 for no XBuffer region, otherwise bit 7 is set and
 bits 0..5 give k, the region's alignment exponent. Every region (a slot, or a
 VM mapping) starts at a 2^k boundary with the 64-byte host header, and its
 image of at most 2^k bytes follows, so the image base of an image address
@@ -127,7 +127,7 @@ after the last one) load as zero bytes; the receiver writes the header with
 `extent_count` 0. The loaded image is then checked exactly like a dense one.
 
 **Versions.** A reader reads the first four bytes before anything else: a
-buffer shorter than 4 bytes or not starting with `XO` is `not an XOffset wire
+buffer shorter than 4 bytes or not starting with `XO` is `not an XBuffer wire
 (bad magic)`; `XOFFV1` and `XOFFV2` (the 2.0 header) are named as formats 1
 and 2.0; any other version bytes M.m give `wire format M.m is not supported;
 this build reads 3.0`. A `header_bytes` other than 40 is `unsupported header

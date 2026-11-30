@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-'''Compile-time XOffset schema gate. Does not run target programs or test wire.'''
+'''Compile-time XBuffer schema gate. Does not run target programs or test wire.'''
 import argparse
 import hashlib
 import json
@@ -28,7 +28,7 @@ IMAGES = {
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def verify_dependencies():
-    lock = (ROOT / "cmake/XOffsetDependencyLock.cmake").read_text(encoding="utf-8")
+    lock = (ROOT / "cmake/XBufferDependencyLock.cmake").read_text(encoding="utf-8")
     entries = re.findall(r'"(external/[^"|]+)\|([0-9a-f]{64})"', lock)
     if len(entries) != 14:
         return False, [{"error": "expected 11 locked trees and 3 licenses"}]
@@ -156,7 +156,7 @@ def execute(target, config, catalog, out, pull):
             "reason": "" if rc == 0 else (error_line[:300] or "See log; failure is not a platform pass")}
 def report(results, out, meta):
     record = {"format": 1, "metadata": meta, "targets": results,
-              "scope": {"layout": "compile-time XOffset pin, TypeLayout pin and byte-copy safety",
+              "scope": {"layout": "compile-time XBuffer pin, TypeLayout pin and byte-copy safety",
                         "target_execution": "NOT_RUN",
                         "cross_platform_wire": "NOT_RUN",
                         "semantic_scope": "declared field-name/order and explicit catalog assertions only; other business semantics NOT_RUN"}}
@@ -195,13 +195,13 @@ def main():
     rc, git = run(["git", "rev-parse", "HEAD"], 20)
     rc2, dirty = run(["git", "status", "--porcelain"], 20)
     version_rc, version = run([args.clang, "--version"], 20) if args.clang else (None, "")
-    source_files = ["xoffsetdatastructure.hpp", "xoffset_core_lifetime.hpp",
-                    "xoffset_virtual_memory.hpp", "xoffset_slot_storage.hpp", "xoffset_config.hpp",
-                    "xoffset_version.hpp",
-                    "xoffset_arena.hpp", "xoffset_containers.hpp", "xoffset_wire.hpp",
-                    "xoffset_schema_hash.hpp", "xoffset_buffer.hpp", "xoffset_compactor.hpp",
-                    "xoffset_registration.hpp",
-                    "cmake/XOffsetDependencyLock.cmake"]
+    source_files = ["xbuffer.hpp", "xbuffer_core_lifetime.hpp",
+                    "xbuffer_virtual_memory.hpp", "xbuffer_slot_storage.hpp", "xbuffer_config.hpp",
+                    "xbuffer_version.hpp",
+                    "xbuffer_arena.hpp", "xbuffer_containers.hpp", "xbuffer_wire.hpp",
+                    "xbuffer_schema_hash.hpp", "xbuffer_buffer.hpp", "xbuffer_compactor.hpp",
+                    "xbuffer_registration.hpp",
+                    "cmake/XBufferDependencyLock.cmake"]
     meta = {"source": str(ROOT), "git_head": git.strip() if rc == 0 else None,
             "git_status": dirty if rc2 == 0 else "unavailable",
             "source_sha256": {name: sha(ROOT / name) for name in source_files},

@@ -13,7 +13,7 @@
 //   - stale entries (a head moved by its outer vector, its element destroyed,
 //     its block reused): no crash, and every wire passes the checked load
 //     with the source's contents.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace sw {
 struct alignas(8) Cell {
@@ -45,14 +45,14 @@ struct Root {
     xo::XMap<std::uint64_t, std::uint64_t> map;
 };
 } // namespace sw
-XOFFSET_RECORD_DERIVED(sw::Cell, (), a, b)
-XOFFSET_RECORD_DERIVED(sw::Rec, (), id, data)
-XOFFSET_RECORD_DERIVED(sw::Root, (), id, values, cells, few, records, map)
-XOFFSET_ORDINARY_RECORDS(sw::Cell, sw::Rec, sw::Root)
-XOFFSET_REGISTER_SCHEMA_NAME(sw::Root, "test.spare_watch.root")
+XBUFFER_RECORD_DERIVED(sw::Cell, (), a, b)
+XBUFFER_RECORD_DERIVED(sw::Rec, (), id, data)
+XBUFFER_RECORD_DERIVED(sw::Root, (), id, values, cells, few, records, map)
+XBUFFER_ORDINARY_RECORDS(sw::Cell, sw::Rec, sw::Root)
+XBUFFER_REGISTER_SCHEMA_NAME(sw::Root, "test.spare_watch.root")
 
 namespace {
-using Buffer = xo::TypedXBuffer<sw::Root>;
+using Buffer = xo::XBuffer<sw::Root>;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "test_spare_watch FAILED: " << message << "\n";
@@ -65,7 +65,7 @@ constexpr xo::XSaveOptions kDense{.emission = xo::XWireEmission::dense};
 constexpr xo::XSaveOptions kElide{.emission = xo::XWireEmission::zero_runs};
 
 Buffer fresh() {
-    auto b = Buffer::create(1u << 14, xo::XBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
+    auto b = Buffer::create(1u << 14, xo::XUntypedBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
     b.plain_root().id = 42;
     return b;
 }
@@ -117,7 +117,7 @@ void received_same(Buffer& b, const std::string& wire, const std::string& where)
 // `expected`.
 void check_entries(Buffer& b, const std::string& expected, const std::string& where) {
     need(b.save_verified() == expected, where + ": save_verified");
-    need(b.XBuffer::save_verified<sw::Root>() == expected, where + ": XBuffer::save_verified");
+    need(b.XUntypedBuffer::save_verified<sw::Root>() == expected, where + ": XUntypedBuffer::save_verified");
     std::string out;
     b.save_verified_into(out);
     need(out == expected, where + ": save_verified_into (empty output)");

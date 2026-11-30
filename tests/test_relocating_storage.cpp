@@ -1,7 +1,7 @@
 // XGrowPolicy::Relocating storage (3.6 growth policy, PR 1): a 1 MiB first
 // reservation that is not zeroed, growth in place inside it, make_room()/grow()
 // moving the payload to a larger reservation (servers: the whole maximum;
-// XOFFSET_RELOCATE_STEP_BYTES: that step, then doubling), small first
+// XBUFFER_RELOCATE_STEP_BYTES: that step, then doubling), small first
 // reservations moving through larger slots, address-space fallback, clone,
 // save/load and policy changes. Built twice: as is, and with a 4 MiB step
 // (the phone rule) as test_relocating_storage_step.
@@ -11,8 +11,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 
 struct RelocRoot {
     std::uint64_t id{};
@@ -21,8 +21,8 @@ struct RelocRoot {
     XVector<XString> labels;
     XMap<std::int32_t, std::int32_t> map;
 };
-XOFFSET_RECORD_DERIVED(RelocRoot, (), id, name, values, labels, map)
-XOFFSET_REGISTER_SCHEMA_NAME(RelocRoot, "test.RelocRoot")
+XBUFFER_RECORD_DERIVED(RelocRoot, (), id, name, values, labels, map)
+XBUFFER_REGISTER_SCHEMA_NAME(RelocRoot, "test.RelocRoot")
 
 namespace {
 int failures = 0;
@@ -38,7 +38,7 @@ constexpr bool kSlots = XBufferCore::SLOT_MAX != 0;
 
 // Pushes `n` values through raw references, making room first whenever the
 // next push could need a new block (what a proxy's slow path does).
-bool push_values(XBuffer& b, std::uint32_t from, std::uint32_t n) {
+bool push_values(XUntypedBuffer& b, std::uint32_t from, std::uint32_t n) {
     for (std::uint32_t i = 0; i < n; ++i) {
         auto* r = &b.root<RelocRoot>();
         if (r->values.size() == r->values.capacity()) {
@@ -52,7 +52,7 @@ bool push_values(XBuffer& b, std::uint32_t from, std::uint32_t n) {
     return true;
 }
 
-bool values_are(XBuffer& b, std::uint32_t from, std::uint32_t n) {
+bool values_are(XUntypedBuffer& b, std::uint32_t from, std::uint32_t n) {
     auto& r = b.root<RelocRoot>();
     if (r.values.size() != n) return false;
     for (std::uint32_t i = 0; i < n; ++i)
@@ -60,7 +60,7 @@ bool values_are(XBuffer& b, std::uint32_t from, std::uint32_t n) {
     return true;
 }
 
-void fill_misc(XBuffer& b) {
+void fill_misc(XUntypedBuffer& b) {
     auto& r = b.root<RelocRoot>();
     r.id = 77;
     r.name = std::string(300, 'n');
@@ -68,7 +68,7 @@ void fill_misc(XBuffer& b) {
     for (int i = 0; i < 100; ++i) r.map.try_emplace(i * 7 % 101, i);
 }
 
-bool misc_ok(XBuffer& b) {
+bool misc_ok(XUntypedBuffer& b) {
     auto& r = b.root<RelocRoot>();
     if (r.id != 77 || r.name != std::string(300, 'n') || r.labels.size() != 8 || r.map.size() != 100) return false;
     for (int i = 0; i < 8; ++i)
@@ -82,7 +82,7 @@ bool misc_ok(XBuffer& b) {
 
 void test_first_reservation() {
     std::cout << "first reservation\n";
-    auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     need(b.growth_policy() == XGrowPolicy::Relocating, "policy");
     need(b.maximum_capacity() == XBufferCore::MAX_PAYLOAD, "default maximum is the format limit");
     need(!b.address_stable(), "a relocating buffer is not address stable");
@@ -101,7 +101,7 @@ void test_first_reservation() {
     while (b.get_size() + 4 * 1024 < b.reservation_limit()) r.values.push_back(pushed++);
     need(b.data() == base && b.epoch() == epoch, "growth inside the reservation keeps the address");
     need(values_are(b, 0, pushed) && misc_ok(b), "content after in-place growth");
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     // A raw container operation cannot move the buffer: past the reservation
     // it fails (XBadAlloc) and changes nothing.
     bool threw = false;
@@ -135,24 +135,24 @@ void test_first_reserve_rule() {
         static_assert(XBufferCore::relocating_first_reserve(512 * KiB) == 1024 * KiB - 64);
     }
     // create's initial size and a load's payload pick the slot.
-    auto b = XBuffer::create<RelocRoot>(64 * KiB, XBuffer::relocating());
+    auto b = XUntypedBuffer::create<RelocRoot>(64 * KiB, XUntypedBuffer::relocating());
     need(b.reservation_limit() >= XBufferCore::relocating_first_reserve(64 * KiB), "sized from the initial size");
     if (kSlots) need(b.reservation_limit() == XBufferCore::relocating_first_reserve(64 * KiB), "a 128 KiB slot");
-    auto big = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    auto big = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     need(push_values(big, 0, 50000), "200 KB of values");
     const auto w = big.save_verified<RelocRoot>();
-    auto l = XBuffer::load_verified<RelocRoot>(w, XBuffer::relocating());
+    auto l = XUntypedBuffer::load_verified<RelocRoot>(w, XUntypedBuffer::relocating());
     need(l.reservation_limit() >= XBufferCore::relocating_first_reserve(l.get_size()), "load sized from the payload");
     if (kSlots) need(l.reservation_limit() == XBufferCore::relocating_first_reserve(l.get_size()), "load slot");
     need(values_are(l, 0, 50000), "loaded content");
     // with_reserve still decides.
-    auto r = XBuffer::create<RelocRoot>(256, XBuffer::relocating().with_reserve(1024 * KiB));
+    auto r = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating().with_reserve(1024 * KiB));
     if (kSlots) need(r.reservation_limit() == XBufferCore::RELOCATING_RESERVE, "with_reserve overrides the rule");
 }
 
 void test_make_room_moves() {
     std::cout << "make_room moves\n";
-    auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     fill_misc(b);
     const char* base = b.data();
     const auto epoch = b.epoch();
@@ -180,7 +180,7 @@ void test_make_room_moves() {
 
 void test_small_reserve() {
     std::cout << "small first reservation\n";
-    auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating().with_reserve(4096));
+    auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating().with_reserve(4096));
     if (kSlots) need(b.reservation_limit() == 4096 - 64, "a 4 KiB slot");
     std::vector<std::size_t> limits{b.reservation_limit()};
     std::uint32_t pushed = 0;
@@ -203,7 +203,7 @@ void test_small_reserve() {
 void test_small_maximum() {
     std::cout << "small maximum\n";
     const std::size_t cap = 16u << 20;
-    auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating(cap));
+    auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating(cap));
     need(push_values(b, 0, 1000000), "4 MB of values under a 16 MiB maximum");
     need(b.reservation_limit() == cap || XBufferCore::RELOCATE_STEP != 0, "moved to the maximum");
     need(!push_values(b, 1000000, 4000000), "past the maximum fails");
@@ -213,7 +213,7 @@ void test_small_maximum() {
 
 void test_address_space_fallback() {
     std::cout << "address space fallback\n";
-    auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     fill_misc(b);
     need(push_values(b, 0, 50000), "push inside the slot");
     need(b.storage_kind() == XStorageKind::MovableSlot || !kSlots, "still in the slot");
@@ -233,7 +233,7 @@ void test_address_space_fallback() {
 void test_failure_changes_nothing() {
     std::cout << "failed move\n";
     const std::size_t cap = 3u << 20;
-    auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating(cap));
+    auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating(cap));
     fill_misc(b);
     need(push_values(b, 0, 50000), "push");
     need(b.storage_kind() == XStorageKind::MovableSlot || !kSlots, "still in the slot");
@@ -257,8 +257,8 @@ void test_failure_changes_nothing() {
 
 void test_wire_and_clone() {
     std::cout << "wire, clone, load\n";
-    auto a = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
-    auto ref = XBuffer::create<RelocRoot>(256, XBuffer::maximum_capacity(64u << 20).with_growth(XGrowPolicy::Automatic));
+    auto a = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
+    auto ref = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::maximum_capacity(64u << 20).with_growth(XGrowPolicy::Automatic));
     fill_misc(a);
     fill_misc(ref);
     need(push_values(a, 3, 400000), "push");
@@ -267,13 +267,13 @@ void test_wire_and_clone() {
     need(a.storage_kind() == XStorageKind::Vm || XBufferCore::RELOCATE_STEP != 0 || !kSlots, "moved");
     const auto wa = a.save_verified<RelocRoot>();
     const auto wr = ref.save_verified<RelocRoot>();
-#if !defined(XOFFSET_STRESS_RELOCATE)
+#if !defined(XBUFFER_STRESS_RELOCATE)
     need(wa == wr, "same wire as an Automatic buffer");
 #else
     // Stress mode regrows a Relocating buffer's containers into fresh blocks:
     // another layout of the same content.
     (void)wr;
-    auto same = XBuffer::load_verified<RelocRoot>(wa);
+    auto same = XUntypedBuffer::load_verified<RelocRoot>(wa);
     need(values_are(same, 3, 400000), "same content as an Automatic buffer");
 #endif
 
@@ -282,40 +282,40 @@ void test_wire_and_clone() {
     need(values_are(c, 3, 400000) && misc_ok(c), "clone content");
     need(push_values(c, 3 + 400000, 100000) && values_are(c, 3, 500000), "clone grows");
 
-    auto l = XBuffer::load_verified<RelocRoot>(wa, XBuffer::relocating());
+    auto l = XUntypedBuffer::load_verified<RelocRoot>(wa, XUntypedBuffer::relocating());
     need(l.growth_policy() == XGrowPolicy::Relocating, "load keeps the policy");
     need(values_are(l, 3, 400000) && misc_ok(l), "loaded content");
     need(push_values(l, 3 + 400000, 1u << 20) && values_are(l, 3, 400000 + (1u << 20)), "loaded buffer grows");
 
     // A small wire loads into the first slot.
-    auto s = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    auto s = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     fill_misc(s);
     const auto ws = s.save_verified<RelocRoot>();
-    auto ls = XBuffer::load_verified<RelocRoot>(ws, XBuffer::relocating());
+    auto ls = XUntypedBuffer::load_verified<RelocRoot>(ws, XUntypedBuffer::relocating());
     if (kSlots) need(ls.storage_kind() == XStorageKind::MovableSlot && ls.reservation_limit() == XBufferCore::relocating_first_reserve(ls.get_size()),
                     "small load in a slot");
     need(misc_ok(ls), "small load content");
 
     // Reload onto a relocating buffer whose reservation is too small moves it.
-    auto t = XBuffer::create<RelocRoot>(256, XBuffer::relocating().with_reserve(4096));
+    auto t = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating().with_reserve(4096));
     t.reload_verified<RelocRoot>(wa);
     need(values_are(t, 3, 400000) && misc_ok(t), "reload past the reservation");
 }
 
 void test_moves_and_policy() {
     std::cout << "buffer moves and policy changes\n";
-    auto a = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    auto a = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     fill_misc(a);
     need(push_values(a, 0, 300000), "push");
-    XBuffer m(std::move(a));
-    need(values_are(m, 0, 300000) && misc_ok(m), "moved-to XBuffer");
-    need(push_values(m, 300000, 1u << 20) && values_are(m, 0, 300000 + (1u << 20)), "moved-to XBuffer relocates");
-    XBuffer s = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    XUntypedBuffer m(std::move(a));
+    need(values_are(m, 0, 300000) && misc_ok(m), "moved-to XUntypedBuffer");
+    need(push_values(m, 300000, 1u << 20) && values_are(m, 0, 300000 + (1u << 20)), "moved-to XUntypedBuffer relocates");
+    XUntypedBuffer s = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     s.swap(m);
     need(values_are(s, 0, 300000 + (1u << 20)), "swapped");
 
     // Relocating -> Automatic: a reservation of the whole maximum (one move).
-    auto p = XBuffer::create<RelocRoot>(256, XBuffer::relocating(32u << 20));
+    auto p = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating(32u << 20));
     fill_misc(p);
     p.set_growth_policy(XGrowPolicy::Automatic);
     need(p.address_stable() && p.reservation_limit() == p.maximum_capacity(), "pinned for Automatic");
@@ -327,7 +327,7 @@ void test_moves_and_policy() {
     need(!p.address_stable() && p.reservation_limit() == p.maximum_capacity(), "Relocating keeps the reservation");
 
     // grow() moves a relocating buffer too.
-    auto g = XBuffer::create<RelocRoot>(256, XBuffer::relocating());
+    auto g = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating());
     fill_misc(g);
     need(g.grow(2u << 20), "grow past the slot");
     need(g.get_size() >= (2u << 20) && misc_ok(g), "grown");
@@ -337,9 +337,9 @@ void test_slot_budget_accounting() {
     std::cout << "slot retention accounting\n";
     if (!kSlots) return;
     {
-        std::vector<XBuffer> many;
+        std::vector<XUntypedBuffer> many;
         for (int i = 0; i < 200; ++i) {
-            many.push_back(XBuffer::create<RelocRoot>(256, XBuffer::relocating()));
+            many.push_back(XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating()));
             many.back().root<RelocRoot>().name = std::string(100, 'x');
         }
     }
@@ -352,10 +352,10 @@ void test_slot_budget_accounting() {
 
 void test_invalid_requests() {
     std::cout << "invalid requests\n";
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     bool threw = false;
     try {
-        auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating().with_storage(XStorage::Pinned));
+        auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating().with_storage(XStorage::Pinned));
     } catch (const std::invalid_argument&) {
         threw = true;
     }
@@ -363,14 +363,14 @@ void test_invalid_requests() {
     threw = false;
     try {
         XBufferPool pool({4, 4u << 26, 64u << 20});
-        auto b = XBuffer::create<RelocRoot>(256, XBuffer::relocating(64u << 20).with_pool(pool));
+        auto b = XUntypedBuffer::create<RelocRoot>(256, XUntypedBuffer::relocating(64u << 20).with_pool(pool));
     } catch (const std::invalid_argument&) {
         threw = true;
     }
     need(threw, "a pool is refused");
 #endif
     // Other policies: make_room grows in place within the storage.
-    auto e = XBuffer::create<RelocRoot>(4096, XBuffer::maximum_capacity(64u << 20).with_growth(XGrowPolicy::Automatic));
+    auto e = XUntypedBuffer::create<RelocRoot>(4096, XUntypedBuffer::maximum_capacity(64u << 20).with_growth(XGrowPolicy::Automatic));
     need(e.make_room(10u << 20) == XErrc::ok && e.get_size() >= (10u << 20), "Automatic make_room");
     need(e.make_room(100u << 20) == XErrc::capacity_exceeded, "Automatic past the maximum");
 }

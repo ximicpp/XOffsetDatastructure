@@ -2,7 +2,7 @@
 // The SIGNATURES are a frozen interface (demo/mapstate/INTERFACES.md); the
 // bodies are owned by the common-library thread. Until then they are minimal
 // stubs so servers and client can be built and wired end to end.
-// Every template must work on both mapdemo::UnitStateBatch (XOffset) and
+// Every template must work on both mapdemo::UnitStateBatch (XBuffer) and
 // mapdemo::stdm::UnitStateBatch (std): use only size(), operator[],
 // begin(), insert(pos, value), erase(pos), push_back, reserve, emplace_back,
 // and assignment of names from std::string_view.

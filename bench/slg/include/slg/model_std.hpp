@@ -13,7 +13,7 @@
 
 namespace slg::stdm {
 // A sorted flat map (one vector of pairs ordered by key), the same structure as
-// XOffset's and cista's maps (fairness review 2026-11-03). Written here so the
+// XBuffer's and cista's maps (fairness review 2026-11-03). Written here so the
 // std model needs no extra dependency.
 template <class K, class V> class smap {
 public:

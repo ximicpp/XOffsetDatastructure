@@ -12,7 +12,7 @@
 //   - a compact wire loads with no free block, its default re-save is the
 //     same bytes, and the explicit forms (free_runs, dense, zero_runs) still
 //     send the image.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace ae {
 struct Blob {
@@ -33,17 +33,17 @@ struct Root {
     xo::XVector<Blob> blobs;
 };
 } // namespace ae
-XOFFSET_RECORD_DERIVED(ae::Blob, (), data)
-XOFFSET_RECORD_DERIVED(ae::Root, (), id, blobs)
+XBUFFER_RECORD_DERIVED(ae::Blob, (), data)
+XBUFFER_RECORD_DERIVED(ae::Root, (), id, blobs)
 
-XOFFSET_REGISTER_SCHEMA_NAME(ae::Root, "test.automatic_emission.root")
-namespace XOffsetDatastructure {
+XBUFFER_REGISTER_SCHEMA_NAME(ae::Root, "test.automatic_emission.root")
+namespace xbuffer {
 template<> struct wire_record_layout<ae::Blob> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<ae::Root> { static constexpr bool ordinary_members = true; };
 }
 
 namespace {
-using Buffer = xo::TypedXBuffer<ae::Root>;
+using Buffer = xo::XBuffer<ae::Root>;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "test_automatic_emission FAILED: " << message << "\n";
@@ -59,7 +59,7 @@ static_assert(xo::XSaveOptions{}.emission == xo::XWireEmission::automatic);
 // Blobs whose blocks hold `sizes` bytes, allocated back to back, then a live
 // barrier blob; erases the blobs whose index is in `freed` (ascending).
 Buffer make(const std::vector<std::size_t>& sizes, const std::vector<std::size_t>& freed) {
-    auto b = Buffer::create(1u << 16, xo::XBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
+    auto b = Buffer::create(1u << 16, xo::XUntypedBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = b.plain_root();
     r.id = 42;
     r.blobs.reserve(sizes.size() + 1);
@@ -91,7 +91,7 @@ bool prefers_compact(Buffer& b) {
 // `expected`.
 void check_entries(Buffer& b, const std::string& expected, const std::string& where) {
     need(b.save_verified() == expected, where + ": save_verified");
-    need(b.XBuffer::save_verified<ae::Root>() == expected, where + ": XBuffer::save_verified");
+    need(b.XUntypedBuffer::save_verified<ae::Root>() == expected, where + ": XUntypedBuffer::save_verified");
     std::string fresh;
     b.save_verified_into(fresh);
     need(fresh == expected, where + ": save_verified_into (empty output)");

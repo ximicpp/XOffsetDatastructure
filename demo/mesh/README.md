@@ -3,7 +3,7 @@
 Any device (Linux, Windows, Android, iOS, macOS; all 64-bit little endian)
 joins a mesh at a central hub. An object of one of six everyday data types
 (Document, Order, SensorSeries, KvConfig, SceneTree, ChatRoom) travels device
-to device as its XOffset wire: the sender does not serialize it and the
+to device as its XBuffer wire: the sender does not serialize it and the
 receiver does not parse it. Each receiver verifies the bytes, checks them
 against a plain-std reference model, changes the object in place and sends it
 on. The hub replays every job and checks that every device sent the same
@@ -19,8 +19,8 @@ so an emulator or a phone behind NAT needs no inbound port.
 
 ```bash
 # hub, device programs, self-test (Linux)
-cmake -S . -B build/mesh-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 \
-      -DXOFFSET_BUILD_MESH_DEMO=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF
+cmake -S . -B build/mesh-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=20 \
+      -DXBUFFER_BUILD_MESH_DEMO=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF
 cmake --build build/mesh-host
 # a device target: add -DXMESH_PEER_ONLY=ON and a toolchain file from cmake/toolchains/
 ```

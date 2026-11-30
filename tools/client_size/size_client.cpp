@@ -1,6 +1,6 @@
 // SC-14 size probe: the smallest client that receives a server's wire, verifies it,
 // reads it, changes it and sends it back, for XO_SCHEMAS distinct root schemas
-// (0: the same program without XOffset, the baseline). Built -Os and stripped by
+// (0: the same program without XBuffer, the baseline). Built -Os and stripped by
 // tools/client_size/measure.sh; the difference to the baseline is what the library
 // adds to an app, and the slope over XO_SCHEMAS is the cost of one more schema.
 // It is never run for the measurement; run with a wire file it prints what it read.
@@ -9,15 +9,15 @@
 #include <string>
 
 #if XO_SCHEMAS > 0
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Item {
     std::int32_t id;
     std::int32_t count;
 };
-XOFFSET_RECORD(Item, id, count)
+XBUFFER_RECORD(Item, id, count)
 
 // One root schema per K: the same shape with a K-sized block, so every K has its own
 // layout, signature and instantiations, like distinct messages of a real protocol.
@@ -29,17 +29,17 @@ XOFFSET_RECORD(Item, id, count)
         XVector<std::int32_t> scores;                                   \
         std::array<std::int32_t, K> extra;                              \
     };                                                                  \
-    XOFFSET_RECORD(Msg##K, id, name, items, scores, extra)               \
-    XOFFSET_REGISTER_SCHEMA_NAME(Msg##K, "size_client.Msg" #K)
+    XBUFFER_RECORD(Msg##K, id, name, items, scores, extra)               \
+    XBUFFER_REGISTER_SCHEMA_NAME(Msg##K, "size_client.Msg" #K)
 
 XO_MSG(1) XO_MSG(2) XO_MSG(3) XO_MSG(4) XO_MSG(5) XO_MSG(6) XO_MSG(7) XO_MSG(8)
 
 namespace {
 template <class Msg>
 long handle(const std::string& wire, std::string& reply) {
-    auto loaded = XBuffer::try_load_verified<Msg>(wire, XBuffer::maximum_capacity(1u << 20));
+    auto loaded = XUntypedBuffer::try_load_verified<Msg>(wire, XUntypedBuffer::maximum_capacity(1u << 20));
     if (!loaded) return -1;
-    XBuffer& buf = *loaded;
+    XUntypedBuffer& buf = *loaded;
     Msg& m = buf.root<Msg>();
     long sum = static_cast<long>(m.id) + static_cast<long>(m.name.size());
     for (const Item& it : m.items) sum += it.id * it.count;

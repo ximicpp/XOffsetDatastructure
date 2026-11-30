@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Functional smoke test of an sc_xoffset build on generated fixtures.
+"""Functional smoke test of an sc_xbuffer build on generated fixtures.
 
-usage: smoke.py --driver build/bin/sc_xoffset --fixtures DIR [--scale S --scale M]
+usage: smoke.py --driver build/bin/sc_xbuffer --fixtures DIR [--scale S --scale M]
                 [--expect-m-wire SHA256 | --no-expect-m-wire]
 
-Per scale: encode the input canonical into the XOffset input wire, validate the
+Per scale: encode the input canonical into the XBuffer input wire, validate the
 wire against the trace (every stage digest, queries, emit and reload), and run
 the timed command once. For M the input wire sha256 must equal the pinned
 formal input wire (default: M_INPUT_WIRE below); a library change that alters

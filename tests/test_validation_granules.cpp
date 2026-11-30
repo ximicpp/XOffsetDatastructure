@@ -7,19 +7,19 @@
 // blocks only: the validator registers the free regions after every live
 // block, each checked against both.
 #include "validation_global_new_failure.hpp"
-#include <xoffsetdatastructure.hpp>
+#include <xbuffer.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <iostream>
-#if XOFFSET_USE_PMR
+#if XBUFFER_USE_PMR
 #include <memory_resource>
 #endif
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace wd = xo::detail;
 
 struct GranuleScalar { std::uint32_t a{}; std::int64_t b{}; std::uint16_t table[3]{}; };
@@ -32,21 +32,21 @@ struct GranuleRoot {
     xo::XMap<std::uint32_t, bool> sorted;
     xo::XVector<std::uint32_t> words;
 };
-XOFFSET_RECORD_DERIVED(GranuleScalar, (), a, b, table)
-XOFFSET_RECORD_DERIVED(GranuleRoot, (), no_checks, flags, name, plain, booleans, sorted, words)
-XOFFSET_REGISTER_SCHEMA_NAME(GranuleRoot, "tests.validation.granules")
+XBUFFER_RECORD_DERIVED(GranuleScalar, (), a, b, table)
+XBUFFER_RECORD_DERIVED(GranuleRoot, (), no_checks, flags, name, plain, booleans, sorted, words)
+XBUFFER_REGISTER_SCHEMA_NAME(GranuleRoot, "tests.validation.granules")
 struct PairRoot {
     xo::XVector<std::uint8_t> left;
     xo::XVector<std::uint8_t> right;
 };
-XOFFSET_RECORD_DERIVED(PairRoot, (), left, right)
-XOFFSET_REGISTER_SCHEMA_NAME(PairRoot, "tests.validation.granules.pair")
+XBUFFER_RECORD_DERIVED(PairRoot, (), left, right)
+XBUFFER_REGISTER_SCHEMA_NAME(PairRoot, "tests.validation.granules.pair")
 struct BigRoot {
     xo::XVector<std::uint64_t> values;
     xo::XString tail;
 };
-XOFFSET_RECORD_DERIVED(BigRoot, (), values, tail)
-XOFFSET_REGISTER_SCHEMA_NAME(BigRoot, "tests.validation.granules.big")
+XBUFFER_RECORD_DERIVED(BigRoot, (), values, tail)
+XBUFFER_REGISTER_SCHEMA_NAME(BigRoot, "tests.validation.granules.big")
 
 namespace {
 void need(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
@@ -287,7 +287,7 @@ void recomputed_runs() {
 // Storage: inline up to 32 KiB, one upstream block above, retained words for
 // a reload buffer, no default-resource use, and upstream failure commits nothing.
 void storage() {
-#if XOFFSET_USE_PMR
+#if XBUFFER_USE_PMR
     struct DefaultGuard {
         std::pmr::memory_resource* old = std::pmr::set_default_resource(std::pmr::null_memory_resource());
         ~DefaultGuard() { std::pmr::set_default_resource(old); }
@@ -397,14 +397,14 @@ void reject(const std::string& wire, std::string_view expected) {
     const auto before = wire;
     bool caught = false;
     std::string what;
-    try { auto b = xo::XBuffer::load_verified<Root>(wire); }
+    try { auto b = xo::XUntypedBuffer::load_verified<Root>(wire); }
     catch (const xo::XException& e) { what = e.what(); caught = what == expected; }
     if (!caught) std::cerr << "expected '" << expected << "', got '" << what << "'\n";
     need(caught && wire == before, "typed rejection or its first error differs");
     // An error that names its entry point names reload_verified there.
     const std::string reload_expected =
         expected.starts_with("load_verified") ? "re" + std::string(expected) : std::string(expected);
-    auto reloader = xo::XBuffer::create<Root>(4096);
+    auto reloader = xo::XUntypedBuffer::create<Root>(4096);
     caught = false;
     try { reloader.template reload_verified<Root>(wire); }
     catch (const xo::XException& e) { caught = e.what() == reload_expected; }
@@ -415,7 +415,7 @@ void reject(const std::string& wire, std::string_view expected) {
 // Hostile heads through the single-check path: each falls back to the full
 // check sequence, whose first error is reported.
 void typed_head_checks() {
-    auto buffer = xo::XBuffer::create<GranuleRoot>(32768);
+    auto buffer = xo::XUntypedBuffer::create<GranuleRoot>(32768);
     auto& root = buffer.root<GranuleRoot>();
     root.name = "verified-and-out-of-line";
     root.plain.resize(8); root.booleans.resize(3); root.booleans[1] = true;
@@ -429,7 +429,7 @@ void typed_head_checks() {
     constexpr std::int64_t payload_at = 0;
     const std::size_t rp = xo::XWIRE_PAYLOAD_BEGIN;
     const std::size_t used = h.used_bytes;
-    (void)xo::XBuffer::load_verified<GranuleRoot>(original);
+    (void)xo::XUntypedBuffer::load_verified<GranuleRoot>(original);
     auto field = [&](std::size_t member, std::size_t head_field) { return rp + member + head_field; };
     const auto words = offsetof(GranuleRoot, words);
     const auto name = offsetof(GranuleRoot, name);
@@ -486,7 +486,7 @@ void typed_head_checks() {
     }
     {   // Live block onto a hole: the free regions are checked after the
         // live walk, so the free block's registration reports it.
-        auto retired = xo::XBuffer::create<PairRoot>(32768);
+        auto retired = xo::XUntypedBuffer::create<PairRoot>(32768);
         auto& r = retired.root<PairRoot>();
         r.left.resize(16); r.right.resize(16);
         r.left.reserve(32);
@@ -503,7 +503,7 @@ void typed_head_checks() {
                             offsetof(xo::XVectorCore<std::uint8_t>, data_delta);
         write_at(bad, origin, std::int32_t(std::int64_t(hole) - std::int64_t(origin)));
         reject<PairRoot>(bad, "load_verified<T>(): invalid free blocks");
-        (void)xo::XBuffer::load_verified<PairRoot>(valid);
+        (void)xo::XUntypedBuffer::load_verified<PairRoot>(valid);
     }
 }
 
@@ -512,8 +512,8 @@ void typed_head_checks() {
 // Reversed: no holes, tail before values (the bitmaps validate it).
 enum class Big { preorder, holes, reversed };
 std::string big_wire(Big kind) {
-    auto buffer = xo::XBuffer::create<BigRoot>(1u << 16,
-        xo::XBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
+    auto buffer = xo::XUntypedBuffer::create<BigRoot>(1u << 16,
+        xo::XUntypedBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = buffer.root<BigRoot>();
     if (kind == Big::holes) r.values.reserve(4);
     if (kind != Big::preorder) r.tail = std::string(100, 'z');
@@ -532,7 +532,7 @@ void typed_new_failures() {
         const auto wire = big_wire(kind), copy = wire;
         need((read_at<xo::XWireHeader>(wire, 0).free_bytes != 0) == (kind == Big::holes), "big fixture free blocks");
         const auto outside = fail_new::live();
-        { fail_new::Arm arm(-1); auto loaded = xo::XBuffer::load_verified<BigRoot>(wire); }
+        { fail_new::Arm arm(-1); auto loaded = xo::XUntypedBuffer::load_verified<BigRoot>(wire); }
         const auto points = fail_new::attempts;
         // The owner allocates no host memory: what is counted is the
         // checks' (the bitmap words; none on the cursor path).
@@ -540,19 +540,19 @@ void typed_new_failures() {
         for (std::size_t p = 0; p < points; ++p) {
             const auto before = fail_new::live();
             bool caught = false;
-            try { fail_new::Arm arm{long(p)}; auto loaded = xo::XBuffer::load_verified<BigRoot>(wire); }
+            try { fail_new::Arm arm{long(p)}; auto loaded = xo::XUntypedBuffer::load_verified<BigRoot>(wire); }
             catch (const std::bad_alloc&) { caught = true; }
             catch (const xo::XBadAlloc&) { caught = true; }
             need(caught && fail_new::hits == 1, "typed-load failpoint not reached exactly once");
             need(fail_new::live() == before && wire == copy, "failed typed load leaked or changed the wire");
-            auto again = xo::XBuffer::load_verified<BigRoot>(wire);
+            auto again = xo::XUntypedBuffer::load_verified<BigRoot>(wire);
             need(again.save_verified<BigRoot>() == copy, "recovery load differs");
             ++failpoints;
         }
         need(fail_new::live() == outside, "typed-load sweep retained allocations");
         if (kind == Big::preorder) {
             // The cursor path needs no bitmap words, even with none retained.
-            auto reloader = xo::XBuffer::create<BigRoot>(4096, xo::XBuffer::maximum_capacity(1u << 22));
+            auto reloader = xo::XUntypedBuffer::create<BigRoot>(4096, xo::XUntypedBuffer::maximum_capacity(1u << 22));
             reloader.reload_verified<BigRoot>(wire);
             reloader.release_reload_scratch();
             { fail_new::Arm arm(-1); reloader.reload_verified<BigRoot>(wire); }
@@ -560,7 +560,7 @@ void typed_new_failures() {
             need(reloader.save_verified<BigRoot>() == copy, "cursor path reload differs");
         }
         if (kind == Big::reversed) {
-            auto reloader = xo::XBuffer::create<BigRoot>(4096, xo::XBuffer::maximum_capacity(1u << 22));
+            auto reloader = xo::XUntypedBuffer::create<BigRoot>(4096, xo::XUntypedBuffer::maximum_capacity(1u << 22));
             reloader.reload_verified<BigRoot>(wire);
             { fail_new::Arm arm(-1); reloader.reload_verified<BigRoot>(wire); reloader.reload_verified<BigRoot>(wire); }
             need(fail_new::attempts == 0, "reload of a large hole-free wire allocated host memory");

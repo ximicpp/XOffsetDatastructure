@@ -1,18 +1,18 @@
 // Must not compile: a view gives only const access. GCC and Clang quote the
 // line below, which carries the marker the test looks for; MSVC names its
 // const errors (C2662, C3490, C3892).
-#include "../../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct ViewWriteRoot {
     std::uint32_t x{};
     XVector<std::uint32_t> values;
 };
-XOFFSET_RECORD_DERIVED(ViewWriteRoot, (), x, values)
-XOFFSET_REGISTER_SCHEMA_NAME(ViewWriteRoot, "test.ViewWriteRoot")
+XBUFFER_RECORD_DERIVED(ViewWriteRoot, (), x, values)
+XBUFFER_REGISTER_SCHEMA_NAME(ViewWriteRoot, "test.ViewWriteRoot")
 
 int main() {
-    XReceiver<XLink::from_client> rx(XBuffer::maximum_capacity(4096));
+    XReceiver<XLink::from_client> rx(XUntypedBuffer::maximum_capacity(4096));
     std::string wire;
     auto v = rx.view<ViewWriteRoot>(wire);
     if (!v) return 1;

@@ -1,4 +1,4 @@
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,10 +14,10 @@
 #include <utility>
 #include <vector>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
-#ifndef XOFFSET_BENCH_VERSION_LABEL
-#define XOFFSET_BENCH_VERSION_LABEL "unknown"
+#ifndef XBUFFER_BENCH_VERSION_LABEL
+#define XBUFFER_BENCH_VERSION_LABEL "unknown"
 #endif
 
 namespace {
@@ -80,12 +80,12 @@ struct BenchRow {
     std::size_t wire_bytes;
 };
 } // namespace (unnamed)
-XOFFSET_RECORD_DERIVED(BenchItem, (), id, qty, name)
-XOFFSET_RECORD_DERIVED(VecIntRoot, (), values)
-XOFFSET_RECORD_DERIVED(VecItemRoot, (), values)
-XOFFSET_RECORD_DERIVED(MapRoot, (), values)
-XOFFSET_RECORD_DERIVED(StringRoot, (), scratch)
-XOFFSET_RECORD_DERIVED(SnapshotRoot, (), title, level, items, names)
+XBUFFER_RECORD_DERIVED(BenchItem, (), id, qty, name)
+XBUFFER_RECORD_DERIVED(VecIntRoot, (), values)
+XBUFFER_RECORD_DERIVED(VecItemRoot, (), values)
+XBUFFER_RECORD_DERIVED(MapRoot, (), values)
+XBUFFER_RECORD_DERIVED(StringRoot, (), scratch)
+XBUFFER_RECORD_DERIVED(SnapshotRoot, (), title, level, items, names)
 namespace {
 
 bool should_run(
@@ -161,16 +161,16 @@ std::string build_snapshot_bytes(
     std::size_t item_count,
     std::size_t map_count,
     std::size_t reserve_bytes) {
-    XBuffer xbuf(reserve_bytes, XBuffer::max_capacity(512 * 1024 * 1024));
+    XUntypedBuffer xbuf(reserve_bytes, XUntypedBuffer::max_capacity(512 * 1024 * 1024));
     auto* root = xbuf.make<SnapshotRoot>();
     populate_snapshot(*root, short_names, long_names, item_count, map_count);
     return xbuf.save();
 }
 
-XBuffer build_fragmented_snapshot(
+XUntypedBuffer build_fragmented_snapshot(
     const std::vector<std::string>& short_names,
     const std::vector<std::string>& long_names) {
-    XBuffer xbuf(64 * 1024 * 1024, XBuffer::max_capacity(512 * 1024 * 1024));
+    XUntypedBuffer xbuf(64 * 1024 * 1024, XUntypedBuffer::max_capacity(512 * 1024 * 1024));
     auto* root = xbuf.make<SnapshotRoot>();
     populate_snapshot(*root, short_names, long_names, 12000, 5000);
 
@@ -255,7 +255,7 @@ void print_header() {
 }
 
 void print_row(const BenchRow& row) {
-    std::cout << XOFFSET_BENCH_VERSION_LABEL << '\t'
+    std::cout << XBUFFER_BENCH_VERSION_LABEL << '\t'
               << row.name << '\t'
               << row.work_items << '\t'
               << row.runs << '\t'
@@ -320,7 +320,7 @@ int main(int argc, char** argv) {
     run_selected(
         {"vector_int_append_prealloc", kIntCount, 2, 9}, filters,
         [&]() -> WorkloadResult {
-            XBuffer xbuf(8 * 1024 * 1024);
+            XUntypedBuffer xbuf(8 * 1024 * 1024);
             auto* root = xbuf.make<VecIntRoot>();
             std::uint64_t checksum = 0;
             for (std::size_t i = 0; i < kIntCount; ++i) {
@@ -333,7 +333,7 @@ int main(int argc, char** argv) {
     run_selected(
         {"vector_item_append_prealloc", kItemCount, 2, 7}, filters,
         [&]() -> WorkloadResult {
-            XBuffer xbuf(64 * 1024 * 1024);
+            XUntypedBuffer xbuf(64 * 1024 * 1024);
             auto* root = xbuf.make<VecItemRoot>();
             std::uint64_t checksum = 0;
             for (std::size_t i = 0; i < kItemCount; ++i) {
@@ -351,7 +351,7 @@ int main(int argc, char** argv) {
     run_selected(
         {"map_insert_find_prealloc", kMapCount * 2, 2, 7}, filters,
         [&]() -> WorkloadResult {
-            XBuffer xbuf(64 * 1024 * 1024);
+            XUntypedBuffer xbuf(64 * 1024 * 1024);
             auto* root = xbuf.make<MapRoot>();
             std::uint64_t checksum = 0;
             for (std::size_t i = 0; i < kMapCount; ++i) {
@@ -370,7 +370,7 @@ int main(int argc, char** argv) {
     run_selected(
         {"string_assign_churn", kChurnCount, 2, 9}, filters,
         [&]() -> WorkloadResult {
-            XBuffer xbuf(8 * 1024 * 1024);
+            XUntypedBuffer xbuf(8 * 1024 * 1024);
             auto* root = xbuf.make<StringRoot>();
             std::uint64_t checksum = 0;
             for (std::size_t i = 0; i < kChurnCount; ++i) {
@@ -385,7 +385,7 @@ int main(int argc, char** argv) {
         run_selected(
             {"vector_int_append_growth", kGrowthIntCount, 2, 7}, filters,
             [&]() -> WorkloadResult {
-                XBuffer xbuf(64 * 1024, XBuffer::max_capacity(128 * 1024 * 1024));
+                XUntypedBuffer xbuf(64 * 1024, XUntypedBuffer::max_capacity(128 * 1024 * 1024));
                 auto* root = xbuf.make<VecIntRoot>();
                 std::uint64_t checksum = 0;
                 for (std::size_t i = 0; i < kGrowthIntCount; ++i) {
@@ -399,7 +399,7 @@ int main(int argc, char** argv) {
     run_selected(
         {"build_and_save_snapshot", kSnapshotItemCount + kSnapshotMapCount, 1, 5}, filters,
         [&]() -> WorkloadResult {
-            XBuffer xbuf(96 * 1024 * 1024, XBuffer::max_capacity(512 * 1024 * 1024));
+            XUntypedBuffer xbuf(96 * 1024 * 1024, XUntypedBuffer::max_capacity(512 * 1024 * 1024));
             auto* root = xbuf.make<SnapshotRoot>();
             populate_snapshot(*root, short_names, long_names, kSnapshotItemCount, kSnapshotMapCount);
             std::size_t used_bytes = xbuf.stats().used_size;
@@ -413,7 +413,7 @@ int main(int argc, char** argv) {
             std::uint64_t checksum = 0;
             std::size_t used_bytes = 0;
             for (std::size_t i = 0; i < kLoadBatch; ++i) {
-                XBuffer xbuf = XBuffer::load(snapshot_bytes);
+                XUntypedBuffer xbuf = XUntypedBuffer::load(snapshot_bytes);
                 checksum += static_cast<std::uint64_t>(xbuf.get_size());
                 if (i == 0) {
                     used_bytes = xbuf.stats().used_size;
@@ -425,8 +425,8 @@ int main(int argc, char** argv) {
     run_selected(
         {"fragment_and_compact_snapshot", 12000, 1, 5}, filters,
         [&]() -> WorkloadResult {
-            XBuffer fragmented = build_fragmented_snapshot(short_names, long_names);
-            XBuffer compacted = XCompactor::compact<SnapshotRoot>(fragmented);
+            XUntypedBuffer fragmented = build_fragmented_snapshot(short_names, long_names);
+            XUntypedBuffer compacted = XCompactor::compact<SnapshotRoot>(fragmented);
             std::size_t used_bytes = compacted.stats().used_size;
             std::string bytes = compacted.save();
             return {hash_bytes(bytes), used_bytes, bytes.size()};

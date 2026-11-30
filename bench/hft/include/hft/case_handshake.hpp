@@ -16,7 +16,7 @@
 
 #include "hft/args.hpp"
 #include "hft/model.hpp"
-#include "xoffset_handshake.hpp"
+#include "xbuffer_handshake.hpp"
 
 namespace hft_swapped {
 struct alignas(8) Order {
@@ -61,14 +61,14 @@ struct alignas(8) Update {
 };
 }  // namespace hft_widened
 
-XOFFSET_RECORD(hft_swapped::Order, ts, order_id, price, qty, side, pad1, pad2)
-XOFFSET_RECORD(hft_swapped::Update, order, instrument, seq, action, flags, pad2, pad4)
-XOFFSET_REGISTER_SCHEMA_NAME(hft_swapped::Order, "hft.Order.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(hft_swapped::Update, "hft.Update.v1")
-XOFFSET_RECORD(hft_widened::Order, order_id, ts, price, qty, side, pad1, pad2, pad4)
-XOFFSET_RECORD(hft_widened::Update, order, instrument, seq, action, flags, pad2, pad4)
-XOFFSET_REGISTER_SCHEMA_NAME(hft_widened::Order, "hft.Order.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(hft_widened::Update, "hft.Update.v1")
+XBUFFER_RECORD(hft_swapped::Order, ts, order_id, price, qty, side, pad1, pad2)
+XBUFFER_RECORD(hft_swapped::Update, order, instrument, seq, action, flags, pad2, pad4)
+XBUFFER_REGISTER_SCHEMA_NAME(hft_swapped::Order, "hft.Order.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(hft_swapped::Update, "hft.Update.v1")
+XBUFFER_RECORD(hft_widened::Order, order_id, ts, price, qty, side, pad1, pad2, pad4)
+XBUFFER_RECORD(hft_widened::Update, order, instrument, seq, action, flags, pad2, pad4)
+XBUFFER_REGISTER_SCHEMA_NAME(hft_widened::Order, "hft.Order.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(hft_widened::Update, "hft.Update.v1")
 
 namespace hft {
 

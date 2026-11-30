@@ -101,7 +101,7 @@ inline std::string build_info() {
 #else
     s += " cxx=" + std::to_string(__cplusplus);
 #endif
-    s += XOFFSET_SCHEMA_REFLECTION ? " schema=reflection" : " schema=field-lists";
+    s += XBUFFER_SCHEMA_REFLECTION ? " schema=reflection" : " schema=field-lists";
     s += " schema_version=" + std::to_string(XMESH_SCHEMA_VERSION);
     s += XMESH_EXCEPTIONS ? " exceptions=on" : " exceptions=off";
     return s;
@@ -117,22 +117,22 @@ inline std::string default_name() {
 inline std::uint32_t own_flags(bool evil) noexcept {
     std::uint32_t f = 0;
     if (XMESH_EXCEPTIONS) f |= protocol::kPeerExceptions;
-    if (XOFFSET_SCHEMA_REFLECTION) f |= protocol::kPeerReflection;
+    if (XBUFFER_SCHEMA_REFLECTION) f |= protocol::kPeerReflection;
     if (evil) f |= protocol::kPeerEvil;
     return f;
 }
 
 // ---- control wires ----------------------------------------------------------------
 
-inline XBuffer::MaximumCapacity control_cap() noexcept {
-    return XBuffer::maximum_capacity(protocol::kControlCap).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity control_cap() noexcept {
+    return XUntypedBuffer::maximum_capacity(protocol::kControlCap).with_growth(XGrowPolicy::Automatic);
 }
 
 template <class Root>
-Result<XBuffer> load_control(std::string_view wire) {
-    XResult<XBuffer> b = XBuffer::try_load_verified<Root>(
+Result<XUntypedBuffer> load_control(std::string_view wire) {
+    XResult<XUntypedBuffer> b = XUntypedBuffer::try_load_verified<Root>(
         std::span<const std::byte>(reinterpret_cast<const std::byte*>(wire.data()), wire.size()),
-        XBuffer::maximum_capacity(protocol::kControlCap));
+        XUntypedBuffer::maximum_capacity(protocol::kControlCap));
     if (!b) return Error{b.error().message};
     return std::move(*b);
 }
@@ -145,7 +145,7 @@ struct Peer {
 };
 
 inline std::string peer_info_wire(const Peer& p) {
-    XBuffer b = XBuffer::create<PeerInfo>(1024, control_cap());
+    XUntypedBuffer b = XUntypedBuffer::create<PeerInfo>(1024, control_cap());
     auto& r = b.root<PeerInfo>();
     r.name = std::string_view(p.name);
     r.build = std::string_view(p.build);
@@ -155,7 +155,7 @@ inline std::string peer_info_wire(const Peer& p) {
 }
 
 inline Result<Peer> read_peer_info(std::string_view wire) {
-    Result<XBuffer> b = load_control<PeerInfo>(wire);
+    Result<XUntypedBuffer> b = load_control<PeerInfo>(wire);
     if (!b) return std::move(b).error();
     auto& r = b->root<PeerInfo>();
     return Peer{std::string(r.name.view()), std::string(r.build.view()), r.flags, r.max_frame};
@@ -168,7 +168,7 @@ struct WelcomeInfo {
 };
 
 inline std::string welcome_wire(const WelcomeInfo& w) {
-    XBuffer b = XBuffer::create<Welcome>(1024, control_cap());
+    XUntypedBuffer b = XUntypedBuffer::create<Welcome>(1024, control_cap());
     auto& r = b.root<Welcome>();
     r.device_id = w.device_id;
     r.reserved0 = 0;
@@ -178,7 +178,7 @@ inline std::string welcome_wire(const WelcomeInfo& w) {
 }
 
 inline Result<WelcomeInfo> read_welcome(std::string_view wire) {
-    Result<XBuffer> b = load_control<Welcome>(wire);
+    Result<XUntypedBuffer> b = load_control<Welcome>(wire);
     if (!b) return std::move(b).error();
     auto& r = b->root<Welcome>();
     if (r.device_id == protocol::kHubId) return Error{"Welcome: device id 0"};
@@ -197,7 +197,7 @@ struct RosterInfo {
 };
 
 inline std::string roster_wire(const RosterInfo& info) {
-    XBuffer b = XBuffer::create<Roster>(4096, control_cap());
+    XUntypedBuffer b = XUntypedBuffer::create<Roster>(4096, control_cap());
     auto& r = b.root<Roster>();
     r.version = info.version;
     r.reserved0 = 0;
@@ -213,7 +213,7 @@ inline std::string roster_wire(const RosterInfo& info) {
 }
 
 inline Result<RosterInfo> read_roster(std::string_view wire) {
-    Result<XBuffer> b = load_control<Roster>(wire);
+    Result<XUntypedBuffer> b = load_control<Roster>(wire);
     if (!b) return std::move(b).error();
     auto& r = b->root<Roster>();
     RosterInfo out;

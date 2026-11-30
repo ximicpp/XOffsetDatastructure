@@ -9,23 +9,23 @@
 // The run must see a vector move into a hole below the client's used size.
 // Before the fix (n_update touched only the vector's head) the replica of
 // case 0 differed in its first rounds.
-#include "xoffset_runner.hpp"
+#include "xbuffer_runner.hpp"
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 
 using namespace slg;
-using Ops = XOffsetRunnerT<XoTrustedModel>::BlockOps;
+using Ops = XBufferRunnerT<XoTrustedModel>::BlockOps;
 
 namespace {
 struct Counts {
     int deltas = 0, moves = 0, hole_moves = 0;
 };
 
-std::uint32_t used_of(const XOffsetDatastructure::XBuffer& b) { return b.arena()->used_end; }
+std::uint32_t used_of(const xbuffer::XUntypedBuffer& b) { return b.arena()->used_end; }
 
-void same_image(const XOffsetDatastructure::XBuffer& server, const XOffsetDatastructure::XBuffer& client,
+void same_image(const xbuffer::XUntypedBuffer& server, const xbuffer::XUntypedBuffer& client,
                 const std::string& where) {
     const std::uint32_t used = used_of(server);
     if (used_of(client) != used) throw std::runtime_error(where + ": used size differs");

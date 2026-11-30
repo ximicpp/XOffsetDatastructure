@@ -8,9 +8,9 @@
 #include <cstdint>
 #include <iostream>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct FixedRoot {
     int32_t id{0};
@@ -34,14 +34,14 @@ struct FixedAssocRoot {
     XMap<int32_t, XString> by_id;
     XMap<XString, int32_t> by_name;
 };
-XOFFSET_RECORD_DERIVED(FixedRoot, (), id, name, values)
-XOFFSET_RECORD_DERIVED(FixedItem, (), code, label)
-XOFFSET_RECORD_DERIVED(FixedNestedRoot, (), owner, items)
-XOFFSET_RECORD_DERIVED(FixedAssocRoot, (), ids, names, by_id, by_name)
+XBUFFER_RECORD_DERIVED(FixedRoot, (), id, name, values)
+XBUFFER_RECORD_DERIVED(FixedItem, (), code, label)
+XBUFFER_RECORD_DERIVED(FixedNestedRoot, (), owner, items)
+XBUFFER_RECORD_DERIVED(FixedAssocRoot, (), ids, names, by_id, by_name)
 
-XOFFSET_REGISTER_SCHEMA_NAME(FixedRoot, "test.FixedRoot")
-XOFFSET_REGISTER_SCHEMA_NAME(FixedNestedRoot, "test.FixedNestedRoot")
-XOFFSET_REGISTER_SCHEMA_NAME(FixedAssocRoot, "test.FixedAssocRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(FixedRoot, "test.FixedRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(FixedNestedRoot, "test.FixedNestedRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(FixedAssocRoot, "test.FixedAssocRoot")
 
 static_assert(sizeof(XString) == 12);
 static_assert(sizeof(XVector<int32_t>) == 12);
@@ -53,7 +53,7 @@ static_assert(is_byte_copy_safe_v<FixedNestedRoot>);
 static_assert(is_byte_copy_safe_v<FixedAssocRoot>);
 
 template <typename Member>
-std::size_t payload_offset(const XBuffer& xbuf, const Member* member) {
+std::size_t payload_offset(const XUntypedBuffer& xbuf, const Member* member) {
     auto* base = static_cast<const char*>(xbuf.get_address());
     auto* ptr = reinterpret_cast<const char*>(member);
     return static_cast<std::size_t>(ptr - base);
@@ -73,7 +73,7 @@ static bool dense_wire(const std::string& data) {
 template <typename Root>
 bool verified_load_rejects(const std::string& data) {
     try {
-        (void)TypedXBuffer<Root>::load_verified(data);
+        (void)XBuffer<Root>::load_verified(data);
     } catch (const XException&) {
         return true;
     }
@@ -81,7 +81,7 @@ bool verified_load_rejects(const std::string& data) {
 }
 
 template <typename Root>
-bool rejects_inline_length(const XBuffer& xbuf, std::string data, const XString& value) {
+bool rejects_inline_length(const XUntypedBuffer& xbuf, std::string data, const XString& value) {
     assert(value.is_inline() && dense_wire(data));
     const std::size_t length_byte = payload_offset(xbuf, &value) + 11;
     data[length_byte] = static_cast<char>(0x80 | (XString::inline_max + 1));
@@ -91,7 +91,7 @@ bool rejects_inline_length(const XBuffer& xbuf, std::string data, const XString&
 bool test_basic_mutation() {
     std::cout << "\n[TEST] fixed containers basic mutation\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* root = xbuf.make<FixedRoot>();
     root->id = 42;
     root->name = "FixedAlpha";
@@ -111,14 +111,14 @@ bool test_basic_mutation() {
 bool test_round_trip() {
     std::cout << "\n[TEST] fixed containers raw round-trip\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* root = xbuf.make<FixedRoot>();
     root->id = 7;
     root->name = "RoundTrip";
     for (int i = 0; i < 5; ++i) root->values.push_back(i * 11);
 
     std::string data = xbuf.save();
-    XBuffer loaded = XBuffer::load_unverified(data);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(data);
     auto& restored = loaded.unsafe_root<FixedRoot>();
 
     assert(restored.id == 7);
@@ -132,7 +132,7 @@ bool test_round_trip() {
 bool test_verified_round_trip() {
     std::cout << "\n[TEST] fixed containers verified round-trip\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* root = xbuf.make<FixedRoot>();
     root->id = 99;
     root->name = "Verified";
@@ -141,7 +141,7 @@ bool test_verified_round_trip() {
 
     std::string data = xbuf.save_verified<FixedRoot>();
     root = &xbuf.root<FixedRoot>();
-    auto loaded = TypedXBuffer<FixedRoot>::load_verified(data);
+    auto loaded = XBuffer<FixedRoot>::load_verified(data);
     auto& restored = loaded.plain_root();
 
     assert(restored.id == 99);
@@ -155,7 +155,7 @@ bool test_verified_round_trip() {
 bool test_grow_survival() {
     std::cout << "\n[TEST] fixed containers survive grow()\n";
 
-    XBuffer xbuf(1024);
+    XUntypedBuffer xbuf(1024);
     auto h = xbuf.make_handle<FixedRoot>();
     h->id = 500;
     h->name = "Grow";
@@ -175,7 +175,7 @@ bool test_grow_survival() {
 bool test_nested_record_vector_growth() {
     std::cout << "\n[TEST] fixed vector supports reflected record elements\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* root = xbuf.make<FixedNestedRoot>();
     root->owner = "NestedOwner";
 
@@ -198,7 +198,7 @@ bool test_nested_record_vector_growth() {
 bool test_nested_record_round_trip() {
     std::cout << "\n[TEST] fixed nested records survive save/load\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* root = xbuf.make<FixedNestedRoot>();
     root->owner = "RoundTripNested";
 
@@ -210,7 +210,7 @@ bool test_nested_record_round_trip() {
 
     std::string data = xbuf.save_verified<FixedNestedRoot>();
     root = &xbuf.root<FixedNestedRoot>();
-    auto loaded = TypedXBuffer<FixedNestedRoot>::load_verified(data);
+    auto loaded = XBuffer<FixedNestedRoot>::load_verified(data);
     auto& restored = loaded.plain_root();
 
     assert(restored.owner == "RoundTripNested");
@@ -224,7 +224,7 @@ bool test_nested_record_round_trip() {
 bool test_nested_record_compaction() {
     std::cout << "\n[TEST] fixed nested records survive compaction\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<FixedNestedRoot>();
     root->owner = "CompactedNested";
 
@@ -235,7 +235,7 @@ bool test_nested_record_compaction() {
     }
 
     auto before = xbuf.stats();
-    XBuffer compacted = XCompactor::compact<FixedNestedRoot>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<FixedNestedRoot>(xbuf);
     auto after = compacted.stats();
     auto& restored = compacted.root<FixedNestedRoot>();
 
@@ -252,7 +252,7 @@ bool test_nested_record_compaction() {
 bool test_verified_rejects_corrupt_fixed_string() {
     std::cout << "\n[TEST] verified load rejects corrupt fixed string\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* root = xbuf.make<FixedRoot>();
     root->id = 12;
     root->name = "BrokenName-out-of-line"; // heap string: real size_/capacity_ fields
@@ -268,14 +268,14 @@ bool test_verified_rejects_corrupt_fixed_string() {
 
     bool threw = false;
     try {
-        (void)TypedXBuffer<FixedRoot>::load_verified(data);
+        (void)XBuffer<FixedRoot>::load_verified(data);
     } catch (const XException&) {
         threw = true;
     }
 
     assert(threw);
 
-    XBuffer inline_buf(4096);
+    XUntypedBuffer inline_buf(4096);
     auto* inline_root = inline_buf.make<FixedRoot>();
     inline_root->id = 13;
     inline_root->name = "BrokenName"; // 10 bytes: inline
@@ -287,7 +287,7 @@ bool test_verified_rejects_corrupt_fixed_string() {
 bool test_verified_rejects_corrupt_nested_record() {
     std::cout << "\n[TEST] verified load rejects corrupt nested fixed record\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* root = xbuf.make<FixedNestedRoot>();
     root->owner = "NestedBroken";
     for (int i = 0; i < 4; ++i) {
@@ -309,14 +309,14 @@ bool test_verified_rejects_corrupt_nested_record() {
 
     bool threw = false;
     try {
-        (void)TypedXBuffer<FixedNestedRoot>::load_verified(data);
+        (void)XBuffer<FixedNestedRoot>::load_verified(data);
     } catch (const XException&) {
         threw = true;
     }
 
     assert(threw);
 
-    XBuffer inline_buf(4096);
+    XUntypedBuffer inline_buf(4096);
     auto* inline_root = inline_buf.make<FixedNestedRoot>();
     for (int i = 0; i < 4; ++i) {
         auto& item = inline_root->items.emplace_back();
@@ -332,7 +332,7 @@ bool test_verified_rejects_corrupt_nested_record() {
 bool test_fixed_flat_set_map_basic() {
     std::cout << "\n[TEST] fixed flat set/map basic operations\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<FixedAssocRoot>();
 
     root->ids.insert(4);
@@ -383,7 +383,7 @@ bool test_fixed_flat_set_map_basic() {
 bool test_fixed_flat_set_map_round_trip() {
     std::cout << "\n[TEST] fixed flat set/map round-trip and compaction\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<FixedAssocRoot>();
 
     for (int i = 5; i >= 0; --i) {
@@ -396,7 +396,7 @@ bool test_fixed_flat_set_map_round_trip() {
     root->by_name["echo"] = 5;
 
     std::string data = xbuf.save_verified<FixedAssocRoot>();
-    auto loaded = TypedXBuffer<FixedAssocRoot>::load_verified(data);
+    auto loaded = XBuffer<FixedAssocRoot>::load_verified(data);
     auto& restored = loaded.plain_root();
 
     assert(restored.ids.size() == 6);
@@ -420,7 +420,7 @@ bool test_fixed_flat_set_map_round_trip() {
 bool test_verified_rejects_corrupt_fixed_flat_map() {
     std::cout << "\n[TEST] verified load rejects corrupt fixed flat map\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<FixedAssocRoot>();
     root->by_id.emplace(1, "one");
     root->by_id.emplace(2, "two-out-of-line"); // heap value: real size_/capacity_
@@ -438,7 +438,7 @@ bool test_verified_rejects_corrupt_fixed_flat_map() {
 
     bool threw = false;
     try {
-        (void)TypedXBuffer<FixedAssocRoot>::load_verified(data);
+        (void)XBuffer<FixedAssocRoot>::load_verified(data);
     } catch (const XException&) {
         threw = true;
     }

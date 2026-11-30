@@ -3,9 +3,9 @@
 // copy), std::pair ranges, std::map, a transform view, string keys and
 // values, elements with heads, an empty input, a non-empty target (a fresh
 // block), a source that is the target itself, and, under
-// XOFFSET_CHECK_SORTED (on in these test builds, which keep assertions), that
+// XBUFFER_CHECK_SORTED (on in these test builds, which keep assertions), that
 // an unsorted or duplicated input throws and leaves the container unchanged.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace as {
 struct Item {
@@ -35,8 +35,8 @@ struct Root {
     xo::XSet<xo::XString> tags;
 };
 } // namespace as
-XOFFSET_RECORD(as::Item, id, number, uuid, timestamp)
-XOFFSET_RECORD_DERIVED(as::Root, (), items, ids, names, tags)
+XBUFFER_RECORD(as::Item, id, number, uuid, timestamp)
+XBUFFER_RECORD_DERIVED(as::Root, (), items, ids, names, tags)
 
 namespace {
 [[noreturn]] void fail(const std::string& message) {
@@ -137,7 +137,7 @@ void entries_with_heads(as::Root& root) {
 }
 
 void checked_order(as::Root& root) {
-#if XOFFSET_CHECK_SORTED
+#if XBUFFER_CHECK_SORTED
     auto expect_reject = [](auto&& call, const std::string& what) {
         bool threw = false;
         try {
@@ -165,14 +165,14 @@ void checked_order(as::Root& root) {
 } // namespace
 
 int main() {
-    xo::XBuffer buffer(1 << 20);
+    xo::XUntypedBuffer buffer(1 << 20);
     auto* root = buffer.make<as::Root>();
     trivially_copyable_entries(*root);
     entries_with_heads(*root);
     checked_order(*root);
 
     const auto bytes = buffer.get_buffer();
-    xo::XBuffer loaded(bytes.data(), bytes.size());
+    xo::XUntypedBuffer loaded(bytes.data(), bytes.size());
     const auto& copy = loaded.unsafe_root<as::Root>();
     check(copy.items.size() == root->items.size() && copy.names.size() == root->names.size(), "reload sizes");
 

@@ -14,7 +14,7 @@
 // a fresh reload_verified target buffer, while the full run reuses one buffer
 // for every case (see v2_fuzz_core.hpp); a failure that depends on that
 // buffer's history reproduces only in the full run.
-// XOFFSET_FUZZ_DUMP_DIR=<dir>: a failing case writes its input wire and report
+// XBUFFER_FUZZ_DUMP_DIR=<dir>: a failing case writes its input wire and report
 // there before aborting.
 #include "fuzz/v2_fuzz_core.hpp"
 

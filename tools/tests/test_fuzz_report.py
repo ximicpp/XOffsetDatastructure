@@ -69,7 +69,7 @@ def report_args(root, mode='nightly', needs=None, expect='libfuzzer-v2_wire,libf
                                  needs_json=str(needs_path), expect=expect, **extra)
 
 
-def write_job(root, target, findings=(), fuzzer_exit='0', input_bytes=b'XOFFSET-INJECT'):
+def write_job(root, target, findings=(), fuzzer_exit='0', input_bytes=b'XBUFFER-INJECT'):
     report = Path(root) / 'art' / f'fuzz-{target}' / 'fuzz-report' / target
     report.mkdir(parents=True, exist_ok=True)
     items = []
@@ -109,7 +109,7 @@ class Report(unittest.TestCase):
                       issue['body'])
         self.assertIn('````', issue['body'])  # the log's ``` cannot close the fence
         self.assertEqual(self.gh.branches[f'fuzz-crash/{SIG}'],
-                         (SHA, f'tests/fuzz/regressions/v2_wire/{SIG}', b'XOFFSET-INJECT'))
+                         (SHA, f'tests/fuzz/regressions/v2_wire/{SIG}', b'XBUFFER-INJECT'))
         self.assertEqual(result['infra_failures'], [])  # the failure is explained by the finding
 
     def test_refused_branch_push_still_files_the_issue_with_the_input(self):
@@ -204,10 +204,10 @@ class Report(unittest.TestCase):
         import subprocess
         artifacts = Path(self.root) / 'fuzz-artifacts'
         artifacts.mkdir()
-        (artifacts / 'v2_wire-crash-1234').write_bytes(b'XOFFSET-INJECT')
+        (artifacts / 'v2_wire-crash-1234').write_bytes(b'XBUFFER-INJECT')
         wrapper = Path(self.root) / 'wrapper'
         wrapper.write_text('#!/bin/sh\n'
-                           'echo "XOFFSET_FUZZ_INJECT_CRASH: injected crash (drill input)"\n'
+                           'echo "XBUFFER_FUZZ_INJECT_CRASH: injected crash (drill input)"\n'
                            'echo "==1==ERROR: AddressSanitizer: ABRT on unknown address 0x1 (pc 0x2 bp 0x3 sp 0x4 T0)"\n'
                            'echo "    #0 0x5 in abort (/lib/x86_64-linux-gnu/libc.so.6+0x1)"\n'
                            'echo "    #1 0x6 in inject_crash_drill(unsigned char const*, unsigned long) '
@@ -227,7 +227,7 @@ class Report(unittest.TestCase):
         [issue] = self.gh.issues_list
         self.assertRegex(issue['title'], r'^\[fuzz\] v2_wire: asan: ABRT in inject_crash_drill \([0-9a-f]{10}\)$')
         [(branch, (sha, path, content))] = self.gh.branches.items()
-        self.assertEqual((sha, content), (SHA, b'XOFFSET-INJECT'))
+        self.assertEqual((sha, content), (SHA, b'XBUFFER-INJECT'))
         self.assertEqual(path, 'tests/fuzz/regressions/v2_wire/' + branch.split('/')[1])
         self.assertIn('build/xo-docker build/fuzz/bin/Debug/fuzz_v2_wire -timeout=30 fuzz-repro/v2_wire-', issue['body'])
 
@@ -235,10 +235,10 @@ class Report(unittest.TestCase):
         """tools/fuzz_nightly.sh: GCC 16 findings.json at the job root, own run link, no branch in a drill."""
         job = Path(self.root) / 'art' / 'gcc16-replay'
         job.mkdir(parents=True)
-        (job / f'v2_wire-{SIG}').write_bytes(b'XOFFSET-INJECT')
+        (job / f'v2_wire-{SIG}').write_bytes(b'XBUFFER-INJECT')
         (job / 'findings.json').write_text(json.dumps({'job': 'gcc16-replay', 'needs': 'gcc16-replay', 'findings': [
             {'target': 'v2_wire', 'signature': SIG, 'kind': 'crash', 'error_type': 'inject: injected crash',
-             'top_function': '', 'log_head': 'XOFFSET_FUZZ_INJECT_CRASH', 'input': f'v2_wire-{SIG}',
+             'top_function': '', 'log_head': 'XBUFFER_FUZZ_INJECT_CRASH', 'input': f'v2_wire-{SIG}',
              'reproduce': ['docker run ... fuzz_v2_wire_replay tests/fuzz/regressions/v2_wire/' + SIG]}]}))
         diff = Path(self.root) / 'art' / 'gcc16-diff'
         diff.mkdir()

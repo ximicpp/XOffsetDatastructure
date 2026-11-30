@@ -1,5 +1,5 @@
 // Small-message cost probe for the SLG prototype (scenarios A and D).
-// Diagnostic only: splits the per-message cost of XOffset V2 into VM setup,
+// Diagnostic only: splits the per-message cost of XBuffer V2 into VM setup,
 // owner registry, validation scratch, validation proper and teardown, using
 // the prototype's real BattleMsg / Report wires. Full validation is kept in
 // every load variant (load_verified with the default and with a local upstream).
@@ -28,11 +28,11 @@
 #include <sys/resource.h>
 #include <unistd.h>
 #include "slg/generic.hpp"
-#include "slg/model_xoffset.hpp"
+#include "slg/model_xbuffer.hpp"
 #include "slg/trace.hpp"
 
 using namespace slg;
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using Clock = std::chrono::steady_clock;
 
 namespace {
@@ -45,13 +45,13 @@ XBufferPool& pool() {
     static XBufferPool p(XBufferPool::Limits{16, 16 * kCap256, std::size_t(256) << 20});
     return p;
 }
-XBuffer::MaximumCapacity cap256() {
-    return XBuffer::maximum_capacity(kCap256).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity cap256() {
+    return XUntypedBuffer::maximum_capacity(kCap256).with_growth(XGrowPolicy::Automatic);
 }
-XBuffer::MaximumCapacity cap256_pool() { return cap256().with_pool(pool()); }
+XUntypedBuffer::MaximumCapacity cap256_pool() { return cap256().with_pool(pool()); }
 // D in the prototype calls load_verified without a capacity: default maximum.
-XBuffer::MaximumCapacity cap_default_pool() {
-    return XBuffer::maximum_capacity(XBuffer::DEFAULT_MAXIMUM_CAPACITY).with_pool(pool());
+XUntypedBuffer::MaximumCapacity cap_default_pool() {
+    return XUntypedBuffer::maximum_capacity(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY).with_pool(pool());
 }
 
 long minor_faults() {
@@ -69,14 +69,14 @@ volatile uint64_t g_sink = 0;
 alignas(64) std::array<std::byte, 1 << 20> g_scratch;
 
 template <class T>
-XBuffer load_mono(const std::string& w, std::optional<XBuffer::MaximumCapacity> cap) {
+XUntypedBuffer load_mono(const std::string& w, std::optional<XUntypedBuffer::MaximumCapacity> cap) {
     std::pmr::monotonic_buffer_resource mono(g_scratch.data(), g_scratch.size(),
                                              std::pmr::new_delete_resource());
-    return XBuffer::load_verified<T>(
+    return XUntypedBuffer::load_verified<T>(
         std::span<const std::byte>(reinterpret_cast<const std::byte*>(w.data()), w.size()), cap, &mono);
 }
 
-// Raw OS cost of the V2 owner lifecycle without XOffset: reserve cap + one
+// Raw OS cost of the V2 owner lifecycle without XBuffer: reserve cap + one
 // host prefix page (PROT_NONE), enable the prefix, enable and fill the payload
 // pages, unmap. Mirrors VirtualMemoryStorage's fresh (unpooled) path.
 void raw_vm(std::size_t cap, const std::string& payload) {
@@ -113,17 +113,17 @@ int main(int argc, char** argv) {
     std::string req, res, rep;
     stdm::Report report;
     {
-        XBuffer b = XBuffer::create<xm::BattleMsg>(kBattleInitial, cap256());
+        XUntypedBuffer b = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, cap256());
         auto& msg = b.root<xm::BattleMsg>();
         msg.battle_id = 7; msg.seed = 12345; msg.winner = 0;
         copy_army(msg.attacker, p1.armies[0]);
         copy_army(msg.defender, p2.armies[0]);
         req = b.save_verified<xm::BattleMsg>();
-        XBuffer m = XBuffer::load_verified<xm::BattleMsg>(req, cap256());
+        XUntypedBuffer m = XUntypedBuffer::load_verified<xm::BattleMsg>(req, cap256());
         simulate_battle(m.root<xm::BattleMsg>());
         res = m.save_verified<xm::BattleMsg>();
         copy_report(report, m.root<xm::BattleMsg>().report);
-        XBuffer r = XBuffer::create<xm::Report>(kReportInitial, cap256());
+        XUntypedBuffer r = XUntypedBuffer::create<xm::Report>(kReportInitial, cap256());
         copy_report(r.root<xm::Report>(), report);
         rep = r.save_verified<xm::Report>();
     }
@@ -131,7 +131,7 @@ int main(int argc, char** argv) {
                 ::sysconf(_SC_PAGESIZE), req.size(), res.size(), rep.size());
 
     if (a_loop > 0) {
-        // One battle exactly as XOffsetRunner scenario A with SLG_XOFFSET_POOL=1,
+        // One battle exactly as XBufferRunner scenario A with SLG_XBUFFER_POOL=1,
         // except apply (which writes into the scene server's players).
         const auto deadline = Clock::now() + std::chrono::duration<double>(a_loop);
         uint64_t n = 0;
@@ -139,19 +139,19 @@ int main(int argc, char** argv) {
         while (Clock::now() < deadline) {
             for (int k = 0; k < 1000; ++k, ++n) {
                 std::string q, s2;
-                std::optional<XBuffer> m, r;
+                std::optional<XUntypedBuffer> m, r;
                 {
-                    XBuffer b = XBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
+                    XUntypedBuffer b = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
                     auto& msg = b.root<xm::BattleMsg>();
                     msg.battle_id = int64_t(n); msg.seed = int64_t(n * 2654435761u); msg.winner = 0;
                     copy_army(msg.attacker, p1.armies[0]);
                     copy_army(msg.defender, p2.armies[0]);
                     q = b.save_verified<xm::BattleMsg>();
                 }
-                m.emplace(XBuffer::load_verified<xm::BattleMsg>(q, cap256_pool()));
+                m.emplace(XUntypedBuffer::load_verified<xm::BattleMsg>(q, cap256_pool()));
                 simulate_battle(m->root<xm::BattleMsg>());
                 s2 = m->save_verified<xm::BattleMsg>();
-                r.emplace(XBuffer::load_verified<xm::BattleMsg>(s2, cap256_pool()));
+                r.emplace(XUntypedBuffer::load_verified<xm::BattleMsg>(s2, cap256_pool()));
                 g_sink += uint64_t(r->root<xm::BattleMsg>().winner);
                 m.reset(); r.reset();
             }
@@ -162,25 +162,25 @@ int main(int argc, char** argv) {
     }
 
     if (reuse_loop > 0) {
-        // Scenario A and D exactly as XOffsetRunner::run_cycle_reuse: long-lived
+        // Scenario A and D exactly as XBufferRunner::run_cycle_reuse: long-lived
         // buffers, reset/save_verified_into/reload_verified, apply into the
         // scene server's player arenas. apply_std applies the same result into
         // std::vector armies (destination-side container cost, reference only).
         // --players N rotates the battles over N players (as the SLG scene
-        // server does), each XOffset player in its own buffer and each std
+        // server does), each XBuffer player in its own buffer and each std
         // player a heap object, to expose cache/TLB effects of apply and copy.
-        std::vector<XBuffer> pls;
+        std::vector<XUntypedBuffer> pls;
         std::vector<stdm::PlayerState> sps;
         for (int i = 0; i < players; ++i) {
             const stdm::PlayerState src = make_player(seed, i + 1);
-            pls.push_back(XBuffer::create<xm::PlayerState>(64 * 1024, cap256()));
+            pls.push_back(XUntypedBuffer::create<xm::PlayerState>(64 * 1024, cap256()));
             copy_player(pls.back().root<xm::PlayerState>(), src);
             sps.push_back(src);
         }
-        XBuffer a_req = XBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
-        XBuffer a_m = XBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
-        XBuffer a_r = XBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
-        XBuffer d = XBuffer::create<xm::Report>(kReportInitial, cap256_pool());
+        XUntypedBuffer a_req = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
+        XUntypedBuffer a_m = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
+        XUntypedBuffer a_r = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool());
+        XUntypedBuffer d = XUntypedBuffer::create<xm::Report>(kReportInitial, cap256_pool());
         std::string q, r2, copy;
         enum { kReset, kCopy, kSaveReq, kReloadReq, kSim, kSaveRes, kReloadRes, kApply, kApplyStd,
                kMemcpyReq, kReloadRep, kQueryRep, kPhases };
@@ -242,27 +242,27 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    XBuffer loaded_res = XBuffer::load_verified<xm::BattleMsg>(res, cap256());
-    XBuffer loaded_rep = XBuffer::load_verified<xm::Report>(rep);
+    XUntypedBuffer loaded_res = XUntypedBuffer::load_verified<xm::BattleMsg>(res, cap256());
+    XUntypedBuffer loaded_rep = XUntypedBuffer::load_verified<xm::Report>(rep);
 
     std::vector<Variant> v;
     auto add = [&](std::string n, std::function<void()> f) { v.push_back({std::move(n), std::move(f), {}}); };
 
-    // --- baselines without XOffset
+    // --- baselines without XBuffer
     add("base.malloc_copy_free(req)", [&] {
         char* p = static_cast<char*>(std::malloc(req.size()));
         std::memcpy(p, req.data(), req.size()); g_sink += uint64_t(p[17]); std::free(p);
     });
     add("raw_vm.256MiB(req)", [&] { raw_vm(kCap256, req); });
-    add("raw_vm.64MiB(report)", [&] { raw_vm(XBuffer::DEFAULT_MAXIMUM_CAPACITY, rep); });
+    add("raw_vm.64MiB(report)", [&] { raw_vm(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY, rep); });
     add("raw_vm.1MiB(report)", [&] { raw_vm(std::size_t(1) << 20, rep); });
 
     // --- A: owner creation and teardown (no content)
-    add("A.create_destroy", [&] { XBuffer b = XBuffer::create<xm::BattleMsg>(kBattleInitial, cap256()); g_sink += uint64_t(b.maximum_capacity()); });
-    add("A.create_destroy.pool", [&] { XBuffer b = XBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool()); g_sink += uint64_t(b.maximum_capacity()); });
+    add("A.create_destroy", [&] { XUntypedBuffer b = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, cap256()); g_sink += uint64_t(b.maximum_capacity()); });
+    add("A.create_destroy.pool", [&] { XUntypedBuffer b = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, cap256_pool()); g_sink += uint64_t(b.maximum_capacity()); });
     // --- A: req_encode as in the prototype (create + copy two armies + save + destroy)
-    auto encode = [&](XBuffer::MaximumCapacity c) {
-        XBuffer b = XBuffer::create<xm::BattleMsg>(kBattleInitial, c);
+    auto encode = [&](XUntypedBuffer::MaximumCapacity c) {
+        XUntypedBuffer b = XUntypedBuffer::create<xm::BattleMsg>(kBattleInitial, c);
         auto& msg = b.root<xm::BattleMsg>();
         msg.battle_id = 7; msg.seed = 12345; msg.winner = 0;
         copy_army(msg.attacker, p1.armies[0]);
@@ -274,16 +274,16 @@ int main(int argc, char** argv) {
     add("A.req_encode.pool", [&] { encode(cap256_pool()); });
     add("A.save_only(res)", [&] { std::string w = loaded_res.save_verified<xm::BattleMsg>(); g_sink += w.size(); });
     // --- A: load (= req_decode/res_decode) + destroy (= cleanup)
-    add("A.load_destroy", [&] { XBuffer m = XBuffer::load_verified<xm::BattleMsg>(req, cap256()); g_sink += uint64_t(m.maximum_capacity()); });
-    add("A.load_destroy.pool", [&] { XBuffer m = XBuffer::load_verified<xm::BattleMsg>(req, cap256_pool()); g_sink += uint64_t(m.maximum_capacity()); });
-    add("A.load_destroy.mono", [&] { XBuffer m = load_mono<xm::BattleMsg>(req, cap256()); g_sink += uint64_t(m.maximum_capacity()); });
-    add("A.load_destroy.pool+mono", [&] { XBuffer m = load_mono<xm::BattleMsg>(req, cap256_pool()); g_sink += uint64_t(m.maximum_capacity()); });
+    add("A.load_destroy", [&] { XUntypedBuffer m = XUntypedBuffer::load_verified<xm::BattleMsg>(req, cap256()); g_sink += uint64_t(m.maximum_capacity()); });
+    add("A.load_destroy.pool", [&] { XUntypedBuffer m = XUntypedBuffer::load_verified<xm::BattleMsg>(req, cap256_pool()); g_sink += uint64_t(m.maximum_capacity()); });
+    add("A.load_destroy.mono", [&] { XUntypedBuffer m = load_mono<xm::BattleMsg>(req, cap256()); g_sink += uint64_t(m.maximum_capacity()); });
+    add("A.load_destroy.pool+mono", [&] { XUntypedBuffer m = load_mono<xm::BattleMsg>(req, cap256_pool()); g_sink += uint64_t(m.maximum_capacity()); });
 
     // --- D: read as in the prototype (load default cap + query + destroy)
-    add("D.read", [&] { XBuffer b = XBuffer::load_verified<xm::Report>(rep); g_sink += query_report(b.root<xm::Report>()); });
-    add("D.read.pool", [&] { XBuffer b = XBuffer::load_verified<xm::Report>(rep, cap_default_pool()); g_sink += query_report(b.root<xm::Report>()); });
-    add("D.read.mono", [&] { XBuffer b = load_mono<xm::Report>(rep, std::nullopt); g_sink += query_report(b.root<xm::Report>()); });
-    add("D.read.pool+mono", [&] { XBuffer b = load_mono<xm::Report>(rep, cap_default_pool()); g_sink += query_report(b.root<xm::Report>()); });
+    add("D.read", [&] { XUntypedBuffer b = XUntypedBuffer::load_verified<xm::Report>(rep); g_sink += query_report(b.root<xm::Report>()); });
+    add("D.read.pool", [&] { XUntypedBuffer b = XUntypedBuffer::load_verified<xm::Report>(rep, cap_default_pool()); g_sink += query_report(b.root<xm::Report>()); });
+    add("D.read.mono", [&] { XUntypedBuffer b = load_mono<xm::Report>(rep, std::nullopt); g_sink += query_report(b.root<xm::Report>()); });
+    add("D.read.pool+mono", [&] { XUntypedBuffer b = load_mono<xm::Report>(rep, cap_default_pool()); g_sink += query_report(b.root<xm::Report>()); });
     add("D.query_only", [&] { g_sink += query_report(loaded_rep.root<xm::Report>()); });
 
     // Split timing for the unpooled paths: load vs destroy, measured per call.
@@ -294,9 +294,9 @@ int main(int argc, char** argv) {
             int64_t l = 0, d = 0, l2 = 0, d2 = 0;
             for (int i = 0; i < iters; ++i) {
                 auto t0 = Clock::now();
-                std::optional<XBuffer> m; m.emplace(XBuffer::load_verified<xm::BattleMsg>(req, cap256()));
+                std::optional<XUntypedBuffer> m; m.emplace(XUntypedBuffer::load_verified<xm::BattleMsg>(req, cap256()));
                 auto t1 = Clock::now(); m.reset(); auto t2 = Clock::now();
-                std::optional<XBuffer> b; b.emplace(XBuffer::load_verified<xm::Report>(rep));
+                std::optional<XUntypedBuffer> b; b.emplace(XUntypedBuffer::load_verified<xm::Report>(rep));
                 auto t3 = Clock::now(); b.reset(); auto t4 = Clock::now();
                 l += (t1 - t0).count(); d += (t2 - t1).count(); l2 += (t3 - t2).count(); d2 += (t4 - t3).count();
             }

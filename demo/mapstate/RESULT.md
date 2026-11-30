@@ -9,7 +9,7 @@ verified snapshot directly and how long each buffer lives.
 Since the review iteration of 10-24 every process runs in one of two buffer
 modes (`--buffers`, INTERFACES.md section 3): `reuse` (default) keeps one buffer
 per role and refills it in place with `reload_verified` / `reset` /
-`save_verified_into`; `fresh` makes a new `XBuffer` per message and destroys
+`save_verified_into`; `fresh` makes a new `XUntypedBuffer` per message and destroys
 it. Both run the same validator and send the same bytes.
 
 | Run | Where | Status |
@@ -152,12 +152,12 @@ Formal Mac timing (Apple M4, clang-p2996 d77eff1): deferred (Mac queue), see the
 
 ## 4. Client direct read and buffer lifetime
 
-- `src/client_core.hpp` `SnapshotHolder`: owns the current snapshot `XBuffer`;
+- `src/client_core.hpp` `SnapshotHolder`: owns the current snapshot `XUntypedBuffer`;
   `view()` returns `const ViewSnapshot&` into it. A snapshot changes only in
   `Session::install_pending` (`src/client_core.cpp`): `reload(wire)` verifies
   the new wire into the held buffer in place (`--buffers reuse`; everything
   read from the old content dies there, and a rejected wire leaves the holder
-  empty), `replace(XBuffer&&)` destroys the old buffer and takes a new one
+  empty), `replace(XUntypedBuffer&&)` destroys the old buffer and takes a new one
   (`fresh`).
 - Window client `src/client_gui.cpp`: `install_pending` runs only at the start
   of a frame ("frame start: replace the snapshot only here"); drawing, labels
@@ -214,7 +214,7 @@ What this shows:
   refusal case (truncated or bit-flipped wires, wrong schema, malformed or
   oversized zstd frames) is refused on every platform.
 - Bytes per snapshot, 10000-unit tier (client side, means): a 1024x768
-  viewport is about 15.1 KB as an XOffset wire and 6.4 KB with zstd (0.42); a
+  viewport is about 15.1 KB as an XBuffer wire and 6.4 KB with zstd (0.42); a
   full-scene snapshot of 10000 units is about 321 KB and 123 KB with zstd
   (0.38). A builds its snapshots with exact reservations, so the compact
   wire is about the size of the dense one here.
@@ -281,7 +281,7 @@ The Linux client without exceptions references none of `__cxa_throw`,
 `__cxa_begin_catch` and `__gxx_personality_v0`.
 
 MinGW needed a library fix. With two translation units that include
-`xoffset_error.hpp`, MinGW GCC 16 failed to link. `detail::pending_error`
+`xbuffer_error.hpp`, MinGW GCC 16 failed to link. `detail::pending_error`
 was a namespace-scope `inline thread_local`; #155 makes it function-local.
 
 End of a session on Windows. In `noexc2` (before A's close changed) the
@@ -297,7 +297,7 @@ before closing (INTERFACES.md). With that change `noexc3` passed, and so did
 30 short runs of the clang-cl client (all client exits 0).
 
 Cost: verification without exceptions is slower. In that build the
-library's receive path returns a status from every check (`XOFFSET_VTRY`).
+library's receive path returns a status from every check (`XBUFFER_VTRY`).
 On `noexc1`'s binaries, the two clients replayed the 60-snapshot corpus in
 alternation (28 rounds each on Linux, 18 under wine). Per-snapshot medians,
 summed, give this ratio without / with exceptions (full scenes, then
@@ -381,12 +381,12 @@ nothing for a message this small; the dictionary halves it; batching takes
 another quarter off. Decoding a 100-event frame takes about 0.6 to 1 us per
 event with the dictionary (cold caches: one frame every second).
 
-The same component on the SLG bench's battle report (D class: XOffset 197 B,
+The same component on the SLG bench's battle report (D class: XBuffer 197 B,
 FlatBuffers 158 B), same 16 KB dictionary size, framing and level 3 for every
-format: one message XOffset 56.2 B, FlatBuffers 56.3 B (1.00; target 1.1 or
-less); batches of 8 / 32 / 128 XOffset 40.4 / 37.2 / 34.5 B, FlatBuffers
+format: one message XBuffer 56.2 B, FlatBuffers 56.3 B (1.00; target 1.1 or
+less); batches of 8 / 32 / 128 XBuffer 40.4 / 37.2 / 34.5 B, FlatBuffers
 41.9 / 38.1 / 35.3 B (0.96 / 0.98 / 0.98; target 1.0 or less). Without a
-dictionary XOffset 135.9 B, FlatBuffers 114.0 B. Two choices got XOffset
+dictionary XBuffer 135.9 B, FlatBuffers 114.0 B. Two choices got XBuffer
 there: a bound dictionary leaves out the 24 wire header bytes its schema
 fixes, and the batch interleaves lengths and messages; before that the
 batches were 1.04 to 1.07 times FlatBuffers.
@@ -417,7 +417,7 @@ working after the servers' schema changed, next to updated clients.
 Since 11-25 the two versions are one add-only family, and nothing below
 about conversion holds any more: version 1 was frozen again with reserved
 bytes at the end of `ViewSnapshot` (`XSpare<8>`), version 2 takes
-`scene_units` from them (`XOFFSET_SCHEMA_FAMILY`), so both have one
+`scene_units` from them (`XBUFFER_SCHEMA_FAMILY`), so both have one
 fingerprint and the same bytes. A answers a version-1 client `same` and
 sends it the wires it sends any client, deltas included; the library no
 longer converts per peer (docs/SCHEMA_EVOLUTION.md). The conversion cost
@@ -432,9 +432,9 @@ byte. Version 2 adds `scene_units` and `reserved0` to `ViewSnapshot` (48 to
 step wires and the event stream are unchanged. `mapdemo_client_v1` is the
 same client sources compiled against the frozen types.
 
-The client's Hello (the library handshake, `xoffset_handshake.hpp`) lists
+The client's Hello (the library handshake, `xbuffer_handshake.hpp`) lists
 its root types. For a version-1 `ViewSnapshot` A answers `convert`, since
-version 1 is in its `XOFFSET_SCHEMA_LINEAGE`. A then builds the version-2
+version 1 is in its `XBUFFER_SCHEMA_LINEAGE`. A then builds the version-2
 snapshot as always, converts it into a version-1 buffer and saves that one
 in the encoding asked for. The client does no conversion and needs no
 change. With `--check` A loads every converted wire back as version 1 and
@@ -449,7 +449,7 @@ compares its digest with that of the version-2 snapshot.
 Refusals: in the evil run a Hello whose `ViewSnapshot` has the version-1
 layout with `hp` renamed to `health` gets a `HelloAck` with `reject_names`
 and a close; one with a field A does not know gets `reject_unknown` and a
-close; a Hello that is no XOffset wire gets `Error`. A logs 12 `rejected:`
+close; a Hello that is no XBuffer wire gets `Error`. A logs 12 `rejected:`
 lines (six requests, three subscriptions, three handshakes), on every
 target, old and new. `run_all_tiers.sh` also runs `mapdemo_schema_freeze
 check`: it passes, reporting `ViewSnapshot` as the next version after v1

@@ -1,4 +1,4 @@
-#include "xoffset_runner.hpp"
+#include "xbuffer_runner.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -8,10 +8,10 @@
 #include <span>
 #include <stdexcept>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace xm = slg::xm;
 
-using LoginOps = slg::XOffsetRunnerT<slg::XoTrustedModel>::LoginOps;
+using LoginOps = slg::XBufferRunnerT<slg::XoTrustedModel>::LoginOps;
 
 template <class Order>
 void check_order(const Order& actual, const slg::stdm::March& expected) {
@@ -39,12 +39,12 @@ std::span<const std::byte> send(Ops& ops, const slg::OrderInput& order) {
 
 int main() {
     try {
-        const auto cap = xo::XBuffer::maximum_capacity(1024 * 1024);
+        const auto cap = xo::XUntypedBuffer::maximum_capacity(1024 * 1024);
         LoginOps ops;
-        ops.srv.emplace_back(xo::XBuffer::create<xm::PlayerState>(128 * 1024, cap));
+        ops.srv.emplace_back(xo::XUntypedBuffer::create<xm::PlayerState>(128 * 1024, cap));
         ops.setup();
         xo::XReceiver<xo::XLink::from_client> receiver(cap);
-        auto canonical = xo::XBuffer::create<xm::March>(32 * 1024, cap);
+        auto canonical = xo::XUntypedBuffer::create<xm::March>(32 * 1024, cap);
         constexpr std::array army_counts{0, 1, 2, 3, 4, 5, 8, 15, 16, 17};
         constexpr std::array troop_counts{0, 1, 2, 3, 4, 5, 8, 128};
         constexpr std::array troop_limits{-1, 0, 1, 2, 151, 1034, (std::numeric_limits<int>::max)()};
@@ -88,7 +88,7 @@ int main() {
                 if (!std::ranges::equal(wire, std::as_bytes(std::span(reference_wire))))
                     throw std::runtime_error("order differs from independent canonical frame");
                 const auto view = receiver.view<xm::March>(wire);
-                auto full = xo::XBuffer::try_load_verified<xm::March>(wire, cap);
+                auto full = xo::XUntypedBuffer::try_load_verified<xm::March>(wire, cap);
                 if (!view || !full)
                     throw std::runtime_error("order failed bounds or full verification");
                 check_order(view->root(), expected);

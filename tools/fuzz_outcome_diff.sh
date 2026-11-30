@@ -3,13 +3,13 @@
 # of the replay harnesses, each with ASan+UBSan (P2996 toolchain, natively):
 #
 #   reflection  C++26, reflection schema backend (servers)
-#   fieldlist   C++20, XOFFSET_RECORD field lists (what clients build)
+#   fieldlist   C++20, XBUFFER_RECORD field lists (what clients build)
 #   noexc       C++26 reflection with exceptions off (SC-8, engine clients)
 #
 # Inputs per target (v2_wire, wire_schemas): the kept libFuzzer corpora
 # (<target>.tar.gz and fieldlist-<target>.tar.gz in the corpus store),
 # tests/fuzz/regressions/<target>/ and the harness's seed corpus. Each build
-# replays them with XOFFSET_FUZZ_OUTCOMES set, so every input prints one line
+# replays them with XBUFFER_FUZZ_OUTCOMES set, so every input prints one line
 # with each acceptor's outcome and exact error text (tests/fuzz/v2_fuzz_core.hpp).
 # The field-list lines must equal the reflection lines; the no-exceptions
 # lines must equal them without the raw and receive columns (R:, V:), which a
@@ -80,7 +80,7 @@ if [ ! -x "$P2996_ROOT/bin/clang++" ]; then
     mkdir -p "$(dirname "$P2996_ROOT")" && tar -xJf "$P2996_TARBALL" -C "$(dirname "$P2996_ROOT")"; } > "$OUT/outcome-diff-toolchain.log" 2>&1 ||
     { echo "P2996 toolchain unavailable, see outcome-diff-toolchain.log"; exit 0; }
 fi
-BOOST_LIBS=$(grep -o 'external/boost/libs/[^|]*' cmake/XOffsetDependencyLock.cmake | sed 's#^external/boost/##; s#/include$##' | sort -u)
+BOOST_LIBS=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sed 's#^external/boost/##; s#/include$##' | sort -u)
 { git submodule update --init --force external/typelayout external/boost &&
   git -C external/boost submodule update --init --force $BOOST_LIBS; } > "$OUT/outcome-diff-submodules.log" 2>&1 ||
   { echo "submodule checkout failed, see outcome-diff-submodules.log"; exit 0; }
@@ -98,11 +98,11 @@ export ASAN_OPTIONS=detect_leaks=1:$SAN UBSAN_OPTIONS=print_stacktrace=1:$SAN
 # reflection and the no-exceptions replays.
 build() { # <dir> <C++ standard> <targets...>
   local dir=$1 std=$2; shift 2
-  "$CMAKE" -S . -B "$dir" -DCMAKE_BUILD_TYPE=Debug -DXOFFSET_CXX_STANDARD="$std" \
+  "$CMAKE" -S . -B "$dir" -DCMAKE_BUILD_TYPE=Debug -DXBUFFER_CXX_STANDARD="$std" \
     -DCMAKE_CXX_COMPILER="$P2996_ROOT/bin/clang++" \
     "-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -ffile-prefix-map=$ROOT=/workspace" \
     -DCMAKE_BUILD_RPATH="$P2996_ROOT/lib/x86_64-unknown-linux-gnu" \
-    -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_BUILD_TOOLS=OFF &&
+    -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_BUILD_TOOLS=OFF &&
   "$CMAKE" --build "$dir" --parallel "$(( $(nproc) / 2 > 0 ? $(nproc) / 2 : 1 ))" --target "$@"
 }
 build build/outcomes-cxx26 26 fuzz_v2_wire_replay fuzz_wire_schemas_replay fuzz_v2_wire_replay_noexc \
@@ -128,7 +128,7 @@ for T in $TARGETS; do
                   [noexc]=build/outcomes-cxx26/bin/Debug/fuzz_${T}_replay_noexc)
   PIDS=()
   for B in reflection fieldlist noexc; do
-    XOFFSET_FUZZ_OUTCOMES=1 "${BIN[$B]}" "$W/inputs" "tests/fuzz/regressions/$T" "$W/seeds" \
+    XBUFFER_FUZZ_OUTCOMES=1 "${BIN[$B]}" "$W/inputs" "tests/fuzz/regressions/$T" "$W/seeds" \
       > "$R/$B.outcomes" 2> "$R/$B.log" &
     PIDS+=($!)
   done
@@ -175,7 +175,7 @@ for b in builds:
                      'top_function': frame.group(1) if frame else None,
                      'log_head': '\n'.join(log.splitlines()[-60:]),
                      'input': keep(named[-1], '%s-%s' % (target, sig)) if named else None,
-                     'replay_cmd': 'XOFFSET_FUZZ_OUTCOMES=1 fuzz_%s_replay%s <input>' % (target, '_noexc' if b == 'noexc' else '')})
+                     'replay_cmd': 'XBUFFER_FUZZ_OUTCOMES=1 fuzz_%s_replay%s <input>' % (target, '_noexc' if b == 'noexc' else '')})
 
 stats = {'target': target, 'fuzzer_exit': '0', 'exits': exit_of}
 if all(exit_of[b] == '0' for b in builds):
@@ -203,7 +203,7 @@ if all(exit_of[b] == '0' for b in builds):
                              'log_head': '%d of %d inputs differ; first:\nreflection: %s\n%s: %s' % (
                                  len(diffs), len(ref), '\t'.join(ref[i]), b, '\t'.join(other[i])),
                              'input': keep(names[i], '%s-diff-%s' % (target, b)) if i < len(names) else None,
-                             'replay_cmd': 'XOFFSET_FUZZ_OUTCOMES=1 fuzz_%s_replay <input> in both builds' % target})
+                             'replay_cmd': 'XBUFFER_FUZZ_OUTCOMES=1 fuzz_%s_replay <input> in both builds' % target})
 stats['findings'] = len(findings)
 json.dump({'target': target, 'job': 'outcome-diff-' + target, 'needs': 'outcome-diff',
            'artifact': 'outcome-diff-' + target, 'findings': findings}, open(out / 'findings.json', 'w'), indent=2)

@@ -1,4 +1,4 @@
-// Must NOT compile (except XOFFSET_TEST_CASE=portable): wire schemas whose
+// Must NOT compile (except XBUFFER_TEST_CASE=portable): wire schemas whose
 // meaning or layout differs between 64-bit little-endian platforms. A set or
 // map key that orders by plain char sorts differently where char is signed
 // (x86-64, Apple, Windows) and unsigned (Linux and Android arm64); an enum
@@ -10,13 +10,13 @@
 // library.
 // One target per case; CTest portable_schema_<case>_fail requires the diagnostic,
 // portable_schema_portable_build requires the portable spellings to compile.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <array>
 #include <compare>
 #include <cstdint>
 #include <string_view>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace ps {
 enum class CharEnum : char { a, b };
@@ -42,33 +42,33 @@ struct Int8Member {
     auto operator<=>(const Int8Member&) const = default;
 };
 
-#if defined(XOFFSET_TEST_CASE_set_char)
+#if defined(XBUFFER_TEST_CASE_set_char)
 struct Root { xo::XSet<char> keys; };
-#elif defined(XOFFSET_TEST_CASE_map_char)
+#elif defined(XBUFFER_TEST_CASE_map_char)
 struct Root { xo::XMap<char, std::uint32_t> keys; };
-#elif defined(XOFFSET_TEST_CASE_char_enum)
+#elif defined(XBUFFER_TEST_CASE_char_enum)
 struct Root { xo::XSet<CharEnum> keys; };
-#elif defined(XOFFSET_TEST_CASE_record_member)
+#elif defined(XBUFFER_TEST_CASE_record_member)
 struct Root { xo::XMap<CharMember, std::uint32_t> keys; };
-#elif defined(XOFFSET_TEST_CASE_array_member)
+#elif defined(XBUFFER_TEST_CASE_array_member)
 struct Root { xo::XSet<Nested> keys; };
-#elif defined(XOFFSET_TEST_CASE_unfixed_enum)
+#elif defined(XBUFFER_TEST_CASE_unfixed_enum)
 struct Root { Unfixed e{}; std::uint32_t n{}; };
-#elif defined(XOFFSET_TEST_CASE_long_double)
+#elif defined(XBUFFER_TEST_CASE_long_double)
 struct Root { std::uint32_t n{}; long double x{}; };
-#elif defined(XOFFSET_TEST_CASE_wchar)
+#elif defined(XBUFFER_TEST_CASE_wchar)
 struct Root { std::uint32_t n{}; wchar_t w{}; };
-#elif defined(XOFFSET_TEST_CASE_pragma_pack)
+#elif defined(XBUFFER_TEST_CASE_pragma_pack)
 #pragma pack(push, 1)
 struct Root { std::uint8_t a{}; std::uint32_t b{}; };
 #pragma pack(pop)
-#elif defined(XOFFSET_TEST_CASE_member_alignas)
+#elif defined(XBUFFER_TEST_CASE_member_alignas)
 struct Root { std::uint8_t a{}; alignas(8) std::uint32_t b{}; };
-#elif defined(XOFFSET_TEST_CASE_unnamed_bit_field)
+#elif defined(XBUFFER_TEST_CASE_unnamed_bit_field)
 struct Root { std::uint8_t a{}; std::uint8_t : 8; std::uint8_t b{}; };
-#elif defined(XOFFSET_TEST_CASE_empty_std_array)
+#elif defined(XBUFFER_TEST_CASE_empty_std_array)
 struct Root { std::array<std::uint32_t, 0> none; std::uint32_t n{}; };
-#elif defined(XOFFSET_TEST_CASE_portable)
+#elif defined(XBUFFER_TEST_CASE_portable)
 struct alignas(8) Aligned {  // alignas on the record itself is standard and kept
     std::uint32_t id{};
     std::uint16_t level{};
@@ -85,35 +85,35 @@ struct Root {
     xo::XMap<std::uint8_t, std::uint64_t> wide;  // natural XKeyValue: second at 8
 };
 #else
-#error "XOFFSET_TEST_CASE_<case> is not set"
+#error "XBUFFER_TEST_CASE_<case> is not set"
 #endif
 } // namespace ps
 
-XOFFSET_RECORD_DERIVED(ps::CharMember, (), c, n)
-XOFFSET_RECORD_DERIVED(ps::CharArray, (), tag)
-XOFFSET_RECORD_DERIVED(ps::Nested, (), inner)
-XOFFSET_RECORD_DERIVED(ps::Int8Member, (), c, tag)
-#if defined(XOFFSET_TEST_CASE_unfixed_enum)
-XOFFSET_RECORD_DERIVED(ps::Root, (), e, n)
-#elif defined(XOFFSET_TEST_CASE_long_double)
-XOFFSET_RECORD_DERIVED(ps::Root, (), n, x)
-#elif defined(XOFFSET_TEST_CASE_wchar)
-XOFFSET_RECORD_DERIVED(ps::Root, (), n, w)
-#elif defined(XOFFSET_TEST_CASE_pragma_pack) || defined(XOFFSET_TEST_CASE_member_alignas)
-XOFFSET_RECORD_DERIVED(ps::Root, (), a, b)
-#elif defined(XOFFSET_TEST_CASE_unnamed_bit_field)
+XBUFFER_RECORD_DERIVED(ps::CharMember, (), c, n)
+XBUFFER_RECORD_DERIVED(ps::CharArray, (), tag)
+XBUFFER_RECORD_DERIVED(ps::Nested, (), inner)
+XBUFFER_RECORD_DERIVED(ps::Int8Member, (), c, tag)
+#if defined(XBUFFER_TEST_CASE_unfixed_enum)
+XBUFFER_RECORD_DERIVED(ps::Root, (), e, n)
+#elif defined(XBUFFER_TEST_CASE_long_double)
+XBUFFER_RECORD_DERIVED(ps::Root, (), n, x)
+#elif defined(XBUFFER_TEST_CASE_wchar)
+XBUFFER_RECORD_DERIVED(ps::Root, (), n, w)
+#elif defined(XBUFFER_TEST_CASE_pragma_pack) || defined(XBUFFER_TEST_CASE_member_alignas)
+XBUFFER_RECORD_DERIVED(ps::Root, (), a, b)
+#elif defined(XBUFFER_TEST_CASE_unnamed_bit_field)
 // Under reflection the record needs no field list (and reflection does not
 // list the unnamed bit-field, which is not a member).
-#if !XOFFSET_SCHEMA_REFLECTION
-XOFFSET_RECORD_DERIVED(ps::Root, (), a, b)
+#if !XBUFFER_SCHEMA_REFLECTION
+XBUFFER_RECORD_DERIVED(ps::Root, (), a, b)
 #endif
-#elif defined(XOFFSET_TEST_CASE_empty_std_array)
-XOFFSET_RECORD_DERIVED(ps::Root, (), none, n)
-#elif defined(XOFFSET_TEST_CASE_portable)
-XOFFSET_RECORD_DERIVED(ps::Aligned, (), id, level)
-XOFFSET_RECORD_DERIVED(ps::Root, (), letter, e, i8, bytes, names, records, aligned, triple, wide)
+#elif defined(XBUFFER_TEST_CASE_empty_std_array)
+XBUFFER_RECORD_DERIVED(ps::Root, (), none, n)
+#elif defined(XBUFFER_TEST_CASE_portable)
+XBUFFER_RECORD_DERIVED(ps::Aligned, (), id, level)
+XBUFFER_RECORD_DERIVED(ps::Root, (), letter, e, i8, bytes, names, records, aligned, triple, wide)
 #else
-XOFFSET_RECORD_DERIVED(ps::Root, (), keys)
+XBUFFER_RECORD_DERIVED(ps::Root, (), keys)
 #endif
 
 int main() {

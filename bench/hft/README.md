@@ -1,6 +1,6 @@
 # HFT demo, phase 1: one process, a real ITCH window (record only)
 
-A trading state service built on a real Nasdaq feed, once with XOffset and
+A trading state service built on a real Nasdaq feed, once with XBuffer and
 once with each format an HFT reader would compare it with. It measures the
 four claims of the HFT demo design (Claude doc "HFT data protocol survey, comparison and
 demo design"):
@@ -48,7 +48,7 @@ normalized window in a `.feed` file.
   B: best bid and ask, last price, volume, live orders...). Every update
   changes its row and, for a book, its level and queue.
 - **Models of the state**, each the natural one for its format:
-  - `xo`: `hft::State`, all books and the table in one XBuffer (one XBuffer per
+  - `xo`: `hft::State`, all books and the table in one XUntypedBuffer (one XUntypedBuffer per
     book is 1.7-2.2x slower from cache-set conflicts between arenas; see
     `/mnt/project-files/hft-demo-c-20261104/`).
   - `std`: the same shape with `std::vector`, what zpp_bits, FlatBuffers and SBE
@@ -67,7 +67,7 @@ normalized window in a `.feed` file.
 | File | |
 | --- | --- |
 | `hft_bench.cpp` | the program: `--case prepare / state / hot / join / handshake` |
-| `include/hft/model.hpp` | the shared records (`Order`, `Update`, `Row`) and the XOffset and std state |
+| `include/hft/model.hpp` | the shared records (`Order`, `Update`, `Row`) and the XBuffer and std state |
 | `include/hft/itch.hpp` | the feed handler: ITCH -> `Update`, packets, the `.feed` cache |
 | `include/hft/apply.hpp` | applying an update (every model but the pool), digests |
 | `include/hft/pool.hpp`, `cista_model.hpp` | the pool and the cista model |
@@ -144,7 +144,7 @@ The feed sends order id 1001.
 
 ### Reading the results
 
-**C, the state service.** XOffset keeps the books and the table in its sending
+**C, the state service.** XBuffer keeps the books and the table in its sending
 format at 1.36x the pool's instructions and 1.12x the std model's; in time it is
 between them (51.0 ns per update against 44.7 for std and 65.5 for the pool,
 whose order-id hash misses the cache). The suggested gate (at most 1.5x the
@@ -152,16 +152,16 @@ pool) holds in both. Most of every model's cost is common: finding the price
 level by scanning from the best price and the order in its queue. cista pays
 2.4x for inserting into its vectors (a rotate of offset-pointer elements).
 
-**B, the late join.** In instructions XOffset needs no encoding: on the trusted
+**B, the late join.** In instructions XBuffer needs no encoding: on the trusted
 link 1.8 M to take the snapshot and 1.8 M to be ready, against 9.5 M + 22.5 M
 for zpp_bits, 14 M + 28 M for SBE and 41 M + 20 M for FlatBuffers (decode into
 a writable state included); verified, 7.1 M + 4.4 M. The pool takes 3.8 M but
 needs 26.8 M to rebuild its order index; cista needs 79 M to serialize, and
 302 M when it checks what it receives. In time on this VM it is not an order of
-magnitude: XOffset verified, cista, zpp_bits, FlatBuffers and SBE all get ready
+magnitude: XBuffer verified, cista, zpp_bits, FlatBuffers and SBE all get ready
 in 7-11 ms, because the receiver's first touch of fresh memory (about 2 us per
 4 KiB page) costs more than the work, so the bytes touched decide. The trusted
-XOffset path sends the raw segment, 20.9 MB with capacity slack and holes,
+XBuffer path sends the raw segment, 20.9 MB with capacity slack and holes,
 against 13.5 MB for the compact verified wire, and takes 13.5 ms to be ready,
 almost twice the verified path's 7.8 ms. A trusted load of the compact wire into
 memory the client has already touched (as HFT processes pre-fault) would keep
@@ -175,7 +175,7 @@ than a raw struct with a length check (+8%) and writes with 10 more (+21%),
 for its tag and size checks; in time +0.8 ns per read here (+1.9 ns in an
 earlier run: noise of the same size). SBE without
 bounds checks reads like the raw struct and writes at 2.9x. The per-packet
-XBuffer (`xo`, before fixed messages) costs 6-15x. Whether the fixed message
+XUntypedBuffer (`xo`, before fixed messages) costs 6-15x. Whether the fixed message
 stays within 5% of the raw struct at P99 needs the Mac.
 
 **A, the handshake.** A strategy whose `Order` declares `ts` before `order_id`

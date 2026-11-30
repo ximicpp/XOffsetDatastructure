@@ -1,20 +1,20 @@
-// describe_dump: prints the XOFFSET_RECORD lines of every record reachable
+// describe_dump: prints the XBUFFER_RECORD lines of every record reachable
 // from some root types, using C++26 reflection (GCC 16 or P2996 Clang). It is
 // the migration helper for C++20/C++23 builds, which need one line per record.
 //
-//   std::vector<std::string> lines = xoffset_describe_dump::lines<Root1, Root2>();
+//   std::vector<std::string> lines = xbuffer_describe_dump::lines<Root1, Root2>();
 //
 // Records are visited through members, bases, C arrays, std::array and
-// XOffset containers, and listed dependencies first (a record's line comes
+// XBuffer containers, and listed dependencies first (a record's line comes
 // after the lines of the records it contains), which is the order the lines
-// must appear in. XOffset's own types are described by the library and are
+// must appear in. XBuffer's own types are described by the library and are
 // skipped. A record that cannot be described becomes a comment line saying why.
 
 #pragma once
 
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
-#if !XOFFSET_SCHEMA_REFLECTION
+#if !XBUFFER_SCHEMA_REFLECTION
 #error "describe_dump needs C++26 reflection (GCC 16 or P2996 Clang, schema backend auto)"
 #endif
 
@@ -25,15 +25,15 @@
 #include <type_traits>
 #include <vector>
 
-namespace xoffset_describe_dump {
-    namespace xo = ::XOffsetDatastructure;
+namespace xbuffer_describe_dump {
+    namespace xo = ::xbuffer;
 
     template <class T> struct is_std_array : std::false_type {};
     template <class E, std::size_t N> struct is_std_array<std::array<E, N>> : std::true_type {};
     template <class T> struct is_key_value : std::false_type {};
     template <class K, class V> struct is_key_value<xo::XKeyValue<K, V>> : std::true_type {};
 
-    // XOffset's own heads, by exact type: a user record derived from one (a
+    // XBuffer's own heads, by exact type: a user record derived from one (a
     // struct with an XString base, say) still needs its own line.
     template <class T> struct is_library_head : std::false_type {};
     template <> struct is_library_head<xo::XString> : std::true_type {};
@@ -55,7 +55,7 @@ namespace xoffset_describe_dump {
     }
 
     // The name as it must be written at global scope, template arguments
-    // included (XOffsetDatastructure::XMap<int, ns::Item>).
+    // included (xbuffer::XMap<int, ns::Item>).
     consteval std::string qualified_name(std::meta::info type) {
         type = std::meta::dealias(type);
         if (std::meta::has_template_arguments(type)) {
@@ -75,7 +75,7 @@ namespace xoffset_describe_dump {
         return scoped_name(type);
     }
 
-    // Why T cannot get an XOFFSET_RECORD line, or "" if it can.
+    // Why T cannot get an XBUFFER_RECORD line, or "" if it can.
     template <class T>
     consteval std::string obstacle() {
         if (std::is_union_v<T>) return "a union";
@@ -162,8 +162,8 @@ namespace xoffset_describe_dump {
             }
             constexpr bool ordinary = bases.size() == 0 && xo::schema::implicit_lifetime_aggregate<T>() &&
                                       xo::schema::only_implicit_special_members<T>();
-            if (ordinary) lines.push_back(std::string("XOFFSET_RECORD(") + name + member_list + ")");
-            else lines.push_back(std::string("XOFFSET_RECORD_DERIVED(") + name + ", (" + base_list + ")" +
+            if (ordinary) lines.push_back(std::string("XBUFFER_RECORD(") + name + member_list + ")");
+            else lines.push_back(std::string("XBUFFER_RECORD_DERIVED(") + name + ", (" + base_list + ")" +
                                  member_list + ")");
         }
 
@@ -180,4 +180,4 @@ namespace xoffset_describe_dump {
         (dumper.visit<Roots>(), ...);
         return dumper.lines;
     }
-} // namespace xoffset_describe_dump
+} // namespace xbuffer_describe_dump

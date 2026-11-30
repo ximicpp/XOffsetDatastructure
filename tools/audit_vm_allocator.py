@@ -35,7 +35,7 @@ import tempfile
 
 
 HASH = re.compile(r"[0-9a-fA-F]{64}\Z")
-REQUIRED_HEADERS = {"xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp"}
+REQUIRED_HEADERS = {"xbuffer.hpp", "xbuffer_virtual_memory.hpp"}
 
 
 class AuditError(RuntimeError):
@@ -409,7 +409,7 @@ def audit(bundle: Path, validation_dir: Path | None = None, check_worktree: bool
         sys.modules["run_vm_allocator"] = runner
         collector = (load_module(bundle / "collect_vm_allocator_diagnostics.py", "_stage3_frozen_diagnostics")
                      if index.get("diagnostics") else None)
-        with tempfile.TemporaryDirectory(prefix="xoffset-stage3-audit-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="xbuffer-stage3-audit-") as temporary:
             extracted = Path(temporary)
             result["archive"] = safe_extract(below(bundle, index["archive"]), extracted, maximum_extract_bytes)
             prepared_paths = {key: below(extracted, path) for key, path in index["prepared"].items()}

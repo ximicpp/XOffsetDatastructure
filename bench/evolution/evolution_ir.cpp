@@ -27,11 +27,11 @@
 #include <string_view>
 #include <valgrind/callgrind.h>
 
-#include "bench/xoffset_runner.hpp"
-#include "xoffset_evolution.hpp"
+#include "bench/xbuffer_runner.hpp"
+#include "xbuffer_evolution.hpp"
 
 namespace slg_old {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using slg::xm::Buff;
 using slg::xm::Skill;
 using slg::xm::Troop;
@@ -71,22 +71,22 @@ struct alignas(8) BattleMsg {
 };
 } // namespace slg_old
 
-XOFFSET_REGISTER_SCHEMA_NAME(slg_old::PlayerState, "slg.PlayerState.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(slg_old::BattleMsg, "slg.BattleMsg.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(slg_old::Report, "slg.Report.v1")
-XOFFSET_SCHEMA_LINEAGE(slg::xm::BattleMsg, slg_old::BattleMsg)
-XOFFSET_SCHEMA_LINEAGE(slg::xm::PlayerState, slg_old::PlayerState)
-XOFFSET_SCHEMA_LINEAGE(slg::xm::Report, slg_old::Report)
+XBUFFER_REGISTER_SCHEMA_NAME(slg_old::PlayerState, "slg.PlayerState.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(slg_old::BattleMsg, "slg.BattleMsg.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(slg_old::Report, "slg.Report.v1")
+XBUFFER_SCHEMA_LINEAGE(slg::xm::BattleMsg, slg_old::BattleMsg)
+XBUFFER_SCHEMA_LINEAGE(slg::xm::PlayerState, slg_old::PlayerState)
+XBUFFER_SCHEMA_LINEAGE(slg::xm::Report, slg_old::Report)
 
 namespace {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 constexpr std::size_t kCap = std::size_t(256) << 20;
-XBuffer::MaximumCapacity cap() { return XBuffer::maximum_capacity(kCap).with_growth(XGrowPolicy::Automatic); }
+XUntypedBuffer::MaximumCapacity cap() { return XUntypedBuffer::maximum_capacity(kCap).with_growth(XGrowPolicy::Automatic); }
 
 template <typename W, typename Old>
 int run(const std::string& wire, std::string_view op, int iterations) {
     // The old generation's image of the same state (setup, not counted).
-    auto object = TypedXBuffer<W>::load_verified(wire, cap());
+    auto object = XBuffer<W>::load_verified(wire, cap());
     const std::string old_wire = evolve<Old>(object).save_compact();
     std::size_t sink = 0;
     auto measure = [&](auto&& body) {
@@ -95,9 +95,9 @@ int run(const std::string& wire, std::string_view op, int iterations) {
         CALLGRIND_TOGGLE_COLLECT;
     };
     if (op == "load_same") {
-        measure([&] { auto b = TypedXBuffer<W>::load_verified(wire, cap()); sink += memory_stats(b).used_size; });
+        measure([&] { auto b = XBuffer<W>::load_verified(wire, cap()); sink += memory_stats(b).used_size; });
     } else if (op == "load_old") {
-        measure([&] { auto b = TypedXBuffer<Old>::load_verified(old_wire, cap()); sink += memory_stats(b).used_size; });
+        measure([&] { auto b = XBuffer<Old>::load_verified(old_wire, cap()); sink += memory_stats(b).used_size; });
     } else if (op == "load_upgrade") {
         measure([&] { auto b = evolve_load_verified<W>(old_wire, cap()); sink += memory_stats(b).used_size; });
     } else {
@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
     // cycle the gate counts (setup, not counted). Scale M reserves more
     // address space than valgrind allows.
     const slg::Scale* sc = slg::find_scale("S");
-    slg::XOffsetRunnerT<slg::XoModel> runner;
+    slg::XBufferRunnerT<slg::XoModel> runner;
     runner.setup(*sc, 20261021);
     slg::SampleWires keep;
     for (int c = 0; c < 5; ++c) {

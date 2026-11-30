@@ -16,7 +16,7 @@
 #include "gs/net.hpp"
 #include "gs/redis.hpp"
 #include "gs/store.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer_receiver.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -347,8 +347,8 @@ void test_admin_request() {
 }
 
 void test_profiles() {
-    using namespace XOffsetDatastructure;
-    auto p = TypedXBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    using namespace xbuffer;
+    auto p = XBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
     p.root().gold() = 1000;
     gs::add_slg_profile(p);
     const std::size_t heroes = p.read([](const game::Player& v) { return std::size_t(v.heroes.size()); });
@@ -711,7 +711,7 @@ void test_migrate() {
 }
 
 void test_config_and_releases() {
-    using namespace XOffsetDatastructure;
+    using namespace xbuffer;
     XReceiver<XLink::server_peer> rx(gs::grow_to(gs::kPlayerLimit));
     // The table gs_logic --write-config writes, as a shard loads it.
     auto t = rx.load_typed<game::ConfigTable>(gs::build_config(60, 2));
@@ -728,18 +728,18 @@ void test_config_and_releases() {
     // gs_logic and gs_logic_v1 share saves and migrations: a release-2 save
     // with vip_level set goes through a release-1 server, which changes the
     // gold and leaves vip_level's bytes alone; release 2 reads them back.
-    auto v2 = TypedXBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    auto v2 = XBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
     v2.root().gold() = 500;
     v2.root().vip_level() = 7;
-    auto v1 = TypedXBuffer<game_v1::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    auto v1 = XBuffer<game_v1::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
     CHECK(rx.reload(v1, v2.save_verified()));
     v1.root().gold() = 600;
     gs::collect_item(v1);  // the helpers take either release
-    auto back = TypedXBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    auto back = XBuffer<game::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
     CHECK(rx.reload(back, v1.save_verified()));
     CHECK(back.read([](const game::Player& p) { return p.gold == 600 && p.vip_level == 7; }));
     // A release-1 save loads as release 2 with vip_level 0.
-    auto fresh = TypedXBuffer<game_v1::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
+    auto fresh = XBuffer<game_v1::Player>::create(1024, gs::grow_to(gs::kPlayerLimit));
     fresh.root().gold() = 1;
     CHECK(rx.reload(back, fresh.save_verified()));
     CHECK(back.read([](const game::Player& p) { return p.gold == 1 && p.vip_level == 0; }));

@@ -8,10 +8,10 @@
 # TARGET (toolchain files in cmake/toolchains/):
 #   macos          host Apple clang, system libc++ (deployment target: the CMake default, 12.0 for C++20/23)
 #   ios-sim        Xcode iOS simulator SDK; CTest through `xcrun simctl spawn`
-#                  (boot a device first; -DXOFFSET_IOS_SIM_DEVICE=<udid> picks one)
+#                  (boot a device first; -DXBUFFER_IOS_SIM_DEVICE=<udid> picks one)
 #   android-arm64  NDK Clang + static libc++ ($ANDROID_NDK); CTest through qemu-aarch64
 #   mingw-x64      MinGW-w64 GCC on Linux; CTest through wine
-#   msvc-x64       MSVC (cl, link) under wine, static CRT ($XOFFSET_MSVC_ROOT); CTest through wine
+#   msvc-x64       MSVC (cl, link) under wine, static CRT ($XBUFFER_MSVC_ROOT); CTest through wine
 #   clang-cl-x64   clang-cl + lld-link with the MSVC STL and Windows SDK; CTest through wine
 #   host           the host compiler, no toolchain file (e.g. writing the reference)
 #
@@ -43,11 +43,11 @@ while [[ $# -gt 0 ]]; do
 done
 BUILD=${BUILD:-$REPO/build/native-$TARGET-c++$STD}
 TC=$REPO/cmake/toolchains
-ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD="$STD")
+ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD="$STD")
 case "$TARGET" in
     macos) ;;
     ios-sim) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/ios-simulator.cmake") ;;
-    android-arm64) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/android-arm64.cmake" -DXOFFSET_ANDROID_QEMU=ON) ;;
+    android-arm64) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/android-arm64.cmake" -DXBUFFER_ANDROID_QEMU=ON) ;;
     mingw-x64) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/mingw-w64-x86_64.cmake") ;;
     msvc-x64) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/msvc-wine-x86_64.cmake") ;;
     clang-cl-x64) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/clang-cl-x86_64.cmake") ;;

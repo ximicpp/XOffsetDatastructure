@@ -59,7 +59,7 @@ inline std::string build_info() {
 #else
     s += " cxx=" + std::to_string(__cplusplus);
 #endif
-    s += XOFFSET_SCHEMA_REFLECTION ? " schema=reflection" : " schema=field-lists";
+    s += XBUFFER_SCHEMA_REFLECTION ? " schema=reflection" : " schema=field-lists";
     s += " schema_version=" + std::to_string(MAPDEMO_SCHEMA_VERSION);
     s += MAPDEMO_EXCEPTIONS ? " exceptions=on" : " exceptions=off";
     s += codec::zstd_available() ? " zstd=1.5.7" : " zstd=no";

@@ -56,11 +56,11 @@
 //             stages' working set; send + compress = *.send + *Z.send. Own prefix so
 //             per-case totals (pool_v4, the perf gate) are unchanged. Sizes in the
 //             *_zstd byte keys.
-// XOffset native, keys N*: the server keeps each
-// client's view as an XBuffer, mutates it in place (N*.send) and writes the
+// XBuffer native, keys N*: the server keeps each
+// client's view as an XUntypedBuffer, mutates it in place (N*.send) and writes the
 // delta against that client's baseline (N*.diff); the client patches and
 // verifies (N*.recv) and reads in place.
-// XOffset native browse (2026-11-05, report only), keys NB: the same for the
+// XBuffer native browse (2026-11-05, report only), keys NB: the same for the
 // browse case. The server keeps each client's view, moves it with the client's
 // rectangle every tick (units and marches that entered, changed or left; tiles
 // that entered or left, tile owners that changed; tiles sit in a ring of slots
@@ -148,7 +148,7 @@ template <class V> std::size_t tile_pos(const V& v, int32_t tx, int32_t ty) {
 
 // A map unit (city, army, resource point) with the fields a real SLG map entity
 // carries: 33 scalars (int32, int64 timers, bools), three strings (the owner's
-// name passes 10 bytes, so it is not inline in XOffset), a nested commander and
+// name passes 10 bytes, so it is not inline in XBuffer), a nested commander and
 // three lists. Every model's ViewUnit has these fields under these names.
 #define SLG_VUNIT_SCALARS(X) X(id) X(kind) X(owner) X(alliance) X(x) X(y) X(hp) X(max_hp) X(state) X(level) \
     X(faction) X(flags) X(speed) X(attack) X(defense) X(morale) X(load) X(icon) X(skin) X(banner) X(title) X(vip) \
@@ -187,7 +187,7 @@ struct WorldUnit {
     int64_t dirty_tick = -1;
 };
 
-// Copies of a unit between any two models (std, cista, XOffset, the world).
+// Copies of a unit between any two models (std, cista, XBuffer, the world).
 // A string is assigned only when it differs, through a copy (the source may
 // live in the same buffer); a list of the same length is updated in place.
 template <class D, class S> void set_str(D& d, const S& s) {
@@ -545,7 +545,7 @@ struct ViewQuery {
     void run(const MapWorld& w, const ViewRect& r) { w.units_in(r, units); w.marches_in(r, marches); }
 };
 
-// Fill a viewport snapshot of any model (std, XOffset, cista) from the world:
+// Fill a viewport snapshot of any model (std, XBuffer, cista) from the world:
 // every tile under r (row-major), the units and marches q found in it.
 template <class V> void fill_view(V& v, const MapWorld& w, const ViewRect& r, const ViewQuery& q, int64_t request_id, int64_t tick) {
     const auto& us = q.units;
@@ -795,7 +795,7 @@ template <class V, class D> void apply_delta(V& v, HeldIndex& at, const D& d) {
             if constexpr (requires { dst = std::move(src); }) {
                 // Both are elements of the same held list and the last one is
                 // removed next: every model moves it into the vacant slot (the
-                // std and cista containers' and XOffset's same-arena move).
+                // std and cista containers' and XBuffer's same-arena move).
                 dst = std::move(src);
             } else {
                 static thread_local WorldUnit tmp;
@@ -837,8 +837,8 @@ template <class V, class D> void apply_delta(V& v, HeldIndex& at, const D& d) {
 //   void delta_recv()                          receive the delta into the reused receive object
 //   void delta_recv_from(const std::string&)  the same from a stored wire (U*W replay)
 //   const auto& delta()                        that object
-// Optional: std::string_view snap_compact(int b) (XOffset: the compact wire, for bytes only).
-// Optional native delta (XOffset), keys N*; every
+// Optional: std::string_view snap_compact(int b) (XBuffer: the compact wire, for bytes only).
+// Optional native delta (XBuffer), keys N*; every
 // client c has its own server-side view and baseline:
 //   void n_view(int c, const MapWorld&, const ViewRect&)   lay out the view's rect and tiles (untimed)
 //   void n_plan(int c, const MapWorld&, const DeltaPlan&)  which slot each change uses (timed in N*.send)
@@ -996,7 +996,7 @@ template <class Ops> void run_view_case(ViewSession& s, Ops& ops, const ViewKeys
     const bool run_d = native_on() && d3_mode() != 0;
     (void)run_n; (void)run_d;
     if (s.browse) {
-        // NB (XOffset native, report only): before the first round, every client's
+        // NB (XBuffer native, report only): before the first round, every client's
         // server-side view is laid out at its current rectangle and sent once as a
         // key delta (untimed, as N*'s first pull), and the warm devices take theirs.
         const int nb_dev = warm_devices(vs.clients);
@@ -1073,7 +1073,7 @@ template <class Ops> void run_view_case(ViewSession& s, Ops& ops, const ViewKeys
                     st.bytes[k.ecompz] += zstd_size(cw);
                 }
             }
-            // NB (XOffset native, report only), in a third pass after EB's two, so
+            // NB (XBuffer native, report only), in a third pass after EB's two, so
             // EB's stages keep their range and working set: the server's view of
             // each client follows its new rectangle (units and marches that entered,
             // changed or left, from the same tracker as U*; tiles that entered or

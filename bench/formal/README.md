@@ -1,6 +1,6 @@
-# Formal acceptance harness, XOffset part
+# Formal acceptance harness, XBuffer part
 
-The XOffset side of the R3 formal acceptance harness (Mac tree
+The XBuffer side of the R3 formal acceptance harness (Mac tree
 `meta-r3/experiments/serialization_comparison`): a fixed-schema mutable
 snapshot is loaded, queried, mutated, emitted, retired, reloaded, queried and
 destroyed, with one timer per phase. The competitor adapters (cista,
@@ -16,14 +16,14 @@ cmake -S bench/formal -B build/formal -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COM
 cmake --build build/formal && ctest --test-dir build/formal
 ```
 
-`SC_XOFFSET_SOURCE` defaults to this repository. GCC 16 or P2996 Clang; every
+`SC_XBUFFER_SOURCE` defaults to this repository. GCC 16 or P2996 Clang; every
 translation unit is GNU++26 and the driver is `-O3 -DNDEBUG`, as in R3.
 
 ## Fixtures
 
 ```
 python3 bench/formal/scripts/make_fixtures.py --out build/fixtures          # S and M
-python3 bench/formal/scripts/smoke.py --driver build/formal/bin/sc_xoffset --fixtures build/fixtures
+python3 bench/formal/scripts/smoke.py --driver build/formal/bin/sc_xbuffer --fixtures build/fixtures
 ```
 
 `model/reference.py` (sha256 2ce49fc6…) is the independent Python generator.

@@ -11,9 +11,9 @@
 // or already held, an entry twice in a message, sections cut short, bodies
 // that do not check, and the cursor after a partly applied admit.
 //
-// Built with XOFFSET_FORCE_FULL_CHECK=0 so admit is the real admit path. No
+// Built with XBUFFER_FORCE_FULL_CHECK=0 so admit is the real admit path. No
 // exception of its own: also built as test_shared_delta_sync_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
+#define XBUFFER_FORCE_FULL_CHECK 0
 #include "fuzz/shared_delta_model.hpp"
 
 #include <cstdio>

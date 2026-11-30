@@ -1,4 +1,4 @@
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <array>
 #include <cassert>
 #include <cstdlib>
@@ -22,7 +22,7 @@ inline thread_local bool route_arena = false;
 }
 namespace host {
 // The armed failure point counts every replaceable allocation form: an
-// over-aligned object (XBuffer is 64-byte aligned, so is any control block
+// over-aligned object (XUntypedBuffer is 64-byte aligned, so is any control block
 // holding one) allocates through the align_val_t overloads.
 inline void count() {
     if (remaining == 0) {
@@ -78,7 +78,7 @@ void operator delete[](void* p, std::align_val_t) noexcept { host::aligned_free(
 void operator delete(void* p, std::size_t, std::align_val_t) noexcept { host::aligned_free(p); }
 void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { host::aligned_free(p); }
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 struct PathsRoot {
     std::uint64_t value{};
     bool enabled{};
@@ -86,14 +86,14 @@ struct PathsRoot {
     xo::XVector<std::uint8_t> blob;
     xo::XVector<xo::XString> labels;
 };
-XOFFSET_RECORD_DERIVED(PathsRoot, (), value, enabled, name, blob, labels)
-XOFFSET_REGISTER_SCHEMA_NAME(PathsRoot, "test.VerifiedPathsRoot")
+XBUFFER_RECORD_DERIVED(PathsRoot, (), value, enabled, name, blob, labels)
+XBUFFER_REGISTER_SCHEMA_NAME(PathsRoot, "test.VerifiedPathsRoot")
 
 namespace {
 void need(bool b, const char* m) { if (!b) throw std::runtime_error(m); }
 auto make() {
-    auto result = xo::TypedXBuffer<PathsRoot>::create(32768,
-        xo::XBuffer::maximum_capacity(1024 * 1024).with_growth(xo::XGrowPolicy::Automatic));
+    auto result = xo::XBuffer<PathsRoot>::create(32768,
+        xo::XUntypedBuffer::maximum_capacity(1024 * 1024).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = result.plain_root();r.value = 0x1234567812345678ULL;r.enabled = true;
     r.name = "verified paths";r.blob.resize(80);
     for (std::size_t i=0;i<r.blob.size();++i) r.blob[i]=std::uint8_t(i+1);
@@ -110,7 +110,7 @@ template<class F> void rejects(F&& operation) {
 }
 
 xo::XBufferCore *from{}, *to{};
-xo::TypedXBuffer<PathsRoot>* typed{};
+xo::XBuffer<PathsRoot>* typed{};
 void move_owner() { *to=std::move(*from); }
 void swap_owner() { from->swap(*to); }
 void release_owner() { *from=xo::XBufferCore{}; }
@@ -137,7 +137,7 @@ void into_exact_hot_and_oom() {
     const auto capacity=out.capacity();
     {Arm arm;source.save_verified_into(out);need(host::remaining==0,"hot output capacity allocated");}
     need(out.capacity()==capacity,"hot capacity changed");
-    auto loaded=xo::XBuffer::load_verified<PathsRoot>(out);check(loaded.root<PathsRoot>());
+    auto loaded=xo::XUntypedBuffer::load_verified<PathsRoot>(out);check(loaded.root<PathsRoot>());
     // The owning save_verified leaves the logical length too, on output OOM
     // and after a successful save.
     auto old=make();const auto old_logical=old.get_size();
@@ -163,7 +163,7 @@ void into_owner_callbacks() {
         if(action==2 || action==4) need(failed && out=="unchanged","released/oversized source not rejected atomically");
         else {
             need(!failed && out==expected,"moved/swapped/grown source identity was not re-resolved");
-            auto loaded=xo::XBuffer::load_verified<PathsRoot>(out);check(loaded.root<PathsRoot>());
+            auto loaded=xo::XUntypedBuffer::load_verified<PathsRoot>(out);check(loaded.root<PathsRoot>());
         }
         if(action==0 || action==1) need(to->get_address()==base,"record did not follow actual moved payload");
         if(action==3) need(source.epoch()==epoch && source.get_address()==base,"in-place callback changed identity unexpectedly");
@@ -189,7 +189,7 @@ void into_alias_and_unverified() {
         rejects([&]{source.save_verified_into(external);});
         need(external.empty() && source.copy_bytes()==before,"capacity-only alias changed source/output");
     }
-    auto unverified=xo::XBuffer::load_unverified(source.bytes());std::string out="keep";
+    auto unverified=xo::XUntypedBuffer::load_unverified(source.bytes());std::string out="keep";
     rejects([&]{unverified.save_verified_into<PathsRoot>(out);});need(out=="keep","unverified changed output");
 }
 
@@ -212,7 +212,7 @@ void hole_table_paths() {
     source.save_verified_into(into);need(into==saved,"one-pass save differs with holes");
     need(h.extent_count==0&&h.free_dir!=0&&h.free_bytes==hole_bytes&&into.size()==h.used_bytes,
          "dense wire layout differs");
-    auto loaded=xo::XBuffer::load_verified<PathsRoot>(into);check(loaded.root<PathsRoot>());
+    auto loaded=xo::XUntypedBuffer::load_verified<PathsRoot>(into);check(loaded.root<PathsRoot>());
     need(loaded.free_block_count()==blocks&&loaded.free_block_bytes()==hole_bytes,"loaded free blocks differ");
     // An 8 KiB free block and 16 KiB of slack: zero-run elision skips both,
     // free-run emission skips only the free block's body, dense emission
@@ -245,12 +245,12 @@ void hole_table_paths() {
     std::string sparse_into;large.save_verified_into(sparse_into,elide);
     need(sparse_into==sparse,"save_verified_into differs from save_verified for a sparse wire");
     large.save_verified_into(sparse_into,elide);need(sparse_into==sparse,"one-pass save differs for a sparse wire");
-    auto from_sparse=xo::XBuffer::load_verified<PathsRoot>(sparse);check(from_sparse.root<PathsRoot>());
+    auto from_sparse=xo::XUntypedBuffer::load_verified<PathsRoot>(sparse);check(from_sparse.root<PathsRoot>());
     const auto dh=header_of(dense_saved);
     need(dh.used_bytes==sh.used_bytes&&dh.free_dir==sh.free_dir&&dh.free_bytes==sh.free_bytes,
          "dense and sparse saves describe different images");
     need(sh.extent_count!=0&&sparse.size()+8192<dense_saved.size(),"elided save did not skip its zero runs (sparse wire)");
-    auto from_dense=xo::XBuffer::load_verified<PathsRoot>(dense_saved);check(from_dense.root<PathsRoot>());
+    auto from_dense=xo::XUntypedBuffer::load_verified<PathsRoot>(dense_saved);check(from_dense.root<PathsRoot>());
     need(from_dense.root<PathsRoot>().blob.size()==8192,"dense reload differs");
 }
 
@@ -264,7 +264,7 @@ int main(int argc,char** argv) {try {
     }
     if(argc==3 && std::string_view(argv[1])=="--read-wire") {
         std::ifstream f(argv[2],std::ios::binary);std::string wire((std::istreambuf_iterator<char>(f)),{});
-        need(bool(f)||f.eof(),"wire read failed");auto source=xo::XBuffer::load_verified<PathsRoot>(wire);
+        need(bool(f)||f.eof(),"wire read failed");auto source=xo::XUntypedBuffer::load_verified<PathsRoot>(wire);
         check(source.root<PathsRoot>());return 0;
     }
     into_exact_hot_and_oom();into_owner_callbacks();into_alias_and_unverified();

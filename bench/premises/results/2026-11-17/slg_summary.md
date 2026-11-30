@@ -1,4 +1,4 @@
-### Trusted tier: xoffset_trusted
+### Trusted tier: xbuffer_trusted
 
 Main cells 15: win 13, tie 2, loss 0 (verdict on the geometric mean; 14 of 15 firm, i.e. the whole 95% CI inside the verdict band).
 
@@ -27,7 +27,7 @@ Main cells 15: win 13, tie 2, loss 0 (verdict on the geometric mean; 14 of 15 fi
 | UP recv+apply | view delta, peace (cold) | 0.940 [0.919–0.963] report (win?) | cista_unchecked | 0.903 [0.88–0.92] | 0.940 [0.92–0.96] | 0.890 [0.87–0.91] | 0.513 [0.50–0.53] | 0.570 [0.55–0.59] |
 | UC recv+apply | view delta, conflict (cold) | 0.838 [0.819–0.858] report (win) | cista_unchecked | 0.367 [0.36–0.38] | 0.838 [0.82–0.86] | 0.401 [0.39–0.41] | 0.206 [0.20–0.21] | 0.204 [0.20–0.21] |
 
-### Checked tier: xoffset (reload_verified)
+### Checked tier: xbuffer (reload_verified)
 
 Main cells 15: win 14, tie 0, loss 1 (verdict on the geometric mean; 14 of 15 firm, i.e. the whole 95% CI inside the verdict band).
 

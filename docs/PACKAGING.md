@@ -15,9 +15,9 @@ wires; save/load copy bytes into a working buffer rather than borrowing unaligne
 
 | Deliverable | Contents | Environment inputs not included |
 | --- | --- | --- |
-| `xoffsetdatastructure-<VERSION>.tar.gz` source archive | All 32 `xoffset*.hpp` library headers, CMake, tests/examples, required tools, every current document (`docs/*.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`) and the benchmark and demo reports they link to, plus the 851 pinned Boost/TypeLayout headers and their licenses for C++26 reflection builds | Compiler, libc++/system runtime, SDK, build outputs, experiment directories and large historical evidence |
-| `xoffsetdatastructure-<VERSION>-full.tar.gz` install archive | All 32 `xoffset*.hpp` headers, `XOffset::xoffset` and `XOffset::storage`, CMake config, version/compatibility documents and licenses (C++20/C++23 installs have zero third-party headers; C++26 installs also include the 851 private dependency headers under `include/xoffset-deps/`) | Compiler, SDK, runtime, native program binaries |
-| `xoffsetdatastructure-<VERSION>-storage.tar.gz` install archive | The OS storage headers (`xoffset_virtual_memory.hpp`, `xoffset_slot_storage.hpp`, `xoffset_error.hpp`, `xoffset_config.hpp`, `xoffset_version.hpp`), `XOffset::storage`, CMake config, version/compatibility documents and the project license | Full XBuffer/container headers, Boost, TypeLayout, compiler, SDK, runtime |
+| `xbuffer-<VERSION>.tar.gz` source archive | All 32 `xbuffer*.hpp` library headers, CMake, tests/examples, required tools, every current document (`docs/*.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`) and the benchmark and demo reports they link to, plus the 851 pinned Boost/TypeLayout headers and their licenses for C++26 reflection builds | Compiler, libc++/system runtime, SDK, build outputs, experiment directories and large historical evidence |
+| `xbuffer-<VERSION>-full.tar.gz` install archive | All 32 `xbuffer*.hpp` headers, `XBuffer::xbuffer` and `XBuffer::storage`, CMake config, version/compatibility documents and licenses (C++20/C++23 installs have zero third-party headers; C++26 installs also include the 851 private dependency headers under `include/xbuffer-deps/`) | Compiler, SDK, runtime, native program binaries |
+| `xbuffer-<VERSION>-storage.tar.gz` install archive | The OS storage headers (`xbuffer_virtual_memory.hpp`, `xbuffer_slot_storage.hpp`, `xbuffer_error.hpp`, `xbuffer_config.hpp`, `xbuffer_version.hpp`), `XBuffer::storage`, CMake config, version/compatibility documents and the project license | Full XUntypedBuffer/container headers, Boost, TypeLayout, compiler, SDK, runtime |
 
 The source archive's dependency closure can be checked by content lock in an extracted directory with
 no `.git`. Every relative link in a Markdown file of the archive resolves inside it: `prepare_release.py`
@@ -33,15 +33,15 @@ distribution.
 
 | Target | Minimum requirements |
 | --- | --- |
-| `XOffset::storage` | C++17, CMake 3.13+, Linux/macOS/Windows VM APIs, thread support |
-| `XOffset::xoffset` (C++20 / C++23 field-list) | GCC 13+, Clang 18+, Apple clang 21+ (macOS 12+ / iOS 15+, automatic `XOFFSET_USE_PMR=0` below macOS 14 / iOS 17), Android NDK Clang (API 28+ for tests), MSVC 19.44 (`/Zc:preprocessor`), clang-cl, or MinGW-w64 GCC; CMake 3.20+; 64-bit little-endian; zero external submodules |
-| `XOffset::xoffset` (C++26 reflection) | GCC 16+ (`-freflection`, libstdc++) or P2996 Clang (`-freflection -fexpansion-statements`, matching libc++); CMake 3.30+; 64-bit little-endian |
+| `XBuffer::storage` | C++17, CMake 3.13+, Linux/macOS/Windows VM APIs, thread support |
+| `XBuffer::xbuffer` (C++20 / C++23 field-list) | GCC 13+, Clang 18+, Apple clang 21+ (macOS 12+ / iOS 15+, automatic `XBUFFER_USE_PMR=0` below macOS 14 / iOS 17), Android NDK Clang (API 28+ for tests), MSVC 19.44 (`/Zc:preprocessor`), clang-cl, or MinGW-w64 GCC; CMake 3.20+; 64-bit little-endian; zero external submodules |
+| `XBuffer::xbuffer` (C++26 reflection) | GCC 16+ (`-freflection`, libstdc++) or P2996 Clang (`-freflection -fexpansion-statements`, matching libc++); CMake 3.30+; 64-bit little-endian |
 | The maintained Python validation entry points and their tests | Python 3.10+; storage JUnit validation needs CMake/CTest 3.21+ and full C++26 needs 3.30+; the C++ library has no Python run-time dependency |
 
 C++20 and C++23 builds propagate `cxx_std_20` / `cxx_std_23` (and `/Zc:preprocessor` on MSVC / clang-cl)
 and require no submodules. C++26 reflection builds propagate `cxx_std_26`, reflection flags and Threads;
 C++26 compilers without P2996 reflection cannot substitute for the reflection path (use
-`-DXOFFSET_CXX_STANDARD=20` or `23` instead). Native Windows (MSVC, clang-cl), Android NDK, macOS and iOS
+`-DXBUFFER_CXX_STANDARD=20` or `23` instead). Native Windows (MSVC, clang-cl), Android NDK, macOS and iOS
 use the C++20/C++23 field-list path (see [CLIENT_TARGETS.md](CLIENT_TARGETS.md)).
 
 ## Fixed inputs
@@ -65,7 +65,7 @@ git -c core.autocrlf=false -c core.eol=lf -C external/boost submodule update --i
 
 Boost is pinned at `da041154c6bac1a4aa98254a7d6819059e8ac0b0` and TypeLayout at
 `fe295929d0a5bfa7809fb737a6eb3db279599346`. The full configuration checks the contents of 11 include
-trees and 3 licenses against `cmake/XOffsetDependencyLock.cmake`, independent of Git metadata. Do not
+trees and 3 licenses against `cmake/XBufferDependencyLock.cmake`, independent of Git metadata. Do not
 upgrade dependencies with `--remote`, and do not change the lock to accept CRLF or other differences.
 When the bytes of an existing checkout do not match, protect your changes and diagnose first; repeating
 the update does not mean it is fixed.
@@ -81,10 +81,10 @@ file; CMake ends up in `build/cmake-alpha/root/bin`. The CMake 3.28.3 shipped in
 is not enough to build full. For example, run the full check in the pinned image from a Linux shell:
 
 ```sh
-XOFFSET_IMAGE=$(python3 -c 'import json; print(json.load(open("toolchains/vm-validation.json"))["profiles"]["linux-p2996"]["image"])')
+XBUFFER_IMAGE=$(python3 -c 'import json; print(json.load(open("toolchains/vm-validation.json"))["profiles"]["linux-p2996"]["image"])')
 docker run --rm --platform linux/amd64 -v "$PWD":/workspace -w /workspace \
   -e PATH=/workspace/build/cmake-alpha/root/bin:/opt/p2996-toolchain/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-  "$XOFFSET_IMAGE" bash ./build.sh --compiler /opt/p2996-toolchain/bin/clang++ \
+  "$XBUFFER_IMAGE" bash ./build.sh --compiler /opt/p2996-toolchain/bin/clang++ \
   --build-dir build/docker-alpha-full -j 2
 ```
 
@@ -103,24 +103,24 @@ exported targets. Do not add the experimental libc++ to the system tool loader p
 ## Creating, auditing and extracting archives
 
 Run in a source tree whose pinned dependencies are prepared (`<VERSION>` below is the content of
-`XOFFSET_VERSION`; `prepare_release.py` reads the version from that file in the same source tree):
+`XBUFFER_VERSION`; `prepare_release.py` reads the version from that file in the same source tree):
 
 ```sh
 python3 tools/prepare_release.py create --source-dir . --out build/release-source
 python3 tools/prepare_release.py audit \
-  --archive build/release-source/xoffsetdatastructure-<VERSION>.tar.gz \
-  --manifest build/release-source/xoffsetdatastructure-<VERSION>.manifest.json \
+  --archive build/release-source/xbuffer-<VERSION>.tar.gz \
+  --manifest build/release-source/xbuffer-<VERSION>.manifest.json \
   --checksums build/release-source/SHA256SUMS
 python3 tools/prepare_release.py extract \
-  --archive build/release-source/xoffsetdatastructure-<VERSION>.tar.gz \
+  --archive build/release-source/xbuffer-<VERSION>.tar.gz \
   --out build/release-source-extracted
 ```
 
 The create output contains the archive, a `.manifest.json` with the same name and `SHA256SUMS`; the
-archive root is `xoffsetdatastructure-<VERSION>/`, which contains `SOURCE_MANIFEST.json`. `audit` can
+archive root is `xbuffer-<VERSION>/`, which contains `SOURCE_MANIFEST.json`. `audit` can
 run without an external manifest/checksums, but for external distribution the archive/manifest identity
 should be pinned separately. `extract` audits before extracting, and the source ends up in
-`build/release-source-extracted/xoffsetdatastructure-<VERSION>/`. Integrity hashes are not signatures
+`build/release-source-extracted/xbuffer-<VERSION>/`. Integrity hashes are not signatures
 or source authentication.
 
 Verified install prefixes can be packed into full/storage archives:
@@ -131,13 +131,13 @@ python3 tools/prepare_release.py pack-prefix --prefix /path/to/verified-full-pre
 python3 tools/prepare_release.py pack-prefix --prefix /path/to/verified-storage-prefix \
   --component storage --out build/release-storage
 python3 tools/prepare_release.py extract \
-  --archive build/release-full/xoffsetdatastructure-<VERSION>-full.tar.gz \
+  --archive build/release-full/xbuffer-<VERSION>-full.tar.gz \
   --out build/release-full-extracted
 ```
 
 Install archives also carry an external `.manifest.json`/`SHA256SUMS`, with `INSTALL_MANIFEST.json`
 inside. After extracting full, the prefix is
-`build/release-full-extracted/xoffsetdatastructure-<VERSION>-full`; pass it to the consumer project's
+`build/release-full-extracted/xbuffer-<VERSION>-full`; pass it to the consumer project's
 `CMAKE_PREFIX_PATH`; the storage root name ends with `-storage`. `audit`/`extract` support all three
 archive kinds. Passing packing and hashing does not replace an actual consumer build from the extracted
 archive.
@@ -152,23 +152,23 @@ overwrites existing artifacts or triggers CI or a release.
 Install a zero-dependency C++20/C++23 full package from the source root (no submodules required):
 
 ```sh
-cmake -S . -B build/xoffset-install \
-  -DXOFFSET_CXX_STANDARD=20 \
-  -DCMAKE_INSTALL_PREFIX=/path/to/xoffset-prefix \
-  -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF
-cmake --build build/xoffset-install --config Release
-cmake --install build/xoffset-install --config Release
+cmake -S . -B build/xbuffer-install \
+  -DXBUFFER_CXX_STANDARD=20 \
+  -DCMAKE_INSTALL_PREFIX=/path/to/xbuffer-prefix \
+  -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF
+cmake --build build/xbuffer-install --config Release
+cmake --install build/xbuffer-install --config Release
 ```
 
 To install a C++26 reflection package (including the locked Boost/TypeLayout headers), pass
-`-DXOFFSET_CXX_STANDARD=26` and `-DCMAKE_CXX_COMPILER=/path/to/gcc16-or-p2996`.
+`-DXBUFFER_CXX_STANDARD=26` and `-DCMAKE_CXX_COMPILER=/path/to/gcc16-or-p2996`.
 
-For storage only, add `-DXOFFSET_STORAGE_ONLY=ON`: it uses an ordinary C++17 platform compiler and skips
+For storage only, add `-DXBUFFER_STORAGE_ONLY=ON`: it uses an ordinary C++17 platform compiler and skips
 the full headers and reflection checks. A full install provides both `full` and `storage`; requesting
 `full` from a storage install fails explicitly. At the top level of the source tree, tests/tools/examples
 are built by default; as a `FetchContent` or `add_subdirectory` dependency these four are off by default
-and can each be turned on explicitly: `XOFFSET_BUILD_TESTS`, `XOFFSET_BUILD_TOOLS`,
-`XOFFSET_BUILD_EXAMPLES`, `XOFFSET_INSTALL`.
+and can each be turned on explicitly: `XBUFFER_BUILD_TESTS`, `XBUFFER_BUILD_TOOLS`,
+`XBUFFER_BUILD_EXAMPLES`, `XBUFFER_INSTALL`.
 
 ## Consuming installs and sources
 
@@ -177,33 +177,33 @@ Minimal `CMakeLists.txt` consuming a full install:
 ```cmake
 cmake_minimum_required(VERSION 3.20)   # 3.30+ for C++26 reflection installs
 project(MyConsumer LANGUAGES CXX)
-# A stable release also accepts a version: find_package(XOffsetDatastructure 2.0 ...).
-find_package(XOffsetDatastructure CONFIG REQUIRED COMPONENTS full)
+# A stable release also accepts a version: find_package(XBuffer 2.0 ...).
+find_package(XBuffer CONFIG REQUIRED COMPONENTS full)
 add_executable(my_app main.cpp)
-target_link_libraries(my_app PRIVATE XOffset::xoffset)
+target_link_libraries(my_app PRIVATE XBuffer::xbuffer)
 ```
 
 ```sh
 cmake -S /path/to/consumer -B build/consumer \
-  -DCMAKE_PREFIX_PATH=/path/to/xoffset-prefix
+  -DCMAKE_PREFIX_PATH=/path/to/xbuffer-prefix
 cmake --build build/consumer --config Release
 ```
 
-Storage uses `COMPONENTS storage`, `XOffset::storage` and CMake 3.13+. With no component specified,
-full is requested. The install config exposes `XOffsetDatastructure_VERSION` (from `XOFFSET_VERSION`),
-`XOffsetDatastructure_VERSION_NUMERIC`, `XOffsetDatastructure_VERSION_PRERELEASE` and
-`XOffsetDatastructure_VERSION_COMPATIBILITY`. Stable releases (the final `2.0.0` and later) use
+Storage uses `COMPONENTS storage`, `XBuffer::storage` and CMake 3.13+. With no component specified,
+full is requested. The install config exposes `XBuffer_VERSION` (from `XBUFFER_VERSION`),
+`XBuffer_VERSION_NUMERIC`, `XBuffer_VERSION_PRERELEASE` and
+`XBuffer_VERSION_COMPATIBILITY`. Stable releases (the final `2.0.0` and later) use
 `SameMajorVersion` matching (`same-major-version`); **prereleases conservatively reject numeric,
 `EXACT` and range requests** (`exact-full-version-only`) so CMake never takes a prerelease for a
-stable version (find unversioned and compare `XOffsetDatastructure_VERSION` with `STREQUAL`).
+stable version (find unversioned and compare `XBuffer_VERSION` with `STREQUAL`).
 
-Code that does not go through CMake reads the same version from the headers: `xoffset_version.hpp`
-(included by every library header, storage included) defines `XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
-`XOFFSET_VERSION_PRERELEASE`, `XOFFSET_VERSION_STRING` and `XOFFSET_VERSION_AT_LEAST(major, minor, patch)`
+Code that does not go through CMake reads the same version from the headers: `xbuffer_version.hpp`
+(included by every library header, storage included) defines `XBUFFER_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
+`XBUFFER_VERSION_PRERELEASE`, `XBUFFER_VERSION_STRING` and `XBUFFER_VERSION_AT_LEAST(major, minor, patch)`
 ([USER_GUIDE.md section 8](USER_GUIDE.md#8-core-guarantees-and-api-stability)). CMake configure, the
 packaging tools and the `meta` validation step refuse a tree whose header disagrees with
-`XOFFSET_VERSION`. One linked image (an executable or a shared library) cannot mix XOffset versions: the
-configuration check of `xoffset_config.hpp` includes the version, so such a program does not link (Apple:
+`XBUFFER_VERSION`. One linked image (an executable or a shared library) cannot mix XBuffer versions: the
+configuration check of `xbuffer_config.hpp` includes the version, so such a program does not link (Apple:
 it aborts before `main`), the same as for mixed build switches.
 
 Source consumption via `FetchContent` (recommended for C++20/C++23 projects):
@@ -211,32 +211,32 @@ Source consumption via `FetchContent` (recommended for C++20/C++23 projects):
 ```cmake
 include(FetchContent)
 FetchContent_Declare(
-    xoffsetdatastructure
+    xbuffer
     # The release's source archive (about 3 MB): no Git history, no submodules.
     URL https://github.com/ximicpp/XOffsetDatastructure/archive/refs/tags/v2.0.0-preview.8.tar.gz
 )
-set(XOFFSET_CXX_STANDARD 20 CACHE STRING "" FORCE)
-FetchContent_MakeAvailable(xoffsetdatastructure)
-target_link_libraries(my_app PRIVATE XOffset::xoffset)
+set(XBUFFER_CXX_STANDARD 20 CACHE STRING "" FORCE)
+FetchContent_MakeAvailable(xbuffer)
+target_link_libraries(my_app PRIVATE XBuffer::xbuffer)
 ```
 
-Or via `add_subdirectory(path/to/XOffsetDatastructure)` followed by
-`target_link_libraries(my_app PRIVATE XOffset::xoffset)`. When you need storage only, set
-`XOFFSET_STORAGE_ONLY=ON` before adding the subdirectory and link `XOffset::storage` instead.
+Or via `add_subdirectory(path/to/XBuffer)` followed by
+`target_link_libraries(my_app PRIVATE XBuffer::xbuffer)`. When you need storage only, set
+`XBUFFER_STORAGE_ONLY=ON` before adding the subdirectory and link `XBuffer::storage` instead.
 
 ## Install contents and licenses
 
-- A **C++20 / C++23 full install** installs all 31 `xoffset*.hpp` headers under `include/`, CMake config
-  files under `lib/cmake/XOffsetDatastructure/`, `share/XOffsetDatastructure/xoffset-third-party-manifest.txt`
+- A **C++20 / C++23 full install** installs all 31 `xbuffer*.hpp` headers under `include/`, CMake config
+  files under `lib/cmake/XBuffer/`, `share/XBuffer/xbuffer-third-party-manifest.txt`
   recording zero third-party dependencies, and the project MIT license under
-  `share/XOffsetDatastructure/licenses/LICENSE`. `tools/prepare_release.py pack-prefix --component full`
+  `share/XBuffer/licenses/LICENSE`. `tools/prepare_release.py pack-prefix --component full`
   packs and audits both zero-dependency C++20/C++23 installs and C++26 installs.
 - A **C++26 reflection full install** additionally installs the private dependency root
-  `include/xoffset-deps/` (TypeLayout's 19 include files and 10 Boost modules, 851 headers total, with
+  `include/xbuffer-deps/` (TypeLayout's 19 include files and 10 Boost modules, 851 headers total, with
   original copyright notices kept), Boost's `LICENSE_1_0.txt` and TypeLayout's `LICENSE` /
-  `LICENSE_1_0.txt` under `share/XOffsetDatastructure/licenses/`, and per-file SHA-256 digests in
-  `share/XOffsetDatastructure/xoffset-third-party-manifest.txt`.
-- Both full and storage installs contain `share/XOffsetDatastructure/VERSION`, `CHANGELOG.md` and
+  `LICENSE_1_0.txt` under `share/XBuffer/licenses/`, and per-file SHA-256 digests in
+  `share/XBuffer/xbuffer-third-party-manifest.txt`.
+- Both full and storage installs contain `share/XBuffer/VERSION`, `CHANGELOG.md` and
   `ALPHA_COMPATIBILITY.md`.
 - The include/lib/share subdirectories must be inside the prefix; exported targets only use relocatable
   install paths.
@@ -294,12 +294,12 @@ and a separate lifecycle model; without real business prerequisites, F stays.
 
 ## Client binary size and compile time (SC-14)
 
-How much larger a client's install package gets after adding XOffset, how much more each additional
+How much larger a client's install package gets after adding XBuffer, how much more each additional
 root schema adds, and how long one translation unit takes to compile. The measurement program is
 `tools/client_size/size_client.cpp`: after receiving a message it runs `try_load_verified`, reads fields,
 changes one field, `save_compact`, and dispatches on the first byte to N root schemas (`Msg1`..`MsgN`,
-each with an `XString`, two `XVector`s and a fixed-size array, with `XOFFSET_RECORD` field lists). The
-N=0 baseline is the same program without XOffset. Built the same way as a real app: `MinSizeRel`
+each with an `XString`, two `XVector`s and a fixed-size array, with `XBUFFER_RECORD` field lists). The
+N=0 baseline is the same program without XBuffer. Built the same way as a real app: `MinSizeRel`
 (`-Os`), `-ffunction-sections -fdata-sections` plus `--gc-sections` (`-dead_strip` on Apple), bytes
 after strip.
 
@@ -311,7 +311,7 @@ tools/client_size/measure.sh ios-device OUT                      # Mac, Xcode
 Android arm64-v8a, NDK r29 Clang 21.0.0, API 28, `c++_static`, C++20 field-list build, commit e97c681
 (bytes):
 
-| Exceptions | Baseline (no XOffset) | 1 schema | Library itself (1 schema minus baseline) | 2 | 4 | 8 | Per additional schema |
+| Exceptions | Baseline (no XBuffer) | 1 schema | Library itself (1 schema minus baseline) | 2 | 4 | 8 | Per additional schema |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | On | 193,416 | 261,248 | **+67,832** | 273,312 | 297,456 | 348,144 | **+12,414** |
 | Off (`-fno-exceptions`) | 193,320 | 258,040 | **+64,720** | 267,752 | 287,176 | 327,752 | **+9,959** |
@@ -328,7 +328,7 @@ validation):
   exceptions). C++23 builds differ by under 0.5% (+67,960 / +12,745; without exceptions
   +64,864 / +10,279).
 - zstd takes about 366 KB of the demo client; clients that do not compress drop it.
-- Compile time of one translation unit (median of 3, cloud Xeon, `-Os`): the program without XOffset
+- Compile time of one translation unit (median of 3, cloud Xeon, `-Os`): the program without XBuffer
   0.56 s, 1 schema 2.64 s, 8 schemas 5.09 s, the demo's `client_core.cpp` 5.15 s. Header parsing takes
   about 2 s, then about 0.35 s per schema; keep send/receive code in a few translation units instead of
   including the schemas in every file.
@@ -337,7 +337,7 @@ iOS arm64 (`ios-device`), Apple Clang 21.0.0 from Xcode 27.1 (clang-2100.3.34.2)
 `strip -x`, C++20 field-list build, commit cdfe3a8 (library headers identical to e97c681 except that on
 Mach-O the 64 MiB owner table is put in a zero-fill section) (bytes):
 
-| Exceptions | Baseline (no XOffset) | 1 schema | Library itself (1 schema minus baseline) | 2 | 4 | 8 | Per additional schema |
+| Exceptions | Baseline (no XBuffer) | 1 schema | Library itself (1 schema minus baseline) | 2 | 4 | 8 | Per additional schema |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | On | 50,448 | 108,648 | **+58,200** | 125,288 | 142,136 | 175,856 | **+9,601** |
 | Off (`-fno-exceptions`) | 50,328 | 107,848 | **+57,520** | 108,088 | 124,920 | 158,608 | **+7,251** |
@@ -350,10 +350,10 @@ Mach-O the 64 MiB owner table is put in a zero-fill section) (bytes):
 - On iOS the library itself is about 57 KB and each root schema about 7–10 KB, both about 15% smaller
   than on Android; C++23 builds differ by under 0.1% (+58,216 / +9,602; without exceptions
   +57,536 / +7,254).
-- Compile time of one translation unit (median of 3, Mac, `-Os`): without XOffset 0.18 s, 1 schema
+- Compile time of one translation unit (median of 3, Mac, `-Os`): without XBuffer 0.18 s, 1 schema
   0.77 s, 8 schemas 1.44 s, `client_core.cpp` 1.36 s.
 - Before the fix, every iOS program was 64 MiB larger: the Mach-O compiler put zero-initialized
   variables declared `inline` in `__DATA,__data`, so the whole owner table was written into the
-  executable. `xoffset_slot_storage.hpp` puts it in `__DATA,__bss` on Apple (3.2, PR #162); on ELF it
+  executable. `xbuffer_slot_storage.hpp` puts it in `__DATA,__bss` on Apple (3.2, PR #162); on ELF it
   was already in `.bss` and takes no file space. iOS clients on 3.1 should upgrade to a version with
   this fix.

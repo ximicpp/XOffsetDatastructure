@@ -24,7 +24,7 @@ struct Skill { uint32_t id, level; };
 struct Item { uint32_t id; uint32_t number; uint64_t uuid; uint64_t timestamp; };
 struct Position { float x, y, z; };
 struct Equip { uint32_t id; uint32_t number; uint64_t uuid; uint64_t timestamp; uint32_t level; std::vector<float> attributes; };
-// items: a sorted vector, like XOffset's XMap (flat). The 2024 rivals used std::map,
+// items: a sorted vector, like XBuffer's XMap (flat). The 2024 rivals used std::map,
 // which made them slower; the 2026-11-03 fairness audit moved all std models to flat.
 struct Character {
   uint64_t id; std::string name; uint32_t level; float healthpoint, manapoint, speed; Position pos;
@@ -34,7 +34,7 @@ struct Character {
 }  // namespace stdm
 
 // ---- the item map of every model that holds its own containers (std, cista) ----
-// A vector of (key, item) kept sorted by key: the same kind of container as XOffset's XMap.
+// A vector of (key, item) kept sorted by key: the same kind of container as XBuffer's XMap.
 // V is std::vector<std::pair<...>> or cista's vector of cista::pair; both run this code.
 // The tail is shifted with std::move / std::move_backward rather than the vector's own
 // insert / erase: cista 0.16's are a rotate and a swap loop, several times slower.
@@ -60,7 +60,7 @@ template <class V> inline void items_erase(V& v, uint64_t k) {
 }
 
 // ---- tuned layout: equipment attributes inline up to 8, longer ones in `Overflow` ----
-// The same layout XOffset's "xoffset inline" row uses (character.hpp), for every rival
+// The same layout XBuffer's "xbuffer inline" row uses (character.hpp), for every rival
 // whose containers can express it (std model, cista). Protocol Buffers, FlatBuffers and
 // Cap'n Proto have no inline array of scalars in a message, so they keep their schema.
 template <class Overflow>
@@ -199,7 +199,7 @@ inline void observe(const T& value) {
 #endif
 }
 
-// The loop body for every model with the 2024 member names (std, cista, XOffset).
+// The loop body for every model with the 2024 member names (std, cista, XBuffer).
 // set / erase are the model's own map calls (items_set / items_erase for the flat maps).
 template <class Ch, class ItemT, class SetFn, class EraseFn>
 inline void rw_once(Ch& r, const OpSet& o, SetFn&& set, EraseFn&& erase) {

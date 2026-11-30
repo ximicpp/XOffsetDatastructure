@@ -30,7 +30,7 @@ def main():
     out = args.output_dir.resolve(); out.mkdir(parents=True, exist_ok=False)
     commands, manifests = {}, {}
     common = [args.compiler, "-O3", "-DNDEBUG", "-std=c++26", "-freflection",
-              "-fexpansion-statements", "-stdlib=libc++", "-DXOFFSET_BENCH_VM=1"]
+              "-fexpansion-statements", "-stdlib=libc++", "-DXBUFFER_BENCH_VM=1"]
     if platform.system() == "Darwin":
         common += ["-arch", platform.machine(), "-isysroot", args.sdk, "-mmacosx-version-min=10.15"]
     for lib in H.BOOST_LIBS:
@@ -38,7 +38,7 @@ def main():
     common += ["-isystem", ROOT / "external/typelayout/include"]
     for variant in ("before", "after"):
         snap = out / "snapshots" / variant; snap.mkdir(parents=True)
-        for filename in ("xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp"):
+        for filename in ("xbuffer.hpp", "xbuffer_virtual_memory.hpp"):
             shutil.copy2(getattr(args, variant) / filename, snap / filename)
         shutil.copy2(ROOT / "tools/bench_vm_compare.cpp", snap)
         argv = common + ["-I", snap, snap / "bench_vm_compare.cpp", "-L/usr/local/lib",

@@ -26,11 +26,11 @@ ALL_MAIN_KEYS = sorted({k for c in sc.CELLS if c[3] == "main" for k in c[4]})
 
 class ScorecardTest(unittest.TestCase):
     def make(self, d, xo_scale, overrides=None, rival_scale=None):
-        """XOffset = xo_scale × zpp_bits on every key; cista 2x slower than zpp_bits.
+        """XBuffer = xo_scale × zpp_bits on every key; cista 2x slower than zpp_bits.
         overrides: {key: xo/zpp ratio}. Cycle 0 is a 50x warm-up outlier and must be ignored."""
         overrides = overrides or {}
         for b in range(1, 4):
-            for fmt, scale in (("zpp_bits", 1.0), ("cista_unchecked", 2.0), ("xoffset_trusted", None)):
+            for fmt, scale in (("zpp_bits", 1.0), ("cista_unchecked", 2.0), ("xbuffer_trusted", None)):
                 cyc = {}
                 for c in range(0, 5):
                     base = 1000.0 * (1 + c) * (50.0 if c == 0 else 1.0)
@@ -44,17 +44,17 @@ class ScorecardTest(unittest.TestCase):
                 base = 1000.0 * (1 + c)
                 d3[c] = {"DP.pub": 0.1 * base, "DP.send": 0.5 * base, "DC.pub": 0.1 * base, "DC.send": 0.1 * base,
                          "DPTW.recv": 0.97 * base, "DCTW.recv": 1.2 * base}
-            write(d, "d3", "xoffset_trusted", b, d3, {"DP.delta_zstd": 40})
+            write(d, "d3", "xbuffer_trusted", b, d3, {"DP.delta_zstd": 40})
 
     def rows(self, d):
-        rows, batches = sc.evaluate(d, "xoffset_trusted", ["zpp_bits", "cista_unchecked"], "head", "d3")
+        rows, batches = sc.evaluate(d, "xbuffer_trusted", ["zpp_bits", "cista_unchecked"], "head", "d3")
         return {r["cell"]: r for r in rows}, batches
 
     def test_classes_and_strongest_rival(self):
         with tempfile.TemporaryDirectory() as d:
             self.make(d, 0.5, {"UP.send": 1.0, "UL.recv": 1.2, "UL.send": 1.4})
             rows, batches = self.rows(d)
-            self.assertEqual(batches["xoffset_d3"], 3)
+            self.assertEqual(batches["xbuffer_d3"], 3)
             self.assertEqual(rows["A"]["best"], "zpp_bits")  # cista is 2x slower, so zpp is the strongest
             self.assertAlmostEqual(rows["A"]["rivals"]["zpp_bits"]["gm"], 0.5, places=9)
             self.assertAlmostEqual(rows["A"]["rivals"]["cista_unchecked"]["gm"], 0.25, places=9)
@@ -80,7 +80,7 @@ class ScorecardTest(unittest.TestCase):
                 cyc = {c: {"DP.pub": 0.05 * 1000.0 * (1 + c), "DP.send": 0.25 * 1000.0 * (1 + c),
                            "DPTW.recv": 2.0 * 1000.0 * (1 + c)} for c in range(0, 5)}
                 write(d, "d3", "zpp_bits", b, cyc, {"DP.delta_zstd": 60})
-            rows, batches = sc.evaluate(d, "xoffset_trusted", ["zpp_bits", "cista_unchecked"], "head", "d3",
+            rows, batches = sc.evaluate(d, "xbuffer_trusted", ["zpp_bits", "cista_unchecked"], "head", "d3",
                                         ["zpp_bits", "zpp_bits_dirty"])
             rows = {r["cell"]: r for r in rows}
             self.assertEqual(batches["zpp_bits shared"], 3)
@@ -93,7 +93,7 @@ class ScorecardTest(unittest.TestCase):
             # No shared D keys for DC: U rows only.
             self.assertNotIn("zpp_bits shared", rows["DC"]["rivals"])
             self.assertNotIn("zpp_bits shared", rows["A"]["rivals"])
-            brows = {b["label"]: b for b in sc.byte_rows(d, "xoffset_trusted", ["zpp_bits"], "head", "d3", True,
+            brows = {b["label"]: b for b in sc.byte_rows(d, "xbuffer_trusted", ["zpp_bits"], "head", "d3", True,
                                                          ["zpp_bits"])}
             self.assertEqual(brows["DP shared peace ÷ rival UP"]["rivals"]["zpp_bits shared"], 60)
             text = sc.render(list(rows.values()), batches, ["zpp_bits", "cista_unchecked"], [], True, None, None)
@@ -108,8 +108,8 @@ class ScorecardTest(unittest.TestCase):
     def test_render_counts_exclude_ul_send_and_bytes(self):
         with tempfile.TemporaryDirectory() as d:
             self.make(d, 0.5, {"UL.send": 1.4})
-            rows, batches = sc.evaluate(d, "xoffset_trusted", ["zpp_bits"], "head", "d3")
-            brows = sc.byte_rows(d, "xoffset_trusted", ["zpp_bits"], "head", "d3", True)
+            rows, batches = sc.evaluate(d, "xbuffer_trusted", ["zpp_bits"], "head", "d3")
+            brows = sc.byte_rows(d, "xbuffer_trusted", ["zpp_bits"], "head", "d3", True)
             text = sc.render(rows, batches, ["zpp_bits"], brows, True, None, None)
             self.assertIn("Main cells 19: win 17, tie 1, loss 1", text)  # DPTW tie, DCTW loss; UL.send not counted
             by = {b["label"]: b for b in brows}
@@ -120,7 +120,7 @@ class ScorecardTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.make(d, 0.5)
             for b in range(1, 4):
-                os.remove(os.path.join(d, f"d3_xoffset_trusted_{b}.jsonl"))
+                os.remove(os.path.join(d, f"d3_xbuffer_trusted_{b}.jsonl"))
             out = os.path.join(d, "o.json")
             with open(os.devnull, "w") as null:
                 old, sys.stdout = sys.stdout, null

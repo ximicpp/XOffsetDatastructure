@@ -39,7 +39,7 @@
 #include "gs/game.hpp"
 #include "gs/metrics.hpp"
 #include "gs/net.hpp"
-#include "xoffset_handshake.hpp"
+#include "xbuffer_handshake.hpp"
 
 #include <algorithm>
 #include <atomic>

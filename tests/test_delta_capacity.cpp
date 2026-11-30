@@ -14,10 +14,10 @@
 #include <string>
 #include <vector>
 
-#include "xoffsetdatastructure.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer.hpp"
+#include "xbuffer_receiver.hpp"
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace host {
 bool track = false;
@@ -45,12 +45,12 @@ struct Root {
     xo::XVector<Item> items;
 };
 } // namespace dc
-XOFFSET_RECORD(dc::Item, id, name, vals)
-XOFFSET_RECORD(dc::Root, epoch, items)
-XOFFSET_REGISTER_SCHEMA_NAME(dc::Root, "test.delta.capacity")
+XBUFFER_RECORD(dc::Item, id, name, vals)
+XBUFFER_RECORD(dc::Root, epoch, items)
+XBUFFER_REGISTER_SCHEMA_NAME(dc::Root, "test.delta.capacity")
 
 namespace {
-using Buffer = xo::TypedXBuffer<dc::Root>;
+using Buffer = xo::XBuffer<dc::Root>;
 constexpr std::size_t kHeaderFixed = 12;    // 'X' 'D', format, flags, stream
 constexpr std::size_t kRunHeader = 16;      // a run frame's: then the version (u32)
 constexpr std::uint8_t kFlagRuns = 2;
@@ -129,13 +129,13 @@ void refused(const char* where, Buffer& rep, xo::XDeltaCursor& cur, const std::s
 
 xo::XStatus full(Buffer& rep, const std::string& d, xo::XDeltaCursor& cur) { return rep.try_apply_delta_verified(d, cur); }
 xo::XStatus admit(Buffer& rep, const std::string& d, xo::XDeltaCursor& cur) {
-    static xo::XReceiver<xo::XLink::from_server> rx(xo::XBuffer::maximum_capacity(kReplicaCap));
+    static xo::XReceiver<xo::XLink::from_server> rx(xo::XUntypedBuffer::maximum_capacity(kReplicaCap));
     return rx.apply_delta<xo::XCheck::admit>(rep, d, cur);
 }
 
 // Block frames (a copy baseline), or run frames (a touches baseline).
 void run(const char* name, xo::XStatus (*apply)(Buffer&, const std::string&, xo::XDeltaCursor&), bool runs) {
-    auto src = Buffer::create(4096, xo::XBuffer::maximum_capacity(kReplicaCap));
+    auto src = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(kReplicaCap));
     fill(src.plain_root(), 20);
     xo::XDeltaBaseline base(runs ? xo::XDeltaRecord::touches : xo::XDeltaRecord::copy);
     std::string key;
@@ -143,14 +143,14 @@ void run(const char* name, xo::XStatus (*apply)(Buffer&, const std::string&, xo:
 
     // A key delta: refused before the buffer is reinitialised.
     {
-        Buffer rep(4096, xo::XBuffer::maximum_capacity(kReplicaCap));
+        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kReplicaCap));
         xo::XDeltaCursor cur;
         refused((std::string(name) + " key").c_str(), rep, cur, announce(key, kHuge), apply);
         need(bool(apply(rep, key, cur)), std::string(name) + ": the good key delta after the refusal");
     }
     // A delta after the key delta, as a payload growing past the capacity.
     {
-        Buffer rep(4096, xo::XBuffer::maximum_capacity(kReplicaCap));
+        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kReplicaCap));
         xo::XDeltaCursor cur;
         need(bool(apply(rep, key, cur)), std::string(name) + ": key delta");
         src.plain_root().epoch += 1;

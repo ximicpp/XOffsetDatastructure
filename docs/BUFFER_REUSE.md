@@ -1,20 +1,20 @@
-# Reusing one XBuffer (2.0.0-preview.8, experimental API)
+# Reusing one XUntypedBuffer (2.0.0-preview.8, experimental API)
 
 When many KB-sized messages are sent and received one by one, the fixed cost of creating and destroying
-an `XBuffer` per message (mapping, owner registration) exceeds the serialization itself.
+an `XUntypedBuffer` per message (mapping, owner registration) exceeds the serialization itself.
 Besides reusing mappings with `XBufferPool`, each side can keep one long-lived buffer and reuse it per
 message:
 
 ```cpp
 // Receiver
-XBuffer in = XBuffer::create<Msg>(16 * 1024, cap);
+XUntypedBuffer in = XUntypedBuffer::create<Msg>(16 * 1024, cap);
 for (const std::string& wire : incoming) {
     in.reload_verified<Msg>(wire);          // full validation, reuses in's mapping and registration
     handle(in.root<Msg>());
 }
 
 // Sender
-XBuffer out = XBuffer::create<Msg>(16 * 1024, cap);
+XUntypedBuffer out = XUntypedBuffer::create<Msg>(16 * 1024, cap);
 std::string frame;
 for (...) {
     Msg& m = out.reset<Msg>();              // clear, rebuild a default-constructed root
@@ -24,7 +24,7 @@ for (...) {
 }
 ```
 
-`TypedXBuffer<T>` has `reload_verified(wire)`, `reset()` and `save_verified_into(out)` with the same
+`XBuffer<T>` has `reload_verified(wire)`, `reset()` and `save_verified_into(out)` with the same
 names.
 
 ## Receiving directly into a reused slot
@@ -101,11 +101,11 @@ a new buffer.
 ## In-process copies: `clone()` and `clone_into()`
 
 ```cpp
-XBuffer copy = buf.clone();   // new owner
+XUntypedBuffer copy = buf.clone();   // new owner
 buf.clone_into(scratch);      // reuses scratch
 ```
 
-`TypedXBuffer<T>` has `clone()` and `clone_into(TypedXBuffer<T>&)` with the same names.
+`XBuffer<T>` has `clone()` and `clone_into(XBuffer<T>&)` with the same names.
 
 - `clone()` creates a new owner with the same size, `maximum_capacity`, growth policy and pool as the
   source, and copies the source's used region over; `clone_into(dst)` copies the same content into dst,

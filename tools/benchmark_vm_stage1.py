@@ -26,7 +26,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 BOOST_LIBS = ("container", "core", "config", "throw_exception", "static_assert",
               "container_hash", "type_traits", "winapi", "intrusive", "predef")
-HEADERS = ("xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp")
+HEADERS = ("xbuffer.hpp", "xbuffer_virtual_memory.hpp")
 HARNESS = ("bench_vm_improvements.cpp", "bench_vm_compare.cpp")
 CASES = (
     dict(id="save_first_64m", workload="save", size=64 * 1024**2, cycles=1,

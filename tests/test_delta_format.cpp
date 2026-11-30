@@ -9,21 +9,21 @@
 // fails here on every compiler and schema backend. Update only together with
 // a new format version. No exception of its own: also built as
 // test_delta_format_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
+#define XBUFFER_FORCE_FULL_CHECK 0
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include "../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct FrozenRoot {
     std::uint64_t a{};
     std::uint32_t b{};
     std::uint32_t c{};
 };
-XOFFSET_RECORD(FrozenRoot, a, b, c)
-XOFFSET_REGISTER_SCHEMA_NAME(FrozenRoot, "test.DeltaFormatRoot")
+XBUFFER_RECORD(FrozenRoot, a, b, c)
+XBUFFER_REGISTER_SCHEMA_NAME(FrozenRoot, "test.DeltaFormatRoot")
 
 namespace {
 int failures = 0;
@@ -124,7 +124,7 @@ std::string run_digest_delta(std::uint64_t digest) {
 }
 
 void sender_writes_frozen_bytes() {
-    auto src = XBuffer::create<FrozenRoot>(4096, XBuffer::maximum_capacity(1 << 20));
+    auto src = XUntypedBuffer::create<FrozenRoot>(4096, XUntypedBuffer::maximum_capacity(1 << 20));
     auto& r = src.root<FrozenRoot>();
     need(reinterpret_cast<const char*>(&r) - src.data() == 40, "root not at offset 40");
     r.a = 0x1122334455667788ull;
@@ -150,7 +150,7 @@ void sender_writes_frozen_bytes() {
     need(d == digest_delta(digest_after()), "sender: digest delta bytes changed");
 
     // The same changes, touched, from a touches baseline: run frames.
-    auto tsrc = XBuffer::create<FrozenRoot>(4096, XBuffer::maximum_capacity(1 << 20));
+    auto tsrc = XUntypedBuffer::create<FrozenRoot>(4096, XUntypedBuffer::maximum_capacity(1 << 20));
     auto& t = tsrc.root<FrozenRoot>();
     t.a = 0x1122334455667788ull;
     t.b = 7;
@@ -172,7 +172,7 @@ void sender_writes_frozen_bytes() {
 template <typename Apply>
 void receiver_applies_frozen_bytes(Apply apply, const char* who) {
     std::string what = std::string(who) + ": ";
-    auto dst = XBuffer::create<FrozenRoot>(4096, XBuffer::maximum_capacity(1 << 20));
+    auto dst = XUntypedBuffer::create<FrozenRoot>(4096, XUntypedBuffer::maximum_capacity(1 << 20));
     XDeltaCursor cur;
     need(apply(dst, key_delta(), cur), (what + "frozen key delta rejected").c_str());
     const auto& r = dst.root<FrozenRoot>();
@@ -183,7 +183,7 @@ void receiver_applies_frozen_bytes(Apply apply, const char* who) {
          (what + "frozen digest delta").c_str());
     need(cur.version() == 3, (what + "cursor after the stream").c_str());
     // The run frames of a touches baseline.
-    auto tdst = XBuffer::create<FrozenRoot>(4096, XBuffer::maximum_capacity(1 << 20));
+    auto tdst = XUntypedBuffer::create<FrozenRoot>(4096, XUntypedBuffer::maximum_capacity(1 << 20));
     XDeltaCursor tcur;
     need(apply(tdst, key_delta(), tcur) && apply(tdst, run_delta(), tcur) && tdst.root<FrozenRoot>().b == 8,
          (what + "frozen run delta").c_str());
@@ -203,13 +203,13 @@ void receiver_applies_frozen_bytes(Apply apply, const char* who) {
 int main() {
     sender_writes_frozen_bytes();
     receiver_applies_frozen_bytes(
-        [](XBuffer& b, const std::string& d, XDeltaCursor& c) {
+        [](XUntypedBuffer& b, const std::string& d, XDeltaCursor& c) {
             return b.try_apply_delta_verified<FrozenRoot>(d, c).has_value();
         },
         "apply_delta_verified");
     receiver_applies_frozen_bytes(
-        [](XBuffer& b, const std::string& d, XDeltaCursor& c) {
-            static XReceiver<XLink::from_server> rx(XBuffer::maximum_capacity(1 << 20));
+        [](XUntypedBuffer& b, const std::string& d, XDeltaCursor& c) {
+            static XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
             return rx.apply_delta<FrozenRoot>(b, d, c).has_value();
         },
         "XReceiver admit");

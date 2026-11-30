@@ -1,7 +1,7 @@
 // Retired large blocks give their pages back (3.6 memory gate, 2026-11-11).
 // A vector that outgrows its block in a long-lived buffer leaves a hole that
 // later, larger requests do not reuse. On Linux a hole of at least
-// XOFFSET_RETIRE_DISCARD_BYTES has its whole pages discarded (MADV_DONTNEED)
+// XBUFFER_RETIRE_DISCARD_BYTES has its whole pages discarded (MADV_DONTNEED)
 // instead of being cleared with memset: they must read back as zero (M3), stop
 // being resident, be reusable, and save/load must see the same content.
 // Elsewhere the hole is cleared as before; the zero checks run everywhere.
@@ -9,20 +9,20 @@
 #include <cstring>
 #include <iostream>
 #include <vector>
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #if defined(__linux__)
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct DiscardRoot {
     std::uint64_t id{};
     XVector<std::uint64_t> values;
     XVector<XString> labels;
 };
-XOFFSET_RECORD_DERIVED(DiscardRoot, (), id, values, labels)
-XOFFSET_REGISTER_SCHEMA_NAME(DiscardRoot, "test.DiscardRoot")
+XBUFFER_RECORD_DERIVED(DiscardRoot, (), id, values, labels)
+XBUFFER_REGISTER_SCHEMA_NAME(DiscardRoot, "test.DiscardRoot")
 
 namespace {
 int failures = 0;
@@ -34,7 +34,7 @@ void need(bool ok, const char* what) {
 }
 
 struct Hole { std::uint32_t offset, bytes; };
-std::vector<Hole> holes_at_least(const XBuffer& b, std::uint32_t min_bytes) {
+std::vector<Hole> holes_at_least(const XUntypedBuffer& b, std::uint32_t min_bytes) {
     std::vector<Hole> out;
     b.for_each_free_block([&](auto h) { if (h.bytes >= min_bytes) out.push_back({h.offset, h.bytes}); });
     return out;
@@ -62,7 +62,7 @@ std::size_t resident_pages(const char* p, std::size_t n) {
 
 // Fills `values` with n nonzero words, puts a label after it (so the vector's
 // block no longer ends the arena), then grows the vector past its block.
-void build_hole(XBuffer& b, std::size_t n) {
+void build_hole(XUntypedBuffer& b, std::size_t n) {
     auto& r = b.root<DiscardRoot>();
     r.values.reserve(n);
     for (std::size_t i = 0; i < n; ++i) r.values.push_back(0x5a5a5a5a00000000ull | i);
@@ -73,7 +73,7 @@ void build_hole(XBuffer& b, std::size_t n) {
 
 void test_large_hole(std::size_t n, bool expect_discard) {
     std::cout << "large hole, " << n * 8 << " bytes\n";
-    XBuffer b = XBuffer::create<DiscardRoot>(1 << 20);
+    XUntypedBuffer b = XUntypedBuffer::create<DiscardRoot>(1 << 20);
     build_hole(b, n);
     // In-band, the free directory is made at the end of this first retired
     // block, and the free block (the rest) starts with its header: both are
@@ -86,7 +86,7 @@ void test_large_hole(std::size_t n, bool expect_discard) {
     const std::size_t hole_bytes = hs[0].bytes - header;
 #if defined(__linux__)
     const std::size_t res = resident_pages(p, hole_bytes);
-    if (expect_discard && XOFFSET_RETIRE_DISCARD_BYTES != 0)
+    if (expect_discard && XBUFFER_RETIRE_DISCARD_BYTES != 0)
         need(res == 0, "the hole's whole pages are no longer resident");
     else
         need(res != 0 && res != ~std::size_t(0), "a small hole keeps its pages (cleared in place)");
@@ -103,7 +103,7 @@ void test_large_hole(std::size_t n, bool expect_discard) {
     need(r.labels.back() == std::string(1000, 'x'), "the reused block holds its new content");
     // The content survives save and load unchanged.
     const auto wire = b.save_verified<DiscardRoot>();
-    XBuffer c = XBuffer::load_verified<DiscardRoot>(wire);
+    XUntypedBuffer c = XUntypedBuffer::load_verified<DiscardRoot>(wire);
     const auto& rc = c.root<DiscardRoot>();
     need(rc.values.size() == n + 1, "loaded size");
     bool same = rc.values.back() == 7;
@@ -118,7 +118,7 @@ void test_large_hole(std::size_t n, bool expect_discard) {
 // the content stays right and every hole stays zero.
 void test_churn() {
     std::cout << "churn\n";
-    XBuffer b = XBuffer::create<DiscardRoot>(1 << 20);
+    XUntypedBuffer b = XUntypedBuffer::create<DiscardRoot>(1 << 20);
     auto& r = b.root<DiscardRoot>();
     r.labels.emplace_back("");
     r.labels.emplace_back("tail");
@@ -141,7 +141,7 @@ void test_churn() {
         if (failures) return;
     }
     const auto wire = b.save_verified<DiscardRoot>();
-    XBuffer c = XBuffer::load_verified<DiscardRoot>(wire);
+    XUntypedBuffer c = XUntypedBuffer::load_verified<DiscardRoot>(wire);
     need(c.root<DiscardRoot>().values.size() == r.values.size(), "churned buffer loads");
 }
 } // namespace

@@ -1,6 +1,6 @@
 // This test intentionally includes only the OS storage layer: ordinary C++17
 // compilers can verify it independently of the full P2996 integration suite.
-#include "../xoffset_virtual_memory.hpp"
+#include "../xbuffer_virtual_memory.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -16,14 +16,14 @@
 #  include <mach/mach.h>  // vm_region_64; the iOS SDKs have no mach_vm_region
 #endif
 
-using XOffsetDatastructure::detail::VirtualMemoryStorage;
-using XOffsetDatastructure::detail::VmOperation;
-using XOffsetDatastructure::detail::VmReclaimStatus;
-using XOffsetDatastructure::detail::VmStoragePool;
-using XOffsetDatastructure::detail::checked_vm_round_up;
-using XOffsetDatastructure::detail::checked_vm_payload_round_up;
-using XOffsetDatastructure::detail::clear_vm_failures;
-using XOffsetDatastructure::detail::fail_next_vm_operation;
+using xbuffer::detail::VirtualMemoryStorage;
+using xbuffer::detail::VmOperation;
+using xbuffer::detail::VmReclaimStatus;
+using xbuffer::detail::VmStoragePool;
+using xbuffer::detail::checked_vm_round_up;
+using xbuffer::detail::checked_vm_payload_round_up;
+using xbuffer::detail::clear_vm_failures;
+using xbuffer::detail::fail_next_vm_operation;
 
 namespace {
 
@@ -670,8 +670,8 @@ void test_g1_zeroing() {
 // R1 slot backend: geometry, growth inside the slot, the owner word at
 // payload - 8, and zeroing of a reused slot through its recorded dirty_end.
 void test_slot_owner() {
-    using XOffsetDatastructure::detail::SlotGeometry;
-    using XOffsetDatastructure::detail::SlotSlab;
+    using xbuffer::detail::SlotGeometry;
+    using xbuffer::detail::SlotSlab;
     if (!SlotGeometry::enabled) return;
     static_assert(SlotGeometry::class_for(1) == 0, "smallest class");
     static_assert(SlotGeometry::class_for(1024 - 64) == 0 && SlotGeometry::class_for(1024 - 63) == 1,

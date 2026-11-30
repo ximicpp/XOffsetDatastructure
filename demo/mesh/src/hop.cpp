@@ -16,8 +16,8 @@ std::uint64_t now_ns() noexcept {
                              .count());
 }
 
-XBuffer::MaximumCapacity control_cap() {
-    return XBuffer::maximum_capacity(protocol::kControlCap).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity control_cap() {
+    return XUntypedBuffer::maximum_capacity(protocol::kControlCap).with_growth(XGrowPolicy::Automatic);
 }
 
 std::span<const std::byte> bytes_of(std::string_view s) noexcept {
@@ -38,7 +38,7 @@ Result<std::string> write_meta(const Meta& m) {
 #if XMESH_EXCEPTIONS
     try {
 #endif
-        XBuffer b = XBuffer::create<HopMeta>(4096, control_cap());
+        XUntypedBuffer b = XUntypedBuffer::create<HopMeta>(4096, control_cap());
         HopMeta& h = b.root<HopMeta>();
         h.job = m.job;
         h.seed = m.seed;
@@ -66,7 +66,7 @@ Result<std::string> write_meta(const Meta& m) {
 }
 
 Result<Meta> read_meta(std::string_view wire) {
-    XResult<XBuffer> in = XBuffer::try_load_verified<HopMeta>(bytes_of(wire), control_cap());
+    XResult<XUntypedBuffer> in = XUntypedBuffer::try_load_verified<HopMeta>(bytes_of(wire), control_cap());
     if (!in) return Error{"hop meta: " + in.error().message};
     const HopMeta& h = in->root<HopMeta>();
     Meta m;
@@ -108,7 +108,7 @@ std::string write_report(const ReportRow& r) {
 #if XMESH_EXCEPTIONS
     try {
 #endif
-        XBuffer b = XBuffer::create<HopReport>(4096, control_cap());
+        XUntypedBuffer b = XUntypedBuffer::create<HopReport>(4096, control_cap());
         HopReport& h = b.root<HopReport>();
         h.job = r.job;
         h.content_digest = r.content_digest;
@@ -300,7 +300,7 @@ HopOutcome handle_hop(std::string_view hop_payload, std::uint32_t my_device_id) 
 }
 
 Result<ReportRow> read_report(std::string_view report_wire) {
-    XResult<XBuffer> in = XBuffer::try_load_verified<HopReport>(bytes_of(report_wire), control_cap());
+    XResult<XUntypedBuffer> in = XUntypedBuffer::try_load_verified<HopReport>(bytes_of(report_wire), control_cap());
     if (!in) return Error{"report: " + in.error().message};
     const HopReport& h = in->root<HopReport>();
     if (h.verdict > std::uint8_t(HopVerdict::MakeFailed)) return Error{"report: unknown verdict " + std::to_string(h.verdict)};

@@ -90,16 +90,16 @@
 #define verify_noerr(errorCode) do { (void)(errorCode); } while (0)
 #define nrequire(assertion, exceptionLabel) require(!(assertion), exceptionLabel)
 
-#include "../xoffsetdatastructure.hpp"
-#include "../xoffset_compactor.hpp"
-#include "../xoffset_dump.hpp"
-#include "../xoffset_fixed_message.hpp"
-#include "../xoffset_handshake.hpp"
-#include "../xoffset_receiver.hpp"
-#include "../xoffset_shared_delta.hpp"
-#include "../xoffset_shared_publisher.hpp"
+#include "../xbuffer.hpp"
+#include "../xbuffer_compactor.hpp"
+#include "../xbuffer_dump.hpp"
+#include "../xbuffer_fixed_message.hpp"
+#include "../xbuffer_handshake.hpp"
+#include "../xbuffer_receiver.hpp"
+#include "../xbuffer_shared_delta.hpp"
+#include "../xbuffer_shared_publisher.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace engine_macros {
 
@@ -118,9 +118,9 @@ struct World {
 
 } // namespace engine_macros
 
-XOFFSET_RECORD(engine_macros::Unit, id, hp, name, shield, buff)
-XOFFSET_RECORD(engine_macros::World, tick, units)
-XOFFSET_REGISTER_SCHEMA_NAME(engine_macros::World, "test.engine_macros.World")
+XBUFFER_RECORD(engine_macros::Unit, id, hp, name, shield, buff)
+XBUFFER_RECORD(engine_macros::World, tick, units)
+XBUFFER_REGISTER_SCHEMA_NAME(engine_macros::World, "test.engine_macros.World")
 
 namespace {
 
@@ -137,7 +137,7 @@ void expect(bool ok, const char* what) {
 
 int main() {
     using engine_macros::World;
-    auto world = TypedXBuffer<World>::create(4096, XBuffer::maximum_capacity(1 << 20));
+    auto world = XBuffer<World>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20));
     auto unit = world.root().units().emplace_back();
     unit.id() = 7;
     unit.hp() = 100;
@@ -150,8 +150,8 @@ int main() {
     std::string wire;
     expect(static_cast<bool>(world.try_save_verified_into(wire)), "save");
 
-    XReceiver<XLink::from_server> rx{XBuffer::maximum_capacity(1 << 20)};
-    auto held = TypedXBuffer<World>::create(4096, XBuffer::maximum_capacity(1 << 20));
+    XReceiver<XLink::from_server> rx{XUntypedBuffer::maximum_capacity(1 << 20)};
+    auto held = XBuffer<World>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20));
     expect(static_cast<bool>(rx.reload(held, wire)), "trusted reload");
     held.read([&](const World& w) {
         expect(w.tick == 3 && w.units.size() == 1 && w.units[0].name.view() == "engine client",
@@ -161,10 +161,10 @@ int main() {
                "received optional and one-of values");
     });
 
-    XReceiver<XLink::from_client> up{XBuffer::maximum_capacity(1 << 20)};
+    XReceiver<XLink::from_client> up{XUntypedBuffer::maximum_capacity(1 << 20)};
     auto view = up.view<World>(wire);
     expect(view.has_value() && view->root().units[0].hp == 100, "uplink view");
-    if (view) expect(view->tier() == (XOFFSET_CHECK_UPLINK ? XCheck::bounds : XCheck::admit), "view tier");
+    if (view) expect(view->tier() == (XBUFFER_CHECK_UPLINK ? XCheck::bounds : XCheck::admit), "view tier");
 
     if (failures != 0) return 1;
     std::printf("engine macros: OK\n");

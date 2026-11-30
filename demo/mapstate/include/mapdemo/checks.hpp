@@ -86,7 +86,7 @@ std::uint64_t wire_digest(std::string_view bytes) noexcept;
 
 // True when [p, p + bytes) lies inside the live payload of `buffer`
 // (direct-read evidence on the client).
-bool in_buffer(const XBuffer& buffer, const void* p, std::size_t bytes) noexcept;
+bool in_buffer(const XUntypedBuffer& buffer, const void* p, std::size_t bytes) noexcept;
 
 namespace detail {
 // FNV-1a 64.

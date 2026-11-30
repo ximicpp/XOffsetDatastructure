@@ -2,19 +2,19 @@
 //
 // One order record (Order) is the payload of the hot-path update message and
 // the element of the order book's queues: an add is pushed into the book as
-// the bytes it arrived in. The XOffset state keeps the books and the symbol
-// metrics table in one XBuffer; the std model is the natural in-memory form
+// the bytes it arrived in. The XBuffer state keeps the books and the symbol
+// metrics table in one XUntypedBuffer; the std model is the natural in-memory form
 // for the formats that encode (zpp_bits, FlatBuffers, SBE).
 #pragma once
 #include <cstdint>
 #include <vector>
 
-#include "xoffset_fixed_message.hpp"
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer_fixed_message.hpp"
+#include "xbuffer.hpp"
 
 namespace hft {
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // A resting order. 32 bytes, no padding the compiler adds.
 struct alignas(8) Order {
@@ -65,7 +65,7 @@ struct alignas(8) Row {
 };
 static_assert(sizeof(Row) == 104);
 
-// ---- XOffset state: one XBuffer ----------------------------------------------
+// ---- XBuffer state: one XUntypedBuffer ----------------------------------------------
 struct Level {
     std::int64_t price;
     std::uint64_t qty;
@@ -109,15 +109,15 @@ struct StdState {
 
 }  // namespace hft
 
-XOFFSET_RECORD(hft::Order, order_id, ts, price, qty, side, pad1, pad2)
-XOFFSET_RECORD(hft::Update, order, instrument, seq, action, flags, pad2, pad4)
-XOFFSET_RECORD(hft::Row, symbol, instrument, live_orders, live_shares, best_bid, best_ask, last_price, volume,
+XBUFFER_RECORD(hft::Order, order_id, ts, price, qty, side, pad1, pad2)
+XBUFFER_RECORD(hft::Update, order, instrument, seq, action, flags, pad2, pad4)
+XBUFFER_RECORD(hft::Row, symbol, instrument, live_orders, live_shares, best_bid, best_ask, last_price, volume,
                trades, adds, removes, high, low, last_ts)
-XOFFSET_RECORD(hft::Level, price, qty, count, pad, orders)
-XOFFSET_RECORD(hft::Book, instrument, pad, symbol, bids, asks)
-XOFFSET_RECORD(hft::State, seq, books, rows)
-XOFFSET_REGISTER_SCHEMA_NAME(hft::Order, "hft.Order.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(hft::Update, "hft.Update.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(hft::State, "hft.State.v1")
+XBUFFER_RECORD(hft::Level, price, qty, count, pad, orders)
+XBUFFER_RECORD(hft::Book, instrument, pad, symbol, bids, asks)
+XBUFFER_RECORD(hft::State, seq, books, rows)
+XBUFFER_REGISTER_SCHEMA_NAME(hft::Order, "hft.Order.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(hft::Update, "hft.Update.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(hft::State, "hft.State.v1")
 
-static_assert(XOffsetDatastructure::is_fixed_message_v<hft::Update>);
+static_assert(xbuffer::is_fixed_message_v<hft::Update>);

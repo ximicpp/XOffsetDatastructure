@@ -10,7 +10,7 @@
 //
 // Frame = 32-byte FrameHeader (little endian) + payload. Receivers check the
 // magic, the allowed types and max_payload(type) BEFORE allocating the
-// payload buffer. Data parts are XOffset wires, sent as they are: no
+// payload buffer. Data parts are XBuffer wires, sent as they are: no
 // serialization step on either side.
 //
 //   device                         hub                          device
@@ -33,7 +33,7 @@
 #include "xmesh/result.hpp"
 #include "xmesh/schema.hpp"
 #include "xmesh/types.hpp"
-#include "xoffset_handshake.hpp"
+#include "xbuffer_handshake.hpp"
 
 namespace xmesh::protocol {
 

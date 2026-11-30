@@ -83,16 +83,16 @@ def freeze_and_compile(args, out):
     for index, variant in enumerate(VARIANTS):
         snap = out / "snapshots" / variant
         snap.mkdir(parents=True)
-        header = snap / "xoffsetdatastructure.hpp"
+        header = snap / "xbuffer.hpp"
         if index == 0:
-            header.write_bytes(command(["git", "show", f"{BASELINE}:xoffsetdatastructure.hpp"]).stdout)
+            header.write_bytes(command(["git", "show", f"{BASELINE}:xbuffer.hpp"]).stdout)
         else:
-            shutil.copy2(ROOT / "xoffsetdatastructure.hpp", header)
-            shutil.copy2(ROOT / "xoffset_virtual_memory.hpp", snap)
+            shutil.copy2(ROOT / "xbuffer.hpp", header)
+            shutil.copy2(ROOT / "xbuffer_virtual_memory.hpp", snap)
         source = snap / "bench_vm_compare.cpp"
         source.write_bytes(harness_bytes)
         binary = out / variant
-        argv = common + [f"-DXOFFSET_BENCH_VM={index}", "-I", str(snap), str(source)] + link + ["-o", str(binary)]
+        argv = common + [f"-DXBUFFER_BENCH_VM={index}", "-I", str(snap), str(source)] + link + ["-o", str(binary)]
         print(f"Compiling {variant}", flush=True)
         try:
             result = command(argv, text=True)

@@ -13,14 +13,14 @@ clang 21+ for macOS 12+ / iOS 15+, Android NDK r27+ Clang, MSVC 19.44+, clang-cl
 build and run the full test suite with no submodules initialized:
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=20
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
 ### C++26 reflection build (GCC 16+ or P2996 Clang)
 
-C++26 reflection builds (`-DXOFFSET_CXX_STANDARD=26`, the default when a
+C++26 reflection builds (`-DXBUFFER_CXX_STANDARD=26`, the default when a
 reflection compiler is detected) also initialize the pinned `external/typelayout`
 and `external/boost` submodules (see
 [docs/PACKAGING.md](docs/PACKAGING.md#fixed-inputs) for the LF-preserving
@@ -57,18 +57,18 @@ ctest -R test_basic_types --verbose
 Standalone OS storage layer (C++17, no reflection, no submodules):
 
 ```bash
-cmake -S . -B build-storage -DXOFFSET_STORAGE_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build-storage -DXBUFFER_STORAGE_ONLY=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-storage --config Release --parallel 2
 ctest --test-dir build-storage -C Release --output-on-failure
 ```
 
-This checks the OS owner and pool only, not full XBuffer support. Fixed
+This checks the OS owner and pool only, not full XUntypedBuffer support. Fixed
 full-library toolchain inputs are recorded in `toolchains/vm-validation.json`;
 run `tools/check_vm_toolchain.py` before comparing against historical results.
 
 ## CMake
 
-Full-library settings are target-scoped in `cmake/XOffsetBuildChecks.cmake`.
+Full-library settings are target-scoped in `cmake/XBufferBuildChecks.cmake`.
 C++20/C++23 full targets need CMake 3.20+, C++26 reflection targets need CMake
 3.30+ (transitive `cxx_std_26`), and the storage targets keep a CMake 3.13
 minimum and stay C++17. Do not apply full-library settings globally.
@@ -87,10 +87,10 @@ minimum and stay C++17. Do not apply full-library settings globally.
 
 - PascalCase classes, snake_case functions, `mPascalCase` members,
   UPPER_SNAKE_CASE constants.
-- Library namespace `XOffsetDatastructure`; TypeLayout APIs live in
+- Library namespace `xbuffer`; TypeLayout APIs live in
   `boost::typelayout`.
-- `XOFFSET_RECORD`, `XOFFSET_REGISTER_SCHEMA_NAME`, `XOFFSET_ORDINARY_RECORDS`,
-  `XOFFSET_SCHEMA_FAMILY` and `XOFFSET_SCHEMA_LINEAGE` must be used at
+- `XBUFFER_RECORD`, `XBUFFER_REGISTER_SCHEMA_NAME`, `XBUFFER_ORDINARY_RECORDS`,
+  `XBUFFER_SCHEMA_FAMILY` and `XBUFFER_SCHEMA_LINEAGE` must be used at
   global scope; inside a namespace they fail a `static_assert`.
 - English only: documents, comments, strings and tool output. No CJK
   characters in tracked text files (they get garbled under other code pages);

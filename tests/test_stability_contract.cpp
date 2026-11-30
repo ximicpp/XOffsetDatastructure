@@ -6,7 +6,7 @@
 //       growing the tail, and the reload makes the same allocation decisions
 //       as the sender would have.
 // No timer; counts and bytes only.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -14,7 +14,7 @@
 #include <optional>
 #include <string>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace sc {
 struct Item {
@@ -27,13 +27,13 @@ struct Root {
     xo::XMap<std::uint32_t, xo::XString> notes;
 };
 } // namespace sc
-XOFFSET_RECORD_DERIVED(sc::Item, (), id, label)
-XOFFSET_RECORD_DERIVED(sc::Root, (), epoch, items, notes)
+XBUFFER_RECORD_DERIVED(sc::Item, (), id, label)
+XBUFFER_RECORD_DERIVED(sc::Root, (), epoch, items, notes)
 
-XOFFSET_REGISTER_SCHEMA_NAME(sc::Root, "test.stability_contract.root")
+XBUFFER_REGISTER_SCHEMA_NAME(sc::Root, "test.stability_contract.root")
 
 namespace {
-using Buffer = xo::TypedXBuffer<sc::Root>;
+using Buffer = xo::XBuffer<sc::Root>;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "test_stability_contract FAILED: " << message << "\n";
@@ -41,7 +41,7 @@ using Buffer = xo::TypedXBuffer<sc::Root>;
 }
 
 xo::XBufferCore::MaximumCapacity cap() {
-    return xo::XBuffer::maximum_capacity(16u << 20).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(16u << 20).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 std::string label(std::uint64_t i) { return "item-label-long-enough-for-heap-" + std::to_string(i); }

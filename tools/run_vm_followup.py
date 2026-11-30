@@ -63,11 +63,11 @@ def freeze(args, out):
     for variant in ('before', 'after'):
         snap = out / 'snapshots' / variant
         snap.mkdir(parents=True)
-        for name in ('xoffsetdatastructure.hpp', 'xoffset_virtual_memory.hpp'):
+        for name in ('xbuffer.hpp', 'xbuffer_virtual_memory.hpp'):
             shutil.copy2(getattr(args, variant) / name, snap / name)
         for name in ('bench_vm_followup.cpp', 'bench_vm_compare.cpp'):
             shutil.copy2(ROOT / 'tools' / name, snap / name)
-        cmd = common + [f'-DXOFFSET_BENCH_FOLLOWUP={int(variant == "after")}', '-I', snap,
+        cmd = common + [f'-DXBUFFER_BENCH_FOLLOWUP={int(variant == "after")}', '-I', snap,
                         snap / 'bench_vm_followup.cpp', '-L/usr/local/lib', '-Wl,-rpath,/usr/local/lib', '-o', out / variant]
         commands[variant] = list(map(str, cmd))
         print(f'Compiling {variant}', flush=True)
@@ -151,7 +151,7 @@ def main():
                     validation='complete value verification outside timers; exact common-work semantic checksum across pair and all repeats; pressure successes may differ and every successful pressure byte is verified separately; schema and graph checks enabled for typed wire roundtrips',
                     metrics='missing metrics are unavailable, not zero; RSS/VA include process and verification allocations; operation samples are diagnostic batches, not production p99',
                     variant_sources={v: {n: manifests[v][n] for n in
-                        ('xoffsetdatastructure.hpp', 'xoffset_virtual_memory.hpp')}
+                        ('xbuffer.hpp', 'xbuffer_virtual_memory.hpp')}
                         for v in ('before', 'after')},
                     isolation='default compares before vs after source fingerprints with all opt-ins off; opt_in compares the identical after binary with a single policy enabled',
                     pool='explicit bounded pool, exact limit buckets; limits are count*capacity for reserved/access bytes, count cached blocks; first cold batch and later warm batches; clear measured separately',

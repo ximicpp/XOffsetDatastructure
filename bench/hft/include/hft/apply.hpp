@@ -1,6 +1,6 @@
 // HFT demo: applying normalized updates to the state, for every state model.
 //
-// The XOffset state, the std model and the cista model have the same shape
+// The XBuffer state, the std model and the cista model have the same shape
 // (books of levels of order queues, plus the metrics table), so one template
 // applies an update to any of them: the difference measured is the storage.
 // The hand-written pool (pool.hpp) has its own code.

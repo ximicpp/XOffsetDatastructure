@@ -9,7 +9,7 @@
 //   - test_class_type_signatures.cpp     (comprehensive class variants)
 // ============================================================================
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include <boost/typelayout.hpp>
 #include <boost/typelayout/tools/safety_level.hpp>  // compat::classify_signature, SafetyLevel
 #include <iostream>
@@ -20,7 +20,7 @@
 #include <experimental/meta>
 #endif
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using namespace boost::typelayout;
 
 // ---------------------------------------------------------------------------
@@ -201,12 +201,12 @@ void test_reflection_signature_consistency() {
               << " c=" << c_ok << " d=" << d_ok << " [OK]\n";
 
     // Serialize round-trip
-    XBuffer xbuf(2048);
+    XUntypedBuffer xbuf(2048);
     auto* obj = xbuf.make<TypeSigTest>();
     obj->a = 42; obj->b = 3.14; obj->c = "Test"; obj->d.push_back(1);
 
     std::string bin = xbuf.save();
-    XBuffer xbuf2 = XBuffer::load_unverified(bin);
+    XUntypedBuffer xbuf2 = XUntypedBuffer::load_unverified(bin);
     auto& loaded = xbuf2.unsafe_root<TypeSigTest>();
     assert(loaded.a == 42 && loaded.b == 3.14);
     assert(loaded.d.size() == 1 && loaded.d[0] == 1);
@@ -284,7 +284,7 @@ struct WithVectorTest {
 };
 
 void test_container_signatures() {
-    std::cout << "[Test 8] XOffsetDatastructure Container Signatures\n";
+    std::cout << "[Test 8] XBuffer Container Signatures\n";
     std::cout << std::string(50, '-') << "\n";
 
     constexpr auto sig_string = get_layout_signature<WithStringTest>();
@@ -294,7 +294,7 @@ void test_container_signatures() {
     std::cout << "  WithVector: " << sig_vector << "\n";
 
     // TypeLayout reflects the physical fields; semantic container tokens belong
-    // to XOffset's wire ABI signature, not TypeLayout's opaque mechanism. Both
+    // to XBuffer's wire ABI signature, not TypeLayout's opaque mechanism. Both
     // heads are {i32 data_delta, size_, capacity_}; a vector's counts are
     // char32_t (a distinct type for alias analysis), a string's are u32.
     std::string str_sig = sig_string.value;

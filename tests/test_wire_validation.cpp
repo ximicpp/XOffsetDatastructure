@@ -11,8 +11,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 
 struct CheckedRoot {
     int32_t id{};
@@ -23,8 +23,8 @@ struct CheckedRoot {
     XMap<int32_t, int32_t> map;
     XVector<XString> labels;
 };
-XOFFSET_RECORD_DERIVED(CheckedRoot, (), id, enabled, bits, name, values, map, labels)
-XOFFSET_REGISTER_SCHEMA_NAME(CheckedRoot, "test.CheckedRoot")
+XBUFFER_RECORD_DERIVED(CheckedRoot, (), id, enabled, bits, name, values, map, labels)
+XBUFFER_REGISTER_SCHEMA_NAME(CheckedRoot, "test.CheckedRoot")
 
 namespace {
 using Hole = XBufferCore::WireHole;
@@ -75,14 +75,14 @@ std::string build(Parts p, bool fix_counts = true) {
 
 void accept(const std::string& bytes, const char* what) {
     try {
-        auto b = XBuffer::load_verified<CheckedRoot>(bytes);
+        auto b = XUntypedBuffer::load_verified<CheckedRoot>(bytes);
         need(b.root<CheckedRoot>().id == 42, what);
         // Accepted images must stay mutable and re-save as valid wires.
         need(b.grow(8192), "accepted image cannot grow");
         auto& value = b.root<CheckedRoot>();
         value.values.push_back(7);
         value.labels.push_back("accepted-and-mutated");
-        auto again = XBuffer::load_verified<CheckedRoot>(b.save_verified<CheckedRoot>());
+        auto again = XUntypedBuffer::load_verified<CheckedRoot>(b.save_verified<CheckedRoot>());
         need(again.root<CheckedRoot>().values.back() == 7, what);
     } catch (const XException& e) {
         std::cerr << "unexpected rejection: " << e.what() << '\n';
@@ -93,7 +93,7 @@ void accept(const std::string& bytes, const char* what) {
 void reject(const std::string& bytes, const char* expected = nullptr) {
     bool rejected = false;
     std::string message;
-    try { (void)XBuffer::load_verified<CheckedRoot>(bytes); }
+    try { (void)XUntypedBuffer::load_verified<CheckedRoot>(bytes); }
     catch (const XException& e) { rejected = true; message = e.what(); }
     if (!rejected) {
         std::cerr << "accepted hostile wire; expected: " << (expected ? expected : "any rejection") << '\n';
@@ -132,7 +132,7 @@ static_assert(sizeof(LegacyWireHeaderV1) == 88);
 
 int main() {
     try {
-    auto buf = XBuffer::create<CheckedRoot>(8192);
+    auto buf = XUntypedBuffer::create<CheckedRoot>(8192);
     auto& r = buf.root<CheckedRoot>();
     r.id = 42;
     // A heap string whose capacity exceeds its size (assign within capacity
@@ -164,7 +164,7 @@ int main() {
     need(build(base) == original, "fixture split/rebuild is not byte-identical");
     const std::size_t root = kBegin;   // wire offset of the root (a dense wire is the image)
     const std::size_t proot = kBegin;  // root offset inside Parts::image
-    auto loaded = XBuffer::load_verified<CheckedRoot>(original);
+    auto loaded = XUntypedBuffer::load_verified<CheckedRoot>(original);
     assert(loaded.root<CheckedRoot>().id == 42);
     assert(loaded.root<CheckedRoot>().labels[2].view() == "array-two-heap-label");
 
@@ -209,9 +209,9 @@ int main() {
         reject(build(p), "wire format 4.0 is not supported; this build reads 3.0");
         p = base;
         p.header.magic ^= 0x20u; // 'x' 'O'
-        reject(build(p), "not an XOffset wire (bad magic)");
-        reject(std::string(), "not an XOffset wire (bad magic)");
-        reject(original.substr(0, 3), "not an XOffset wire (bad magic)");
+        reject(build(p), "not an XBuffer wire (bad magic)");
+        reject(std::string(), "not an XBuffer wire (bad magic)");
+        reject(original.substr(0, 3), "not an XBuffer wire (bad magic)");
         reject(original.substr(0, sizeof(XWireHeader) - 1), "truncated wire header");
     }
     for (std::uint32_t size : {0u, 48u, 0x80000028u}) {
@@ -481,7 +481,7 @@ int main() {
         p = base; // longer length over zero padding is a well-formed (different) value
         p.image[label1 + 11] = static_cast<char>(0x80 | 10);
         {
-            auto b = XBuffer::load_verified<CheckedRoot>(build(p));
+            auto b = XUntypedBuffer::load_verified<CheckedRoot>(build(p));
             need(b.root<CheckedRoot>().labels[1].size() == 10, "inline length change not observed");
         }
         p = base; // clearing the inline flag reinterprets the chars as a heap head
@@ -499,7 +499,7 @@ int main() {
                 if (at >= length) {
                     reject(build(p), "wire validation failed: inline XString has nonzero padding");
                 } else {
-                    auto b = XBuffer::load_verified<CheckedRoot>(build(p));
+                    auto b = XUntypedBuffer::load_verified<CheckedRoot>(build(p));
                     const auto& label = b.root<CheckedRoot>().labels[1];
                     need(label.size() == length && label.c_str()[at] == 1, "inline character position rejected");
                 }
@@ -515,7 +515,7 @@ int main() {
     // relaxed payload check (K4). A sparse wire is accepted exactly when the
     // dense wire of the same loaded image is, with the same error.
     {
-        auto sbuf = XBuffer::create<CheckedRoot>(65536);
+        auto sbuf = XUntypedBuffer::create<CheckedRoot>(65536);
         auto& s = sbuf.root<CheckedRoot>();
         s.id = 42;
         s.values.reserve(2048);  // 8 KiB block
@@ -570,7 +570,7 @@ int main() {
             return out;
         };
         auto outcome = [](const std::string& bytes) -> std::string {
-            try { (void)XBuffer::load_verified<CheckedRoot>(bytes); return "accepted"; }
+            try { (void)XUntypedBuffer::load_verified<CheckedRoot>(bytes); return "accepted"; }
             catch (const XException& e) { return e.what(); }
         };
         need(inflate(wire) == dense, "sparse wire does not load the dense image");
@@ -584,7 +584,7 @@ int main() {
         }
         accept(wire, "sparse wire must load");
         {
-            auto b = XBuffer::load_verified<CheckedRoot>(wire);
+            auto b = XUntypedBuffer::load_verified<CheckedRoot>(wire);
             const auto& v = b.root<CheckedRoot>();
             need(v.values.size() == 1 && v.values[0] == 5 && v.map.size() == 2 && v.map.find(2)->second == 22,
                  "sparse wire values differ");
@@ -686,9 +686,9 @@ int main() {
         for (unsigned char mask : {1u, 128u}) {
             auto bytes = original;
             bytes[i] ^= mask;
-            std::optional<XBuffer> candidate;
+            std::optional<XUntypedBuffer> candidate;
             try {
-                candidate.emplace(XBuffer::load_verified<CheckedRoot>(bytes));
+                candidate.emplace(XUntypedBuffer::load_verified<CheckedRoot>(bytes));
             } catch (const XException&) { ++rejected; continue; }
             assert(candidate->grow(8192));
             auto& value = candidate->root<CheckedRoot>();
@@ -697,7 +697,7 @@ int main() {
             value.values.reserve(200);
             value.values.push_back(100);
             value.map.try_emplace(3, 33);
-            auto again = XBuffer::load_verified<CheckedRoot>(candidate->save_verified<CheckedRoot>());
+            auto again = XUntypedBuffer::load_verified<CheckedRoot>(candidate->save_verified<CheckedRoot>());
             assert(again.root<CheckedRoot>().values.back() == 100);
             ++accepted;
         }

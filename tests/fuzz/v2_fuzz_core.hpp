@@ -5,8 +5,8 @@
 // free blocks left by mutation), then feeds mutated wires to these acceptors:
 //   1. an independent spec oracle written here from the format rules
 //      (docs/WIRE_FORMAT.md, format 3.0),
-//   2. the typed validator (XBuffer::load_verified<T>),
-//   3. the in-place reload (XBuffer::reload_verified<T>) into ONE long-lived
+//   2. the typed validator (XUntypedBuffer::load_verified<T>),
+//   3. the in-place reload (XUntypedBuffer::reload_verified<T>) into ONE long-lived
 //      buffer: it must accept exactly what load_verified accepts, and an
 //      accepted reload must hold byte-identical payload (in particular gap and
 //      tail bytes left by every earlier reload read as zero) and re-save
@@ -34,7 +34,7 @@
 // through the non-throwing entries (try_load_verified, try_reload_verified,
 // try_begin_verified_reload / try_finish); with exceptions on, typed_load
 // also runs the throwing load_verified and requires the same outcome, error
-// code and message. Without exceptions (XOFFSET_NO_EXCEPTIONS) the "root()
+// code and message. Without exceptions (XBUFFER_NO_EXCEPTIONS) the "root()
 // throws after a reject" check is skipped. Accepted inputs are then read, mutated and
 // re-saved; the re-saved wire must load again and round-trip byte-identically.
 // The mutated buffer is then copied with clone() and with clone_into() into
@@ -42,12 +42,12 @@
 // re-save identically and stay identical to it under the same next mutation.
 #pragma once
 // Acceptor 6 runs the real admit, also under ASan and without NDEBUG, where
-// XOFFSET_FORCE_FULL_CHECK would otherwise make it the full check.
-#ifndef XOFFSET_FORCE_FULL_CHECK
-#define XOFFSET_FORCE_FULL_CHECK 0
+// XBUFFER_FORCE_FULL_CHECK would otherwise make it the full check.
+#ifndef XBUFFER_FORCE_FULL_CHECK
+#define XBUFFER_FORCE_FULL_CHECK 0
 #endif
-#include "xoffsetdatastructure.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer.hpp"
+#include "xbuffer_receiver.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -57,7 +57,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
-#if XOFFSET_USE_PMR
+#if XBUFFER_USE_PMR
 #include <memory_resource>
 #endif
 #include <optional>
@@ -68,14 +68,14 @@
 #include <utility>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 // Older libraries (the differential's base) predate the switch.
-#if !defined(XOFFSET_NO_EXCEPTIONS)
-#define XOFFSET_NO_EXCEPTIONS 0
+#if !defined(XBUFFER_NO_EXCEPTIONS)
+#define XBUFFER_NO_EXCEPTIONS 0
 #endif
 
-// The root as a plain reference: TypedXBuffer::plain_root() (root() returns a
+// The root as a plain reference: XBuffer::plain_root() (root() returns a
 // proxy), or root() in older libraries (the differential's base).
 template <class B> decltype(auto) plain_root_of(B&& b) {
     if constexpr (requires { b.plain_root(); }) return b.plain_root();
@@ -100,20 +100,20 @@ struct Root {
 } // namespace fz
 // tools/validation_differential.sh also builds this harness against releases
 // that predate field lists (reflection only).
-#ifdef XOFFSET_RECORD_DERIVED
-XOFFSET_RECORD_DERIVED(fz::Item, (), id, flag, name, vals)
-XOFFSET_RECORD_DERIVED(fz::Root, (), epoch, title, items, tags, keys, attrs)
+#ifdef XBUFFER_RECORD_DERIVED
+XBUFFER_RECORD_DERIVED(fz::Item, (), id, flag, name, vals)
+XBUFFER_RECORD_DERIVED(fz::Root, (), epoch, title, items, tags, keys, attrs)
 #endif
 
-XOFFSET_REGISTER_SCHEMA_NAME(fz::Root, "fuzz.v2.root")
+XBUFFER_REGISTER_SCHEMA_NAME(fz::Root, "fuzz.v2.root")
 
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct wire_record_layout<fz::Item> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<fz::Root> { static constexpr bool ordinary_members = true; };
 }
 
 namespace {
-using Buffer = xo::TypedXBuffer<fz::Root>;
+using Buffer = xo::XBuffer<fz::Root>;
 constexpr std::size_t kHeader = sizeof(xo::XWireHeader);  // the image header, 40 bytes
 constexpr std::size_t kBegin = xo::XWIRE_PAYLOAD_BEGIN;   // the root's offset, after the header
 constexpr std::uint32_t kMaxPayload = 0x7ffffff8u;
@@ -144,9 +144,9 @@ FailContext g_fail;
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "v2 fuzz FAILED: " << message << "\n";
     if (!g_fail.replay.empty()) std::cerr << "v2 fuzz replay: " << g_fail.replay << "\n";
-    // XOFFSET_FUZZ_DUMP_DIR: keep the failing input (<tag>.wire) and the report
+    // XBUFFER_FUZZ_DUMP_DIR: keep the failing input (<tag>.wire) and the report
     // (<tag>.txt) for the nightly report job, which has no other copy of it.
-    const char* dir = std::getenv("XOFFSET_FUZZ_DUMP_DIR");
+    const char* dir = std::getenv("XBUFFER_FUZZ_DUMP_DIR");
     if (dir && *dir && g_fail.wire) {
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
@@ -162,20 +162,20 @@ FailContext g_fail;
     std::abort(); // libFuzzer records abort as a crash and saves the input
 }
 
-// Drill builds only (CMake -DXOFFSET_FUZZ_INJECT_CRASH=ON): an input starting
-// with XOFFSET-INJECT crashes the harness, so the nightly crash pipeline can be
+// Drill builds only (CMake -DXBUFFER_FUZZ_INJECT_CRASH=ON): an input starting
+// with XBUFFER-INJECT crashes the harness, so the nightly crash pipeline can be
 // exercised end to end without a real bug.
 inline void inject_crash_drill([[maybe_unused]] const std::uint8_t* data, [[maybe_unused]] std::size_t size) {
-#ifdef XOFFSET_FUZZ_INJECT_CRASH
-    constexpr char marker[] = "XOFFSET-INJECT";
+#ifdef XBUFFER_FUZZ_INJECT_CRASH
+    constexpr char marker[] = "XBUFFER-INJECT";
     if (size >= sizeof(marker) - 1 && std::memcmp(data, marker, sizeof(marker) - 1) == 0) {
-        std::cerr << "XOFFSET_FUZZ_INJECT_CRASH: injected crash (drill input)\n";
+        std::cerr << "XBUFFER_FUZZ_INJECT_CRASH: injected crash (drill input)\n";
         std::abort();
     }
 #endif
 }
 
-// With XOFFSET_FUZZ_OUTCOMES set, the harnesses print one line per input to
+// With XBUFFER_FUZZ_OUTCOMES set, the harnesses print one line per input to
 // stdout: the FNV-1a hash of the input, then each acceptor's outcome ("ok" or
 // the exact error message), tab separated:
 //   outcome <hash> T:<typed load> L:<reload> R:<raw> V:<verified receive>
@@ -183,7 +183,7 @@ inline void inject_crash_drill([[maybe_unused]] const std::uint8_t* data, [[mayb
 // neither). tools/fuzz_outcome_diff.sh replays one corpus through the
 // reflection, field-list and no-exceptions builds and compares the lines.
 inline const bool g_outcomes = [] {
-    const char* v = std::getenv("XOFFSET_FUZZ_OUTCOMES");
+    const char* v = std::getenv("XBUFFER_FUZZ_OUTCOMES");
     return v && *v;
 }();
 inline std::string g_outcome;
@@ -444,14 +444,14 @@ Oracle oracle(const std::string& wire, bool collect_heads = false) {
 // The verified load of every acceptor. Through try_load_verified where the
 // library has it (older libraries, as built by the differential, throw).
 template <class Root = fz::Root>
-std::optional<xo::TypedXBuffer<Root>> load_entry(const std::string& wire, xo::XBuffer::MaximumCapacity cap,
+std::optional<xo::XBuffer<Root>> load_entry(const std::string& wire, xo::XUntypedBuffer::MaximumCapacity cap,
                                                  std::string* error) {
-    auto loaded = xo::TypedXBuffer<Root>::try_load_verified(wire, cap);
-#if !XOFFSET_NO_EXCEPTIONS
+    auto loaded = xo::XBuffer<Root>::try_load_verified(wire, cap);
+#if !XBUFFER_NO_EXCEPTIONS
     // The throwing entry must agree exactly: outcome, code and message.
     std::optional<xo::XError> thrown;
     try {
-        (void)xo::XBuffer::load_verified<Root>(wire, cap);
+        (void)xo::XUntypedBuffer::load_verified<Root>(wire, cap);
     } catch (const xo::XException& e) {
         thrown = xo::XError{e.code(), e.what()};
     }
@@ -473,9 +473,9 @@ std::optional<xo::TypedXBuffer<Root>> load_entry(const std::string& wire, xo::XB
 }
 
 template <class Root = fz::Root>
-std::optional<xo::TypedXBuffer<Root>> typed_load(const std::string& wire, std::string* error = nullptr) {
+std::optional<xo::XBuffer<Root>> typed_load(const std::string& wire, std::string* error = nullptr) {
     // Growable so accepted inputs can be mutated afterwards.
-    return load_entry<Root>(wire, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic),
+    return load_entry<Root>(wire, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic),
                             error);
 }
 
@@ -483,7 +483,7 @@ std::optional<xo::TypedXBuffer<Root>> typed_load(const std::string& wire, std::s
 // must also throw.
 template <class B>
 void require_no_root(B& target, const char* who) {
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     bool refused = false;
     try { (void)plain_root_of(target); } catch (const xo::XException&) { refused = true; }
     if (!refused) fail(std::string("root() succeeded after a rejected ") + who);
@@ -494,7 +494,7 @@ void require_no_root(B& target, const char* who) {
 // Acceptor 5: one buffer reused for every case (same maximum as typed_load).
 Buffer& reloader() {
     static Buffer buffer = Buffer::create(
-        4096, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+        4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
     return buffer;
 }
 
@@ -528,8 +528,8 @@ void compare_reload(Buffer& fresh) { compare_reload(fresh, reloader(), "reload_v
 // Acceptor 8: admit into one buffer reused for every case (same maximum as typed_load).
 void check_admit(const std::string& w, const Oracle& o, Buffer* typed, const std::string& id) {
     static Buffer target = Buffer::create(
-        4096, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
-    static xo::XReceiver<xo::XLink::server_peer> rx(xo::XBuffer::maximum_capacity(kLimit));
+        4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+    static xo::XReceiver<xo::XLink::server_peer> rx(xo::XUntypedBuffer::maximum_capacity(kLimit));
     static_assert(!xo::detail::force_full_check, "acceptor 6 needs the real admit");
     const xo::XStatus st = rx.reload(target, w);
     if (typed) {
@@ -545,7 +545,7 @@ void check_admit(const std::string& w, const Oracle& o, Buffer* typed, const std
 std::string dump(const fz::Root& r);
 // Acceptor 9: the bounds-checked view of a client uplink.
 void check_view(const std::string& w, const Oracle& o, Buffer* typed, const std::string& id) {
-    static const xo::XReceiver<xo::XLink::from_client> rx(xo::XBuffer::maximum_capacity(kLimit));
+    static const xo::XReceiver<xo::XLink::from_client> rx(xo::XUntypedBuffer::maximum_capacity(kLimit));
     static_assert(!xo::detail::force_full_check, "acceptor 7 needs the real bounds walk");
     // Exactly the wire's bytes on the heap (8-aligned): a read past them is an ASan error.
     const std::unique_ptr<std::byte[]> exact(new std::byte[w.size() ? w.size() : 1]);
@@ -565,7 +565,7 @@ void check_view(const std::string& w, const Oracle& o, Buffer* typed, const std:
     if (v) (void)dump(v->root());  // every const access stays in the wire
 }
 
-// Acceptor 6: direct reload (XBuffer::begin_verified_reload) into ONE
+// Acceptor 6: direct reload (XUntypedBuffer::begin_verified_reload) into ONE
 // long-lived buffer, delivered the way a transport would: the section lengths
 // come from the wire header, the header goes to the image's first 40 bytes,
 // each extent lands at the offset its (not yet verified) table entry names,
@@ -580,7 +580,7 @@ enum class DirectMode { Whole, Abort, Short, Mismatch };
 
 Buffer& direct_slot() {
     static Buffer buffer = Buffer::create(
-        4096, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+        4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
     return buffer;
 }
 
@@ -692,18 +692,18 @@ void check_direct(const std::string& w, bool accepted, Buffer* fresh, const std:
 // load) byte for byte, including the free table, the zero tail exposed by
 // growth (which may move it again) and the re-save.
 Buffer& slot_reloader() {
-    static Buffer buffer = Buffer::create(512, xo::XBuffer::maximum_capacity(kLimit));
+    static Buffer buffer = Buffer::create(512, xo::XUntypedBuffer::maximum_capacity(kLimit));
     return buffer;
 }
 Buffer& slot_direct() {
-    static Buffer buffer = Buffer::create(512, xo::XBuffer::maximum_capacity(kLimit));
+    static Buffer buffer = Buffer::create(512, xo::XUntypedBuffer::maximum_capacity(kLimit));
     return buffer;
 }
 
 void check_slots(const std::string& w, bool accepted, Buffer* fresh, const std::string& where) {
     std::optional<Buffer> loaded;
     std::string error;
-    if (auto r = load_entry(w, xo::XBuffer::maximum_capacity(kLimit), &error)) loaded.emplace(std::move(*r));
+    if (auto r = load_entry(w, xo::XUntypedBuffer::maximum_capacity(kLimit), &error)) loaded.emplace(std::move(*r));
     if (bool(loaded) != accepted)
         fail(where + ": slot load=" + (loaded ? "accept" : "reject(" + error + ")") +
              " typed=" + (accepted ? "accept" : "reject"));
@@ -770,7 +770,7 @@ std::string dense_of(const std::string& w);
 std::string elide_zero_runs(const std::string& dense);
 
 std::string build_wire(std::mt19937_64& rng) {
-    auto buf = Buffer::create(4096, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+    auto buf = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = plain_root_of(buf);
     r.epoch = rng();
     r.title = random_text(rng, 30);
@@ -1093,7 +1093,7 @@ void mutate_wire(std::string& w, std::mt19937_64& rng, const std::vector<std::si
 // clone_into() target reused for every case (same maximum as typed_load).
 Buffer& clone_target() {
     static Buffer buffer = Buffer::create(
-        4096, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+        4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
     return buffer;
 }
 
@@ -1198,8 +1198,8 @@ std::string exercise(Buffer& buf, std::mt19937_64& rng) {
 // to a pinned slot: the re-saved wire must be the same bytes.
 void check_slot_mutation(const std::string& w, std::mt19937_64 rng, const std::string& saved_vm,
                          const std::string& where) {
-    const auto cap = xo::XBuffer::maximum_capacity(xo::XBufferCore::SLOT_MAX).with_growth(xo::XGrowPolicy::Automatic);
-    auto slot = Buffer(xo::XBuffer::load_verified<fz::Root>(w, cap));
+    const auto cap = xo::XUntypedBuffer::maximum_capacity(xo::XBufferCore::SLOT_MAX).with_growth(xo::XGrowPolicy::Automatic);
+    auto slot = Buffer(xo::XUntypedBuffer::load_verified<fz::Root>(w, cap));
     if (slot.storage_kind() != xo::XStorageKind::PinnedSlot) fail(where + ": expected a pinned slot");
     mutate_valid(plain_root_of(slot), rng);
     if (slot.save_verified() != saved_vm) fail(where + ": mutation on a pinned slot re-saves a different wire");
@@ -1252,7 +1252,7 @@ Outcome check_case(const std::string& w, std::mt19937_64& rng, const std::string
         // resource over a small stack buffer, so large payloads spill), with
         // the same verdict, message and payload.
         alignas(std::max_align_t) unsigned char arena[2048];
-#if XOFFSET_USE_PMR
+#if XBUFFER_USE_PMR
         std::pmr::monotonic_buffer_resource upstream(arena, sizeof arena);
 #else
         struct StackFallbackResource final : xo::XMemoryResource {
@@ -1277,14 +1277,14 @@ Outcome check_case(const std::string& w, std::mt19937_64& rng, const std::string
             bool do_is_equal(const xo::XMemoryResource& o) const noexcept override { return this == &o; }
         } upstream(arena, sizeof arena);
 #endif
-        auto viar = xo::XBuffer::try_load_verified<fz::Root>(
+        auto viar = xo::XUntypedBuffer::try_load_verified<fz::Root>(
             std::span<const std::byte>(reinterpret_cast<const std::byte*>(w.data()), w.size()),
-            xo::XBuffer::maximum_capacity(kLimit), &upstream);
+            xo::XUntypedBuffer::maximum_capacity(kLimit), &upstream);
         const std::string rmsg = viar ? std::string() : viar.error().message;
         if (bool(viar) != bool(typed) || (!typed && rmsg != terr))
             fail("case " + id + ": load_verified with upstream=" + (viar ? "accept" : "reject(" + rmsg + ")") +
                  " typed=" + (typed ? "accept" : "reject(" + terr + ")"));
-        if (typed && xo::TypedXBuffer<fz::Root>(std::move(*viar)).save_verified() != typed->save_verified())
+        if (typed && xo::XBuffer<fz::Root>(std::move(*viar)).save_verified() != typed->save_verified())
             fail("case " + id + ": load_verified with upstream loaded a different payload");
     }
     check_slots(w, bool(typed), typed ? &*typed : nullptr, "case " + id);
@@ -1377,7 +1377,7 @@ void check_golden(const std::string& w, const std::string& where) {
 
 // The same content compacted: blocks in visiting preorder, no holes.
 std::string canonical_wire(const std::string& w) {
-    auto loaded = xo::XBuffer::load_verified<fz::Root>(w);
+    auto loaded = xo::XUntypedBuffer::load_verified<fz::Root>(w);
     auto compact = xo::XCompactor::compact<fz::Root>(loaded);
     return compact.save_verified<fz::Root>();
 }
@@ -1400,7 +1400,7 @@ std::vector<std::string> seed_pool(std::mt19937_64& rng, std::size_t count) {
 
 // Same content for every call with the same rng; only the vector length varies.
 std::string sized_wire(std::mt19937_64 rng, std::size_t vals) {
-    auto buf = Buffer::create(4096, xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+    auto buf = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = plain_root_of(buf);
     r.epoch = rng();
     r.title = random_text(rng, 30);

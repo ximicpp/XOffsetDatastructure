@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:3f73339bf0d3d64081cac3f6d9fdafc6dd4cef2b9c49e0a09f91e97cb0eb139a
+      XBUFFER_GCC_IMAGE: gcc@sha256:3f73339bf0d3d64081cac3f6d9fdafc6dd4cef2b9c49e0a09f91e97cb0eb139a
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +32,7 @@ jobs:
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               g++ --version | head -n 1 &&
               cmake -S . -B build/x86 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ &&
               cmake --build build/x86 --target test_cross_compiler_wire --parallel 4 &&
@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 45
     env:
       # gcc:16 (16.2.0) linux/arm64/v8 image manifest (not its attestation).
-      XOFFSET_GCC_IMAGE: gcc@sha256:325784a7e64cece62cc2ba202f8ee9e9b6e09dbcecabe98697a79a41148b177a
+      XBUFFER_GCC_IMAGE: gcc@sha256:325784a7e64cece62cc2ba202f8ee9e9b6e09dbcecabe98697a79a41148b177a
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,7 +68,7 @@ jobs:
           docker run --rm --platform linux/arm64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               uname -m && g++ --version | head -n 1 &&
               cmake -S . -B build/arm64 -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ &&
               cmake --build build/arm64 --parallel 4 &&
@@ -82,7 +82,7 @@ jobs:
           docker run --rm --platform linux/arm64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               cmake -S . -B build/arm64-rel -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ &&
               cmake --build build/arm64-rel --target test_cross_compiler_wire --parallel 4 &&
               build/arm64-rel/bin/Release/test_cross_compiler_wire --read build/corpus-x86 &&

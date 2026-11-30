@@ -2,12 +2,12 @@
 #include "allocator_model_support.hpp"
 #include <iostream>
 #include <string>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 using allocator_model::require;
 struct AllocatorModelRoot { std::uint64_t marker{}; XVector<std::uint32_t> values; XString label; };
-XOFFSET_RECORD_DERIVED(AllocatorModelRoot, (), marker, values, label)
-XOFFSET_REGISTER_SCHEMA_NAME(AllocatorModelRoot,"test.AllocatorModelRoot")
+XBUFFER_RECORD_DERIVED(AllocatorModelRoot, (), marker, values, label)
+XBUFFER_REGISTER_SCHEMA_NAME(AllocatorModelRoot,"test.AllocatorModelRoot")
 namespace {
 // V2 blocks carry no header: a block's extent is derived from its owner as
 // round8(requested bytes). The oracle computes this itself.
@@ -145,13 +145,13 @@ bool same(const Holes& a,const Holes& c) {
 }
 void wire_lifecycle() {
     for(auto policy:{XGrowPolicy::Explicit,XGrowPolicy::Automatic}) {
-        auto b=XBuffer::create<AllocatorModelRoot>(65536,XBuffer::maximum_capacity(1024*1024).with_growth(policy));
+        auto b=XUntypedBuffer::create<AllocatorModelRoot>(65536,XUntypedBuffer::maximum_capacity(1024*1024).with_growth(policy));
         b.root<AllocatorModelRoot>().marker=713;
         for(unsigned cycle=0;cycle<16;++cycle) {
             auto& r=b.root<AllocatorModelRoot>();
             r.values.clear(); r.values.reserve(100+cycle*17); r.label=std::string(37+cycle,'a'+cycle%20);
             for(unsigned j=0;j<100+cycle*17;++j) r.values.push_back(j*19+cycle);
-            auto frame=b.save_verified<AllocatorModelRoot>(); auto loaded=XBuffer::load_verified<AllocatorModelRoot>(frame,XBuffer::maximum_capacity(1024*1024).with_growth(policy));
+            auto frame=b.save_verified<AllocatorModelRoot>(); auto loaded=XUntypedBuffer::load_verified<AllocatorModelRoot>(frame,XUntypedBuffer::maximum_capacity(1024*1024).with_growth(policy));
             // V2 persists free space as the wire hole table: the loaded free
             // table equals the saved one, and write-read-write is byte stable.
             const auto saved_holes=holes_of(b);

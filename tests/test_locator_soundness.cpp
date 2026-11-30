@@ -1,19 +1,19 @@
 // Concrete counterexamples to incomplete mutable locator witnesses. No timer.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <array>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
 
-namespace xo=XOffsetDatastructure;
+namespace xo=xbuffer;
 namespace fd=xo::fixed_detail;
 struct Node { std::uint32_t id{};xo::XVector<Node> children; };
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<>struct is_byte_copy_safe<Node>:std::true_type{};
 }
 struct Forest {xo::XVector<Node> left,right;xo::XVector<std::byte> opaque;};
-XOFFSET_RECORD_DERIVED(Node, (), id, children)
-XOFFSET_RECORD_DERIVED(Forest, (), left, right, opaque)
+XBUFFER_RECORD_DERIVED(Node, (), id, children)
+XBUFFER_RECORD_DERIVED(Forest, (), left, right, opaque)
 namespace {
 void need(bool b,const char* why){if(!b)throw std::runtime_error(why);}
 template<class H> auto descriptor(const H& head){
@@ -21,8 +21,8 @@ template<class H> auto descriptor(const H& head){
     std::memcpy(bytes.data(),&head,12);return bytes;
 }
 void ancestor_change_without_local_witness_change(){
-    auto buffer=xo::XBuffer::create<Forest>(65536,
-        xo::XBuffer::maximum_capacity(1u<<20).with_growth(xo::XGrowPolicy::Automatic));
+    auto buffer=xo::XUntypedBuffer::create<Forest>(65536,
+        xo::XUntypedBuffer::maximum_capacity(1u<<20).with_growth(xo::XGrowPolicy::Automatic));
     auto& r=buffer.root<Forest>();r.left.resize(1);r.right.resize(1);r.right[0].children.resize(1);
     auto& a=r.left;
     auto& immediate_parent=r.right[0].children;
@@ -50,8 +50,8 @@ void ancestor_change_without_local_witness_change(){
     // This is a local finite tree test, not a recursive verified-wire schema.
 }
 void byte_placement_is_not_a_declared_subobject(){
-    auto buffer=xo::XBuffer::create<Forest>(65536,
-        xo::XBuffer::maximum_capacity(1u<<20).with_growth(xo::XGrowPolicy::Automatic));
+    auto buffer=xo::XUntypedBuffer::create<Forest>(65536,
+        xo::XUntypedBuffer::maximum_capacity(1u<<20).with_growth(xo::XGrowPolicy::Automatic));
     auto& bytes=buffer.root<Forest>().opaque;bytes.resize(64);
     using Head=xo::XVector<std::uint8_t>;
     need(reinterpret_cast<std::uintptr_t>(bytes.data())%alignof(Head)==0,"byte payload alignment fixture");

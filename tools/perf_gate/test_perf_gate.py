@@ -248,8 +248,8 @@ def main():
     expect("a signature change is not inlining", not row(out, "slg.D")["functions"]["inline_suspect"])
 
     # B.in_decode: calls to malloc/free replaced by recycling the free table in place (D2, #33).
-    rec = "XOffsetDatastructure::XBufferCore::FreeTableRecycler::recycle(XOffsetDatastructure::XBufferCore::FreeTable&)"
-    lfb = "XOffsetDatastructure::XBufferCore::load_free_blocks(void const*, unsigned long)"
+    rec = "xbuffer::XBufferCore::FreeTableRecycler::recycle(xbuffer::XBufferCore::FreeTable&)"
+    lfb = "xbuffer::XBufferCore::load_free_blocks(void const*, unsigned long)"
     fb3 = dict(keys, **{"slg.B.in_decode": prof({"free": 128_000, "malloc": 63_000, "operator new(unsigned long)": 21_000,
                                                  lfb: 188_000, "other": 4_600_000})})
     fh = dict(keys, **{"slg.B.in_decode": prof({rec: 904_000, "malloc": 300, lfb: 107_000, "other": 4_600_000})})

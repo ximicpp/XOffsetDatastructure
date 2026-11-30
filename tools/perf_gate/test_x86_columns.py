@@ -24,16 +24,16 @@ class X86ColumnsTest(unittest.TestCase):
     def run_case(self, xo_scale, rival_noise, ul_send=1.0):
         with tempfile.TemporaryDirectory() as d:
             for b in range(1, 6):
-                for fmt, scale in (("xoffset_trusted", xo_scale), ("zpp_bits", 1.0)):
+                for fmt, scale in (("xbuffer_trusted", xo_scale), ("zpp_bits", 1.0)):
                     cyc = {}
                     for c in range(0, 5):  # cycle 0 is warm-up and must be ignored
                         # The rival's batches spread symmetrically in log space.
                         noise = math.exp(rival_noise * (-1, 1, -1, 1, 0)[b - 1]) if fmt == "zpp_bits" else 1.0
                         base = 1000.0 * (1 + c)  # cycles differ; the pairing removes it
                         cyc[c] = {"UPW.recv": base * scale * noise * (50.0 if c == 0 else 1.0),
-                                  "UL.send": base * (ul_send if fmt == "xoffset_trusted" else 1.0)}
+                                  "UL.send": base * (ul_send if fmt == "xbuffer_trusted" else 1.0)}
                     write(d, "head", fmt, b, cyc)
-            rows = xc.evaluate(d, "head", "xoffset_trusted", ["zpp_bits"])
+            rows = xc.evaluate(d, "head", "xbuffer_trusted", ["zpp_bits"])
             return {r["key"]: r for r in rows}
 
     def test_faster_passes(self):
@@ -68,12 +68,12 @@ class X86ColumnsTest(unittest.TestCase):
             for b in range(1, 4):
                 cyc = {c: {"UP.send": 1000.0 * (1 + c), "UPW.recv": 500.0} for c in range(0, 4)}
                 write(d, "head", "zpp_bits", b, cyc)
-                write(d, "head", "xoffset_trusted", b, cyc)
+                write(d, "head", "xbuffer_trusted", b, cyc)
                 # D3 process: publish 200 + send 600 against the rival's UP.send of 1000 * (1 + c).
                 d3 = {c: {"DP.pub": 0.2 * 1000.0 * (1 + c), "DP.send": 0.6 * 1000.0 * (1 + c),
                           "DPTW.recv": 450.0} for c in range(0, 4)}
-                write(d, "headd3", "xoffset_trusted", b, d3)
-            rows = {r["key"]: r for r in xc.evaluate(d, "head", "xoffset_trusted", ["zpp_bits"], "headd3")}
+                write(d, "headd3", "xbuffer_trusted", b, d3)
+            rows = {r["key"]: r for r in xc.evaluate(d, "head", "xbuffer_trusted", ["zpp_bits"], "headd3")}
             self.assertAlmostEqual(rows["DP.pub+send / UP.send"]["ratio"]["gm"], 0.8, places=6)
             self.assertAlmostEqual(rows["DPTW.recv / UPW.recv"]["ratio"]["gm"], 0.9, places=6)
             self.assertEqual(rows["DP.pub+send / UP.send"]["verdict"], "pass")

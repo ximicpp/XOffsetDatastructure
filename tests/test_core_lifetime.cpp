@@ -1,4 +1,4 @@
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include "host_failpoint.hpp"
 #include <array>
 #include <cstdint>
@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace dt = xo::detail;
 namespace fd = xo::fixed_detail;
 
@@ -28,23 +28,23 @@ struct LifetimeRoot {
     xo::XVector<std::uint32_t> numbers;
     xo::XVector<LifetimeRecord> records;
 };
-XOFFSET_RECORD_DERIVED(LifetimeNested, (), text)
-XOFFSET_RECORD_DERIVED(LifetimeRecord, (), enabled, id, name, samples, nested)
-XOFFSET_RECORD_DERIVED(LifetimeRoot, (), source0, source1, words, numbers, records)
-namespace XOffsetDatastructure {
+XBUFFER_RECORD_DERIVED(LifetimeNested, (), text)
+XBUFFER_RECORD_DERIVED(LifetimeRecord, (), enabled, id, name, samples, nested)
+XBUFFER_RECORD_DERIVED(LifetimeRoot, (), source0, source1, words, numbers, records)
+namespace xbuffer {
 template<> struct wire_record_layout<LifetimeNested> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<LifetimeRecord> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<LifetimeRoot> { static constexpr bool ordinary_members = true; };
 }
-XOFFSET_REGISTER_SCHEMA_NAME(LifetimeRoot, "receive.complete.core-lifetime.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(LifetimeRoot, "receive.complete.core-lifetime.v1")
 static_assert(dt::inplace_lifetime_supported<LifetimeRoot>());
 static_assert(dt::ordinary_outer_lifetime_supported<LifetimeRecord>());
 static_assert(xo::is_wire_admitted_v<LifetimeRoot>);
 
 namespace {
 void need(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
-auto policy() { return xo::XBuffer::maximum_capacity(2u<<20).with_growth(xo::XGrowPolicy::Automatic); }
-auto make() { return xo::XBuffer::create<LifetimeRoot>(65536, policy()); }
+auto policy() { return xo::XUntypedBuffer::maximum_capacity(2u<<20).with_growth(xo::XGrowPolicy::Automatic); }
+auto make() { return xo::XUntypedBuffer::create<LifetimeRoot>(65536, policy()); }
 // V2 has no in-arena allocator state (no free_bytes/epoch). Retirement and
 // reuse are observable through the host free table; growth through used_end.
 struct AllocatorSnapshot {
@@ -118,7 +118,7 @@ void owning_head_tail_reactivation_keeps_child_allocations() {
          offset_of(buffer,r.words.data())+xo::fixed_detail::block_bytes_of(19*sizeof(xo::XString))==buffer.arena()->used_end,
          "prefix activation retired an owned child");
     r.words[0].assign("still-mutable");
-    auto loaded=xo::XBuffer::load_verified<LifetimeRoot>(buffer.save_verified<LifetimeRoot>(), policy());
+    auto loaded=xo::XUntypedBuffer::load_verified<LifetimeRoot>(buffer.save_verified<LifetimeRoot>(), policy());
     need(loaded.root<LifetimeRoot>().words[0]=="still-mutable", "head reactivation did not round trip");
 }
 
@@ -185,12 +185,12 @@ void ordinary_outer_relocation_and_old_fill_read_order() {
     for(unsigned i=7;i<10;++i)need(r.words[i]=="cross-arena" &&
         r.words[i].binding().segment==r.words.binding().segment,"cross-arena transfer binding differs");
     r.records.erase(r.records.begin()+1);r.records.reserve(20); // whole outer relocation
-    auto wire=buffer.save_verified<LifetimeRoot>();auto loaded=xo::XBuffer::load_verified<LifetimeRoot>(wire,policy());
+    auto wire=buffer.save_verified<LifetimeRoot>();auto loaded=xo::XUntypedBuffer::load_verified<LifetimeRoot>(wire,policy());
     auto& after=loaded.root<LifetimeRoot>();
     need(after.records.size()==4 && after.records[0].id==7 && after.records[1].id==7 &&
         after.records[3].nested.text=="nested" && after.words[9]=="cross-arena", "complete outer roundtrip differs");
     after.records[0].name="after-reload";
-    auto twice=xo::XBuffer::load_verified<LifetimeRoot>(loaded.save_verified<LifetimeRoot>(),policy());
+    auto twice=xo::XUntypedBuffer::load_verified<LifetimeRoot>(loaded.save_verified<LifetimeRoot>(),policy());
     need(twice.root<LifetimeRoot>().records[0].name=="after-reload","loaded state stopped being mutable");
 }
 }

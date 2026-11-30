@@ -137,9 +137,9 @@ def stage_source(args, out):
             if (original / name).is_dir():
                 shutil.copytree(original / name, source / name,
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
-    require_file(source / "xoffset_virtual_memory.hpp", "OS header")
+    require_file(source / "xbuffer_virtual_memory.hpp", "OS header")
     if args.suite == "full" or args.mode == "wire":
-        require_file(source / "xoffsetdatastructure.hpp", "main header")
+        require_file(source / "xbuffer.hpp", "main header")
     if (source / "external").exists():
         raise Unavailable("source must exclude external dependencies; supply them with --deps")
     manifest = file_manifest(source)
@@ -265,7 +265,7 @@ def sanitizer_flags(args):
 
 
 def storage_driver(source, out):
-    if "XOFFSET_STORAGE_ONLY" in (source / "CMakeLists.txt").read_text():
+    if "XBUFFER_STORAGE_ONLY" in (source / "CMakeLists.txt").read_text():
         return source, "source-cmake"
     # Frozen F archives predate storage-only CMake. Keep the archived source intact.
     driver = out / "storage-driver"
@@ -306,7 +306,7 @@ def validate_cmake_args(arguments):
         if not match:
             raise Unavailable("--cmake-arg accepts only -DNAME[:TYPE]=VALUE cache definitions")
         name = match.group(1).upper()
-        if name.startswith(("CMAKE_", "CTEST_", "XOFFSET_")) or name in ("VM_SOURCE", "BUILD_TESTING"):
+        if name.startswith(("CMAKE_", "CTEST_", "XBUFFER_")) or name in ("VM_SOURCE", "BUILD_TESTING"):
             raise Unavailable(f"--cmake-arg cannot override runner/build control {match.group(1)}")
 
 
@@ -374,7 +374,7 @@ def cmake_suite(args, source, out, runner, deps):
         links += [f"-L{directory}", f"-Wl,-rpath,{directory}"]
     configure = [cmake, "-S", source_arg, "-B", build_arg, "-DCMAKE_BUILD_TYPE=Debug",
                  f"-DCMAKE_CXX_COMPILER={compiler}",
-                 f"-DXOFFSET_STORAGE_ONLY={'ON' if args.suite == 'storage' else 'OFF'}"]
+                 f"-DXBUFFER_STORAGE_ONLY={'ON' if args.suite == 'storage' else 'OFF'}"]
     if args.sdk:
         configure += [f"-DCMAKE_OSX_SYSROOT={args.sdk.resolve()}"]
     if driver != source:
@@ -449,7 +449,7 @@ def wire_suite(args, source, out, runner, includes):
     for label, root in variants.items():
         if not re.fullmatch(r"[A-Za-z0-9_]+", label):
             raise Unavailable(f"invalid wire variant label: {label}")
-        require_file(root / "xoffsetdatastructure.hpp", f"wire variant {label}")
+        require_file(root / "xbuffer.hpp", f"wire variant {label}")
     variants["current"] = source
     frames = sorted(bundle.glob("*_phase[012].bin"))
     if not frames:

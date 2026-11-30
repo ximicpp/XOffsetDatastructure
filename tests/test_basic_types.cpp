@@ -7,10 +7,10 @@
 #include <cassert>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct BasicTypes {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     BasicTypes(Allocator allocator) {}
 #endif
@@ -21,20 +21,20 @@ struct BasicTypes {
     char mChar;
     bool mBool;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(BasicTypes, (), mInt, mFloat, mDouble, mChar, mBool)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(BasicTypes, (), mInt, mFloat, mDouble, mChar, mBool)
 #endif
 
 // Type safety validation
 static_assert(is_byte_copy_safe_v<BasicTypes>,
-              "BasicTypes must be safe for XBuffer");
+              "BasicTypes must be safe for XUntypedBuffer");
 
 bool test_basic_types() {
     std::cout << "\n[TEST] Basic Types\n";
     std::cout << std::string(50, '-') << "\n";
     
     // Create buffer
-    XBuffer xbuf(1024);
+    XUntypedBuffer xbuf(1024);
     
     // Create and initialize object
     auto* obj = xbuf.make<BasicTypes>();
@@ -53,7 +53,7 @@ bool test_basic_types() {
     
     // Test persistence
     auto buffer = xbuf.get_buffer();
-    XBuffer loaded_buf(buffer.data(), buffer.size());
+    XUntypedBuffer loaded_buf(buffer.data(), buffer.size());
     auto& loaded_obj = loaded_buf.unsafe_root<BasicTypes>();
     
     assert(loaded_obj.mInt == 42);

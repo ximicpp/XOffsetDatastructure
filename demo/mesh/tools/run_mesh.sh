@@ -12,7 +12,7 @@
 #   linux-x64-clang    host clang++ (XMESH_CLANG, default clang++)
 #   linux-arm64-gcc    aarch64-linux-gnu-g++, static, under qemu-aarch64-static
 #   windows-mingw      MinGW-w64 g++ (cmake/toolchains/mingw-w64-x86_64.cmake), wine
-#   windows-msvc       MSVC under wine ($XOFFSET_MSVC_ROOT, default /opt/msvc), wine
+#   windows-msvc       MSVC under wine ($XBUFFER_MSVC_ROOT, default /opt/msvc), wine
 #   windows-clang-cl   clang-cl + lld-link with the MSVC STL and SDK, wine
 #   android-arm64      NDK ($ANDROID_NDK, default /opt/android-ndk-r29), static, qemu-aarch64-static
 #   android-x64        NDK x86_64, static, run natively
@@ -45,7 +45,7 @@ LABEL=${XMESH_LABEL:-cloud-$(date -u +%Y%m%d-%H%M)}
 TIMEOUT_S=${XMESH_TIMEOUT_S:-3600}
 JOBS=${XMESH_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 NDK=${ANDROID_NDK:-/opt/android-ndk-r29}
-MSVC_ROOT=${XOFFSET_MSVC_ROOT:-/opt/msvc}
+MSVC_ROOT=${XBUFFER_MSVC_ROOT:-/opt/msvc}
 DO_BUILD=1
 DO_RUN=1
 COLUMNS=""
@@ -73,7 +73,7 @@ COLUMNS=$(echo $COLUMNS)
 [ -n "$COLUMNS" ] || { echo "no device column available" >&2; exit 2; }
 
 export WINEDEBUG=-all
-export XOFFSET_MSVC_ROOT=$MSVC_ROOT
+export XBUFFER_MSVC_ROOT=$MSVC_ROOT
 export ANDROID_NDK=$NDK
 FAILED=0
 
@@ -83,7 +83,7 @@ if [ $DO_BUILD = 1 ]; then
     have wine && { wineserver -p >/dev/null 2>&1 || true; }
     echo "== hub"
     # shellcheck disable=SC2086
-    if ! { cmake -S "$REPO" -B "$BUILD_ROOT/hub" $COMMON ${XMESH_HUB_CMAKE:--DXOFFSET_CXX_STANDARD=20} >"$BUILD_ROOT/hub.configure.log" 2>&1 &&
+    if ! { cmake -S "$REPO" -B "$BUILD_ROOT/hub" $COMMON ${XMESH_HUB_CMAKE:--DXBUFFER_CXX_STANDARD=20} >"$BUILD_ROOT/hub.configure.log" 2>&1 &&
            cmake --build "$BUILD_ROOT/hub" --target xo_hub xmesh_selftest -j "$JOBS" >"$BUILD_ROOT/hub.build.log" 2>&1; }; then
         echo "hub build FAILED (see $BUILD_ROOT/hub.*.log)" >&2
         tail -20 "$BUILD_ROOT/hub.build.log" >&2

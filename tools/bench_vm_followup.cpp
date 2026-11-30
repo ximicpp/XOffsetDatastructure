@@ -1,5 +1,5 @@
 // Follow-up evidence uses the unchanged historical helper and full schema checks.
-#define XOFFSET_BENCH_VM 1
+#define XBUFFER_BENCH_VM 1
 #define main historical_benchmark_main
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wreturn-type"
@@ -8,8 +8,8 @@
 #undef main
 #include <map>
 
-#ifndef XOFFSET_BENCH_FOLLOWUP
-#define XOFFSET_BENCH_FOLLOWUP 0
+#ifndef XBUFFER_BENCH_FOLLOWUP
+#define XBUFFER_BENCH_FOLLOWUP 0
 #endif
 struct FollowupRoot {
     std::uint64_t marker{};
@@ -17,7 +17,7 @@ struct FollowupRoot {
     XVector<std::uint32_t> other;
     XVector<XVector<std::uint32_t>> rows;
 };
-XOFFSET_REGISTER_SCHEMA_NAME(FollowupRoot, "bench.vm-followup.Root.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(FollowupRoot, "bench.vm-followup.Root.v1")
 
 namespace followup {
 struct Config { std::string workload; std::size_t size{1024}, cycles{8}; bool enabled{}; };
@@ -30,7 +30,7 @@ struct Sample {
     std::string timing_scope;
 };
 void mix(Sample& s, std::uint64_t v) { s.checksum = (s.checksum ^ v) * 1099511628211ULL; }
-void capture(Sample& s, XBuffer& b) {
+void capture(Sample& s, XUntypedBuffer& b) {
     s.metrics["used_end"] = b.arena()->used_end;
     s.metrics["free_bytes"] = b.get_free_memory();
     s.metrics["logical_bytes"] = b.get_size();
@@ -43,7 +43,7 @@ Sample fragmentation(Config c) {
     Sample s; s.config = c; s.timing_scope = "allocation_fill_and_free_phases; full_value_checks_excluded";
     const auto n = c.size;
     const auto logical = n * 8 * KiB + MiB;
-    XBuffer b(logical, XBuffer::maximum_capacity(logical));
+    XUntypedBuffer b(logical, XUntypedBuffer::maximum_capacity(logical));
     s.memory["before"] = memory_now();
     if (c.workload == "cache_split") {
         auto* root = b.make<FollowupRoot>(); root->marker = root_marker;
@@ -96,7 +96,7 @@ Sample fragmentation(Config c) {
         s.metrics["pressure_used_end"] = b.arena()->used_end;
         s.memory["pressure"] = memory_now();
         auto wire = b.save_verified<FollowupRoot>();
-        auto loaded = XBuffer::load_verified<FollowupRoot>(wire);
+        auto loaded = XUntypedBuffer::load_verified<FollowupRoot>(wire);
         verify(loaded.root<FollowupRoot>(), false);
         for (std::size_t i = 0; i < completed; ++i) for (std::size_t j = 0; j < 256; ++j)
             require(loaded.root<FollowupRoot>().rows[n * 4 + i][j] == value_at(i * 256 + j), "pressure wire changed");
@@ -167,8 +167,8 @@ Sample churn(Config c) {
     s.timing_scope = "create_or_verified_load_and_destroy_phases; value_checks_and_memory_queries_excluded";
     const bool loading = c.workload == "pool_load";
     const std::size_t cap = loading ? 128 * KiB : 64 * KiB;
-    auto config = XBuffer::maximum_capacity(cap);
-#if XOFFSET_BENCH_FOLLOWUP
+    auto config = XUntypedBuffer::maximum_capacity(cap);
+#if XBUFFER_BENCH_FOLLOWUP
     XBufferPool pool;
     if (c.enabled) { pool = XBufferPool(XBufferPool::Limits{c.size, c.size * cap, c.size * cap}); config = config.with_pool(pool); }
     auto stats = [&](const char* phase) {
@@ -180,18 +180,18 @@ Sample churn(Config c) {
 #endif
     std::string fixture;
     if (loading) {
-        XBuffer b(cap, XBuffer::maximum_capacity(cap));
+        XUntypedBuffer b(cap, XUntypedBuffer::maximum_capacity(cap));
         auto* root = b.make<VmBenchRoot>(); root->marker = root_marker;
         root->values.reserve(64 * KiB / 4);
         for (std::size_t i = 0; i < 64 * KiB / 4; ++i) root->values.push_back(value_at(i));
         (void)verify_values(b, 64 * KiB / 4); fixture = b.save_verified<VmBenchRoot>();
     }
-    std::vector<std::optional<XBuffer>> live(c.size);
+    std::vector<std::optional<XUntypedBuffer>> live(c.size);
     s.memory["before"] = memory_now();
     for (std::size_t cycle = 0; cycle < c.cycles; ++cycle) {
         auto create = timed([&] {
             for (std::size_t i = 0; i < c.size; ++i) {
-                if (loading) live[i].emplace(XBuffer::load_verified<VmBenchRoot>(fixture, config));
+                if (loading) live[i].emplace(XUntypedBuffer::load_verified<VmBenchRoot>(fixture, config));
                 else { live[i].emplace(64 * KiB, config); live[i]->make<VmBenchScalarRoot>()->value = root_marker ^ i; }
             }
         });
@@ -213,7 +213,7 @@ Sample churn(Config c) {
     s.metrics["elapsed_ms"] = s.metrics["create_ms"] + s.metrics["destroy_ms"];
     s.metrics["warm_mean_ms"] = s.metrics["warm_ms"] / (c.cycles - 1);
     s.memory["idle"] = memory_now();
-#if XOFFSET_BENCH_FOLLOWUP
+#if XBUFFER_BENCH_FOLLOWUP
     stats("idle");
     if (c.enabled) {
         auto state = pool.stats();
@@ -236,7 +236,7 @@ Sample reclaim(Config c) {
     s.timing_scope = "logical_shrink_optional_explicit_reclaim_then_regrow; zero_and_live_value_checks_excluded";
     const auto total = c.size;
     s.metrics["attempted_bytes"] = 0; s.metrics["discarded_bytes"] = 0; s.metrics["inaccessible_bytes"] = 0;
-    XBuffer b(total, XBuffer::maximum_capacity(total));
+    XUntypedBuffer b(total, XUntypedBuffer::maximum_capacity(total));
     b.make<VmBenchScalarRoot>()->value = root_marker;
     auto a = b.allocator<std::uint8_t>(); auto* live = a.allocate(4096); std::memset(live, 0x5a, 4096);
     const auto base = b.get_address(); s.memory["before"] = memory_now();
@@ -247,7 +247,7 @@ Sample reclaim(Config c) {
         s.metrics["shrink_accessible_bytes"] = b.accessible_bytes();
         s.memory["shrunk"] = memory_now();
         double reclaim_time{};
-#if XOFFSET_BENCH_FOLLOWUP
+#if XBUFFER_BENCH_FOLLOWUP
         if (c.enabled) reclaim_time = timed([&] {
             auto result = b.reclaim_tail_pages();
             require(result.complete(), "explicit reclaim failed");
@@ -277,11 +277,11 @@ Sample reclaim(Config c) {
 Sample automatic(Config c) {
     Sample s; s.config = c;
     s.timing_scope = "append_loop_including_capacity_expansion_and_explicit_failure_retry; full_value_and_wire_checks_excluded";
-    auto config = XBuffer::maximum_capacity(32 * MiB);
-#if XOFFSET_BENCH_FOLLOWUP
+    auto config = XUntypedBuffer::maximum_capacity(32 * MiB);
+#if XBUFFER_BENCH_FOLLOWUP
     if (c.enabled) config = config.with_growth(XGrowPolicy::Automatic);
 #endif
-    XBuffer b(4096, config); auto* root = b.make<FollowupRoot>(); root->marker = root_marker;
+    XUntypedBuffer b(4096, config); auto* root = b.make<FollowupRoot>(); root->marker = root_marker;
     const auto address = b.get_address(); s.memory["before"] = memory_now();
     const bool interleaved = c.workload == "automatic_interleaved";
     s.metrics["allocation_retries"] = 0; s.metrics["logical_growth_events"] = 0;
@@ -312,7 +312,7 @@ Sample automatic(Config c) {
         for (std::size_t i = 0; i < r.other.size(); ++i) { require(r.other[i] == value_at(i), "automatic other changed"); if (checksum) mix(s, r.other[i]); }
     };
     verify(*root, true); auto wire = b.save_verified<FollowupRoot>();
-    auto loaded = XBuffer::load_verified<FollowupRoot>(wire); verify(loaded.root<FollowupRoot>(), false);
+    auto loaded = XUntypedBuffer::load_verified<FollowupRoot>(wire); verify(loaded.root<FollowupRoot>(), false);
     s.metrics["wire_bytes"] = wire.size();
     return s;
 }
@@ -344,7 +344,7 @@ int main(int argc, char** argv) {
             else throw std::runtime_error("unknown option");
         }
         require(c.size > 0 && c.cycles > 1, "invalid size/cycles");
-        require(XOFFSET_BENCH_FOLLOWUP || !c.enabled, "baseline does not support opt-in features");
+        require(XBUFFER_BENCH_FOLLOWUP || !c.enabled, "baseline does not support opt-in features");
         followup::Sample s;
         if (c.workload == "core_split" || c.workload == "core_coalesce" || c.workload == "cache_split") s = followup::fragmentation(c);
         else if (c.workload == "pool_create" || c.workload == "pool_load") s = followup::churn(c);

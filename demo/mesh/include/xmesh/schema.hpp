@@ -26,12 +26,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #define XMESH_SCHEMA_VERSION 1
 
 namespace xmesh {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // One mutation of an object: the route position that made it and that
 // device's name (protocol.hpp HopMeta::route).
@@ -318,53 +318,53 @@ struct HopReport {
 // from these lines; the C++26 hub and Linux peers check them against
 // reflection, so both backends compute the same wire_schema_hash_v (the
 // Hello handshake compares it).
-XOFFSET_RECORD(xmesh::HopMark, hop, device)
-XOFFSET_RECORD(xmesh::Paragraph, id, style, level, reserved0, text)
-XOFFSET_RECORD(xmesh::Comment, author, time_ms, text, paragraph_id)
-XOFFSET_RECORD(xmesh::Document, doc_id, revision, next_paragraph_id, published, reserved0, reserved1, title, paragraphs, tags, comments, trail)
-XOFFSET_RECORD(xmesh::GeoPoint, lat, lon)
-XOFFSET_RECORD(xmesh::Address, geo, name, phone, street, city, postcode, unit)
-XOFFSET_RECORD(xmesh::LineItem, sku, qty, unit_price_cents, title, discount_bp)
-XOFFSET_RECORD(xmesh::Coupon, code, percent_off, max_off_cents)
-XOFFSET_RECORD(xmesh::Order, order_no, customer_id, created_ms, status, gift, reserved0, revision, ship_to, total_cents, lines, coupon, trail, edit_count)
-XOFFSET_RECORD(xmesh::Sample, t_ns, value, quality, channel, flags, reserved0)
-XOFFSET_RECORD(xmesh::SensorSeries, device, unit, start_ns, period_ns, samples, dropped, stats, calibration, trail)
-XOFFSET_RECORD(xmesh::Value, kind, flag, reserved0, i, f, version, text, blob)
-XOFFSET_RECORD(xmesh::KvConfig, config_id, generation, edit_count, entries, feature_flags, levels, trail)
-XOFFSET_RECORD(xmesh::Node, id, parent, local, name, children, kind, visible, layer)
-XOFFSET_RECORD(xmesh::SceneTree, scene_id, root, next_id, nodes, by_name, trail, edit_count)
-XOFFSET_RECORD(xmesh::Member, nick, role, muted, reserved0, joined_ms)
-XOFFSET_RECORD(xmesh::Attachment, name, mime, size, sha256)
-XOFFSET_RECORD(xmesh::Message, id, from, time_ms, text, edits, attachments, visible_to)
-XOFFSET_RECORD(xmesh::ChatRoom, room_id, topic, edit_count, members, messages, read_upto, pinned, trail, reserved0)
-XOFFSET_RECORD(xmesh::PeerInfo, name, build, flags, max_frame)
-XOFFSET_RECORD(xmesh::Welcome, device_id, reserved0, hub_build, run_label)
-XOFFSET_RECORD(xmesh::RosterEntry, id, flags, name, build)
-XOFFSET_RECORD(xmesh::Roster, version, devices, reserved0)
-XOFFSET_RECORD(xmesh::RouteStop, device_id, name)
-XOFFSET_RECORD(xmesh::HopMeta, job, seed, content_digest, wire_digest, hop, type, scale, save_mode, evil, reserved0, reserved1, route)
-XOFFSET_RECORD(xmesh::HopReport, job, content_digest, sent_wire_digest, hop, data_bytes, sent_bytes, verdict, expected_reject, reserved0, verify_ns, check_ns, mutate_ns, save_ns, error, grown_bytes)
+XBUFFER_RECORD(xmesh::HopMark, hop, device)
+XBUFFER_RECORD(xmesh::Paragraph, id, style, level, reserved0, text)
+XBUFFER_RECORD(xmesh::Comment, author, time_ms, text, paragraph_id)
+XBUFFER_RECORD(xmesh::Document, doc_id, revision, next_paragraph_id, published, reserved0, reserved1, title, paragraphs, tags, comments, trail)
+XBUFFER_RECORD(xmesh::GeoPoint, lat, lon)
+XBUFFER_RECORD(xmesh::Address, geo, name, phone, street, city, postcode, unit)
+XBUFFER_RECORD(xmesh::LineItem, sku, qty, unit_price_cents, title, discount_bp)
+XBUFFER_RECORD(xmesh::Coupon, code, percent_off, max_off_cents)
+XBUFFER_RECORD(xmesh::Order, order_no, customer_id, created_ms, status, gift, reserved0, revision, ship_to, total_cents, lines, coupon, trail, edit_count)
+XBUFFER_RECORD(xmesh::Sample, t_ns, value, quality, channel, flags, reserved0)
+XBUFFER_RECORD(xmesh::SensorSeries, device, unit, start_ns, period_ns, samples, dropped, stats, calibration, trail)
+XBUFFER_RECORD(xmesh::Value, kind, flag, reserved0, i, f, version, text, blob)
+XBUFFER_RECORD(xmesh::KvConfig, config_id, generation, edit_count, entries, feature_flags, levels, trail)
+XBUFFER_RECORD(xmesh::Node, id, parent, local, name, children, kind, visible, layer)
+XBUFFER_RECORD(xmesh::SceneTree, scene_id, root, next_id, nodes, by_name, trail, edit_count)
+XBUFFER_RECORD(xmesh::Member, nick, role, muted, reserved0, joined_ms)
+XBUFFER_RECORD(xmesh::Attachment, name, mime, size, sha256)
+XBUFFER_RECORD(xmesh::Message, id, from, time_ms, text, edits, attachments, visible_to)
+XBUFFER_RECORD(xmesh::ChatRoom, room_id, topic, edit_count, members, messages, read_upto, pinned, trail, reserved0)
+XBUFFER_RECORD(xmesh::PeerInfo, name, build, flags, max_frame)
+XBUFFER_RECORD(xmesh::Welcome, device_id, reserved0, hub_build, run_label)
+XBUFFER_RECORD(xmesh::RosterEntry, id, flags, name, build)
+XBUFFER_RECORD(xmesh::Roster, version, devices, reserved0)
+XBUFFER_RECORD(xmesh::RouteStop, device_id, name)
+XBUFFER_RECORD(xmesh::HopMeta, job, seed, content_digest, wire_digest, hop, type, scale, save_mode, evil, reserved0, reserved1, route)
+XBUFFER_RECORD(xmesh::HopReport, job, content_digest, sent_wire_digest, hop, data_bytes, sent_bytes, verdict, expected_reject, reserved0, verify_ns, check_ns, mutate_ns, save_ns, error, grown_bytes)
 
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::Document, "xmesh.Document.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::Order, "xmesh.Order.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::SensorSeries, "xmesh.SensorSeries.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::KvConfig, "xmesh.KvConfig.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::SceneTree, "xmesh.SceneTree.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::ChatRoom, "xmesh.ChatRoom.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::PeerInfo, "xmesh.PeerInfo.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::Welcome, "xmesh.Welcome.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::Roster, "xmesh.Roster.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::HopMeta, "xmesh.HopMeta.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(xmesh::HopReport, "xmesh.HopReport.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::Document, "xmesh.Document.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::Order, "xmesh.Order.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::SensorSeries, "xmesh.SensorSeries.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::KvConfig, "xmesh.KvConfig.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::SceneTree, "xmesh.SceneTree.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::ChatRoom, "xmesh.ChatRoom.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::PeerInfo, "xmesh.PeerInfo.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::Welcome, "xmesh.Welcome.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::Roster, "xmesh.Roster.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::HopMeta, "xmesh.HopMeta.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(xmesh::HopReport, "xmesh.HopReport.v1")
 
-XOFFSET_REQUIRE_NO_PADDING(xmesh::Document);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::Order);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::SensorSeries);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::KvConfig);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::SceneTree);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::ChatRoom);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::PeerInfo);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::Welcome);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::Roster);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::HopMeta);
-XOFFSET_REQUIRE_NO_PADDING(xmesh::HopReport);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::Document);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::Order);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::SensorSeries);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::KvConfig);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::SceneTree);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::ChatRoom);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::PeerInfo);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::Welcome);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::Roster);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::HopMeta);
+XBUFFER_REQUIRE_NO_PADDING(xmesh::HopReport);

@@ -1,4 +1,4 @@
-// libFuzzer target for schema evolution (xoffset_evolution.hpp, E5): a program
+// libFuzzer target for schema evolution (xbuffer_evolution.hpp, E5): a program
 // working in generation v3 of a message that still loads stored data of the
 // older generations v1 and v2 (its lineage). The first input byte picks the
 // mode, the rest is its input:
@@ -25,11 +25,11 @@
 //      throws, answers every working entry, writes no retired verdict and
 //      never accepts another generation; read_schema_ack never throws.
 //
-// Built like fuzz_wire_schemas.cpp: as the fuzzer, with XOFFSET_FUZZ_SEED_MAIN
+// Built like fuzz_wire_schemas.cpp: as the fuzzer, with XBUFFER_FUZZ_SEED_MAIN
 // as fuzz_schema_evolution_seeds, and linked with replay_main.cpp as
 // fuzz_schema_evolution_replay (any compiler with reflection).
 #include "v2_fuzz_core.hpp"
-#include "../../xoffset_evolution.hpp"
+#include "../../xbuffer_evolution.hpp"
 
 #include <filesystem>
 
@@ -77,12 +77,12 @@ static_assert(sizeof(v3::Item) > sizeof(v2::Item));
 } // namespace v3
 } // namespace ev
 
-XOFFSET_REGISTER_SCHEMA_NAME(ev::v1::Player, "fuzz.evolution.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(ev::v2::Player, "fuzz.evolution.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(ev::v3::Player, "fuzz.evolution.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(ev::v1::Player, "fuzz.evolution.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(ev::v2::Player, "fuzz.evolution.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(ev::v3::Player, "fuzz.evolution.Player")
 
 // v2 -> v3: hp widens, name becomes nick.
-template <> struct XOffsetDatastructure::xevolve<ev::v2::Player, ev::v3::Player> {
+template <> struct xbuffer::xevolve<ev::v2::Player, ev::v3::Player> {
     static constexpr std::string_view handles[] = {"hp", "name", "nick"};
     static void upgrade(const ev::v2::Player& from, ev::v3::Player& to, XEvolveContext& ctx) {
         to.hp = ctx.widen<std::int64_t>(from.hp);
@@ -94,7 +94,7 @@ template <> struct XOffsetDatastructure::xevolve<ev::v2::Player, ev::v3::Player>
     }
 };
 
-XOFFSET_SCHEMA_LINEAGE(ev::v3::Player, ev::v1::Player, ev::v2::Player)
+XBUFFER_SCHEMA_LINEAGE(ev::v3::Player, ev::v1::Player, ev::v2::Player)
 
 namespace {
 namespace xe = xo::detail::evolve;
@@ -105,9 +105,9 @@ static_assert(kVersions == 3 && xe::working_index<W> == 2);
 template <std::size_t I>
 using V = xe::version_t<W, I>;
 
-xo::TypedXBuffer<W> fresh() {
-    return xo::TypedXBuffer<W>::create(4096,
-        xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+xo::XBuffer<W> fresh() {
+    return xo::XBuffer<W>::create(4096,
+        xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
 }
 
 template <typename F>
@@ -124,7 +124,7 @@ bool throws_xexception(F&& f, std::string* why = nullptr) {
 // A canonical layout of a version-I object: rebuilt by the conversion into a
 // fresh buffer, so two objects with equal contents give equal bytes.
 template <typename T>
-std::string canonical(xo::TypedXBuffer<T>& b) {
+std::string canonical(xo::XBuffer<T>& b) {
     auto copy = xo::evolve<T>(b);
     return copy.save_compact();
 }
@@ -162,9 +162,9 @@ void check_receive(const std::string& wire) {
     const auto peek = xo::peek_wire_fingerprint(wire);
     const std::size_t index = peek ? xe::find_version<W>(peek.fingerprint.schema_hash) : xe::npos;
     const bool ours = index != xe::npos && peek.fingerprint.root_type_id == xo::wire_root_type_id_v<W>();
-    const auto cap = xo::XBuffer::maximum_capacity(kLimit);
+    const auto cap = xo::XUntypedBuffer::maximum_capacity(kLimit);
 
-    std::optional<xo::TypedXBuffer<W>> got;
+    std::optional<xo::XBuffer<W>> got;
     std::string why;
     if (!throws_xexception([&] { got.emplace(xo::evolve_load_verified<W>(wire, cap)); }, &why) == !got)
         fail("evolve_load_verified neither returned nor threw XException");
@@ -182,7 +182,7 @@ void check_receive(const std::string& wire) {
             if (got) fail("evolve_load_verified accepted a wire its own version rejects");
             return 0;
         }
-        std::optional<xo::TypedXBuffer<W>> up;
+        std::optional<xo::XBuffer<W>> up;
         throws_xexception([&] {
             if constexpr (I() == xe::working_index<W>) up.emplace(std::move(*sent));
             else up.emplace(xe::chain<W, I(), xe::working_index<W>>(*sent, {}));
@@ -249,7 +249,7 @@ void edit(W& p, std::mt19937_64& rng) {
     }
 }
 
-xo::TypedXBuffer<W> random_player(std::mt19937_64& rng) {
+xo::XBuffer<W> random_player(std::mt19937_64& rng) {
     auto b = fresh();
     for (int i = int(rng() % 24); i > 0; --i) edit(b.plain_root(), rng);
     return b;
@@ -258,7 +258,7 @@ xo::TypedXBuffer<W> random_player(std::mt19937_64& rng) {
 // The image of `object` in generation I: its own bytes for the working one,
 // else converted down and written with save_compact.
 template <std::size_t I>
-std::string image_in(xo::TypedXBuffer<W>& object) {
+std::string image_in(xo::XBuffer<W>& object) {
     if constexpr (I == xe::working_index<W>) {
         return object.save_verified();
     } else {
@@ -290,7 +290,7 @@ void check_convert(std::mt19937_64& rng) {
         if (xo::peek_wire_fingerprint(wire).fingerprint != xo::wire_fingerprint_v<Peer>)
             fail("an image converted down carries another generation's fingerprint");
         // The old generation's object goes up and down again unchanged.
-        auto back = xo::evolve_load_verified<W>(wire, xo::XBuffer::maximum_capacity(kLimit));
+        auto back = xo::evolve_load_verified<W>(wire, xo::XUntypedBuffer::maximum_capacity(kLimit));
         auto twice = typed_load<Peer>(image_in<I()>(back));
         if (!twice || canonical(*twice) != canonical(*received))
             fail("down, up, down changed the old generation's object");
@@ -369,7 +369,7 @@ void run_one(const std::uint8_t* data, std::size_t size) {
 }
 } // namespace
 
-extern "C" int XOffsetFuzzWriteSeeds(const char* dir) {
+extern "C" int XBufferFuzzWriteSeeds(const char* dir) {
     const int n = write_evolution_seeds(dir);
     // Every seed must pass the harness itself.
     for (const auto& entry : std::filesystem::directory_iterator(dir)) {
@@ -383,10 +383,10 @@ extern "C" int XOffsetFuzzWriteSeeds(const char* dir) {
     return 0;
 }
 
-#ifdef XOFFSET_FUZZ_SEED_MAIN
+#ifdef XBUFFER_FUZZ_SEED_MAIN
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "usage: fuzz_schema_evolution_seeds <dir>\n"; return 2; }
-    return XOffsetFuzzWriteSeeds(argv[1]);
+    return XBufferFuzzWriteSeeds(argv[1]);
 }
 #else
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {

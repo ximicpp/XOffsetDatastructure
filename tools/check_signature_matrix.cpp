@@ -13,8 +13,8 @@ namespace {
 
 std::vector<std::string> expected_filenames() {
     std::vector<std::string> names;
-    names.reserve(xoffset::signature::target_matrix.size());
-    for (const auto& target : xoffset::signature::target_matrix) {
+    names.reserve(xbuffer::signature::target_matrix.size());
+    for (const auto& target : xbuffer::signature::target_matrix) {
         names.emplace_back(std::string(target.platform_name) + ".sig.hpp");
     }
     std::sort(names.begin(), names.end());

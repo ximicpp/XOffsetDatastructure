@@ -3,7 +3,7 @@
 //   mapdemo_selftest [--csv-dir DIR]
 //
 // Separate from the timed runs and without observation hooks: evidence comes
-// from public XBuffer APIs only (for_each_free_block offsets relative to the
+// from public XUntypedBuffer APIs only (for_each_free_block offsets relative to the
 // arena, arena()->used_end, free_block_count). Writes DIR/selftest_checks.csv
 // (check,result,detail). Exit 0 all pass, 1 a check failed, 2 usage/IO error.
 #include <algorithm>
@@ -55,7 +55,7 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 using namespace mapdemo;
-using XB = XOffsetDatastructure::XBuffer;
+using XB = xbuffer::XUntypedBuffer;
 
 namespace {
 
@@ -97,7 +97,7 @@ std::string fmt(const char* f, auto... args) {
     return buf;
 }
 
-// ---- XBuffer helpers ---------------------------------------------------------------
+// ---- XUntypedBuffer helpers ---------------------------------------------------------------
 
 std::uint32_t rel(const XB& b, const void* p) {
     return std::uint32_t(reinterpret_cast<std::uintptr_t>(p) - reinterpret_cast<std::uintptr_t>(b.get_address()));
@@ -115,7 +115,7 @@ std::vector<XB::WireHole> holes(const XB& b) {
 // header.free_dir, {n, cap} then {size, head} per size, each size's blocks
 // linked through their first word.
 std::vector<XB::WireHole> wire_holes(const std::string& w) {
-    XOffsetDatastructure::XWireHeader h{};
+    xbuffer::XWireHeader h{};
     std::memcpy(&h, w.data(), sizeof h);
     std::vector<XB::WireHole> v;
     if (h.free_dir == 0 || h.extent_count != 0 || w.size() != h.used_bytes) return v;
@@ -364,11 +364,11 @@ void failure_inputs(const char* point, const std::string& good, const std::strin
         ex(false, std::string("valid wire rejected: ") + e.what());
     }
     detail += expect_reject<T>(ex, "truncated_1", good.substr(0, good.size() - 1), real_cap) + " ";
-    detail += expect_reject<T>(ex, "header_only", good.substr(0, sizeof(XOffsetDatastructure::XWireHeader)), real_cap) + " ";
+    detail += expect_reject<T>(ex, "header_only", good.substr(0, sizeof(xbuffer::XWireHeader)), real_cap) + " ";
     detail += expect_reject<T>(ex, "empty", std::string(), real_cap) + " ";
     detail += expect_reject<T>(ex, "wrong_schema", other, real_cap) + " ";
     // used_bytes over the receiver's maximum_capacity (a cap one byte below the wire's used size).
-    XOffsetDatastructure::XWireHeader h{};
+    xbuffer::XWireHeader h{};
     std::memcpy(&h, good.data(), sizeof h);
     detail += expect_reject<T>(ex, "over_cap", good, small_cap(std::size_t(h.used_bytes) - 1)) + " ";
     // A header that claims a huge used size.
@@ -572,7 +572,7 @@ void test_rect_rule() {
     record("rect_rule", ex.ok(), ex.ok() ? "16 boundary/legality cases" : ex.first);
 }
 
-// ---- 6. rules: XOffset path (save/load like B and A) vs std reference ----------------
+// ---- 6. rules: XBuffer path (save/load like B and A) vs std reference ----------------
 
 void test_rules(std::uint32_t units, std::uint64_t steps) {
     Expect ex;
@@ -828,7 +828,7 @@ void test_schema_versions() {
     // One family, one wire: a version-1 program reads A's snapshot as it is.
     XB bb = XB::load_verified<UnitStateBatch>(batch_wire(100), cap_batch());
     const std::string w2 = snapshot_wire(bb.root<UnitStateBatch>(), 9, scene_bounds());
-    TypedXBuffer<ViewSnapshot> s2(XB::load_verified<ViewSnapshot>(w2, cap_snapshot()));
+    XBuffer<ViewSnapshot> s2(XB::load_verified<ViewSnapshot>(w2, cap_snapshot()));
     ex(peek_wire_fingerprint(w2).fingerprint == wire_fingerprint_v<mapdemo_v1::ViewSnapshot>,
        "A's wire does not carry version 1's fingerprint");
     XResult<XB> r1 = XB::try_load_verified<mapdemo_v1::ViewSnapshot>(w2, cap_snapshot());
@@ -856,7 +856,7 @@ void test_schema_versions() {
     {   // Deltas too: A's stream patches a version-1 copy byte for byte.
         XDeltaBaseline base;
         XDeltaCursor cursor;
-        auto rx = TypedXBuffer<mapdemo_v1::ViewSnapshot>::create(4096, cap_snapshot());
+        auto rx = XBuffer<mapdemo_v1::ViewSnapshot>::create(4096, cap_snapshot());
         std::string d;
         for (int round = 0; round < 3; ++round) {
             if (round) s2.plain_root().units[std::size_t(round)].hp ^= 1;

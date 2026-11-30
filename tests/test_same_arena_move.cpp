@@ -15,9 +15,9 @@
 #ifdef _WIN32
 #include <malloc.h>
 #endif
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace new_failure {
 thread_local bool armed = false;
@@ -114,19 +114,19 @@ struct MoveRoot {
     XVector<std::uint32_t> a, b;
     XVector<MoveRecord> records;
 };
-XOFFSET_RECORD_DERIVED(MoveRecord, (), id, name, values, labels)
-XOFFSET_RECORD_DERIVED(MoveRoot, (), left, right, a, b, records)
-XOFFSET_REGISTER_SCHEMA_NAME(MoveRoot, "test.O3.same-arena-move.v1")
+XBUFFER_RECORD_DERIVED(MoveRecord, (), id, name, values, labels)
+XBUFFER_RECORD_DERIVED(MoveRoot, (), left, right, a, b, records)
+XBUFFER_REGISTER_SCHEMA_NAME(MoveRoot, "test.O3.same-arena-move.v1")
 
 // A finite local tree exercises public-container ancestor/descendant assignment.
 // It is deliberately NOT registered/loaded as a V1 recursive wire schema.
 struct LocalNode { std::uint32_t id; XVector<LocalNode> children; };
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template <> struct is_byte_copy_safe<LocalNode> : std::true_type {};
 }
 struct LocalTree { XVector<LocalNode> nodes; };
-XOFFSET_RECORD_DERIVED(LocalNode, (), id, children)
-XOFFSET_RECORD_DERIVED(LocalTree, (), nodes)
+XBUFFER_RECORD_DERIVED(LocalNode, (), id, children)
+XBUFFER_RECORD_DERIVED(LocalTree, (), nodes)
 
 namespace {
 std::size_t cases = 0, fast_new_attempts = 0, retire_new_attempts = 0, retire_new_hits = 0;
@@ -134,9 +134,9 @@ void require(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
 auto policy(std::size_t bytes = 16u * 1024u * 1024u) {
-    return XBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
-auto make_buffer() { return XBuffer::create<MoveRoot>(1024u * 1024u, policy()); }
+auto make_buffer() { return XUntypedBuffer::create<MoveRoot>(1024u * 1024u, policy()); }
 // V2: a binding is exactly the payload base (no separate allocator state).
 bool same_binding(fixed_detail::allocator_ref a, fixed_detail::allocator_ref b) {
     return a.segment && a.segment == b.segment;
@@ -146,7 +146,7 @@ bool same_binding(fixed_detail::allocator_ref a, fixed_detail::allocator_ref b) 
 // free lists; warm the bin so the move itself is observed allocation-free.
 // The returned block is live and must be released before any save (an
 // unreferenced live block is dead space that exact coverage rejects).
-void* warm_free_bin(XBuffer& buffer, std::uint32_t bytes) {
+void* warm_free_bin(XUntypedBuffer& buffer, std::uint32_t bytes) {
     auto* arena = buffer.arena();
     auto* block = arena->allocate_aligned(bytes, 8);
     arena->deallocate(block, bytes);
@@ -178,11 +178,11 @@ void check(const MoveRecord& r, std::uint32_t value) {
     require(r.values.size() == 2 && r.values[0] == value && r.values[1] == value + 100, "record values mismatch");
     require(r.labels.size() == 1 && r.labels[0].view() == "nested-label", "record nested label mismatch");
 }
-void verified_roundtrip(XBuffer& b) {
+void verified_roundtrip(XUntypedBuffer& b) {
     auto wire = b.save_verified<MoveRoot>();
-    auto loaded = XBuffer::load_verified<MoveRoot>(wire, policy());
+    auto loaded = XUntypedBuffer::load_verified<MoveRoot>(wire, policy());
     auto wire2 = loaded.save_verified<MoveRoot>();
-    auto loaded2 = XBuffer::load_verified<MoveRoot>(wire2, policy());
+    auto loaded2 = XUntypedBuffer::load_verified<MoveRoot>(wire2, policy());
     (void)loaded2.root<MoveRoot>();
 }
 
@@ -310,7 +310,7 @@ void nested_compaction_and_rebuild() {
 
 void parent_child_alias_guards() {
     {
-        auto buffer = XBuffer::create<LocalTree>(1024u * 1024u, policy());
+        auto buffer = XUntypedBuffer::create<LocalTree>(1024u * 1024u, policy());
         auto& r = buffer.root<LocalTree>(); r.nodes.resize(2);
         r.nodes[0].id = 7; r.nodes[0].children.resize(1); r.nodes[0].children[0].id = 91;
         r.nodes[1].id = 8;
@@ -320,7 +320,7 @@ void parent_child_alias_guards() {
             "ancestor destination failed copy-before-retire fallback");
     }
     {
-        auto buffer = XBuffer::create<LocalTree>(1024u * 1024u, policy());
+        auto buffer = XUntypedBuffer::create<LocalTree>(1024u * 1024u, policy());
         auto& r = buffer.root<LocalTree>(); r.nodes.resize(2);
         r.nodes[0].id = 7; r.nodes[0].children.resize(1); r.nodes[0].children[0].id = 91;
         r.nodes[1].id = 8;
@@ -386,13 +386,13 @@ void reloaded_moves() {
     r.left.assign("replace"); r.right.assign("loaded-value"); r.a.push_back(1); r.b.push_back(55);
     r.records.resize(1); fill(r.records[0], 40);
     auto wire = original.save_verified<MoveRoot>();
-    auto loaded = XBuffer::load_verified<MoveRoot>(wire, policy()); auto& q = loaded.root<MoveRoot>();
+    auto loaded = XUntypedBuffer::load_verified<MoveRoot>(wire, policy()); auto& q = loaded.root<MoveRoot>();
     auto* text = q.right.data(); auto* values = q.b.data();
     q.left = std::move(q.right); q.a = std::move(q.b);
     require(q.left.data() == text && q.a.data() == values, "reloaded same-arena move did not transfer");
     q.right.assign("after-load"); q.b.push_back(66); q.records[0].labels[0].assign("changed");
     auto wire2 = loaded.save_verified<MoveRoot>();
-    auto checked = XBuffer::load_verified<MoveRoot>(wire2, policy()); auto& z = checked.root<MoveRoot>();
+    auto checked = XUntypedBuffer::load_verified<MoveRoot>(wire2, policy()); auto& z = checked.root<MoveRoot>();
     require(z.left.view() == "loaded-value" && z.right.view() == "after-load" && z.a[0] == 55 && z.b[0] == 66 &&
         z.records[0].labels[0].view() == "changed", "post-load mutation/reload mismatch");
     require(original.root<MoveRoot>().right.view() == "loaded-value", "detached source wire owner changed");
@@ -431,7 +431,7 @@ struct VmArm {
 };
 void cross_arena_failure_guarantees() {
     {
-        auto destination = XBuffer::create<MoveRoot>(4096, policy()); auto source = make_buffer();
+        auto destination = XUntypedBuffer::create<MoveRoot>(4096, policy()); auto source = make_buffer();
         auto& d = destination.root<MoveRoot>(); auto& s = source.root<MoveRoot>();
         d.left.assign("old-string"); d.a.push_back(3); // disallow tail-only expansion
         const std::string big(100000, 'x'); s.right.assign(big);
@@ -443,7 +443,7 @@ void cross_arena_failure_guarantees() {
         verified_roundtrip(destination); verified_roundtrip(source);
     }
     {
-        auto destination = XBuffer::create<MoveRoot>(4096, policy()); auto source = make_buffer();
+        auto destination = XUntypedBuffer::create<MoveRoot>(4096, policy()); auto source = make_buffer();
         auto& d = destination.root<MoveRoot>(); auto& s = source.root<MoveRoot>();
         d.a.push_back(3); s.b.resize(32768); s.b[0] = 90; s.b[32767] = 91;
         auto dd = descriptor(d.a), sd = descriptor(s.b); bool rejected = false;

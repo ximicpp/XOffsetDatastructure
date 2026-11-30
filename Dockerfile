@@ -1,5 +1,5 @@
 # ============================================================================
-# Multi-stage Dockerfile for XOffsetDatastructure with Clang P2996
+# Multi-stage Dockerfile for XBuffer with Clang P2996
 # ============================================================================
 
 # ============================================================================
@@ -61,7 +61,7 @@ RUN ninja install
 # ============================================================================
 # Stage 2: Runtime image with Clang P2996
 # ============================================================================
-FROM ubuntu:22.04 AS xoffset-dev
+FROM ubuntu:22.04 AS xbuffer-dev
 
 # Avoid interactive prompts
 ENV DEBIAN_FRONTEND=noninteractive
@@ -82,16 +82,16 @@ COPY --from=clang-builder /opt/clang-p2996 /opt/clang-p2996
 
 # The full exported C++26 target needs CMake >= 3.30. Keep this official
 # binary distribution separately pinned from the compiler/Ubuntu apt inputs.
-COPY tools/prepare_vm_cmake.py tools/validate_vm.py /tmp/xoffset-bootstrap/tools/
-COPY toolchains/vm-validation.json /tmp/xoffset-bootstrap/toolchains/
-RUN python3 /tmp/xoffset-bootstrap/tools/prepare_vm_cmake.py \
-    --platform linux-$(uname -m) --out /opt/xoffset-cmake && \
-    rm -f /opt/xoffset-cmake/cmake.tar.gz && rm -rf /tmp/xoffset-bootstrap
+COPY tools/prepare_vm_cmake.py tools/validate_vm.py /tmp/xbuffer-bootstrap/tools/
+COPY toolchains/vm-validation.json /tmp/xbuffer-bootstrap/toolchains/
+RUN python3 /tmp/xbuffer-bootstrap/tools/prepare_vm_cmake.py \
+    --platform linux-$(uname -m) --out /opt/xbuffer-cmake && \
+    rm -f /opt/xbuffer-cmake/cmake.tar.gz && rm -rf /tmp/xbuffer-bootstrap
 
 # Set environment variables
 ENV CC=/opt/clang-p2996/bin/clang
 ENV CXX=/opt/clang-p2996/bin/clang++
-ENV PATH=/opt/xoffset-cmake/root/bin:/opt/clang-p2996/bin:$PATH
+ENV PATH=/opt/xbuffer-cmake/root/bin:/opt/clang-p2996/bin:$PATH
 ENV LD_LIBRARY_PATH=/opt/clang-p2996/lib:$LD_LIBRARY_PATH
 
 # Verify installation
@@ -108,10 +108,10 @@ CMD ["/bin/bash"]
 # Build instructions:
 # 
 # Build the image:
-#   docker build -t xoffset-clang-p2996 .
+#   docker build -t xbuffer-clang-p2996 .
 #
 # Run with local source mounted:
-#   docker run -it -v $(pwd):/workspace xoffset-clang-p2996
+#   docker run -it -v $(pwd):/workspace xbuffer-clang-p2996
 #
 # Build and test inside container:
 #   ./build.sh

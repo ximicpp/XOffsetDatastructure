@@ -11,13 +11,13 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include "../tests/allocator_model_support.hpp"
 #ifndef S3_PROBE
 #error "test_vm_allocator_base requires the isolated S3_PROBE header"
 #endif
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using allocator_model::require;
 namespace {
 using H = XBufferCore::AllocationHeader;

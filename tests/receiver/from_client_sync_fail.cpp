@@ -1,9 +1,9 @@
 // Must not compile: shared deltas are not read from a client's uplink.
-#include "../../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct ClientRec { std::uint32_t x{}; };
-XOFFSET_RECORD_DERIVED(ClientRec, (), x)
+XBUFFER_RECORD_DERIVED(ClientRec, (), x)
 
 struct ClientTarget {
     using tables = std::tuple<ClientRec>;
@@ -14,7 +14,7 @@ struct ClientTarget {
 };
 
 int main() {
-    XReceiver<XLink::from_client> rx(XBuffer::maximum_capacity(4096));
+    XReceiver<XLink::from_client> rx(XUntypedBuffer::maximum_capacity(4096));
     xsync::XSyncCursor cursor;
     ClientTarget target;
     return rx.apply_sync<XCheck::full>(std::string_view("XS"), cursor, target) ? 0 : 1;

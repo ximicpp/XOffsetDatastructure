@@ -1,6 +1,6 @@
-# xoffset_zstd_dict: zstd dictionaries for small messages
+# xbuffer_zstd_dict: zstd dictionaries for small messages
 
-Optional component, **not part of the XOffset library**. The library stays
+Optional component, **not part of the XBuffer library**. The library stays
 header-only with no dependencies; this directory is a standalone C++17
 project that links zstd 1.5.x. Nothing in it throws, so it builds with
 `-fno-exceptions` and MSVC `/EHs-c-`.
@@ -17,23 +17,23 @@ project that links zstd 1.5.x. Nothing in it throws, so it builds with
 
 Plain zstd barely helps a 200-byte message: it has no history to match
 against. A dictionary trained on the server's own messages supplies that
-history. Measured on the SLG battle report (D class: XOffset wire 197 B,
+history. Measured on the SLG battle report (D class: XBuffer wire 197 B,
 FlatBuffers 158 B), same 16 KB dictionary size and framing for every format,
 level 3, cloud x86-64:
 
 | Bytes per message | Single | Batch of 8 | Batch of 32 | Batch of 128 |
 | --- | ---: | ---: | ---: | ---: |
-| XOffset `save_compact` (`XCompactOptions{0}`), bound dictionary | 56.2 | 40.4 | 37.2 | 34.5 |
+| XBuffer `save_compact` (`XCompactOptions{0}`), bound dictionary | 56.2 | 40.4 | 37.2 | 34.5 |
 | FlatBuffers | 56.3 | 41.9 | 38.1 | 35.3 |
 | protobuf | 54.4 | 38.1 | 35.6 | 34.4 |
-| XOffset ÷ FlatBuffers | 1.00 | 0.96 | 0.98 | 0.98 |
+| XBuffer ÷ FlatBuffers | 1.00 | 0.96 | 0.98 | 0.98 |
 
-Without a dictionary: XOffset 135.9 B, FlatBuffers 114.0 B. Encoding takes
+Without a dictionary: XBuffer 135.9 B, FlatBuffers 114.0 B. Encoding takes
 about 1.2 to 1.5 us per message and decoding 0.5 to 0.7 us.
 
 ## Pieces
 
-`xoffset_zstd_dict.hpp` documents every byte. The short version:
+`xbuffer_zstd_dict.hpp` documents every byte. The short version:
 
 - **Dictionary file (`.xozd`)**: a 48-byte header (magic `XOZD`, format 1,
   dictionary id, length, a 16-byte schema binding, FNV-1a 64 checksum), then
@@ -67,19 +67,19 @@ ctest --test-dir build/zstd_dict
 ```
 
 Without `XOZD_ZSTD_SOURCE_DIR` an installed zstd is used. Targets:
-`xoffset_zstd_dict` (encode/decode; receivers link only this),
-`xoffset_zstd_dict_train` (adds zstd's dictBuilder), and the
-`xoffset_zstd_dict` command line tool.
+`xbuffer_zstd_dict` (encode/decode; receivers link only this),
+`xbuffer_zstd_dict_train` (adds zstd's dictBuilder), and the
+`xbuffer_zstd_dict` command line tool.
 
 ## Tool
 
 ```bash
 # Train a 16 KB dictionary, id 1, bound to the samples' schema
-xoffset_zstd_dict train --id 1 --size 16384 --binding auto --out events_v1.xozd records:events.bin
+xbuffer_zstd_dict train --id 1 --size 16384 --binding auto --out events_v1.xozd records:events.bin
 # Show a dictionary file
-xoffset_zstd_dict info events_v1.xozd
+xbuffer_zstd_dict info events_v1.xozd
 # Bytes per message: raw, zstd, dictionary, batches; --time adds encode/decode times
-xoffset_zstd_dict measure --dict events_v1.xozd --batch 8,32,128 --time records:held_out.bin
+xbuffer_zstd_dict measure --dict events_v1.xozd --batch 8,32,128 --time records:held_out.bin
 ```
 
 `INPUT` is a file (one message), a directory (every file one message) or

@@ -12,7 +12,7 @@
 // SD (dirty-module save): the storage process gets only the modules that change
 // often (all armies and items) as a PlayerPatch instead of the whole player.
 //
-// XOffset native (xoffset_delta.hpp): LK.* login as a key delta, LN.* self
+// XBuffer native (xbuffer_delta.hpp): LK.* login as a key delta, LN.* self
 // deltas with save_delta_into / try_apply_delta_verified (one baseline per
 // online client); SN.* saves to storage as a delta against what storage holds.
 // Every native receiver's state is checked equal to the application-level one.
@@ -38,7 +38,7 @@ struct SelfDirty {
 };
 
 // One player's own actions in one tick; records what it touched.
-// touch(object) records a changed object or container for native XOffset
+// touch(object) records a changed object or container for native XBuffer
 // deltas (a no-op for the others).
 struct NoTouch { template <class T> void operator()(const T&) const {} };
 template <class M, class K, class V, class Touch> void bump(M& m, K k, V by, Touch& touch) {
@@ -71,7 +71,7 @@ template <class P, class Touch = NoTouch> void self_edits(P& p, Rng& rng, int op
 }
 
 // Append a copy of an army to a patch's list. A model whose patch holds the
-// same army type copies it whole (the std and cista containers' and XOffset's
+// same army type copies it whole (the std and cista containers' and XBuffer's
 // copy constructors); the others copy field by field. Every format takes the
 // same path for its own types.
 template <class L, class A> void append_army(L& list, const A& army) {

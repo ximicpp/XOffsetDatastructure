@@ -1,4 +1,4 @@
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -7,24 +7,24 @@
 #include <string>
 #include <utility>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct PolicyRoot {
     std::uint32_t marker;
     XVector<std::uint32_t> values;
     XString text;
 };
-XOFFSET_RECORD_DERIVED(PolicyRoot, (), marker, values, text)
-XOFFSET_REGISTER_SCHEMA_NAME(PolicyRoot, "test.storage.policies.v1")
+XBUFFER_RECORD_DERIVED(PolicyRoot, (), marker, values, text)
+XBUFFER_REGISTER_SCHEMA_NAME(PolicyRoot, "test.storage.policies.v1")
 
 struct NestedPolicyValue { XString first, second; };
 struct NestedPolicyRoot {
     NestedPolicyValue source;
     XVector<NestedPolicyValue> rows;
 };
-XOFFSET_RECORD_DERIVED(NestedPolicyValue, (), first, second)
-XOFFSET_RECORD_DERIVED(NestedPolicyRoot, (), source, rows)
-XOFFSET_REGISTER_SCHEMA_NAME(NestedPolicyRoot, "test.storage.policies.nested.v1")
+XBUFFER_RECORD_DERIVED(NestedPolicyValue, (), first, second)
+XBUFFER_RECORD_DERIVED(NestedPolicyRoot, (), source, rows)
+XBUFFER_REGISTER_SCHEMA_NAME(NestedPolicyRoot, "test.storage.policies.nested.v1")
 
 namespace {
 constexpr std::size_t limit = 256 * 1024;
@@ -36,8 +36,8 @@ template <class F> void bad_alloc(F&& operation) {
 }
 
 void automatic_growth_and_limits() {
-    const auto automatic = XBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic);
-    auto buffer = TypedXBuffer<PolicyRoot>::create(64, automatic);
+    const auto automatic = XUntypedBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic);
+    auto buffer = XBuffer<PolicyRoot>::create(64, automatic);
     assert(buffer.growth_policy() == XGrowPolicy::Automatic);
     auto* root = &buffer.plain_root();
     root->marker = 0x12345678;
@@ -60,17 +60,17 @@ void automatic_growth_and_limits() {
     assert(root->values.capacity() == capacity && root->values[19'999] == 19'999);
 
     const auto wire = buffer.save_verified();
-    auto loaded = TypedXBuffer<PolicyRoot>::load(wire, automatic);
+    auto loaded = XBuffer<PolicyRoot>::load(wire, automatic);
     loaded.plain_root().text = std::string(60'000, 'z');
     assert(loaded.plain_root().marker == root->marker && loaded.plain_root().values[19'999] == 19'999);
     assert(loaded.plain_root().text.size() == 60'000);
-    auto explicit_load = TypedXBuffer<PolicyRoot>::load(wire);
+    auto explicit_load = XBuffer<PolicyRoot>::load(wire);
     assert(explicit_load.growth_policy() == XGrowPolicy::Explicit);
     bad_alloc([&] { explicit_load.plain_root().text = std::string(60'000, 'x'); });
     explicit_load.set_growth_policy(XGrowPolicy::Automatic);
     explicit_load.plain_root().text = std::string(60'000, 'x');
 
-    auto raw = XBuffer::load_unverified(buffer.copy_bytes(), automatic);
+    auto raw = XUntypedBuffer::load_unverified(buffer.copy_bytes(), automatic);
     assert(raw.growth_policy() == XGrowPolicy::Automatic);
     auto* raw_allocation = raw.arena()->allocate_aligned(32'768, 8);
     assert(raw_allocation);
@@ -80,9 +80,9 @@ void automatic_growth_and_limits() {
 
     // Choosing Automatic must work before bootstrap/root allocation, including
     // objects too large for the initial logical length.
-    auto untyped = XBuffer::create<PolicyRoot>(64, automatic);
+    auto untyped = XUntypedBuffer::create<PolicyRoot>(64, automatic);
     assert(untyped.has_root<PolicyRoot>() && untyped.get_size() > 64);
-    XBuffer explicit_buffer(4096, XBuffer::maximum_capacity(limit));
+    XUntypedBuffer explicit_buffer(4096, XUntypedBuffer::maximum_capacity(limit));
     auto* er = explicit_buffer.make<PolicyRoot>();
     bad_alloc([&] { er->values.reserve(4096); });
     assert(explicit_buffer.get_size() == 4096);
@@ -91,8 +91,8 @@ void automatic_growth_and_limits() {
 void failures_and_ownership() {
     using detail::VmOperation;
     for (const auto fault : {VmOperation::Enable, VmOperation::Prepare}) {
-        auto buffer = TypedXBuffer<PolicyRoot>::create(4096,
-            XBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
+        auto buffer = XBuffer<PolicyRoot>::create(4096,
+            XUntypedBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
         auto* root = &buffer.plain_root();
         root->values.push_back(71);
         const auto old = buffer.copy_bytes();
@@ -108,14 +108,14 @@ void failures_and_ownership() {
         detail::clear_vm_failures();
     }
 
-    XBuffer left(4096, XBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
-    XBuffer right(4096, XBuffer::maximum_capacity(limit));
+    XUntypedBuffer left(4096, XUntypedBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
+    XUntypedBuffer right(4096, XUntypedBuffer::maximum_capacity(limit));
     left.make<PolicyRoot>()->marker = 3;
     right.make<PolicyRoot>()->marker = 7;
     left.swap(right);
     assert(left.growth_policy() == XGrowPolicy::Explicit);
     assert(right.growth_policy() == XGrowPolicy::Automatic);
-    XBuffer moved(std::move(right));
+    XUntypedBuffer moved(std::move(right));
     assert(moved.growth_policy() == XGrowPolicy::Automatic);
     assert(right.growth_policy() == XGrowPolicy::Explicit);
     XBufferCore target;
@@ -126,8 +126,8 @@ void failures_and_ownership() {
 }
 
 void automatic_reuses_before_growing() {
-    auto buffer = TypedXBuffer<PolicyRoot>::create(4096,
-        XBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
+    auto buffer = XBuffer<PolicyRoot>::create(4096,
+        XUntypedBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
     const auto alloc = fixed_detail::allocator_ref_of(buffer.arena());
     auto* left = fixed_detail::allocate_dynamic_bytes(alloc, 2048, 8);
     // V2 retires the exact block (its size is derived by the owner) into the
@@ -149,8 +149,8 @@ void automatic_reuses_before_growing() {
 
 void nested_mutation_failure_after_successful_growth() {
     constexpr std::size_t hard_limit = 16 * 1024;
-    auto buffer = TypedXBuffer<NestedPolicyRoot>::create(4096,
-        XBuffer::maximum_capacity(hard_limit).with_growth(XGrowPolicy::Automatic));
+    auto buffer = XBuffer<NestedPolicyRoot>::create(4096,
+        XUntypedBuffer::maximum_capacity(hard_limit).with_growth(XGrowPolicy::Automatic));
     auto& root = buffer.plain_root();
     root.rows.reserve(4);
     auto& existing = root.rows.emplace_back();
@@ -183,22 +183,22 @@ void nested_mutation_failure_after_successful_growth() {
         assert(value.source.second == std::string(8192, 'b'));
     };
     check_original(root);
-    auto loaded = TypedXBuffer<NestedPolicyRoot>::load(buffer.save_verified(),
-        XBuffer::maximum_capacity(hard_limit * 2).with_growth(XGrowPolicy::Automatic));
+    auto loaded = XBuffer<NestedPolicyRoot>::load(buffer.save_verified(),
+        XUntypedBuffer::maximum_capacity(hard_limit * 2).with_growth(XGrowPolicy::Automatic));
     check_original(loaded.plain_root());
     loaded.plain_root().rows.push_back(loaded.plain_root().source);
     assert(loaded.plain_root().rows.size() == 2);
     assert(loaded.plain_root().rows[1].first == std::string(2048, 'a'));
     assert(loaded.plain_root().rows[1].second == std::string(8192, 'b'));
-    auto roundtrip = TypedXBuffer<NestedPolicyRoot>::load(loaded.save_verified());
+    auto roundtrip = XBuffer<NestedPolicyRoot>::load(loaded.save_verified());
     assert(roundtrip.plain_root().rows.size() == 2 && roundtrip.plain_root().rows[0].first == "old first");
     assert(roundtrip.plain_root().rows[1].first == std::string(2048, 'a'));
     assert(roundtrip.plain_root().rows[1].second == std::string(8192, 'b'));
 }
 
 void reclaim_integration() {
-    auto buffer = TypedXBuffer<PolicyRoot>::create(limit,
-        XBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
+    auto buffer = XBuffer<PolicyRoot>::create(limit,
+        XUntypedBuffer::maximum_capacity(limit).with_growth(XGrowPolicy::Automatic));
     auto* root = &buffer.plain_root();
     root->marker = 99;
     for (std::uint32_t i = 0; i < 100; ++i) root->values.push_back(i);
@@ -217,18 +217,18 @@ void reclaim_integration() {
     assert(root->marker == 99 && root->values[99] == 99);
     assert(buffer.get_address() == base && buffer.epoch() == epoch);
     assert(buffer.reclaim_tail_pages().complete());
-    XBuffer empty;
+    XUntypedBuffer empty;
     assert(empty.reclaim_tail_pages().complete());
 }
 
 void pooled_verified_lifecycle() {
     XBufferPool pool(XBufferPool::Limits{4, 4 * limit, 4 * limit});
-    const auto options = XBuffer::maximum_capacity(limit)
+    const auto options = XUntypedBuffer::maximum_capacity(limit)
         .with_pool(pool).with_growth(XGrowPolicy::Automatic);
     const void* first = nullptr;
     std::string wire;
     {
-        auto buffer = TypedXBuffer<PolicyRoot>::create(4096, options);
+        auto buffer = XBuffer<PolicyRoot>::create(4096, options);
         auto* root = &buffer.plain_root();
         root->marker = 123;
         root->text = std::string(50'000, 'a');
@@ -238,7 +238,7 @@ void pooled_verified_lifecycle() {
     }
     assert(pool.stats().cached_blocks == 1);
     {
-        auto buffer = TypedXBuffer<PolicyRoot>::load(wire, options);
+        auto buffer = XBuffer<PolicyRoot>::load(wire, options);
         assert(buffer.get_address() == first && pool.stats().cached_blocks == 0);
         assert(buffer.plain_root().marker == 123 && buffer.plain_root().values[0] == 42);
         auto moved = std::move(buffer);
@@ -248,7 +248,7 @@ void pooled_verified_lifecycle() {
     assert(pool.stats().cached_blocks == 1 && pool.stats().hits >= 1);
     {
         // Empty construction must clear reused logical bytes and prior graph.
-        auto clean = TypedXBuffer<PolicyRoot>::create(4096, options);
+        auto clean = XBuffer<PolicyRoot>::create(4096, options);
         assert(clean.get_address() == first);
         assert(clean.plain_root().marker == 0 && clean.plain_root().text.empty() && clean.plain_root().values.empty());
         const auto offset = clean.arena()->used_end;
@@ -258,7 +258,7 @@ void pooled_verified_lifecycle() {
     // A load makes no owner record (one is made on its first use), and a
     // graph failure must not leave cached addresses registered.
     detail::fail_next_registry_registration();
-    { auto loaded = TypedXBuffer<PolicyRoot>::load(wire, options); }
+    { auto loaded = XBuffer<PolicyRoot>::load(wire, options); }
     assert(detail::pending_registry_failure);
     assert(pool.stats().cached_blocks == 1);
     detail::clear_registry_failures();
@@ -274,10 +274,10 @@ void pooled_verified_lifecycle() {
     ++invalid_size;
     std::memcpy(vector_bytes + offsetof(Values, size_), &invalid_size, sizeof(invalid_size));
     bool rejected = false;
-    try { (void)TypedXBuffer<PolicyRoot>::load(malformed, options); }
+    try { (void)XBuffer<PolicyRoot>::load(malformed, options); }
     catch (const XException&) { rejected = true; }
     assert(rejected && pool.stats().cached_blocks == 1);
-    auto retry = TypedXBuffer<PolicyRoot>::load(wire, options);
+    auto retry = XBuffer<PolicyRoot>::load(wire, options);
     assert(retry.plain_root().values[0] == 42);
     pool.clear(); // live reservation is unaffected
     retry.plain_root().values.push_back(44);

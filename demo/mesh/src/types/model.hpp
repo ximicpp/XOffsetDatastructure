@@ -6,7 +6,7 @@
 // XSet -> std::set, XMap -> std::map. Records without containers (GeoPoint,
 // Sample) are shared. The field lists below drive the content digest, the
 // field-by-field comparison and nothing else, so a field missing here is a
-// field neither checks: each list names every member of its XOFFSET_RECORD
+// field neither checks: each list names every member of its XBUFFER_RECORD
 // line, in the same order.
 #pragma once
 #include <array>

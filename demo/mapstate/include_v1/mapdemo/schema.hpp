@@ -19,7 +19,7 @@
 #define MAPDEMO_SCHEMA_VERSION 1
 
 namespace mapdemo {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 using mapdemo_v1::Point;
 using mapdemo_v1::Rect;
@@ -59,22 +59,22 @@ inline Rect scene_bounds() { return Rect{{0.0f, 0.0f}, {kSceneSize, kSceneSize}}
 // Legal, non-empty-area rect that is empty by construction (positions <= kMaxCoord).
 inline Rect empty_probe_rect() { return Rect{{0.0f, 4095.5f}, {kSceneSize, kSceneSize}}; }
 
-// Receive/build limits. Every XBuffer of a type uses its type's cap; growth is
+// Receive/build limits. Every XUntypedBuffer of a type uses its type's cap; growth is
 // automatic up to the cap (B grows the received batch in place).
-inline XBuffer::MaximumCapacity cap_batch() {
-    return XBuffer::maximum_capacity(kCapBatch).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_batch() {
+    return XUntypedBuffer::maximum_capacity(kCapBatch).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_snapshot() {
-    return XBuffer::maximum_capacity(kCapSnapshot).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_snapshot() {
+    return XUntypedBuffer::maximum_capacity(kCapSnapshot).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_catalog() {
-    return XBuffer::maximum_capacity(kCapCatalog).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_catalog() {
+    return XUntypedBuffer::maximum_capacity(kCapCatalog).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_view_request() {
-    return XBuffer::maximum_capacity(kCapViewRequest).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_view_request() {
+    return XUntypedBuffer::maximum_capacity(kCapViewRequest).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_event() {
-    return XBuffer::maximum_capacity(kCapEvent).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_event() {
+    return XUntypedBuffer::maximum_capacity(kCapEvent).with_growth(XGrowPolicy::Automatic);
 }
 
 } // namespace mapdemo

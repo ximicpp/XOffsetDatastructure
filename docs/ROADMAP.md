@@ -24,7 +24,7 @@ a real big-endian target (IBM Z s390x, AIX on POWER) appears.
   shared-delta frames) use the same aliases or `load_le` / `store_le` helpers. The little-endian
   branch of every changed site keeps its current source text.
 - The schema signature treats `le<T>` as `T` in both schema backends (C++26 reflection and
-  `XOFFSET_RECORD` field lists), so the schema hash stays the same on both byte orders. It does not
+  `XBUFFER_RECORD` field lists), so the schema hash stays the same on both byte orders. It does not
   depend on byte order today.
 
 Rejected alternatives:

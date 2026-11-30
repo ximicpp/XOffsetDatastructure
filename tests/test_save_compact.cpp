@@ -117,7 +117,7 @@ void fixed_cases() {
     }
     {   // Strings at the inline boundary, heap strings shrunk below it, empty
         // containers with retained capacity.
-        auto b = Buffer::create(4096, xo::XBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic));
+        auto b = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic));
         auto& r = b.plain_root();
         r.title = std::string(10, 't');
         auto& a = r.items.emplace_back();
@@ -137,7 +137,7 @@ void fixed_cases() {
         // two-byte elements: last word partly live or not, spare words with
         // slack), every inline length reached from a heap block, and heap
         // strings around the move sizes.
-        auto b = Buffer::create(4096, xo::XBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic));
+        auto b = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic));
         auto& r = b.plain_root();
         for (std::uint16_t n = 0; n <= 70; ++n) {
             auto& it = r.items.emplace_back();

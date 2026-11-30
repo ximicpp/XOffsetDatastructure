@@ -4,7 +4,7 @@
 // arguments that alias old elements, the tail-expansion and fresh-block cases,
 // an allocation-failure sweep (contents unchanged, wire still verifies, retry
 // succeeds), and byte-identical wires between the two relocation paths.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace ag {
 struct alignas(8) Rec {
@@ -36,15 +36,15 @@ struct PlainRoot {
     xo::XString spacer;
 };
 } // namespace ag
-XOFFSET_RECORD_DERIVED(ag::Rec, (), id, name, values)
-XOFFSET_RECORD_DERIVED(ag::Root, (), recs, spacer)
-XOFFSET_RECORD_DERIVED(ag::PlainRec, (), id, name, values)
-XOFFSET_RECORD_DERIVED(ag::PlainRoot, (), recs, spacer)
+XBUFFER_RECORD_DERIVED(ag::Rec, (), id, name, values)
+XBUFFER_RECORD_DERIVED(ag::Root, (), recs, spacer)
+XBUFFER_RECORD_DERIVED(ag::PlainRec, (), id, name, values)
+XBUFFER_RECORD_DERIVED(ag::PlainRoot, (), recs, spacer)
 
-XOFFSET_REGISTER_SCHEMA_NAME(ag::Root, "test.append_grow.root")
-XOFFSET_REGISTER_SCHEMA_NAME(ag::PlainRoot, "test.append_grow.plain")
+XBUFFER_REGISTER_SCHEMA_NAME(ag::Root, "test.append_grow.root")
+XBUFFER_REGISTER_SCHEMA_NAME(ag::PlainRoot, "test.append_grow.plain")
 
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct wire_record_layout<ag::Rec> { static constexpr bool ordinary_members = true; };
 }
 
@@ -88,12 +88,12 @@ template <class R> void fill(R& r, std::int64_t id, std::size_t name_len, int va
 }
 
 auto growable() {
-    return xo::XBuffer::maximum_capacity(std::size_t(8) << 20).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(std::size_t(8) << 20).with_growth(xo::XGrowPolicy::Automatic);
 }
 
-template <class Root> void round_trip(xo::XBuffer& buf, const std::vector<Model>& expected, const char* where) {
+template <class Root> void round_trip(xo::XUntypedBuffer& buf, const std::vector<Model>& expected, const char* where) {
     std::string wire = buf.save_verified<Root>();
-    xo::XBuffer loaded = xo::XBuffer::load_verified<Root>(wire, growable());
+    xo::XUntypedBuffer loaded = xo::XUntypedBuffer::load_verified<Root>(wire, growable());
     if (!same(snapshot(loaded.root<Root>()), expected)) fail(std::string(where) + ": reload content");
     if (loaded.save_verified<Root>() != wire) fail(std::string(where) + ": write-read-write bytes");
 }
@@ -104,7 +104,7 @@ template <class Root> void round_trip(xo::XBuffer& buf, const std::vector<Model>
 // out-of-line storage and growth takes a fresh block.
 template <class Root> std::vector<std::string> aliasing(bool inline_names) {
     std::vector<std::string> wires;
-    xo::XBuffer buf = xo::XBuffer::create<Root>(4096, growable());
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<Root>(4096, growable());
     auto& recs = buf.root<Root>().recs;
     std::vector<Model> model;
     const std::size_t name_len = inline_names ? 6 : 24;
@@ -142,7 +142,7 @@ template <class Root> std::vector<std::string> aliasing(bool inline_names) {
 template <class Root> void failure_sweep() {
     int failed = 0, succeeded = 0;
     for (std::size_t slack = 0; slack <= 1536; slack += 8) {
-        xo::XBuffer buf = xo::XBuffer::create<Root>(16384);
+        xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<Root>(16384);
         auto& r = buf.root<Root>();
         r.recs.reserve(4);
         for (int i = 0; i < 4; ++i) fill(r.recs.emplace_back(), i, 24, 5);

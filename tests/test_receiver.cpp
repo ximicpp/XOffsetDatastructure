@@ -1,12 +1,12 @@
-// Trust tiers by link type (xoffset_receiver.hpp), phases P1 and P2:
+// Trust tiers by link type (xbuffer_receiver.hpp), phases P1 and P2:
 // XReceiver reload / load / apply_delta with XCheck::admit against the full
 // check.
 //
-// Built with XOFFSET_FORCE_FULL_CHECK=0 so that admit is the real admit path
+// Built with XBUFFER_FORCE_FULL_CHECK=0 so that admit is the real admit path
 // even though test assertions undefine NDEBUG (test_receiver_forced covers
 // the forced full check). No exception of its own: also built as
 // test_receiver_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
+#define XBUFFER_FORCE_FULL_CHECK 0
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -14,15 +14,15 @@
 #include <span>
 #include <string>
 #include <vector>
-#include "../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct RxItem {
     std::uint32_t id{};
     XString name;
     XVector<std::uint16_t> marks;
 };
-XOFFSET_RECORD_DERIVED(RxItem, (), id, name, marks)
+XBUFFER_RECORD_DERIVED(RxItem, (), id, name, marks)
 
 struct RxRoot {
     std::uint64_t seq{};
@@ -32,16 +32,16 @@ struct RxRoot {
     XMap<std::uint32_t, XString> names;
     bool flag{};
 };
-XOFFSET_RECORD_DERIVED(RxRoot, (), seq, title, values, items, names, flag)
-XOFFSET_REGISTER_SCHEMA_NAME(RxRoot, "test.ReceiverRoot")
+XBUFFER_RECORD_DERIVED(RxRoot, (), seq, title, values, items, names, flag)
+XBUFFER_REGISTER_SCHEMA_NAME(RxRoot, "test.ReceiverRoot")
 
 struct RxOther { std::uint32_t x{}; };
-XOFFSET_RECORD_DERIVED(RxOther, (), x)
-XOFFSET_REGISTER_SCHEMA_NAME(RxOther, "test.ReceiverOther")
+XBUFFER_RECORD_DERIVED(RxOther, (), x)
+XBUFFER_REGISTER_SCHEMA_NAME(RxOther, "test.ReceiverOther")
 
 static_assert(default_mutable_check<XLink::server_peer> == XCheck::admit);
 static_assert(default_mutable_check<XLink::from_server> == XCheck::admit);
-static_assert(default_mutable_check<XLink::from_client> == (XOFFSET_CHECK_UPLINK ? XCheck::full : XCheck::admit));
+static_assert(default_mutable_check<XLink::from_client> == (XBUFFER_CHECK_UPLINK ? XCheck::full : XCheck::admit));
 static_assert(!detail::force_full_check);
 
 namespace {
@@ -54,7 +54,7 @@ void need(bool ok, const char* what) {
 }
 
 constexpr std::size_t kMax = std::size_t(1) << 24;
-auto cap() { return XBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
+auto cap() { return XUntypedBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
 
 struct Rng {
     std::uint64_t s;
@@ -70,9 +70,9 @@ struct Rng {
 
 // A random root with strings (inline and heap), vectors, nested records and
 // a map, plus holes in the free table (erased elements, retired blocks).
-XBuffer make_source(std::uint64_t seed, std::size_t scale) {
+XUntypedBuffer make_source(std::uint64_t seed, std::size_t scale) {
     Rng rng{seed};
-    auto b = XBuffer::create<RxRoot>(4096, cap());
+    auto b = XUntypedBuffer::create<RxRoot>(4096, cap());
     auto& r = b.root<RxRoot>();
     r.seq = rng.next();
     r.title = std::string(rng.below(60), char('a' + rng.below(26))).c_str();
@@ -120,7 +120,7 @@ bool same_free_table(const XBufferCore& a, const XBufferCore& b) {
            a.free_block_bytes() == b.free_block_bytes() && free_blocks(a) == free_blocks(b);
 }
 
-std::uint64_t checksum(XBuffer& b) {
+std::uint64_t checksum(XUntypedBuffer& b) {
     auto& r = b.root<RxRoot>();
     std::uint64_t h = r.seq ^ (r.flag ? 1 : 0) ^ r.title.size();
     for (auto v : r.values) h = h * 31 + v;
@@ -134,7 +134,7 @@ std::uint64_t checksum(XBuffer& b) {
 
 // The same edits on two buffers that must stay byte-identical: the free
 // table admit loaded must place allocations as the verified one does.
-void edit(XBuffer& b, std::uint32_t salt) {
+void edit(XUntypedBuffer& b, std::uint32_t salt) {
     auto& r = b.root<RxRoot>();
     r.values.push_back(salt);
     r.items.emplace_back();
@@ -153,8 +153,8 @@ std::span<const std::byte> bytes_of(const std::string& s) {
 void admit_matches_full() {
     XReceiver<XLink::server_peer> rx(cap());
     const XWireEmission emissions[] = {XWireEmission::dense, XWireEmission::free_runs, XWireEmission::zero_runs};
-    auto admitted = XBuffer::create<RxRoot>(4096, cap());
-    auto verified = XBuffer::create<RxRoot>(4096, cap());
+    auto admitted = XUntypedBuffer::create<RxRoot>(4096, cap());
+    auto verified = XUntypedBuffer::create<RxRoot>(4096, cap());
     std::size_t cases = 0;
     for (std::uint64_t seed = 1; seed <= 300; ++seed) {
         const std::size_t scale = seed % 7 == 0 ? 20000 : seed % 3 == 0 ? 600 : 24;
@@ -193,7 +193,7 @@ void admit_rejects_framing() {
     XReceiver<XLink::from_server> rx(cap());
     auto src = make_source(7, 200);
     const auto wire = src.save_verified<RxRoot>(XSaveOptions{XWireEmission::dense});
-    auto dst = XBuffer::create<RxRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<RxRoot>(4096, cap());
     auto rejects = [&](const std::string& w, XErrc code, const char* what) {
         auto st = rx.reload<RxRoot>(dst, w);
         need(!st && st.code() == code, what);
@@ -209,7 +209,7 @@ void admit_rejects_framing() {
     rejects(wire.substr(0, wire.size() - 8), XErrc::size_mismatch, "short body");
     rejects(wire + std::string(8, '\0'), XErrc::size_mismatch, "long body");
     // Another root type: fingerprint mismatch (rolling deploys with mixed versions).
-    auto other = XBuffer::create<RxOther>(4096, cap());
+    auto other = XUntypedBuffer::create<RxOther>(4096, cap());
     other.root<RxOther>().x = 5;
     rejects(other.save_verified<RxOther>(), XErrc::root_type_mismatch, "other root type");
 
@@ -244,12 +244,12 @@ void admit_rejects_framing() {
         need(!dst.has_root<RxRoot>(), "rejected root object left a root");
     }
     // A wire larger than the receiver's limit: load refuses before reserving.
-    XReceiver<XLink::server_peer> tight(XBuffer::maximum_capacity(4096));
+    XReceiver<XLink::server_peer> tight(XUntypedBuffer::maximum_capacity(4096));
     auto big = make_source(9, 20000);
     auto st = tight.load<RxRoot>(big.save_verified<RxRoot>());
     need(!st && st.code() == XErrc::capacity_exceeded, "load over the receiver's maximum capacity");
     // reload is bounded by the destination's own maximum capacity.
-    auto small = XBuffer::create<RxRoot>(4096, XBuffer::maximum_capacity(8192));
+    auto small = XUntypedBuffer::create<RxRoot>(4096, XUntypedBuffer::maximum_capacity(8192));
     auto st2 = rx.reload<RxRoot>(small, big.save_verified<RxRoot>());
     need(!st2, "reload over the destination's maximum capacity");
 }
@@ -299,7 +299,7 @@ void full_rejects_bad_free_blocks() {
         {block + 4, 1, "block's second word not zero"},
         {head_at, XWIRE_PAYLOAD_BEGIN, "block over the root"},
     };
-    auto dst = XBuffer::create<RxRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<RxRoot>(4096, cap());
     for (const auto& b : bad) {
         auto st = rx.reload<RxRoot, XCheck::full>(dst, patched(b.at, b.value));
         need(!st && st.code() == XErrc::invalid_payload, b.what);
@@ -315,7 +315,7 @@ void full_rejects_bad_free_blocks() {
 // outside the payload passes admit and is the sender's bug to own; the full
 // check rejects it. (The admitted buffer is not read.)
 void admit_skips_graph() {
-    auto src = XBuffer::create<RxRoot>(4096, cap());
+    auto src = XUntypedBuffer::create<RxRoot>(4096, cap());
     auto& r = src.root<RxRoot>();
     for (std::uint32_t i = 0; i < 40; ++i) r.values.push_back(i);
     const auto head = std::size_t(reinterpret_cast<const char*>(&r.values) - reinterpret_cast<const char*>(&r));
@@ -329,18 +329,18 @@ void admit_skips_graph() {
 
     XReceiver<XLink::server_peer> peer(cap());
     XReceiver<XLink::from_client> client(cap());
-    auto dst = XBuffer::create<RxRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<RxRoot>(4096, cap());
     need(peer.reload<RxRoot>(dst, bad).has_value(), "admit walks the graph");
     need(!peer.reload<RxRoot, XCheck::full>(dst, bad), "explicit full on a trusted link accepted a bad graph");
     need(!client.reload<RxRoot, XCheck::full>(dst, bad), "client uplink (full) accepted a bad graph");
     need(!client.load<RxRoot, XCheck::full>(bad), "client uplink load (full) accepted a bad graph");
-    // The link's default: the full check with XOFFSET_CHECK_UPLINK, admit without.
-    need(client.reload<RxRoot>(dst, bad).has_value() == !XOFFSET_CHECK_UPLINK, "client uplink default reload");
-    need(client.load<RxRoot>(bad).has_value() == !XOFFSET_CHECK_UPLINK, "client uplink default load");
-#if !XOFFSET_CHECK_UPLINK
+    // The link's default: the full check with XBUFFER_CHECK_UPLINK, admit without.
+    need(client.reload<RxRoot>(dst, bad).has_value() == !XBUFFER_CHECK_UPLINK, "client uplink default reload");
+    need(client.load<RxRoot>(bad).has_value() == !XBUFFER_CHECK_UPLINK, "client uplink default load");
+#if !XBUFFER_CHECK_UPLINK
     need(client.reload<RxRoot, XCheck::admit>(dst, bad).has_value(), "client uplink named admit");
 #endif
-    need(!XBuffer::try_load_verified<RxRoot>(bytes_of(bad), cap()), "load_verified accepted a bad graph");
+    need(!XUntypedBuffer::try_load_verified<RxRoot>(bytes_of(bad), cap()), "load_verified accepted a bad graph");
 }
 
 // Typed buffers and typed loads; the client uplink with the full check.
@@ -348,21 +348,21 @@ void typed_and_links() {
     auto src = make_source(21, 500);
     const auto wire = src.save_verified<RxRoot>();
     XReceiver<XLink::from_server> rx(cap());
-    auto typed = TypedXBuffer<RxRoot>::create(4096, cap());
+    auto typed = XBuffer<RxRoot>::create(4096, cap());
     need(rx.reload(typed, wire).has_value(), "typed admit reload");
     need(rx.reload<XCheck::full>(typed, bytes_of(wire)).has_value(), "typed full reload");
-    auto expect = XBuffer::load_verified<RxRoot>(wire, cap());
+    auto expect = XUntypedBuffer::load_verified<RxRoot>(wire, cap());
     need(used_bytes_equal(typed, expect), "typed admit payload");
     auto loaded = rx.load_typed<RxRoot>(wire);
     need(loaded.has_value() && checksum(*loaded) == checksum(expect), "load_typed admit");
     // Mutate in place after admit, as after a verified load.
     if (loaded) {
         loaded->plain_root().values.push_back(99);
-        auto back = XBuffer::load_verified<RxRoot>(loaded->save_verified(), cap());
+        auto back = XUntypedBuffer::load_verified<RxRoot>(loaded->save_verified(), cap());
         need(back.root<RxRoot>().values.back() == 99, "mutate after admit");
     }
     XReceiver<XLink::from_client> client(cap());
-    auto dst = XBuffer::create<RxRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<RxRoot>(4096, cap());
     need(client.reload<RxRoot, XCheck::full>(dst, wire).has_value(), "client uplink full reload");
     need(used_bytes_equal(dst, expect), "client uplink payload");
     need(client.maximum_capacity().value == cap().value, "receiver capacity");
@@ -374,7 +374,7 @@ void reload_reuses_buffer() {
     XReceiver<XLink::server_peer> rx(cap());
     auto src = make_source(31, 3000);
     const auto wire = src.save_verified<RxRoot>(XSaveOptions{XWireEmission::dense});
-    auto dst = XBuffer::create<RxRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<RxRoot>(4096, cap());
     need(rx.reload<RxRoot>(dst, wire).has_value(), "first reload");
     const auto* address = dst.get_address();
     const auto epoch = dst.epoch();
@@ -400,7 +400,7 @@ bool payload_equal(const XBufferCore& a, const XBufferCore& b) {
 // The changes a server makes between deltas: scalars, strings across the
 // inline and heap forms, vector growth and erasure, map inserts and erases,
 // and now and then a reset that shrinks the payload.
-void mutate(XBuffer& b, Rng& rng) {
+void mutate(XUntypedBuffer& b, Rng& rng) {
     auto& r = b.root<RxRoot>();
     switch (rng.below(9)) {
     case 0: r.seq = rng.next(); break;
@@ -446,9 +446,9 @@ void delta_admit_matches_full() {
         Rng rng{seed * 7919};
         auto src = make_source(seed, seed % 4 == 0 ? 3000 : 200);
         XDeltaBaseline base(seed * 2 + 1);
-        auto admitted = XBuffer::create<RxRoot>(4096, cap());
-        auto verified = XBuffer::create<RxRoot>(4096, cap());
-        auto late = XBuffer::create<RxRoot>(4096, cap());
+        auto admitted = XUntypedBuffer::create<RxRoot>(4096, cap());
+        auto verified = XUntypedBuffer::create<RxRoot>(4096, cap());
+        auto late = XUntypedBuffer::create<RxRoot>(4096, cap());
         XDeltaCursor ca, cv, cl;
         bool joined = false;
         for (int step = 0; step < 60; ++step) {
@@ -494,7 +494,7 @@ void delta_admit_matches_full() {
         }
         // The admitted replica is a buffer like any other: it re-saves and verifies.
         need(admitted.save_verified<RxRoot>() == verified.save_verified<RxRoot>(), "admitted re-save differs");
-        need(XBuffer::try_load_verified<RxRoot>(bytes_of(admitted.save_verified<RxRoot>()), cap()).has_value(),
+        need(XUntypedBuffer::try_load_verified<RxRoot>(bytes_of(admitted.save_verified<RxRoot>()), cap()).has_value(),
              "admitted replica does not verify");
     }
     need(deltas > 1500 && keys > 40 && fulls > 100 && joins > 10, "delta differential coverage");
@@ -511,12 +511,12 @@ void delta_admit_rejects() {
     const std::string d1 = src.save_delta<RxRoot>(base);
     src.root<RxRoot>().values.push_back(5);
     const std::string d2 = src.save_delta<RxRoot>(base);
-    auto dst = XBuffer::create<RxRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<RxRoot>(4096, cap());
     XDeltaCursor cur;
 
     auto st = rx.apply_delta<RxRoot>(dst, d1, cur);
     need(!st && st.code() == XErrc::delta_base_mismatch, "admit applied a delta before its key delta");
-    auto other = XBuffer::create<RxOther>(4096, cap());
+    auto other = XUntypedBuffer::create<RxOther>(4096, cap());
     other.root<RxOther>().x = 5;
     XDeltaBaseline other_base(78);
     st = rx.apply_delta<RxRoot>(dst, other.save_delta<RxOther>(other_base), cur);
@@ -569,7 +569,7 @@ void delta_admit_rejects() {
     XDeltaOptions digest;
     digest.digest = true;
     XDeltaBaseline fresh(79);
-    auto twin = XBuffer::create<RxRoot>(4096, cap());
+    auto twin = XUntypedBuffer::create<RxRoot>(4096, cap());
     XDeltaCursor tc;
     need(rx.apply_delta<RxRoot>(twin, src.save_delta<RxRoot>(fresh), tc).has_value(), "twin key");
     twin.root<RxRoot>().title = "changed here";
@@ -588,12 +588,12 @@ void delta_admit_rejects() {
 // vector head outside the payload passes admit; the full check of a later
 // delta on the same cursor verifies the whole payload and rejects it.
 void delta_admit_skips_graph() {
-    auto src = XBuffer::create<RxRoot>(4096, cap());
+    auto src = XUntypedBuffer::create<RxRoot>(4096, cap());
     auto& r = src.root<RxRoot>();
     for (std::uint32_t i = 0; i < 40; ++i) r.values.push_back(i);
     XDeltaBaseline base(91);
     XReceiver<XLink::server_peer> peer(cap());
-    auto dst = XBuffer::create<RxRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<RxRoot>(4096, cap());
     XDeltaCursor cur;
     need(peer.apply_delta<RxRoot>(dst, src.save_delta<RxRoot>(base), cur).has_value(), "key");
     // One block that rewrites the vector head's rel32 (bytes inside the root).

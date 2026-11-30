@@ -12,7 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
-#include "bench/slg/include/slg/model_xoffset.hpp"
+#include "bench/slg/include/slg/model_xbuffer.hpp"
 
 #ifndef XSG_WIRE_INPUT_HASH
 #error "XSG_WIRE_INPUT_HASH must identify the current wire fixture sources"
@@ -28,8 +28,8 @@
 
 namespace xsg_slg {
 namespace xm = slg::xm;
-namespace xo = XOffsetDatastructure;
-auto cap() { return xo::XBuffer::maximum_capacity(32u << 20).with_growth(xo::XGrowPolicy::Automatic); }
+namespace xo = xbuffer;
+auto cap() { return xo::XUntypedBuffer::maximum_capacity(32u << 20).with_growth(xo::XGrowPolicy::Automatic); }
 void city(xm::City& c) {
     c.city_id=100001; c.level=12;
     c.buildings.insert_or_assign(5, 7); c.buildings.insert_or_assign(9, 2);
@@ -115,7 +115,7 @@ template<class T> bool values_equal(const T& a, const T& b) {
     } else return fields_equal(a,b,std::make_index_sequence<xo::schema::member_count_v<T>>{});
 }
 template<class T> void run(const std::filesystem::path& dir, const char* name, bool write) {
-    using Buffer=xo::TypedXBuffer<T>;
+    using Buffer=xo::XBuffer<T>;
     auto b=Buffer::create(1u<<20,cap()); fill(b.plain_root());
     const auto expected=b.save_verified();
     const auto path=dir/(std::string(name)+".xwire");

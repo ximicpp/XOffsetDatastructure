@@ -332,7 +332,7 @@ def main():
     lines.append("`normal` is a 1024x768 viewport, `full` the whole scene. Bytes are means; times are p50 "
                  "in microseconds. Round trip includes A's save and compression.")
     lines.append("")
-    lines.append("| target | category | encoding | count | XOffset wire bytes | bytes sent | sent / wire | "
+    lines.append("| target | category | encoding | count | XBuffer wire bytes | bytes sent | sent / wire | "
                  "decompress | verify | round trip |")
     lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for t in targets:

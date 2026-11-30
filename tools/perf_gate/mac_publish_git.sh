@@ -32,7 +32,7 @@ if [ ! -d "$W/.git" ]; then
     git init -q "$W" && g remote add origin "$REMOTE" || exit 1
 fi
 g remote set-url origin "$REMOTE"
-[ -n "$(g config user.name)" ] || g config user.name "XOffset Mac queue"
+[ -n "$(g config user.name)" ] || g config user.name "XBuffer Mac queue"
 [ -n "$(g config user.email)" ] || g config user.email "xo-mac-queue@localhost"
 
 copy_batch() {

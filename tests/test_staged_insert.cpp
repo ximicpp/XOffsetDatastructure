@@ -5,7 +5,7 @@
 // emplace_back with arguments, and the aliasing cases the staging must keep
 // valid: an argument that refers to an element of the full container, whose
 // block the growth retires and zeroes.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace si {
 struct Item {
@@ -43,10 +43,10 @@ struct Root {
     xo::XVector<Small> smalls;
 };
 } // namespace si
-XOFFSET_RECORD(si::Item, id, number, uuid, timestamp)
-XOFFSET_RECORD(si::Big, a, b, c, d, e)
-XOFFSET_RECORD(si::Small, x, y, z)
-XOFFSET_RECORD_DERIVED(si::Root, (), items, keys, bigs, smalls)
+XBUFFER_RECORD(si::Item, id, number, uuid, timestamp)
+XBUFFER_RECORD(si::Big, a, b, c, d, e)
+XBUFFER_RECORD(si::Small, x, y, z)
+XBUFFER_RECORD_DERIVED(si::Root, (), items, keys, bigs, smalls)
 
 static_assert(std::is_trivially_copyable_v<xo::XKeyValue<std::uint64_t, si::Item>>);
 static_assert(std::is_trivially_copyable_v<si::Big> && sizeof(si::Big) > 16);
@@ -179,7 +179,7 @@ void push_back_small(si::Root& root) {
 } // namespace
 
 int main() {
-    xo::XBuffer buffer(1 << 20);
+    xo::XUntypedBuffer buffer(1 << 20);
     auto* root = buffer.make<si::Root>();
     sorted_inserts(*root);
     aliasing_map(*root);
@@ -188,7 +188,7 @@ int main() {
 
     // The content survives a save and a load.
     const auto bytes = buffer.get_buffer();
-    xo::XBuffer loaded(bytes.data(), bytes.size());
+    xo::XUntypedBuffer loaded(bytes.data(), bytes.size());
     const auto& copy = loaded.unsafe_root<si::Root>();
     check(copy.items.size() == root->items.size() && copy.bigs.size() == root->bigs.size(), "reload sizes");
     auto it = root->items.begin();

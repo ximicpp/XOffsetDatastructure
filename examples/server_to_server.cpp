@@ -21,8 +21,8 @@
 //     growth so in-place changes never run out of room below the limit.
 //   - edit() with an expected growth for a batch of changes that allocate.
 #include "game_protocol.hpp"
-#include "../xoffset_handshake.hpp"
-#include "../xoffset_receiver.hpp"
+#include "../xbuffer_handshake.hpp"
+#include "../xbuffer_receiver.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -33,14 +33,14 @@ namespace {
 
 constexpr std::size_t kPlayerLimit = 256 << 10;
 
-XBuffer::MaximumCapacity player_cap() {
-    return XBuffer::maximum_capacity(kPlayerLimit).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity player_cap() {
+    return XUntypedBuffer::maximum_capacity(kPlayerLimit).with_growth(XGrowPolicy::Automatic);
 }
 
 struct ZoneServer {
     const char* name;
     XReceiver<XLink::server_peer> rx{player_cap()};
-    TypedXBuffer<PlayerState> player = TypedXBuffer<PlayerState>::create(4096, player_cap());
+    XBuffer<PlayerState> player = XBuffer<PlayerState>::create(4096, player_cap());
     std::string out{};
 
     // Connect to `to`: the side that connects sends the hello as a server.

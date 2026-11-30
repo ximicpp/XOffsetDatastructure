@@ -6,7 +6,7 @@ divided by the difference in N, so setup is excluded. The simulated L1d is the h
 12-way, 64-byte lines. Library v4.3.0 (tree `5a54d9d1`), GCC 16.2 `-O3`, the binary of
 [summary.md](summary.md).
 
-At k = 16 XOffset's counts grow by two per wire byte (93,904 = 2 × 46,840 + 224): the two `memcpy`
+At k = 16 XBuffer's counts grow by two per wire byte (93,904 = 2 × 46,840 + 224): the two `memcpy`
 calls run as `rep movsb`, which valgrind counts byte by byte, so these counts say nothing about time
 there. They show the structure: trusted send + receive is two copies of the wire plus a few hundred
 instructions, however many fields the message has. A churned sender (`dirt`, `churn`) goes out

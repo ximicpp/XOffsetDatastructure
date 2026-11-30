@@ -16,33 +16,33 @@
 // capacity behind; between ticks it relayouts the buffer when
 // relayout_advised() says so (docs/USER_GUIDE.md section 4.7). Only the
 // sender does that, never the client's copy.
-#include "../xoffset_receiver.hpp"
+#include "../xbuffer_receiver.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <string>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Unit {
     std::uint32_t id;
     std::int32_t hp;
     XString name;
 };
-XOFFSET_RECORD(Unit, id, hp, name)
+XBUFFER_RECORD(Unit, id, hp, name)
 
 struct View {
     std::uint64_t tick;
     XVector<Unit> units;
 };
-XOFFSET_RECORD(View, tick, units)
-XOFFSET_REGISTER_SCHEMA_NAME(View, "example.View")
+XBUFFER_RECORD(View, tick, units)
+XBUFFER_REGISTER_SCHEMA_NAME(View, "example.View")
 
 int main() {
     // Server: the world as this client sees it.
     // world.root() is a proxy (XRef<View>): v.units().emplace_back() may grow
     // the buffer, and the proxies stay valid. Each field has an accessor.
-    auto world = TypedXBuffer<View>::create();
+    auto world = XBuffer<View>::create();
     auto units = world.root().units();
     for (std::uint32_t i = 0; i < 8; ++i) {
         auto u = units.emplace_back();
@@ -54,9 +54,9 @@ int main() {
 
     // Client: its copy, the cursor that says which state the copy holds, and
     // the receiver for data from the server.
-    XBuffer held(4096, XBuffer::maximum_capacity(1 << 20));
+    XUntypedBuffer held(4096, XUntypedBuffer::maximum_capacity(1 << 20));
     XDeltaCursor cursor;
-    XReceiver<XLink::from_server> rx(XBuffer::maximum_capacity(1 << 20));
+    XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
 
     std::string delta;
     for (int tick = 1; tick <= 6; ++tick) {

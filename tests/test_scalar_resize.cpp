@@ -9,17 +9,17 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace fd = xo::fixed_detail;
 namespace dt = xo::detail;
 namespace host_failure {
 bool fail_once = false;
 unsigned handler_calls = 0;
 unsigned news = 0;
-xo::XBuffer* from = nullptr;
-xo::XBuffer* to = nullptr;
+xo::XUntypedBuffer* from = nullptr;
+xo::XUntypedBuffer* to = nullptr;
 void move_owner_handler() {
     ++handler_calls;
     *to = std::move(*from);
@@ -50,15 +50,15 @@ struct ScalarRoot {
     xo::XString blocker;
     xo::XVector<ScalarChild> children;
 };
-XOFFSET_RECORD_DERIVED(ScalarChild, (), numbers, bytes)
-XOFFSET_RECORD_DERIVED(ScalarRoot, (), numbers, bytes, reals, blocker, children)
-XOFFSET_REGISTER_SCHEMA_NAME(ScalarRoot, "test.v4.scalar-resize.v1")
+XBUFFER_RECORD_DERIVED(ScalarChild, (), numbers, bytes)
+XBUFFER_RECORD_DERIVED(ScalarRoot, (), numbers, bytes, reals, blocker, children)
+XBUFFER_REGISTER_SCHEMA_NAME(ScalarRoot, "test.v4.scalar-resize.v1")
 namespace {
 void need(bool value, const char* what) { if (!value) throw std::runtime_error(what); }
 auto policy(std::size_t maximum = 16u << 20) {
-    return xo::XBuffer::maximum_capacity(maximum).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(maximum).with_growth(xo::XGrowPolicy::Automatic);
 }
-auto make_buffer(std::size_t initial = 1u << 20) { return xo::XBuffer::create<ScalarRoot>(initial, policy()); }
+auto make_buffer(std::size_t initial = 1u << 20) { return xo::XUntypedBuffer::create<ScalarRoot>(initial, policy()); }
 template<class T> auto descriptor(const T& value) {
     static_assert(sizeof(T) == 12);
     std::array<unsigned char, 12> bytes{}; std::memcpy(bytes.data(), &value, 12); return bytes;
@@ -83,16 +83,16 @@ bool has_hole(const xo::XBufferCore& b, const void* p, std::uint32_t bytes) {
     for (auto [o, n] : holes(b)) if (o == offset && n == bytes) return true;
     return false;
 }
-void roundtrip(xo::XBuffer& b) {
+void roundtrip(xo::XUntypedBuffer& b) {
     const auto n = values(b.root<ScalarRoot>().numbers);
     const auto v = values(b.root<ScalarRoot>().bytes);
-    auto loaded = xo::XBuffer::load_verified<ScalarRoot>(b.save_verified<ScalarRoot>(), policy());
+    auto loaded = xo::XUntypedBuffer::load_verified<ScalarRoot>(b.save_verified<ScalarRoot>(), policy());
     need(values(loaded.root<ScalarRoot>().numbers) == n && values(loaded.root<ScalarRoot>().bytes) == v,
          "scalar roundtrip bytes");
     auto& root = loaded.root<ScalarRoot>();
     const auto old = root.numbers.size(); root.numbers.resize(old + 7);
     for (unsigned i = old; i != root.numbers.size(); ++i) need(root.numbers[i] == 0, "loaded suffix not initialized");
-    auto again = xo::XBuffer::load_verified<ScalarRoot>(loaded.save_verified<ScalarRoot>(), policy());
+    auto again = xo::XUntypedBuffer::load_verified<ScalarRoot>(loaded.save_verified<ScalarRoot>(), policy());
     need(values(again.root<ScalarRoot>().numbers) == values(root.numbers), "loaded mutation contents");
 }
 void physical_tail_and_required_initialization() {
@@ -142,12 +142,12 @@ void fill_alias_and_nested_default_keep_existing_semantics() {
     root.children.resize(8);
     for (unsigned i = 5; i != 8; ++i)
         need(root.children[i].numbers.empty() && root.children[i].numbers.is_bound(), "nontrivial default path");
-    auto loaded = xo::XBuffer::load_verified<ScalarRoot>(b.save_verified<ScalarRoot>(), policy());
+    auto loaded = xo::XUntypedBuffer::load_verified<ScalarRoot>(b.save_verified<ScalarRoot>(), policy());
     need(values(loaded.root<ScalarRoot>().children[4].numbers) == values(root.children[4].numbers), "nested reload");
     roundtrip(b);
 }
 void fixed_and_vm_failure_strong_guarantee() {
-    auto fixed = xo::XBuffer::create<ScalarRoot>(32768, xo::XBuffer::maximum_capacity(32768));
+    auto fixed = xo::XUntypedBuffer::create<ScalarRoot>(32768, xo::XUntypedBuffer::maximum_capacity(32768));
     auto& v = fixed.root<ScalarRoot>().numbers; v.resize(4, 17u);
     const auto old = descriptor(v); bool caught = false;
     try { v.resize(32768); } catch (const xo::XBadAlloc&) { caught = true; }
@@ -189,7 +189,7 @@ void new_handler_owner_move_during_failed_tail_growth() {
         std::cout << "new-handler Core move: skipped (exception messages bypass operator new)\n";
         return;
     }
-    auto source = make_buffer(4096); xo::XBuffer receiver;
+    auto source = make_buffer(4096); xo::XUntypedBuffer receiver;
     auto& v = source.root<ScalarRoot>().numbers; v.resize(4, 57u);
     const auto d = descriptor(v); const auto content = values(v);
     host_failure::from = &source; host_failure::to = &receiver; host_failure::handler_calls = 0;

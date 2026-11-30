@@ -1,5 +1,5 @@
 // Device mesh demo: the deterministic random stream, generated text, and
-// container operations with one spelling for both models (XOffset and
+// container operations with one spelling for both models (XBuffer and
 // std::). OWNER: types thread.
 //
 // Determinism: every draw is its own statement (the order in which a

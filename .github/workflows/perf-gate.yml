@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 40
     env:
       # Same pinned images as ci.yml.
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
       CEREAL_COMMIT: ebef1e929807629befafbb2918ea1a08c7194554  # v1.3.2, as in the formal harness
       WORK: ${{ github.workspace }}/build/perf-gate
 
@@ -121,7 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ matrix.compiler }}" = gcc16 ]; then
-            IMAGE=$XOFFSET_GCC_IMAGE
+            IMAGE=$XBUFFER_GCC_IMAGE
           else
             IMAGE=$(python3 -c 'import json; print(json.load(open("toolchains/vm-validation.json"))["profiles"]["linux-p2996"]["image"])')
           fi

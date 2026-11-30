@@ -10,10 +10,10 @@
 #include <string>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Player {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     Player(Allocator alloc)
         : name(alloc), items(alloc) {}
@@ -24,8 +24,8 @@ struct Player {
     XString name;
     XVector<int32_t> items;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(Player, (), id, level, name, items)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(Player, (), id, level, name, items)
 #endif
 
 // ============================================================================
@@ -35,7 +35,7 @@ bool test_basic_handle() {
     std::cout << "\n[TEST] Basic XHandle creation and access\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(4096);
+    XUntypedBuffer buffer(4096);
     auto player = buffer.make_handle<Player>();
 
     player->id = 42;
@@ -70,7 +70,7 @@ bool test_handle_survives_grow() {
 
     // Pinned storage: grow() keeps the address (a movable slot does not; see
     // test_handle_relocates_on_movable_grow).
-    XBuffer buffer(1024, XBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY)
+    XUntypedBuffer buffer(1024, XUntypedBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY)
         .with_storage(XStorage::Pinned));
     assert(buffer.storage_kind() == XStorageKind::Vm && buffer.address_stable());
     auto player = buffer.make_handle<Player>();
@@ -117,7 +117,7 @@ bool test_handle_relocates_on_movable_grow() {
     std::cout << "\n[TEST] XHandle re-resolves after a movable grow()\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(1024);
+    XUntypedBuffer buffer(1024);
     if (XBufferCore::SLOT_MAX == 0) {
         std::cout << "  slots disabled at build time ... [SKIP]\n";
         return true;
@@ -159,7 +159,7 @@ bool test_handle_survives_shrink() {
     std::cout << "\n[TEST] XHandle survives shrink_to_fit()\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(128 * 1024);
+    XUntypedBuffer buffer(128 * 1024);
     auto player = buffer.make_handle<Player>();
     player->id = 77;
     player->name = "BeforeShrink";
@@ -195,14 +195,14 @@ bool test_handle_survives_compact() {
     std::cout << "\n[TEST] XHandle with compact()\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(8192);
+    XUntypedBuffer buffer(8192);
     auto player = buffer.make_handle<Player>();
     player->id = 55;
     player->name = "BeforeCompact";
     player->items.push_back(100);
     player->items.push_back(200);
 
-    XBuffer compacted = XCompactor::compact<Player>(buffer);
+    XUntypedBuffer compacted = XCompactor::compact<Player>(buffer);
     auto player2 = XHandle<Player>(compacted);
     assert(player2->id == 55);
     assert(std::string(player2->name.c_str()) == "BeforeCompact");
@@ -219,7 +219,7 @@ bool test_epoch_cache_efficiency() {
     std::cout << "\n[TEST] Epoch cache O(1) efficiency\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(4096);
+    XUntypedBuffer buffer(4096);
     auto player = buffer.make_handle<Player>();
     player->id = 1;
 
@@ -250,7 +250,7 @@ bool test_handle_existing() {
     std::cout << "\n[TEST] handle() for existing objects\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(4096);
+    XUntypedBuffer buffer(4096);
     auto* raw = buffer.make<Player>();
     raw->id = 123;
     raw->name = "RawCreated";
@@ -270,7 +270,7 @@ bool test_root_api() {
     std::cout << "\n[TEST] root() and has_root() API\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(4096);
+    XUntypedBuffer buffer(4096);
     assert(!buffer.has_root<Player>());
     std::cout << "  Test 7.1: has_root() false before make ... [OK]\n";
 
@@ -294,7 +294,7 @@ bool test_handle_serialization() {
     std::cout << "\n[TEST] Handles with serialization round-trip\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer buffer(4096);
+    XUntypedBuffer buffer(4096);
     auto player = buffer.make_handle<Player>();
     player->id = 42;
     player->name = "Serialized";
@@ -304,7 +304,7 @@ bool test_handle_serialization() {
     std::string data = buffer.save();
     std::cout << "  Serialized: " << data.size() << " bytes\n";
 
-    XBuffer loaded = XBuffer::load_unverified(data);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(data);
     auto& lp = loaded.unsafe_root<Player>();
 
     assert(lp.id == 42);

@@ -6,14 +6,14 @@ maintainer after validation and the release PR pass (pushing tags from automated
 
 ## 1. Version numbers
 
-- `XOFFSET_VERSION` at the repository root is the only version source: `MAJOR.MINOR.PATCH`, plus
+- `XBUFFER_VERSION` at the repository root is the only version source: `MAJOR.MINOR.PATCH`, plus
   `-(alpha|beta|preview|rc).N` for prereleases, no leading zeros. CMake and the packaging tools fail on a
   malformed value.
-- `xoffset_version.hpp` carries the same version as macros (`XOFFSET_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
+- `xbuffer_version.hpp` carries the same version as macros (`XBUFFER_VERSION_MAJOR`, `_MINOR`, `_PATCH`,
   `_PRERELEASE`, `_STRING` and the detail prerelease code: alpha 1, beta 2, preview 3, rc 4, stable 9,
   times 1000000 plus the number). It is checked in, not generated; CMake configure, the `meta` step of
   `tools/local_validate.sh` and `tools/prepare_release.py` (create, audit, pack-prefix) refuse a tree
-  whose header disagrees with `XOFFSET_VERSION`.
+  whose header disagrees with `XBUFFER_VERSION`.
 - The tag is `v` plus the version, annotated, on the merge commit of the release PR. Legacy
   `v1.0.0` and `v2.0-*` tags belong to older prototype implementations. The pre-public internal V2
   iterations are tagged `internal-3.0.0` to `internal-4.3.0` (named `v3.0.0`–`v4.3.0` until 2026-11-26,
@@ -35,7 +35,7 @@ final 2.0.0. They are for evaluation: the public API, the wire format and the de
 between previews and in the final 2.0.0, so both ends of a link use the same preview. Each preview
 installs with `exact-full-version-only` matching.
 
-**From the final 2.0.0, the first public stable release of XOffset V2 meant for adoption by outside projects**,
+**From the final 2.0.0, the first public stable release of XBuffer V2 meant for adoption by outside projects**,
 versions follow Semantic Versioning, with the wire format part of the contract:
 
 - **Major** (`X.0.0`): the only releases that may make an incompatible change: a wire or delta format
@@ -77,7 +77,7 @@ merges and releases, report only.
 `tools/perf_gate/x86_columns.sh <slg_bench> <directory> 10` (GCC 16 `-O3`, M scale, native off, one
 process per format per batch, 10 interleaved batches, one pinned core; `D3=1` adds the shared-delta
 rows). `tools/perf_gate/x86_columns.py` pairs ratios by (batch, cycle ≥ 1) and judges the geometric
-mean of xoffset_trusted ÷ rival (the upper bound is printed, not judged; the host is noisy):
+mean of xbuffer_trusted ÷ rival (the upper bound is printed, not judged; the host is noisy):
 
 - Pass ≤ 1.00; warning 1.00–1.05 (run 10 more batches, judge on 20, still a warning goes in the
   release PR); fail > 1.05 (as for the Ir gates).
@@ -91,12 +91,12 @@ scorecard from a tag or commit on any x86-64 Linux with docker, git, python3 and
 - Pinned inputs: the gcc:16 image by digest, zpp_bits v4.7.6, cista v0.16, zstd v1.5.7, lz4 v1.10.0,
   fetched by commit; the `<ref>` tree via `git archive`; `slg_bench.cpp` as one translation unit, `-O3`.
 - Run: M scale, seed 20261021, `SLG_REUSE=1 SLG_CASES=demo`; per batch one native-off process per
-  format, one XOffset `SLG_D3=1` process and one per rival shared encoding; interleaved, pinned to
+  format, one XBuffer `SLG_D3=1` process and one per rival shared encoding; interleaved, pinned to
   `CPU=` (default 2), fresh container per process. A second binary with compression runs one batch for
   zstd-3 bytes (`ZSTD=0` skips it). Compression is not timed.
 - Output: `SCORECARD.md`, `scorecard.json`, `env.json` (commit, image, compiler, flags, binary hashes,
   CPU, load), `raw/`, `rawz/`, `logs/`.
-- Scoring (`tools/perf_gate/scorecard.py`, today's rules): each main cell is xoffset_trusted ÷ the
+- Scoring (`tools/perf_gate/scorecard.py`, today's rules): each main cell is xbuffer_trusted ÷ the
   strongest rival (D cells also against the rival's shared encoding), paired by (batch, cycle ≥ 1).
   **Win < 0.95, tie 0.95–1.05, loss > 1.05.** UL.send is report only, so 19 cells count.
 - About 5 minutes to build and 25 minutes for 8 batches on a 4-core container; build nothing else
@@ -157,7 +157,7 @@ release PR.
 
 Title `Release X.Y.Z`, base `main`, version and docs only:
 
-1. Set `XOFFSET_VERSION` and, in the same commit, the macros of `xoffset_version.hpp` (all six;
+1. Set `XBUFFER_VERSION` and, in the same commit, the macros of `xbuffer_version.hpp` (all six;
    `python3 tools/prepare_release.py check-closure --source-dir .` names any that disagree).
 2. `CHANGELOG.md`: move `## Unreleased` under `## X.Y.Z: <theme>` with two or three sentences of scope,
    and leave an empty `## Unreleased` above it. Keep entries short.
@@ -168,17 +168,17 @@ Title `Release X.Y.Z`, base `main`, version and docs only:
 
    ```sh
    python3 tools/prepare_release.py create --source-dir . --out build/release-source
-   cp build/release-source/xoffsetdatastructure-X.Y.Z.manifest.json SOURCE_MANIFEST.json
+   cp build/release-source/xbuffer-X.Y.Z.manifest.json SOURCE_MANIFEST.json
    python3 tools/prepare_release.py audit \
-     --archive build/release-source/xoffsetdatastructure-X.Y.Z.tar.gz \
-     --manifest build/release-source/xoffsetdatastructure-X.Y.Z.manifest.json \
+     --archive build/release-source/xbuffer-X.Y.Z.tar.gz \
+     --manifest build/release-source/xbuffer-X.Y.Z.manifest.json \
      --checksums build/release-source/SHA256SUMS
    ```
 
 5. Run `tools/local_validate.sh --steps gcc,p2996`, then one storage install:
 
    ```sh
-   cmake -S . -B build/release-storage -DXOFFSET_STORAGE_ONLY=ON -DXOFFSET_BUILD_TESTS=OFF \
+   cmake -S . -B build/release-storage -DXBUFFER_STORAGE_ONLY=ON -DXBUFFER_BUILD_TESTS=OFF \
      -DCMAKE_INSTALL_PREFIX=$PWD/build/release-storage-prefix
    cmake --build build/release-storage && cmake --install build/release-storage
    python3 tools/prepare_release.py pack-prefix --prefix build/release-storage-prefix \
@@ -194,7 +194,7 @@ section 3 on the new head.
 
 ```sh
 git fetch origin main
-git tag -a vX.Y.Z <commit> -m "XOffset vX.Y.Z"
+git tag -a vX.Y.Z <commit> -m "XBuffer vX.Y.Z"
 git push origin vX.Y.Z
 ```
 

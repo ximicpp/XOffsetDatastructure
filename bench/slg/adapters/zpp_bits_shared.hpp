@@ -1,6 +1,6 @@
 // SLG prototype, demo case set, keys D* for zpp_bits (4.0 W1, 2026-11-12): the
-// rival's shared encoding, the same server work split as XOffset's D3
-// (xoffset_runner.hpp, "D3 prototype") with whole-record zpp_bits bodies.
+// rival's shared encoding, the same server work split as XBuffer's D3
+// (xbuffer_runner.hpp, "D3 prototype") with whole-record zpp_bits bodies.
 //
 // Server, once per tick (D*.pub): every unit the world changed that some view
 // holds is brought up to date in the server's image of it (the members its
@@ -10,7 +10,7 @@
 // and units that enter a view without a change are encoded on their first use
 // in the tick (out of line), once. Which view holds what is the tracker every
 // format shares (ViewTracker, DeltaPlan); the holder count follows the same
-// rule as XOffset's D3 (+1 on an enter sent, -1 on a leave).
+// rule as XBuffer's D3 (+1 on an enter sent, -1 on a leave).
 //
 // Server, per delivery (D*.send): the message is
 //     int64 request_id, int64 tick,
@@ -395,7 +395,7 @@ private:
     Arena arena_;
     Out msg_;
     int64_t tick_ = -1;
-    int32_t ucap_ = 0, mcap_ = 0;   // view capacity, as XOffset's D3 views
+    int32_t ucap_ = 0, mcap_ = 0;   // view capacity, as XBuffer's D3 views
 };
 #undef SLG_ZS_PREFETCH
 #undef SLG_ZS_PREFETCH_WRITE

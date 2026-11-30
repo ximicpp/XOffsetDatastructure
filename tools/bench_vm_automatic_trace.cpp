@@ -14,7 +14,7 @@ inline void emit(const char* name, std::uint64_t a, std::uint64_t b,
     events.push_back({name, operation, lane, a, b, c, d});
 }
 }
-#define XOFFSET_BENCH_VM 1
+#define XBUFFER_BENCH_VM 1
 #define main historical_benchmark_main
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wreturn-type"
@@ -22,8 +22,8 @@ inline void emit(const char* name, std::uint64_t a, std::uint64_t b,
 #pragma clang diagnostic pop
 #undef main
 
-#ifndef XOFFSET_TRACE_DIAGNOSTIC
-#define XOFFSET_TRACE_DIAGNOSTIC 0
+#ifndef XBUFFER_TRACE_DIAGNOSTIC
+#define XBUFFER_TRACE_DIAGNOSTIC 0
 #endif
 
 // Identical member layout to the historical FollowupRoot, including unused rows.
@@ -33,7 +33,7 @@ struct AutomaticTraceRoot {
     XVector<std::uint32_t> other;
     XVector<XVector<std::uint32_t>> rows;
 };
-XOFFSET_REGISTER_SCHEMA_NAME(AutomaticTraceRoot, "bench.vm-automatic-trace.Root.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(AutomaticTraceRoot, "bench.vm-automatic-trace.Root.v1")
 
 namespace automatic_trace {
 struct Config {
@@ -66,7 +66,7 @@ std::vector<Op> make_trace(const Config& c, std::uint64_t& checksum,
     return ops;
 }
 
-std::uint64_t offset(const XBuffer& b, const void* p) {
+std::uint64_t offset(const XUntypedBuffer& b, const void* p) {
     return p ? static_cast<const char*>(p) - b.data() : 0;
 }
 std::uint64_t physical_bytes(const void* p) {
@@ -79,11 +79,11 @@ void run(const Config& c) {
     std::uint64_t trace_checksum = root_marker, semantic_checksum = root_marker;
     std::vector<std::uint32_t> expected_other;
     const auto ops = make_trace(c, trace_checksum, expected_other);
-    if constexpr (XOFFSET_TRACE_DIAGNOSTIC) vm_trace::events.reserve(1000000);
-    auto config = XBuffer::maximum_capacity(c.maximum);
+    if constexpr (XBUFFER_TRACE_DIAGNOSTIC) vm_trace::events.reserve(1000000);
+    auto config = XUntypedBuffer::maximum_capacity(c.maximum);
     if (c.mode == "automatic") config = config.with_growth(XGrowPolicy::Automatic);
     auto setup_start = Clock::now();
-    XBuffer b(c.mode == "preallocated" ? c.maximum : c.initial, config);
+    XUntypedBuffer b(c.mode == "preallocated" ? c.maximum : c.initial, config);
     auto* root = b.make<AutomaticTraceRoot>(); root->marker = root_marker;
     const auto setup_ms = milliseconds(setup_start, Clock::now());
     const auto initial_logical = b.get_size();
@@ -91,10 +91,10 @@ void run(const Config& c) {
     const auto address = b.get_address();
     std::uint64_t retries = 0, observed_growth = 0, seen_secondary = 0, retired_values_checked = 0;
     auto start = Clock::now();
-    if constexpr (XOFFSET_TRACE_DIAGNOSTIC) vm_trace::active = true;
+    if constexpr (XBUFFER_TRACE_DIAGNOSTIC) vm_trace::active = true;
     for (std::size_t i = 0; i < ops.size(); ++i) {
         const auto& op = ops[i];
-        if constexpr (XOFFSET_TRACE_DIAGNOSTIC) { vm_trace::operation = i; vm_trace::lane = op.kind; }
+        if constexpr (XBUFFER_TRACE_DIAGNOSTIC) { vm_trace::operation = i; vm_trace::lane = op.kind; }
         auto& vector = op.kind == 0 ? root->values : root->other;
         if (op.kind == 2) {
             for (std::size_t j = 0; j < vector.size(); ++j) {
@@ -111,7 +111,7 @@ void run(const Config& c) {
             catch (const XBadAlloc&) {
                 require(c.mode == "explicit", "non-explicit execution required retry");
                 ++retries;
-                if constexpr (XOFFSET_TRACE_DIAGNOSTIC)
+                if constexpr (XBUFFER_TRACE_DIAGNOSTIC)
                     vm_trace::emit("caller_retry", b.get_size(), b.arena()->used_end, vector.size(), vector.capacity());
                 require(b.get_size() < b.maximum_capacity(), "explicit hard capacity exhausted");
                 require(b.grow(std::min(b.get_size(), b.maximum_capacity() - b.get_size())), "explicit hard capacity exhausted");
@@ -120,7 +120,7 @@ void run(const Config& c) {
         if (op.kind == 1) ++seen_secondary;
         if (b.get_size() != previous) ++observed_growth;
     }
-    if constexpr (XOFFSET_TRACE_DIAGNOSTIC) vm_trace::active = false;
+    if constexpr (XBUFFER_TRACE_DIAGNOSTIC) vm_trace::active = false;
     auto elapsed_ms = milliseconds(start, Clock::now());
     require(b.get_address() == address, "base address changed");
     auto verify = [&](const AutomaticTraceRoot& r, bool mix_values) {
@@ -155,10 +155,10 @@ void run(const Config& c) {
     const auto accessible = b.accessible_bytes();
     const auto memory = memory_now();
     auto wire = b.save_verified<AutomaticTraceRoot>();
-    auto loaded = XBuffer::load_verified<AutomaticTraceRoot>(wire);
+    auto loaded = XUntypedBuffer::load_verified<AutomaticTraceRoot>(wire);
     verify(loaded.root<AutomaticTraceRoot>(), false);
     std::cout << std::setprecision(17) << "{\"mode\":" << json_string(c.mode)
-        << ",\"diagnostic\":" << (XOFFSET_TRACE_DIAGNOSTIC ? "true" : "false")
+        << ",\"diagnostic\":" << (XBUFFER_TRACE_DIAGNOSTIC ? "true" : "false")
         << ",\"count\":" << c.count << ",\"initial\":" << c.initial << ",\"maximum\":" << c.maximum
         << ",\"cadence\":" << c.cadence << ",\"burst\":" << c.burst << ",\"lifetime\":" << c.lifetime
         << ",\"operations\":" << ops.size() << ",\"trace_checksum\":" << trace_checksum

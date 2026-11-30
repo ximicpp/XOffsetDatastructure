@@ -1,14 +1,14 @@
-// Schema evolution, conversion core (xoffset_evolution.hpp): one case per row
+// Schema evolution, conversion core (xbuffer_evolution.hpp): one case per row
 // of the rule table, hooks and `handles`, enum checks, keyed containers,
 // optional fields, one-of fields, capacity, the plan text, and that every converted object
 // saves to a wire its own version verifies.
-#include "../xoffset_evolution.hpp"
+#include "../xbuffer_evolution.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 int failures = 0;
@@ -86,10 +86,10 @@ struct Player {
 };
 } // namespace v2
 
-XOFFSET_REGISTER_SCHEMA_NAME(v1::Player, "test.evolution.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(v2::Player, "test.evolution.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(v1::Player, "test.evolution.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(v2::Player, "test.evolution.Player")
 
-template <> struct XOffsetDatastructure::xevolve<v1::Player, v2::Player> {
+template <> struct xbuffer::xevolve<v1::Player, v2::Player> {
     static constexpr std::string_view handles[] = {"gold", "nick", "display_name"};
     static void upgrade(const v1::Player& from, v2::Player& to, XEvolveContext& ctx) {
         to.gold = ctx.widen<std::int64_t>(from.gold);
@@ -104,7 +104,7 @@ template <> struct XOffsetDatastructure::xevolve<v1::Player, v2::Player> {
 };
 
 // A nested hook: durability defaults to 100 when an old item arrives.
-template <> struct XOffsetDatastructure::xevolve<v1::Item, v2::Item> {
+template <> struct xbuffer::xevolve<v1::Item, v2::Item> {
     static void upgrade(const v1::Item&, v2::Item& to, XEvolveContext&) { to.durability = 100; }
     static void downgrade(const v2::Item&, v1::Item&, XEvolveContext&) {}
 };
@@ -118,8 +118,8 @@ static_assert(!detail::evolve::block_copy<v1::Item, v2::Item>());
 // digest can.
 namespace swap_a { struct S { std::int32_t hp; std::int32_t mp; }; }
 namespace swap_b { struct S { std::int32_t mp; std::int32_t hp; }; }
-XOFFSET_REGISTER_SCHEMA_NAME(swap_a::S, "test.evolution.Swap")
-XOFFSET_REGISTER_SCHEMA_NAME(swap_b::S, "test.evolution.Swap")
+XBUFFER_REGISTER_SCHEMA_NAME(swap_a::S, "test.evolution.Swap")
+XBUFFER_REGISTER_SCHEMA_NAME(swap_b::S, "test.evolution.Swap")
 static_assert(wire_schema_hash_v<swap_a::S>() == wire_schema_hash_v<swap_b::S>());
 static_assert(schema_name_digest_v<swap_a::S> != schema_name_digest_v<swap_b::S>);
 static_assert(!detail::evolve::block_copy<swap_a::S, swap_b::S>());
@@ -146,8 +146,8 @@ struct Hero {
     std::int64_t added;
 };
 }
-XOFFSET_REGISTER_SCHEMA_NAME(opt_a::Hero, "test.evolution.OptionalHero")
-XOFFSET_REGISTER_SCHEMA_NAME(opt_b::Hero, "test.evolution.OptionalHero")
+XBUFFER_REGISTER_SCHEMA_NAME(opt_a::Hero, "test.evolution.OptionalHero")
+XBUFFER_REGISTER_SCHEMA_NAME(opt_b::Hero, "test.evolution.OptionalHero")
 static_assert(!detail::evolve::block_copy<XOptional<opt_a::Stats>, XOptional<opt_b::Stats>>());
 static_assert(detail::evolve::block_copy<XOptional<opt_a::Stats>, XOptional<opt_a::Stats>>());
 
@@ -180,8 +180,8 @@ struct Hero {
     XVariant<std::uint8_t, std::uint16_t> wide;
 };
 }
-XOFFSET_REGISTER_SCHEMA_NAME(var_a::Hero, "test.evolution.VariantHero")
-XOFFSET_REGISTER_SCHEMA_NAME(var_b::Hero, "test.evolution.VariantHero")
+XBUFFER_REGISTER_SCHEMA_NAME(var_a::Hero, "test.evolution.VariantHero")
+XBUFFER_REGISTER_SCHEMA_NAME(var_b::Hero, "test.evolution.VariantHero")
 static_assert(var_a::Event::storage_size == 8 && var_b::Event::storage_size == 12);
 static_assert(detail::evolve::kind_of<var_a::Event>() == detail::evolve::Kind::variant);
 static_assert(detail::evolve::convertible<var_a::Event, var_b::Event>());
@@ -196,9 +196,9 @@ static_assert(detail::evolve::has_enum<WithEnum>());
 // reordered and widened, which the default rules cannot convert.
 namespace hook_a { struct Box { std::int32_t id; XVariant<std::int32_t, float> v; }; }
 namespace hook_b { struct Box { std::int32_t id; XVariant<float, std::int64_t> v; }; }
-XOFFSET_REGISTER_SCHEMA_NAME(hook_a::Box, "test.evolution.VariantBox")
-XOFFSET_REGISTER_SCHEMA_NAME(hook_b::Box, "test.evolution.VariantBox")
-template <> struct XOffsetDatastructure::xevolve<XVariant<std::int32_t, float>, XVariant<float, std::int64_t>> {
+XBUFFER_REGISTER_SCHEMA_NAME(hook_a::Box, "test.evolution.VariantBox")
+XBUFFER_REGISTER_SCHEMA_NAME(hook_b::Box, "test.evolution.VariantBox")
+template <> struct xbuffer::xevolve<XVariant<std::int32_t, float>, XVariant<float, std::int64_t>> {
     static void upgrade(const XVariant<std::int32_t, float>& from, XVariant<float, std::int64_t>& to,
                         XEvolveContext&) {
         if (const auto* i = from.get_if<std::int32_t>()) to = std::int64_t{*i};
@@ -210,8 +210,8 @@ template <> struct XOffsetDatastructure::xevolve<XVariant<std::int32_t, float>, 
 // a key copied outside every payload could not hold them).
 namespace keys_a { struct K { XMap<XString, std::int32_t> by_name; XSet<XString> names; }; }
 namespace keys_b { struct K { XSet<XString> names; std::int32_t extra; XMap<XString, std::int32_t> by_name; }; }
-XOFFSET_REGISTER_SCHEMA_NAME(keys_a::K, "test.evolution.Keys")
-XOFFSET_REGISTER_SCHEMA_NAME(keys_b::K, "test.evolution.Keys")
+XBUFFER_REGISTER_SCHEMA_NAME(keys_a::K, "test.evolution.Keys")
+XBUFFER_REGISTER_SCHEMA_NAME(keys_b::K, "test.evolution.Keys")
 
 namespace {
 
@@ -245,17 +245,17 @@ void fill_v1(v1::Player& p) {
 }
 
 template <typename T>
-TypedXBuffer<T> reload(TypedXBuffer<T>& b) {
+XBuffer<T> reload(XBuffer<T>& b) {
     // Defense in depth: the converted object saves to a compact wire that its
     // own version verifies.
-    return TypedXBuffer<T>::load_verified(b.save_compact());
+    return XBuffer<T>::load_verified(b.save_compact());
 }
 
 void upgrade_rules() {
-    auto src = TypedXBuffer<v1::Player>::create(1 << 14);
+    auto src = XBuffer<v1::Player>::create(1 << 14);
     fill_v1(src.plain_root());
     auto wire = src.save_compact();
-    auto received = TypedXBuffer<v1::Player>::load_verified(wire);  // the old version, fully verified
+    auto received = XBuffer<v1::Player>::load_verified(wire);  // the old version, fully verified
 
     auto up = evolve<v2::Player>(received);
     auto checked = reload(up);
@@ -282,7 +282,7 @@ void upgrade_rules() {
     CHECK(checked.save_compact() == up.save_compact());
 }
 
-v2::Player& make_v2(TypedXBuffer<v2::Player>& b) {
+v2::Player& make_v2(XBuffer<v2::Player>& b) {
     auto& p = b.plain_root();
     p.name = "server";
     p.level = 7;
@@ -301,7 +301,7 @@ v2::Player& make_v2(TypedXBuffer<v2::Player>& b) {
 }
 
 void downgrade_rules() {
-    auto src = TypedXBuffer<v2::Player>::create(1 << 14);
+    auto src = XBuffer<v2::Player>::create(1 << 14);
     make_v2(src);
     auto down = evolve<v1::Player>(src);
     auto checked = reload(down);
@@ -342,7 +342,7 @@ void downgrade_rules() {
 
 void round_trip_and_base() {
     // Downgrade then upgrade: every field both versions have comes back.
-    auto src = TypedXBuffer<v2::Player>::create(1 << 14);
+    auto src = XBuffer<v2::Player>::create(1 << 14);
     auto& orig = make_v2(src);
     auto down = evolve<v1::Player>(src);
     auto back = evolve<v2::Player>(down);
@@ -360,14 +360,14 @@ void round_trip_and_base() {
 }
 
 void identity_is_compact_copy() {
-    auto src = TypedXBuffer<v1::Player>::create(1 << 14);
+    auto src = XBuffer<v1::Player>::create(1 << 14);
     fill_v1(src.plain_root());
     auto same = evolve<v1::Player>(src);
     CHECK(same.save_compact() == src.save_compact());
 }
 
 void capacity_limit() {
-    auto src = TypedXBuffer<v1::Player>::create(1 << 16);
+    auto src = XBuffer<v1::Player>::create(1 << 16);
     fill_v1(src.plain_root());
     for (int i = 0; i < 400; ++i) src.plain_root().bag.emplace_back().label = std::string(64, 'x');
     XEvolveOptions o;
@@ -377,7 +377,7 @@ void capacity_limit() {
 }
 
 void swapped_fields_by_name() {
-    auto a = TypedXBuffer<swap_a::S>::create();
+    auto a = XBuffer<swap_a::S>::create();
     a.plain_root().hp = 1;
     a.plain_root().mp = 2;
     auto b = evolve<swap_b::S>(a);
@@ -385,7 +385,7 @@ void swapped_fields_by_name() {
 }
 
 void long_string_keys() {
-    auto a = TypedXBuffer<keys_a::K>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    auto a = XBuffer<keys_a::K>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
     const std::string long_key(100, 'k');
     a.plain_root().by_name[long_key] = 7;
     a.plain_root().by_name["s"] = 1;
@@ -399,7 +399,7 @@ void long_string_keys() {
 }
 
 void optional_fields() {
-    auto a = TypedXBuffer<opt_a::Hero>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    auto a = XBuffer<opt_a::Hero>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
     const std::string long_title(40, 't');  // a heap block
     {
         auto& h = a.plain_root();
@@ -426,7 +426,7 @@ void optional_fields() {
     a.plain_root().title.reset();
     auto c = evolve<opt_b::Hero>(a);
     CHECK(!c.plain_root().stats && c.plain_root().stats->hp == 0 && !c.plain_root().title);
-    auto saved = TypedXBuffer<opt_b::Hero>::load(c.save_verified());
+    auto saved = XBuffer<opt_b::Hero>::load(c.save_verified());
     CHECK(!saved.plain_root().stats && saved.plain_root().history.size() == 2);
 
     const std::string plan = evolve_plan<opt_a::Hero, opt_b::Hero>();
@@ -437,8 +437,8 @@ void optional_fields() {
 }
 
 void variant_fields() {
-    const auto cap = XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic);
-    auto a = TypedXBuffer<var_a::Hero>::create(4096, cap);
+    const auto cap = XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic);
+    auto a = XBuffer<var_a::Hero>::create(4096, cap);
     {
         auto& h = a.plain_root();
         h.id = 7;
@@ -466,7 +466,7 @@ void variant_fields() {
         CHECK(r.wide.get_if<std::uint16_t>() && *r.wide.get_if<std::uint16_t>() == 500);
     }
     // The converted object verifies as its own version, and converts back.
-    auto saved = TypedXBuffer<var_b::Hero>::load_verified(b.save_verified(), cap);
+    auto saved = XBuffer<var_b::Hero>::load_verified(b.save_verified(), cap);
     CHECK(saved.plain_root().ev.holds<var_b::Hit>());
     CHECK(evolve<var_a::Hero>(b).save_compact() == evolve<var_a::Hero>(a).save_compact());
 
@@ -506,7 +506,7 @@ void variant_fields() {
     CHECK(plan.find("3: fail (no counterpart)") != std::string::npos);
 
     // A hook converts what the positional default cannot.
-    auto h = TypedXBuffer<hook_a::Box>::create(4096, cap);
+    auto h = XBuffer<hook_a::Box>::create(4096, cap);
     h.plain_root().id = 1;
     h.plain_root().v = std::int32_t(-40);
     auto hb = evolve<hook_b::Box>(h);

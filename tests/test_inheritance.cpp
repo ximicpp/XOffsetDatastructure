@@ -1,7 +1,7 @@
 // ============================================================================
 // Test: Inheritance Support
 // Purpose: Validate that non-virtual inheritance (single, multiple, multi-level)
-//          works correctly with XBuffer make/read/compact cycles.
+//          works correctly with XUntypedBuffer make/read/compact cycles.
 //          Also validates that virtual inheritance and virtual functions are
 //          correctly rejected at compile time.
 // ============================================================================
@@ -9,9 +9,9 @@
 #include <iostream>
 #include <cassert>
 #include <cstring>
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // ============================================================================
 // Test Data Structures
@@ -66,16 +66,16 @@ struct FullCharacter : Entity {
     Stats stats;                    // composition
     XVector<XString> abilities;     // container member
 };
-XOFFSET_RECORD_DERIVED(HasLevel, (), level)
-XOFFSET_RECORD_DERIVED(HasName, (), name)
-XOFFSET_RECORD_DERIVED(HasId, (), id)
-XOFFSET_RECORD_DERIVED(Entity, (), id, name)
-XOFFSET_RECORD_DERIVED(Player, (Entity), level, items)
-XOFFSET_RECORD_DERIVED(Character, (Entity), hp, mp)
-XOFFSET_RECORD_DERIVED(Warrior, (Character), strength, skills)
-XOFFSET_RECORD_DERIVED(MixinPlayer, (HasId, HasName, HasLevel), inventory)
-XOFFSET_RECORD_DERIVED(Stats, (), attack, defense)
-XOFFSET_RECORD_DERIVED(FullCharacter, (Entity), stats, abilities)
+XBUFFER_RECORD_DERIVED(HasLevel, (), level)
+XBUFFER_RECORD_DERIVED(HasName, (), name)
+XBUFFER_RECORD_DERIVED(HasId, (), id)
+XBUFFER_RECORD_DERIVED(Entity, (), id, name)
+XBUFFER_RECORD_DERIVED(Player, (Entity), level, items)
+XBUFFER_RECORD_DERIVED(Character, (Entity), hp, mp)
+XBUFFER_RECORD_DERIVED(Warrior, (Character), strength, skills)
+XBUFFER_RECORD_DERIVED(MixinPlayer, (HasId, HasName, HasLevel), inventory)
+XBUFFER_RECORD_DERIVED(Stats, (), attack, defense)
+XBUFFER_RECORD_DERIVED(FullCharacter, (Entity), stats, abilities)
 
 // ============================================================================
 // Test Functions
@@ -85,7 +85,7 @@ bool test_single_inheritance() {
     std::cout << "\n[TEST] Single Inheritance (Entity -> Player)\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* p = xbuf.make<Player>();
 
     // Write via inherited members
@@ -118,7 +118,7 @@ bool test_multi_level_inheritance() {
     std::cout << "\n[TEST] Multi-level Inheritance (Entity -> Character -> Warrior)\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* w = xbuf.make<Warrior>();
 
     // Entity level
@@ -155,7 +155,7 @@ bool test_multiple_inheritance() {
     std::cout << "\n[TEST] Multiple Inheritance (HasId + HasName + HasLevel -> MixinPlayer)\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* p = xbuf.make<MixinPlayer>();
 
     p->id = 100;
@@ -182,7 +182,7 @@ bool test_mixed_composition_inheritance() {
     std::cout << "\n[TEST] Mixed Composition + Inheritance (Entity -> FullCharacter with Stats)\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* fc = xbuf.make<FullCharacter>();
 
     // Inherited from Entity
@@ -215,7 +215,7 @@ bool test_inheritance_compaction() {
     std::cout << std::string(50, '-') << "\n";
 
     // Create with extra space
-    XBuffer xbuf(16384);
+    XUntypedBuffer xbuf(16384);
     auto* w = xbuf.make<Warrior>();
 
     w->id = 42;
@@ -263,13 +263,13 @@ struct Team {
     XString team_name;
     XVector<Player> members;
 };
-XOFFSET_RECORD_DERIVED(Team, (), team_name, members)
+XBUFFER_RECORD_DERIVED(Team, (), team_name, members)
 
 bool test_inheritance_in_vector() {
     std::cout << "\n[TEST] Inherited types inside XVector\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(16384);
+    XUntypedBuffer xbuf(16384);
     auto* team = xbuf.make<Team>();
     team->team_name = "AlphaSquad";
 
@@ -308,7 +308,7 @@ bool test_multiple_inheritance_compaction() {
     std::cout << "\n[TEST] Multiple Inheritance + Compaction\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* p = xbuf.make<MixinPlayer>();
 
     p->id = 77;
@@ -338,32 +338,32 @@ struct HasVirtual { virtual void foo() {} int x; };
 struct DerivedVirtual : HasVirtual { int y; };
 struct BadBase { std::string name; };
 struct DerivedBad : BadBase { int x; };
-XOFFSET_RECORD_DERIVED(BadBase, (), name)
-XOFFSET_RECORD_DERIVED(DerivedBad, (BadBase), x)
+XBUFFER_RECORD_DERIVED(BadBase, (), name)
+XBUFFER_RECORD_DERIVED(DerivedBad, (BadBase), x)
 
 bool test_safety_validation() {
     std::cout << "\n[TEST] Safety Validation (compile-time checks)\n";
     std::cout << std::string(50, '-') << "\n";
 
     // These should all be SAFE
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Entity>,      "Entity should be safe");
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Player>,       "Player (single inherit) should be safe");
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Character>,    "Character should be safe");
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Warrior>,      "Warrior (multi-level) should be safe");
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<MixinPlayer>,  "MixinPlayer (multiple inherit) should be safe");
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<FullCharacter>, "FullCharacter (mixed) should be safe");
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Stats>,        "Stats (plain struct) should be safe");
+    static_assert(xbuffer::is_byte_copy_safe_v<Entity>,      "Entity should be safe");
+    static_assert(xbuffer::is_byte_copy_safe_v<Player>,       "Player (single inherit) should be safe");
+    static_assert(xbuffer::is_byte_copy_safe_v<Character>,    "Character should be safe");
+    static_assert(xbuffer::is_byte_copy_safe_v<Warrior>,      "Warrior (multi-level) should be safe");
+    static_assert(xbuffer::is_byte_copy_safe_v<MixinPlayer>,  "MixinPlayer (multiple inherit) should be safe");
+    static_assert(xbuffer::is_byte_copy_safe_v<FullCharacter>, "FullCharacter (mixed) should be safe");
+    static_assert(xbuffer::is_byte_copy_safe_v<Stats>,        "Stats (plain struct) should be safe");
 
     // Virtual functions should be UNSAFE
-    static_assert(!XOffsetDatastructure::is_byte_copy_safe_v<HasVirtual>,
+    static_assert(!xbuffer::is_byte_copy_safe_v<HasVirtual>,
                   "HasVirtual should be unsafe");
 
     // Types inheriting from polymorphic should be UNSAFE
-    static_assert(!XOffsetDatastructure::is_byte_copy_safe_v<DerivedVirtual>,
+    static_assert(!xbuffer::is_byte_copy_safe_v<DerivedVirtual>,
                   "DerivedVirtual should be unsafe");
 
     // Struct with unsafe members in base should be UNSAFE
-    static_assert(!XOffsetDatastructure::is_byte_copy_safe_v<DerivedBad>,
+    static_assert(!xbuffer::is_byte_copy_safe_v<DerivedBad>,
                   "DerivedBad should be unsafe (base has std::string)");
 
     std::cout << "  static_assert: Entity safe... [OK]\n";
@@ -384,7 +384,7 @@ bool test_safety_validation() {
 
 int main() {
     std::cout << "============================================\n";
-    std::cout << "  XOffsetDatastructure — Inheritance Tests  \n";
+    std::cout << "  XBuffer — Inheritance Tests  \n";
     std::cout << "============================================\n";
 
     bool all_pass = true;

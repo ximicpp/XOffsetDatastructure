@@ -1,4 +1,4 @@
-// A game server built on XOffset, in one process
+// A game server built on XBuffer, in one process
 // (docs/GAME_SERVER_ARCHITECTURE.md).
 //
 // The services of an SLG / MMO back end run here as objects in one program,
@@ -14,10 +14,10 @@
 //     caps the frame size and routes each frame to the shard that owns the
 //     session's player. It never parses a command.
 //   - Logic shards: one thread each. A shard owns its entities (players with
-//     their cities, alliances): each entity is its own TypedXBuffer, used by
+//     their cities, alliances): each entity is its own XBuffer, used by
 //     that thread only, and changed in place (proxies and edit() scopes).
 //     Client commands are read with XReceiver<XLink::from_client>, which the
-//     default XOFFSET_CHECK_UPLINK=1 keeps at the bounds tier or above.
+//     default XBUFFER_CHECK_UPLINK=1 keeps at the bounds tier or above.
 //     Shards talk to each other by posting jobs that carry ids and bytes,
 //     never a reference into another shard's buffer.
 //   - Storage: a key-value store. Saving writes the arena bytes as they are;
@@ -33,8 +33,8 @@
 // shard (the same as moving a player to another server), logout, and a GM
 // inspecting a save.
 #include "game_schema.hpp"
-#include "../../xoffset_handshake.hpp"
-#include "../../xoffset_receiver.hpp"
+#include "../../xbuffer_handshake.hpp"
+#include "../../xbuffer_receiver.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -57,7 +57,7 @@
 
 namespace {
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using game::Building;
 using game::CommandKind;
 
@@ -73,8 +73,8 @@ constexpr int kShards = 4;
 
 // Server-side buffers grow on demand below their limit, so an in-place
 // change never runs out of room.
-XBuffer::MaximumCapacity grow_to(std::size_t bytes) {
-    return XBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity grow_to(std::size_t bytes) {
+    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
 std::mutex g_log_mutex;
@@ -270,7 +270,7 @@ public:
     }
 
     void create_alliance(std::uint64_t alliance_id, std::uint64_t leader_id, const char* name) {
-        auto a = TypedXBuffer<game::Alliance>::create(1024, grow_to(kAllianceLimit));
+        auto a = XBuffer<game::Alliance>::create(1024, grow_to(kAllianceLimit));
         {
             auto r = a.root();
             r.alliance_id() = alliance_id;
@@ -370,7 +370,7 @@ public:
             ++saved;
         }
         for (std::uint64_t alliance_id : dirty_alliances_) {
-            TypedXBuffer<game::Alliance>& a = alliances_.at(alliance_id);
+            XBuffer<game::Alliance>& a = alliances_.at(alliance_id);
             if (a.relayout_advised()) (void)a.relayout();
             a.save_verified_into(out_);
             cluster_.storage.put(key("alliance", alliance_id), out_);
@@ -403,8 +403,8 @@ public:
 
 private:
     struct OwnedPlayer {
-        TypedXBuffer<game::Player> player;
-        TypedXBuffer<game::City> city;
+        XBuffer<game::Player> player;
+        XBuffer<game::City> city;
         XDeltaBaseline player_base;  // what the client holds of each entity
         XDeltaBaseline city_base;
         ClientLink* link = nullptr;  // null: offline
@@ -412,8 +412,8 @@ private:
     };
 
     static OwnedPlayer make_owned() {
-        return OwnedPlayer{TypedXBuffer<game::Player>::create(1024, grow_to(kPlayerLimit)),
-                           TypedXBuffer<game::City>::create(512, grow_to(kCityLimit)), {}, {}, nullptr, false};
+        return OwnedPlayer{XBuffer<game::Player>::create(1024, grow_to(kPlayerLimit)),
+                           XBuffer<game::City>::create(512, grow_to(kCityLimit)), {}, {}, nullptr, false};
     }
 
     OwnedPlayer* find(std::uint64_t player_id) {
@@ -434,7 +434,7 @@ private:
     // Send the client what changed since its baseline: nothing, a small
     // delta, or (for a new baseline) a key delta with the whole state.
     template <typename T>
-    void push(TypedXBuffer<T>& buffer, XDeltaBaseline& base, Stream stream, ClientLink& link) {
+    void push(XBuffer<T>& buffer, XDeltaBaseline& base, Stream stream, ClientLink& link) {
         const XDeltaStats st = buffer.save_delta_into(out_, base);
         if (st.empty) return;
         link.push(Downlink{stream, st.key, out_});
@@ -541,12 +541,12 @@ private:
 
     // Everything below is used by this shard's thread only.
     std::unordered_map<std::uint64_t, OwnedPlayer> players_;
-    std::unordered_map<std::uint64_t, TypedXBuffer<game::Alliance>> alliances_;
+    std::unordered_map<std::uint64_t, XBuffer<game::Alliance>> alliances_;
     std::unordered_set<std::uint64_t> dirty_alliances_;
-    TypedXBuffer<game::ConfigTable> config_ = TypedXBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
+    XBuffer<game::ConfigTable> config_ = XBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
     bool config_ok_ = false;
     XReceiver<XLink::server_peer> peer_rx_{grow_to(kAllianceLimit)};           // storage, other shards
-    XReceiver<XLink::from_client> client_rx_{XBuffer::maximum_capacity(kCommandLimit)};  // client commands
+    XReceiver<XLink::from_client> client_rx_{XUntypedBuffer::maximum_capacity(kCommandLimit)};  // client commands
     std::string out_;  // reused for every save and delta
 };
 
@@ -677,7 +677,7 @@ void Shard::add_member(std::uint64_t alliance_id, std::uint64_t player_id) {
     auto it = alliances_.find(alliance_id);
     bool admitted = false;
     if (it != alliances_.end()) {
-        TypedXBuffer<game::Alliance>& alliance = it->second;
+        XBuffer<game::Alliance>& alliance = it->second;
         admitted = alliance.read([&](const game::Alliance& a) {
             if (a.members.size() >= kMaxAllianceMembers) return false;
             for (std::uint64_t m : a.members)
@@ -794,19 +794,19 @@ private:
     std::string label_;
     std::uint64_t player_id_;
     ClientLink link_;
-    XReceiver<XLink::from_server> rx_{XBuffer::maximum_capacity(kPlayerLimit)};
-    TypedXBuffer<PlayerT> player_ = TypedXBuffer<PlayerT>::create(1024, XBuffer::maximum_capacity(kPlayerLimit));
-    TypedXBuffer<game::City> city_ = TypedXBuffer<game::City>::create(512, XBuffer::maximum_capacity(kCityLimit));
+    XReceiver<XLink::from_server> rx_{XUntypedBuffer::maximum_capacity(kPlayerLimit)};
+    XBuffer<PlayerT> player_ = XBuffer<PlayerT>::create(1024, XUntypedBuffer::maximum_capacity(kPlayerLimit));
+    XBuffer<game::City> city_ = XBuffer<game::City>::create(512, XUntypedBuffer::maximum_capacity(kCityLimit));
     XDeltaCursor player_cursor_;
     XDeltaCursor city_cursor_;
-    TypedXBuffer<game::Command> out_ = TypedXBuffer<game::Command>::create(256, XBuffer::maximum_capacity(kCommandLimit));
+    XBuffer<game::Command> out_ = XBuffer<game::Command>::create(256, XUntypedBuffer::maximum_capacity(kCommandLimit));
     std::string wire_;
 };
 
 // ---- Offline tools: the configuration table and a save of the last release -----
 
 std::string build_config() {
-    auto t = TypedXBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
+    auto t = XBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
     t.root().version() = 7;
     t.edit(
         [](game::ConfigTable& c) {
@@ -827,7 +827,7 @@ std::string build_config() {
 // What the previous release (game_v1) wrote for a player who has not logged
 // in since: v2 servers load it as it is, vip_level reads 0.
 void write_v1_save(KvStore& kv, std::uint64_t player_id, std::uint64_t city_id) {
-    auto p = TypedXBuffer<game_v1::Player>::create(1024, grow_to(kPlayerLimit));
+    auto p = XBuffer<game_v1::Player>::create(1024, grow_to(kPlayerLimit));
     {
         auto r = p.root();
         r.player_id() = player_id;
@@ -840,7 +840,7 @@ void write_v1_save(KvStore& kv, std::uint64_t player_id, std::uint64_t city_id) 
     p.edit([](game_v1::Player& v) { v.heroes.emplace_back().id = 1; }, 64);
     kv.put(key("player", player_id), p.save_verified());
 
-    auto c = TypedXBuffer<game::City>::create(512, grow_to(kCityLimit));
+    auto c = XBuffer<game::City>::create(512, grow_to(kCityLimit));
     {
         auto r = c.root();
         r.city_id() = city_id;

@@ -99,22 +99,22 @@ struct Step {
     std::string device;
 };
 
-// An object of one of the six types in its own XBuffer.
+// An object of one of the six types in its own XUntypedBuffer.
 class Object {
 public:
     Object() = default;
-    Object(TypeId type, XBuffer buffer) noexcept : type_(type), buffer_(std::move(buffer)) {}
+    Object(TypeId type, XUntypedBuffer buffer) noexcept : type_(type), buffer_(std::move(buffer)) {}
 
     TypeId type() const noexcept { return type_; }
-    XBuffer& buffer() noexcept { return buffer_; }
-    const XBuffer& buffer() const noexcept { return buffer_; }
+    XUntypedBuffer& buffer() noexcept { return buffer_; }
+    const XUntypedBuffer& buffer() const noexcept { return buffer_; }
     // The root; T must be the root type of type().
     template <class T>
     T& root() { return buffer_.root<T>(); }
 
 private:
     TypeId type_ = TypeId::Document;
-    XBuffer buffer_;
+    XUntypedBuffer buffer_;
 };
 
 // State 0 of a job: what route[0] builds from the seed. Its trail is
@@ -137,7 +137,7 @@ std::uint64_t content_digest(Object& object);
 Status mutate(Object& object, std::uint64_t seed, const Step& step);
 
 // The reference model: state 0 and mutations 1..upto of `route` rebuilt in
-// plain std:: types (no XOffset) and compared with `object` field by field.
+// plain std:: types (no XBuffer) and compared with `object` field by field.
 // The error names the first field that differs, e.g.
 // "Order.lines[2].qty: 3 != 4".
 Status check_against_model(Object& object, std::uint64_t seed, Scale scale, std::span<const Step> route,

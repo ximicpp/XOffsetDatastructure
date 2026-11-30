@@ -5,7 +5,7 @@
 // with bytes past its used_end, and after a failed reload. The emptied free
 // table is kept and works exactly as a fresh one.
 //
-// That is the reset of a build with XOFFSET_SCRUB_RESET=1 (the _hardened
+// That is the reset of a build with XBUFFER_SCRUB_RESET=1 (the _hardened
 // build of this test). A default build clears nothing: the used payload
 // (header and root) is a fresh one's, the bytes past it are the old
 // content's, and a run after the reset holds the same values as the same run
@@ -18,9 +18,9 @@
 #include <string>
 #include <string_view>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct alignas(8) Item { std::int32_t id{}; std::int32_t value{}; };
 
@@ -31,14 +31,14 @@ struct ResetRoot {
     XVector<Item> items;
     XVector<std::uint64_t> wides;
 };
-XOFFSET_RECORD_DERIVED(Item, (), id, value)
-XOFFSET_RECORD_DERIVED(ResetRoot, (), id, name, names, items, wides)
-XOFFSET_REGISTER_SCHEMA_NAME(ResetRoot, "test.ResetUsedRange")
+XBUFFER_RECORD_DERIVED(Item, (), id, value)
+XBUFFER_RECORD_DERIVED(ResetRoot, (), id, name, names, items, wides)
+XBUFFER_REGISTER_SCHEMA_NAME(ResetRoot, "test.ResetUsedRange")
 
 namespace {
 
 constexpr std::size_t kMax = std::size_t(16) << 20;
-auto cap() { return XBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
+auto cap() { return XUntypedBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
 
 std::string text(std::mt19937& rng, std::size_t length) {
     std::string out;
@@ -63,12 +63,12 @@ void mutate(ResetRoot& r, std::mt19937& rng, int steps) {
 }
 
 // The reset buffer against a fresh one of the same logical size.
-void check_fresh(XBuffer& b, ResetRoot& root) {
+void check_fresh(XUntypedBuffer& b, ResetRoot& root) {
     assert(b.free_block_count() == 0 && b.free_block_bytes() == 0);
-    auto fresh = XBuffer::create<ResetRoot>(b.get_size(), cap());
+    auto fresh = XUntypedBuffer::create<ResetRoot>(b.get_size(), cap());
     assert(fresh.get_size() == b.get_size());
     assert(&root == &b.root<ResetRoot>());
-#if XOFFSET_SCRUB_RESET
+#if XBUFFER_SCRUB_RESET
     assert(std::memcmp(fresh.data(), b.data(), b.get_size()) == 0);
 #else
     assert(b.arena()->used_end == fresh.arena()->used_end);
@@ -84,7 +84,7 @@ int main() {
 
     // Random runs, each followed by a reset; the buffer grows across runs.
     {
-        auto b = XBuffer::create<ResetRoot>(4096, cap());
+        auto b = XUntypedBuffer::create<ResetRoot>(4096, cap());
         for (int run = 0; run < 200; ++run) {
             mutate(b.root<ResetRoot>(), rng, int(rng() % 400));
             auto& root = b.reset<ResetRoot>();
@@ -95,11 +95,11 @@ int main() {
         // run after a reset equals the same run in a fresh buffer.
         const auto seed = rng();
         std::mt19937 a_rng(seed), b_rng(seed);
-        auto other = XBuffer::create<ResetRoot>(b.get_size(), cap());
+        auto other = XUntypedBuffer::create<ResetRoot>(b.get_size(), cap());
         mutate(b.root<ResetRoot>(), a_rng, 500);
         mutate(other.root<ResetRoot>(), b_rng, 500);
         assert(b.free_block_count() == other.free_block_count());
-#if XOFFSET_SCRUB_RESET
+#if XBUFFER_SCRUB_RESET
         assert(b.save_verified<ResetRoot>() == other.save_verified<ResetRoot>());
 #else
         assert(b.save_verified<ResetRoot>().size() == other.save_verified<ResetRoot>().size());
@@ -110,12 +110,12 @@ int main() {
     // An unverified load whose bytes run past used_end: the bytes past it are
     // zeroed at load, so a later reset still exposes nothing.
     {
-        auto src = XBuffer::create<ResetRoot>(4096, cap());
+        auto src = XUntypedBuffer::create<ResetRoot>(4096, cap());
         mutate(src.root<ResetRoot>(), rng, 300);
         std::string bytes = src.save();
         const auto used = bytes.size();
         bytes.append(std::string(5000, '\xcd'));
-        auto b = XBuffer::load_unverified(bytes, cap());
+        auto b = XUntypedBuffer::load_unverified(bytes, cap());
         assert(b.get_size() == bytes.size());
         for (std::size_t i = used; i < b.get_size(); ++i) assert(b.data()[i] == 0);
         auto& root = b.reset<ResetRoot>();
@@ -125,7 +125,7 @@ int main() {
 
     // A failed reload leaves an empty arena; a reset after it is fresh too.
     {
-        auto b = XBuffer::create<ResetRoot>(4096, cap());
+        auto b = XUntypedBuffer::create<ResetRoot>(4096, cap());
         mutate(b.root<ResetRoot>(), rng, 300);
         std::string wire = b.save_verified<ResetRoot>();
         wire[wire.size() / 2] ^= 0x5a;
@@ -139,13 +139,13 @@ int main() {
     // the reset must not leave its summary bit set: the lookup would stop at
     // that empty word and miss a later word's hole, as in a fresh buffer.
     {
-        auto b = XBuffer::create<ResetRoot>(1u << 16, cap());
+        auto b = XUntypedBuffer::create<ResetRoot>(1u << 16, cap());
         auto* before = b.arena()->allocate_aligned(1024, 8);   // bin 127, word 1
         b.arena()->allocate_aligned(64, 8);
         b.arena()->deallocate(before, 1024);
         assert(b.free_block_count() == 1);
         b.reset<ResetRoot>();
-        auto fresh = XBuffer::create<ResetRoot>(b.get_size(), cap());
+        auto fresh = XUntypedBuffer::create<ResetRoot>(b.get_size(), cap());
         for (auto* x : {&b, &fresh}) {
             auto* hole = x->arena()->allocate_aligned(2048, 8); // bin 255, word 3
             x->arena()->allocate_aligned(64, 8);
@@ -164,8 +164,8 @@ int main() {
     // takes the full path and keeps bin 127's storage; the second hole in
     // word 1 reuses that storage, so the second reload takes the fast path.
     {
-        auto b = XBuffer::create<ResetRoot>(1u << 16, cap());
-        const auto wire = XBuffer::create<ResetRoot>(b.get_size(), cap()).save_verified<ResetRoot>();
+        auto b = XUntypedBuffer::create<ResetRoot>(1u << 16, cap());
+        const auto wire = XUntypedBuffer::create<ResetRoot>(b.get_size(), cap()).save_verified<ResetRoot>();
         for (int round = 0; round < 2; ++round) {
             auto* before = b.arena()->allocate_aligned(1024, 8);   // bin 127, word 1
             b.arena()->allocate_aligned(64, 8);
@@ -173,7 +173,7 @@ int main() {
             assert(b.free_block_count() == 1);
             b.reload_verified<ResetRoot>(wire);
         }
-        auto fresh = XBuffer::create<ResetRoot>(b.get_size(), cap());
+        auto fresh = XUntypedBuffer::create<ResetRoot>(b.get_size(), cap());
         fresh.reload_verified<ResetRoot>(wire);
         for (auto* x : {&b, &fresh}) {
             auto* hole = x->arena()->allocate_aligned(2048, 8); // bin 255, word 3

@@ -11,13 +11,13 @@
 
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct BridgeItem {
     int32_t id{0};
     XString label;
 
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Alloc>
     BridgeItem(Alloc alloc) : label(alloc) {}
 #endif
@@ -29,7 +29,7 @@ struct BridgeRoot {
     XVector<XString> tags;
     XVector<BridgeItem> items;
 
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Alloc>
     BridgeRoot(Alloc alloc)
         : owner(alloc), scores(alloc), tags(alloc), items(alloc) {}
@@ -42,24 +42,24 @@ struct BridgeAssocRoot {
     XMap<int32_t, XString> by_id;
     XMap<XString, int32_t> by_name;
 
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Alloc>
     BridgeAssocRoot(Alloc alloc)
         : ids(alloc), names(alloc), by_id(alloc), by_name(alloc) {}
 #endif
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(BridgeItem, (), id, label)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(BridgeItem, (), id, label)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(BridgeRoot, (), owner, scores, tags, items)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(BridgeRoot, (), owner, scores, tags, items)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(BridgeAssocRoot, (), ids, names, by_id, by_name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(BridgeAssocRoot, (), ids, names, by_id, by_name)
 #endif
 
-XOFFSET_REGISTER_SCHEMA_NAME(BridgeRoot, "test.BridgeRoot")
-XOFFSET_REGISTER_SCHEMA_NAME(BridgeAssocRoot, "test.BridgeAssocRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(BridgeRoot, "test.BridgeRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(BridgeAssocRoot, "test.BridgeAssocRoot")
 
 static_assert(sizeof(XString) == 12);
 static_assert(sizeof(XVector<int32_t>) == 12);
@@ -70,7 +70,7 @@ static_assert(is_byte_copy_safe_v<BridgeRoot>);
 static_assert(is_byte_copy_safe_v<BridgeAssocRoot>);
 
 template <typename Member>
-static std::size_t payload_offset(const XBuffer& xbuf, const Member* member) {
+static std::size_t payload_offset(const XUntypedBuffer& xbuf, const Member* member) {
     auto* base = static_cast<const char*>(xbuf.get_address());
     auto* ptr = reinterpret_cast<const char*>(member);
     return static_cast<std::size_t>(ptr - base);
@@ -174,7 +174,7 @@ static void assert_assoc_shape(const BridgeAssocRoot& root) {
 bool test_main_containers_basic() {
     std::cout << "\n[TEST] main containers basic mutation\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<BridgeRoot>();
     populate_root(*root);
     assert_base_shape(*root);
@@ -191,14 +191,14 @@ bool test_main_containers_basic() {
 bool test_main_containers_round_trip() {
     std::cout << "\n[TEST] main containers save/load + verified load\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<BridgeRoot>();
     populate_root(*root);
 
-    XBuffer raw_loaded = XBuffer::load_unverified(xbuf.save());
+    XUntypedBuffer raw_loaded = XUntypedBuffer::load_unverified(xbuf.save());
     assert_base_shape(raw_loaded.unsafe_root<BridgeRoot>());
 
-    auto verified_loaded = TypedXBuffer<BridgeRoot>::load_verified(
+    auto verified_loaded = XBuffer<BridgeRoot>::load_verified(
         xbuf.save_verified<BridgeRoot>());
     assert_base_shape(verified_loaded.plain_root());
 
@@ -209,7 +209,7 @@ bool test_main_containers_round_trip() {
 bool test_main_containers_compaction() {
     std::cout << "\n[TEST] main containers compaction\n";
 
-    XBuffer xbuf(16384);
+    XUntypedBuffer xbuf(16384);
     auto* root = xbuf.make<BridgeRoot>();
     populate_root(*root);
 
@@ -219,7 +219,7 @@ bool test_main_containers_compaction() {
         item.label = ("extra_" + std::to_string(i)).c_str();
     }
 
-    XBuffer compacted = XCompactor::compact<BridgeRoot>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<BridgeRoot>(xbuf);
     auto& restored = compacted.root<BridgeRoot>();
 
     assert_base_shape(restored, 26);
@@ -233,7 +233,7 @@ bool test_main_containers_compaction() {
 bool test_main_containers_assoc_basic() {
     std::cout << "\n[TEST] main containers map/set basic mutation\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<BridgeAssocRoot>();
     populate_assoc_root(*root);
     assert_assoc_shape(*root);
@@ -250,11 +250,11 @@ bool test_main_containers_assoc_basic() {
 bool test_main_containers_assoc_round_trip_and_compaction() {
     std::cout << "\n[TEST] main containers map/set verified load + compaction\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<BridgeAssocRoot>();
     populate_assoc_root(*root);
 
-    auto verified_loaded = TypedXBuffer<BridgeAssocRoot>::load_verified(
+    auto verified_loaded = XBuffer<BridgeAssocRoot>::load_verified(
         xbuf.save_verified<BridgeAssocRoot>());
     assert_assoc_shape(verified_loaded.plain_root());
 
@@ -268,7 +268,7 @@ bool test_main_containers_assoc_round_trip_and_compaction() {
 bool test_main_containers_assoc_rejects_corrupt_map() {
     std::cout << "\n[TEST] main containers verified load rejects corrupt map payload\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<BridgeAssocRoot>();
     populate_assoc_root(*root);
     // "FIVE" is an inline (I1) string with no size_/capacity_ fields; make the
@@ -287,7 +287,7 @@ bool test_main_containers_assoc_rejects_corrupt_map() {
 
     bool threw = false;
     try {
-        (void)TypedXBuffer<BridgeAssocRoot>::load_verified(data);
+        (void)XBuffer<BridgeAssocRoot>::load_verified(data);
     } catch (const XException&) {
         threw = true;
     }
@@ -303,7 +303,7 @@ bool test_main_containers_assoc_rejects_corrupt_map() {
             static_cast<char>(0x80 | (XString::inline_max + 1));
         bool inline_threw = false;
         try {
-            (void)TypedXBuffer<BridgeAssocRoot>::load_verified(inline_data);
+            (void)XBuffer<BridgeAssocRoot>::load_verified(inline_data);
         } catch (const XException&) {
             inline_threw = true;
         }
@@ -314,7 +314,7 @@ bool test_main_containers_assoc_rejects_corrupt_map() {
 }
 
 void test_map_erase_at() {
-    auto buffer = TypedXBuffer<BridgeAssocRoot>::create(8192);
+    auto buffer = XBuffer<BridgeAssocRoot>::create(8192);
     auto& map = buffer.plain_root().by_id;
     assert(map.erase_at(map.end()) == map.end());
     map.try_emplace(1, "one");
@@ -329,7 +329,7 @@ void test_map_erase_at() {
     assert(after_last == map.end());
     assert(map.size() == 1 && map.begin()->first == 1);
 
-    auto round_trip = TypedXBuffer<BridgeAssocRoot>::load(buffer.save_verified());
+    auto round_trip = XBuffer<BridgeAssocRoot>::load(buffer.save_verified());
     const auto& copy = round_trip.plain_root().by_id;
     assert(copy.size() == 1 && copy.begin()->second.view() == "one");
     const auto after_only = map.erase_at(map.begin());
@@ -338,7 +338,7 @@ void test_map_erase_at() {
 }
 
 void test_vector_append_range() {
-    auto buffer = TypedXBuffer<BridgeRoot>::create(8192);
+    auto buffer = XBuffer<BridgeRoot>::create(8192);
     auto& scores = buffer.plain_root().scores;
     scores.append_range({});
     assert(scores.empty() && scores.capacity() == 0);
@@ -353,7 +353,7 @@ void test_vector_append_range() {
     const auto capacity = scores.capacity();
     scores.append_range(std::span<const int32_t>(scores.data(), 1));
     assert(scores.size() == 6 && scores[5] == 10 && scores.capacity() == capacity);
-    auto decoded = TypedXBuffer<BridgeRoot>::load(buffer.save_verified());
+    auto decoded = XBuffer<BridgeRoot>::load(buffer.save_verified());
     constexpr std::array<int32_t, 6> expected{10, 20, 30, 20, 30, 10};
     assert(std::ranges::equal(decoded.plain_root().scores, expected));
 }

@@ -15,7 +15,7 @@ FROZEN_F_SHA256 = "9bc8f1f533bee83a9e111e05d67319383775dbca1844ef33b1aa717047640
 
 def frozen_f_source():
     with tarfile.open(FROZEN_F_ARCHIVE) as bundle:
-        data = bundle.extractfile("final/xoffsetdatastructure.hpp").read()
+        data = bundle.extractfile("final/xbuffer.hpp").read()
     if hashlib.sha256(data).hexdigest() != FROZEN_F_SHA256:
         raise AssertionError("frozen F header hash mismatch")
     return data.decode("utf-8")

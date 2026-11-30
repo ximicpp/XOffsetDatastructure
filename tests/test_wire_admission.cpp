@@ -13,10 +13,10 @@
 
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct WireRoot {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Alloc>
     WireRoot(Alloc alloc)
         : title(alloc), blob(alloc), values(alloc), ids(alloc), names(alloc) {}
@@ -31,7 +31,7 @@ struct WireRoot {
 };
 
 struct WireOther {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Alloc>
     WireOther(Alloc alloc) : label(alloc) {}
 #endif
@@ -47,23 +47,23 @@ struct BaseRecord { int32_t base; };
 struct DerivedRecord : BaseRecord { int32_t extra; };
 struct ExtendedString : XString { int32_t extra; };
 struct ExtendedMap : XMap<int32_t, int32_t> { int32_t extra; };
-XOFFSET_RECORD_DERIVED(ExtendedString, (XOffsetDatastructure::XString), extra)
-XOFFSET_RECORD_DERIVED(ExtendedMap, (XOffsetDatastructure::XMap<int, int>), extra)
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(WireRoot, (), id, title, blob, values, ids, names)
+XBUFFER_RECORD_DERIVED(ExtendedString, (xbuffer::XString), extra)
+XBUFFER_RECORD_DERIVED(ExtendedMap, (xbuffer::XMap<int, int>), extra)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(WireRoot, (), id, title, blob, values, ids, names)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(WireOther, (), label)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(WireOther, (), label)
 #endif
-XOFFSET_RECORD_DERIVED(BaseRecord, (), base)
-XOFFSET_RECORD_DERIVED(HasLong, (), value)
-XOFFSET_RECORD_DERIVED(HasWchar, (), value)
-XOFFSET_RECORD_DERIVED(HasLongDouble, (), value)
-XOFFSET_RECORD_DERIVED(HasPointer, (), ptr)
-XOFFSET_RECORD_DERIVED(DerivedRecord, (BaseRecord), extra)
+XBUFFER_RECORD_DERIVED(BaseRecord, (), base)
+XBUFFER_RECORD_DERIVED(HasLong, (), value)
+XBUFFER_RECORD_DERIVED(HasWchar, (), value)
+XBUFFER_RECORD_DERIVED(HasLongDouble, (), value)
+XBUFFER_RECORD_DERIVED(HasPointer, (), ptr)
+XBUFFER_RECORD_DERIVED(DerivedRecord, (BaseRecord), extra)
 
-XOFFSET_REGISTER_SCHEMA_NAME(WireRoot, "test.WireRoot")
-XOFFSET_REGISTER_SCHEMA_NAME(WireOther, "test.WireOther")
+XBUFFER_REGISTER_SCHEMA_NAME(WireRoot, "test.WireRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(WireOther, "test.WireOther")
 
 constexpr auto xstring_wire_sig = wire_abi_signature<XString>();
 constexpr auto xvector_wire_sig = wire_abi_signature<XVector<uint32_t>>();
@@ -93,7 +93,7 @@ static_assert(wire_schema_hash_v<WireRoot>() != wire_schema_hash_v<WireOther>())
 bool test_v1_admission_round_trip() {
     std::cout << "\n[TEST] v1 admission round-trip\n";
 
-    TypedXBuffer<WireRoot> xbuf(4096);
+    XBuffer<WireRoot> xbuf(4096);
     auto* root = xbuf.make();
     root->id = 7;
     root->title = "wire-root";
@@ -117,7 +117,7 @@ bool test_v1_admission_round_trip() {
     assert(wire_header.magic == XWIRE_MAGIC && std::memcmp(data.data(), "XO\x03\x00", 4) == 0);
     assert(wire_header.extent_count == 0); // small buffer without a >= 4 KiB free run: dense
     assert(data.size() == wire_header.used_bytes);
-    XBuffer loaded = XBuffer::load_verified<WireRoot>(data);
+    XUntypedBuffer loaded = XUntypedBuffer::load_verified<WireRoot>(data);
 
     assert(loaded.matches_schema<WireRoot>());
     assert(!loaded.matches_schema<WireOther>());
@@ -142,7 +142,7 @@ bool test_v1_admission_round_trip() {
     }
     assert(threw);
 
-    XBuffer compacted = XCompactor::compact<WireRoot>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<WireRoot>(xbuf);
     assert(compacted.root<WireRoot>().blob.size() == 2);
 
     std::cout << "  [OK]\n";
@@ -152,12 +152,12 @@ bool test_v1_admission_round_trip() {
 bool test_raw_load_requires_unsafe_root() {
     std::cout << "\n[TEST] raw load requires unsafe_root()\n";
 
-    TypedXBuffer<WireRoot> xbuf(4096);
+    XBuffer<WireRoot> xbuf(4096);
     auto* root = xbuf.make();
     root->id = 99;
     root->title = "raw";
 
-    XBuffer loaded = XBuffer::load_unverified(xbuf.save());
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(xbuf.save());
     assert(!loaded.matches_schema<WireRoot>());
 
     bool threw = false;
@@ -176,7 +176,7 @@ bool test_raw_load_requires_unsafe_root() {
 bool test_raw_span_load_requires_unsafe_root() {
     std::cout << "\n[TEST] raw span load requires unsafe_root()\n";
 
-    TypedXBuffer<WireRoot> xbuf(4096);
+    XBuffer<WireRoot> xbuf(4096);
     auto* root = xbuf.make();
     root->id = 1234;
     root->title = "span-raw";
@@ -184,7 +184,7 @@ bool test_raw_span_load_requires_unsafe_root() {
     std::string data = xbuf.save();
     auto bytes = std::span<const std::byte>(
         reinterpret_cast<const std::byte*>(data.data()), data.size());
-    XBuffer loaded = XBuffer::load_unverified(bytes);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(bytes);
 
     bool threw = false;
     try {

@@ -1,4 +1,4 @@
-// tools/schema_freeze (xoffset_schema_freeze.hpp): freezing two releases
+// tools/schema_freeze (xbuffer_schema_freeze.hpp): freezing two releases
 // writes the checked-in snapshots and lock file byte for byte (the snapshots
 // are compiled into this test, so their pins hold), the second snapshot
 // refers to the first for unchanged types, snapshots with optional fields
@@ -9,7 +9,7 @@
 #include "schema_freeze/game_v2.hpp"
 #include "schema_freeze/optional_v1.hpp"
 #include "schema_freeze/variant_v1.hpp"
-#include "../xoffset_schema_freeze.hpp"
+#include "../xbuffer_schema_freeze.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -19,7 +19,7 @@
 #include <string>
 #include <unistd.h>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 int failures = 0;
@@ -41,7 +41,7 @@ std::string read_file(const std::filesystem::path& p) {
 
 // Release 3 in development: a new generation, both releases in its lineage.
 namespace game3 {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 struct Player {
     XString name;
     std::int64_t level;
@@ -56,12 +56,12 @@ struct Player {
 // A new fingerprint, but release 2 is neither in the lineage nor an earlier
 // version of its family.
 namespace game4 {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 struct Player { XString name; std::int64_t level; std::int32_t extra; };
 }
 // Release 2's layout with a field renamed (level -> rank).
 namespace game_renamed {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 struct Player {
     XString name;
     std::int64_t rank;
@@ -73,12 +73,12 @@ struct Player {
 };
 }
 
-XOFFSET_REGISTER_SCHEMA_NAME(game3::Player, "test.freeze.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(game4::Player, "test.freeze.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(game_renamed::Player, "test.freeze.Player")
-XOFFSET_SCHEMA_LINEAGE(game2::Player, game_v1::Player)
-XOFFSET_SCHEMA_LINEAGE(game3::Player, game_v1::Player, game_v2::Player)
-XOFFSET_SCHEMA_LINEAGE(game4::Player, game_v1::Player)
+XBUFFER_REGISTER_SCHEMA_NAME(game3::Player, "test.freeze.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(game4::Player, "test.freeze.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(game_renamed::Player, "test.freeze.Player")
+XBUFFER_SCHEMA_LINEAGE(game2::Player, game_v1::Player)
+XBUFFER_SCHEMA_LINEAGE(game3::Player, game_v1::Player, game_v2::Player)
+XBUFFER_SCHEMA_LINEAGE(game4::Player, game_v1::Player)
 
 // The snapshots have the layouts of the releases they froze.
 static_assert(wire_schema_hash_v<game_v1::Player>() == wire_schema_hash_v<game1::Player>());
@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     const fs::path golden = fs::absolute(argv[1]);
-    const fs::path work = fs::temp_directory_path() / ("xoffset_schema_freeze_" + std::to_string(::getpid()));
+    const fs::path work = fs::temp_directory_path() / ("xbuffer_schema_freeze_" + std::to_string(::getpid()));
     fs::remove_all(work);
     fs::create_directories(work / "tests" / "schema_freeze");
     fs::current_path(work);
@@ -115,9 +115,9 @@ int main(int argc, char** argv) {
                                                  "tests/schema_freeze/variant.lock") == 0);
     for (const char* f : {"game_v1.hpp", "game_v2.hpp", "schema.lock", "optional_v1.hpp", "optional.lock",
                           "variant_v1.hpp", "variant.lock"}) {
-        // XOFFSET_UPDATE_GOLDEN=1: an intended change to the tool's output
+        // XBUFFER_UPDATE_GOLDEN=1: an intended change to the tool's output
         // rewrites the checked-in copies (review their diff).
-        if (std::getenv("XOFFSET_UPDATE_GOLDEN"))
+        if (std::getenv("XBUFFER_UPDATE_GOLDEN"))
             fs::copy_file(work / "tests" / "schema_freeze" / f, golden / f, fs::copy_options::overwrite_existing);
         const bool same = read_file(work / "tests" / "schema_freeze" / f) == read_file(golden / f);
         if (!same) std::fprintf(stderr, "%s differs from the checked-in copy\n", f);
@@ -137,8 +137,8 @@ int main(int argc, char** argv) {
         std::string error, report;
         CHECK(detail::freeze::read_lock(lock, parsed, error));
         CHECK(!detail::freeze::check_root<game4::Player>(parsed, report));
-        CHECK(report.find("XOFFSET_SCHEMA_FAMILY") != std::string::npos &&
-              report.find("XOFFSET_SCHEMA_LINEAGE") != std::string::npos &&
+        CHECK(report.find("XBUFFER_SCHEMA_FAMILY") != std::string::npos &&
+              report.find("XBUFFER_SCHEMA_LINEAGE") != std::string::npos &&
               report.find("refused at the handshake") != std::string::npos);
         report.clear();
         CHECK(!detail::freeze::check_root<game_renamed::Player>(parsed, report));

@@ -6,8 +6,8 @@
 #include <iostream>
 #include <cstring>
 #include "allocator_model_support.hpp"
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 using allocator_model::require;
 namespace { thread_local long fail_after=-1; thread_local bool watch=false; thread_local std::size_t attempts=0,hits=0; }
 void* operator new(std::size_t n) {
@@ -20,8 +20,8 @@ void operator delete[](void* p) noexcept {std::free(p);}
 void operator delete(void* p,std::size_t) noexcept {std::free(p);}
 void operator delete[](void* p,std::size_t) noexcept {std::free(p);}
 struct AllocatorFailureRoot {XVector<std::uint32_t> values;};
-XOFFSET_RECORD_DERIVED(AllocatorFailureRoot, (), values)
-XOFFSET_REGISTER_SCHEMA_NAME(AllocatorFailureRoot,"test.AllocatorFailureRoot")
+XBUFFER_RECORD_DERIVED(AllocatorFailureRoot, (), values)
+XBUFFER_REGISTER_SCHEMA_NAME(AllocatorFailureRoot,"test.AllocatorFailureRoot")
 namespace {
 using Holes=std::vector<XBufferCore::WireHole>;
 Holes holes_of(const XBufferCore& b) { Holes out; b.for_each_free_block([&](XBufferCore::WireHole h){out.push_back(h);}); return out; }
@@ -36,7 +36,7 @@ bool same(const Holes& a,const Holes& c) {
 // the free blocks makes a host allocation, so there is no failure point to
 // arm, and every entry is kept.
 void inband_makes_no_host_allocation() {
-    auto b=XBuffer::create<AllocatorFailureRoot>(4*1024*1024,XBuffer::maximum_capacity(4*1024*1024));
+    auto b=XUntypedBuffer::create<AllocatorFailureRoot>(4*1024*1024,XUntypedBuffer::maximum_capacity(4*1024*1024));
     std::vector<void*> blocks; blocks.reserve(4096);
     attempts=hits=0;fail_after=0;watch=true;
     for(unsigned i=0;i<4096;++i) blocks.push_back(b.arena()->allocate_aligned(8+8*(i%61)+(i%97==0?8192:0),8));
@@ -50,7 +50,7 @@ void inband_makes_no_host_allocation() {
     // send this churned buffer as compact wire, which has no free blocks.
     const XSaveOptions image{.emission=XWireEmission::free_runs};
     const auto frame=b.save_verified<AllocatorFailureRoot>(image);
-    auto loaded=XBuffer::load_verified<AllocatorFailureRoot>(frame);
+    auto loaded=XUntypedBuffer::load_verified<AllocatorFailureRoot>(frame);
     require(same(holes_of(loaded),holes_of(b)) && loaded.save_verified<AllocatorFailureRoot>(image)==frame,
             "in-band free blocks did not travel with the payload");
 }

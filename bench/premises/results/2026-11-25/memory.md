@@ -14,7 +14,7 @@ RSS and peak RSS (HWM) after the run, page tables (`VmPTE`), and RSS ÷ the smal
 
 | Format | RSS MiB | Peak MiB | Page tables MiB | Page tables ÷ RSS | RSS ÷ smallest rival |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| xoffset_trusted | 538.3 | 538.3 | 2.25 | 0.42% | 0.92 |
+| xbuffer_trusted | 538.3 | 538.3 | 2.25 | 0.42% | 0.92 |
 | protobuf | 583.9 | 583.9 | 1.37 | 0.23% | 1.00 |
 | zpp_bits | 595.8 | 595.8 | 1.48 | 0.25% | 1.02 |
 | flatbuffers_noverify | 595.9 | 595.9 | 1.40 | 0.23% | 1.02 |

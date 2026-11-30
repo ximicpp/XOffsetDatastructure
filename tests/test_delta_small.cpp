@@ -1,11 +1,11 @@
-// Small deltas (xoffset_delta.hpp): publish_touches writes the delta of an
+// Small deltas (xbuffer_delta.hpp): publish_touches writes the delta of an
 // XDeltaRecord::touches baseline whose touch log lists every run since its
 // last delta, apply_runs_small applies a run frame with no other flag and at
 // most 16 runs, and apply_small a block frame with no flags and at most 8
 // blocks, on an admitting receiver, each in one pass. Each must give exactly
 // what the general path gives.
 //
-// XOFFSET_TEST_DELTA_GENERAL turns on DeltaAccess::test_general_path(), a
+// XBUFFER_TEST_DELTA_GENERAL turns on DeltaAccess::test_general_path(), a
 // per-thread switch that sends every delta on this thread through the
 // general path. Two sources built and edited identically, one written with
 // the short path allowed and one through the general path, must give the
@@ -22,7 +22,7 @@
 // (flipped, truncated, extended, a changed version, stream or flags)
 // applied to clones of both replicas must have the same outcome, error and
 // result. Counters check that the short paths ran.
-#define XOFFSET_TEST_DELTA_GENERAL 1
+#define XBUFFER_TEST_DELTA_GENERAL 1
 #include "fuzz/v2_fuzz_core.hpp"
 
 namespace {
@@ -32,7 +32,7 @@ void need(bool ok, const std::string& what) {
     if (!ok) fail(what);
 }
 
-std::string payload_of(const xo::XBuffer& b) {
+std::string payload_of(const xo::XUntypedBuffer& b) {
     const auto* sm = b.arena();
     return std::string(static_cast<const char*>(b.get_address()), static_cast<std::size_t>(sm->used_end));
 }
@@ -156,7 +156,7 @@ void same_replica(const Buffer& a, const xo::XDeltaCursor& ca, const Buffer& b, 
 
 // Applies d to rep on one path; the status.
 xo::XStatus apply(bool general, Buffer& rep, const std::string& d, xo::XDeltaCursor& cur) {
-    static Receiver rx(xo::XBuffer::maximum_capacity(kLimit));
+    static Receiver rx(xo::XUntypedBuffer::maximum_capacity(kLimit));
     return on_path(general, [&] { return rx.apply_delta(rep, d, cur); });
 }
 
@@ -196,7 +196,7 @@ void corrupt_trials(const Buffer& ra, const xo::XDeltaCursor& ca, const Buffer& 
 
 void stream(std::uint64_t seed, int steps) {
     std::mt19937_64 rng(seed);
-    const auto cap = xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
+    const auto cap = xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
     // The same content in both sources (fill and every edit replay one rng).
     auto src_a = Buffer::create(4096, cap);
     auto src_b = Buffer::create(4096, cap);
@@ -292,7 +292,7 @@ void stream(std::uint64_t seed, int steps) {
 // Fixed cases: a scalar, 1, 2, 16, 17, 25 and 26 runs, an empty delta,
 // runs of 55 to 57 bytes, a long stream.
 void fixed_cases() {
-    const auto cap = xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
+    const auto cap = xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
     auto src = Buffer::create(4096, cap);
     auto& r = src.plain_root();
     std::mt19937_64 rng(5);
@@ -324,7 +324,7 @@ void fixed_cases() {
     src.record_error(xo::XErrc::out_of_storage);
     src.touch_set(r.epoch, r.epoch + 1);
     bool refused = false;
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
     // save_delta_into would call the fatal handler; the XResult entry
     // reports the failure.
     const auto tried = src.try_save_delta_into(d, base);
@@ -415,7 +415,7 @@ void fixed_cases() {
 // blocks the short path takes plus one, and the same for run frames. Both
 // paths: the same outcome, error and result.
 void crafted_cases() {
-    const auto cap = xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
+    const auto cap = xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
     auto src = Buffer::create(4096, cap);
     std::mt19937_64 rng(9);
     fill(src.plain_root(), rng);

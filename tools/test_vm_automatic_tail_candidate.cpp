@@ -1,11 +1,11 @@
 // Boundary checks for the generated N5 experiment; not a production policy.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <iostream>
 
-#ifndef XOFFSET_CANDIDATE_TAIL_FLUSH
-#define XOFFSET_CANDIDATE_TAIL_FLUSH 0
+#ifndef XBUFFER_CANDIDATE_TAIL_FLUSH
+#define XBUFFER_CANDIDATE_TAIL_FLUSH 0
 #endif
 namespace {
 thread_local bool fail_host_allocation = false;
@@ -24,14 +24,14 @@ void operator delete[](void* ptr) noexcept { std::free(ptr); }
 void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
 void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 struct CandidateRoot { std::uint32_t marker; XVector<std::uint32_t> values; };
-XOFFSET_REGISTER_SCHEMA_NAME(CandidateRoot, "test.automatic-tail-candidate.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(CandidateRoot, "test.automatic-tail-candidate.v1")
 
 void check(detail::VmOperation fault, bool inject_os, bool inject_host, bool exceed_max) {
     constexpr std::size_t maximum = 256 * 1024;
-    auto b = TypedXBuffer<CandidateRoot>::create(4096,
-        XBuffer::maximum_capacity(maximum).with_growth(XGrowPolicy::Automatic));
+    auto b = XBuffer<CandidateRoot>::create(4096,
+        XUntypedBuffer::maximum_capacity(maximum).with_growth(XGrowPolicy::Automatic));
     b.plain_root().marker = 42;
     auto alloc = fixed_detail::allocator_ref_of(b.allocator_state());
     auto* cached = fixed_detail::allocate_dynamic_bytes(alloc, 512, 8);
@@ -44,7 +44,7 @@ void check(detail::VmOperation fault, bool inject_os, bool inject_host, bool exc
     const auto base = b.get_address();
     const auto previous_failures = injected_host_failures;
     if (inject_os) detail::fail_next_vm_operation(fault);
-    if (inject_host && XOFFSET_CANDIDATE_TAIL_FLUSH) fail_host_allocation = true;
+    if (inject_host && XBUFFER_CANDIDATE_TAIL_FLUSH) fail_host_allocation = true;
     bool threw = false, expanded = false;
     try {
         expanded = fixed_detail::try_expand_dynamic_bytes(alloc, tail,
@@ -60,16 +60,16 @@ void check(detail::VmOperation fault, bool inject_os, bool inject_host, bool exc
         // Cache transfer may precede a failed OS operation. It does not promise
         // byte-for-byte rollback of allocator bookkeeping or OOM reclamation.
         assert(b.allocator_state()->free_bytes ==
-            (XOFFSET_CANDIDATE_TAIL_FLUSH && inject_os ? 0 : 512));
+            (XBUFFER_CANDIDATE_TAIL_FLUSH && inject_os ? 0 : 512));
     } else {
         assert(expanded && !threw && b.get_size() > logical);
-        assert(b.allocator_state()->free_bytes == (XOFFSET_CANDIDATE_TAIL_FLUSH ? 0 : 512));
+        assert(b.allocator_state()->free_bytes == (XBUFFER_CANDIDATE_TAIL_FLUSH ? 0 : 512));
     }
     assert(injected_host_failures - previous_failures ==
-        unsigned(XOFFSET_CANDIDATE_TAIL_FLUSH && inject_host && !exceed_max));
+        unsigned(XBUFFER_CANDIDATE_TAIL_FLUSH && inject_host && !exceed_max));
     // Existing live values remain valid after each failure and subsequent work.
     b.plain_root().values.push_back(71);
-    auto loaded = TypedXBuffer<CandidateRoot>::load(b.save_verified());
+    auto loaded = XBuffer<CandidateRoot>::load(b.save_verified());
     assert(loaded.plain_root().marker == 42 && loaded.plain_root().values[0] == 71);
 }
 

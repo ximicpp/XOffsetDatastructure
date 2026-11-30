@@ -8,7 +8,7 @@
 //   - test_reflection_comparison.cpp     (member count, equality, diff, version)
 // ============================================================================
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include <iostream>
 #if __has_include(<meta>)
 #include <meta>
@@ -18,7 +18,7 @@
 #include <utility>
 #include <cassert>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using namespace std::meta;
 
 // ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ void test_binary_serialization() {
     std::cout << "[Test 2] Binary Serialization Round-Trip\n";
     std::cout << std::string(40, '-') << "\n";
 
-    XBuffer xbuf(1024);
+    XUntypedBuffer xbuf(1024);
     auto* data = xbuf.make<SerializableData>();
     data->id    = 999;
     data->value = 123.456;
@@ -110,7 +110,7 @@ void test_binary_serialization() {
     std::string binary = xbuf.save();
     std::cout << "  Serialized: " << binary.size() << " bytes\n";
 
-    XBuffer xbuf2 = XBuffer::load_unverified(binary);
+    XUntypedBuffer xbuf2 = XUntypedBuffer::load_unverified(binary);
     auto& loaded = xbuf2.unsafe_root<SerializableData>();
 
     assert(loaded.id    == 999);
@@ -130,7 +130,7 @@ void test_complex_structure() {
     std::cout << "[Test 3] Complex Structure Analysis\n";
     std::cout << std::string(40, '-') << "\n";
 
-    XBuffer xbuf(2048);
+    XUntypedBuffer xbuf(2048);
     auto* data = xbuf.make<ComplexData>();
     data->type = 100;
     data->name = "TestObj";
@@ -149,7 +149,7 @@ void test_complex_structure() {
 
     // Serialize and reload
     std::string bin = xbuf.save();
-    XBuffer xbuf2 = XBuffer::load_unverified(bin);
+    XUntypedBuffer xbuf2 = XUntypedBuffer::load_unverified(bin);
     auto& loaded = xbuf2.unsafe_root<ComplexData>();
     assert(loaded.type == 100);
     assert(loaded.items.size() == 3);
@@ -192,7 +192,7 @@ void test_member_wise_comparison() {
     std::cout << "[Test 5] Member-Wise Comparison & Diff\n";
     std::cout << std::string(40, '-') << "\n";
 
-    XBuffer xbuf1(1024), xbuf2(1024);
+    XUntypedBuffer xbuf1(1024), xbuf2(1024);
     auto* d1 = xbuf1.make<SerializableData>();
     auto* d2 = xbuf2.make<SerializableData>();
 

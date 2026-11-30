@@ -1,17 +1,17 @@
-// Fixed messages (xoffset_fixed_message.hpp): which types qualify, single
+// Fixed messages (xbuffer_fixed_message.hpp): which types qualify, single
 // and batch round trips (copied and built in place), every rejection a view
 // makes (size, alignment, tag, bool bytes), tag dispatch over one
 // connection, binding the types through the schema handshake, and the same
-// records as elements of an ordinary XOffset root.
-#include "../xoffset_fixed_message.hpp"
-#include "../xoffset_handshake.hpp"
+// records as elements of an ordinary XBuffer root.
+#include "../xbuffer_fixed_message.hpp"
+#include "../xbuffer_handshake.hpp"
 
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <string>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 int failures = 0;
@@ -86,22 +86,22 @@ struct Snapshot {
 };
 } // namespace mkt
 
-XOFFSET_RECORD(mkt::Quote, ts, price, qty, instrument, side, flags, reserved)
-XOFFSET_RECORD(mkt::QuoteMirror, ts, price, qty, instrument, side, flags, reserved)
-XOFFSET_RECORD(mkt::Ack, order_id, qty, accepted, last, reserved)
-XOFFSET_RECORD(mkt::Level, price, qty, orders)
-XOFFSET_RECORD(mkt::Book, instrument, depth, bids, asks)
-XOFFSET_RECORD(mkt::Fill, order_id, qty, aggressor)
-XOFFSET_RECORD_DERIVED(mkt::Named, (), id, name)
-XOFFSET_RECORD_DERIVED(mkt::Sizes, (), id, qty)
-XOFFSET_RECORD(mkt::Padded, a, b)
-XOFFSET_RECORD_DERIVED(mkt::Snapshot, (), seq, quotes)
-XOFFSET_REGISTER_SCHEMA_NAME(mkt::Quote, "test.fixed.Quote")
-XOFFSET_REGISTER_SCHEMA_NAME(mkt::QuoteMirror, "test.fixed.QuoteMirror")
-XOFFSET_REGISTER_SCHEMA_NAME(mkt::Ack, "test.fixed.Ack")
-XOFFSET_REGISTER_SCHEMA_NAME(mkt::Book, "test.fixed.Book")
-XOFFSET_REGISTER_SCHEMA_NAME(mkt::Fill, "test.fixed.Fill")
-XOFFSET_REGISTER_SCHEMA_NAME(mkt::Snapshot, "test.fixed.Snapshot")
+XBUFFER_RECORD(mkt::Quote, ts, price, qty, instrument, side, flags, reserved)
+XBUFFER_RECORD(mkt::QuoteMirror, ts, price, qty, instrument, side, flags, reserved)
+XBUFFER_RECORD(mkt::Ack, order_id, qty, accepted, last, reserved)
+XBUFFER_RECORD(mkt::Level, price, qty, orders)
+XBUFFER_RECORD(mkt::Book, instrument, depth, bids, asks)
+XBUFFER_RECORD(mkt::Fill, order_id, qty, aggressor)
+XBUFFER_RECORD_DERIVED(mkt::Named, (), id, name)
+XBUFFER_RECORD_DERIVED(mkt::Sizes, (), id, qty)
+XBUFFER_RECORD(mkt::Padded, a, b)
+XBUFFER_RECORD_DERIVED(mkt::Snapshot, (), seq, quotes)
+XBUFFER_REGISTER_SCHEMA_NAME(mkt::Quote, "test.fixed.Quote")
+XBUFFER_REGISTER_SCHEMA_NAME(mkt::QuoteMirror, "test.fixed.QuoteMirror")
+XBUFFER_REGISTER_SCHEMA_NAME(mkt::Ack, "test.fixed.Ack")
+XBUFFER_REGISTER_SCHEMA_NAME(mkt::Book, "test.fixed.Book")
+XBUFFER_REGISTER_SCHEMA_NAME(mkt::Fill, "test.fixed.Fill")
+XBUFFER_REGISTER_SCHEMA_NAME(mkt::Snapshot, "test.fixed.Snapshot")
 
 // Which types qualify.
 static_assert(is_fixed_message_v<mkt::Quote> && fixed_message<mkt::Quote>);
@@ -292,11 +292,11 @@ void handshake() {
 void inside_root() {
     std::array<mkt::Quote, 4> qs;
     for (std::uint32_t i = 0; i < qs.size(); ++i) qs[i] = quote(i);
-    auto b = TypedXBuffer<mkt::Snapshot>::create();
+    auto b = XBuffer<mkt::Snapshot>::create();
     b.plain_root().seq = 5;
     b.plain_root().quotes.assign_range(std::span<const mkt::Quote>(qs));
     const std::string wire = b.save_verified();
-    auto l = TypedXBuffer<mkt::Snapshot>::load_verified(wire);
+    auto l = XBuffer<mkt::Snapshot>::load_verified(wire);
     CHECK(l.plain_root().quotes.size() == 4);
     const std::size_t n = write_fixed_batch<mkt::Quote>(out(), qs);
     auto v = view_fixed_batch<mkt::Quote>(in(0, n));

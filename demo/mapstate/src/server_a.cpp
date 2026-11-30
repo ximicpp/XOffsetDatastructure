@@ -2,7 +2,7 @@
 //
 // A is the only owner of the unit state. Single thread, one poll() loop over
 // the client listener, every client connection and the connection to B; all
-// XOffset state is touched only on this thread, so publishing a new batch and
+// XBuffer state is touched only on this thread, so publishing a new batch and
 // reading the current one are serialised by construction (no locks).
 //
 //   mapdemo_a [--units 10000] [--seed 1] [--steps 0] [--duration-s 0]
@@ -44,7 +44,7 @@
 // (checks) -> spare becomes cur. At most one step is in flight; steps are
 // paced at 20 Hz and never bunched up when A falls behind. View requests are
 // answered from cur (the last completed tick) also while a step is in flight.
-//   --buffers fresh: save_verified, load_verified into a new XBuffer, the old
+//   --buffers fresh: save_verified, load_verified into a new XUntypedBuffer, the old
 //                    state, every request and every snapshot are destroyed.
 //   --buffers reuse: save_verified_into a recycled string, reload_verified
 //                    into the buffer that held the state before last
@@ -214,7 +214,7 @@ struct Client {
     bool hello_done = false;
     bool close_after_flush = false;
     std::string label;        // from its Hello, for the log
-    XBuffer req_buf;          // reuse: reloaded for every ViewReq
+    XUntypedBuffer req_buf;          // reuse: reloaded for every ViewReq
     bool req_ready = false;
     std::uint64_t first_served = 0, last_served = 0;   // request ids of the snapshots sent
     bool writes_back = false;   // sent an accepted Edit: receives the others' (Forward)
@@ -269,10 +269,10 @@ private:
     metrics::Recorder rec_;
 
     std::string catalog_wire_;
-    XBuffer cur_;                       // last completed tick
-    XBuffer spare_;                     // B's result is verified into this, then swapped with cur_
+    XUntypedBuffer cur_;                       // last completed tick
+    XUntypedBuffer spare_;                     // B's result is verified into this, then swapped with cur_
     bool spare_ready_ = false;          // reuse: spare_ holds an arena to reload into
-    TypedXBuffer<ViewSnapshot> snap_buf_;   // reuse: refilled for every snapshot
+    XBuffer<ViewSnapshot> snap_buf_;   // reuse: refilled for every snapshot
     bool snap_ready_ = false;
     std::string compact_;               // zstd: the compact wire before compression
     codec::Compressor zstd_;
@@ -325,7 +325,7 @@ private:
     codec::EventEncoder events_enc_;
     std::uint32_t event_dict_id_ = 0;    // 0: no dictionary (raw and zstd only)
     std::string event_dict_error_;       // why there is none
-    XBuffer event_buf_;                  // reuse: refilled for every event
+    XUntypedBuffer event_buf_;                  // reuse: refilled for every event
     bool event_buf_ready_ = false;
     std::vector<std::string> event_wires_;
     std::string event_payloads_[codec::kEventEncodingCount];
@@ -362,7 +362,7 @@ void ServerA::open_csv() {
 
 void ServerA::build_catalog() {
     try {
-        XBuffer cat = XBuffer::create<MapCatalog>(4096, cap_catalog());
+        XUntypedBuffer cat = XUntypedBuffer::create<MapCatalog>(4096, cap_catalog());
         rules::build_catalog(cat.root<MapCatalog>(), opt_.seed);
         catalog_wire_ = cat.save_verified<MapCatalog>();
     } catch (const XBadAlloc& e) {
@@ -373,7 +373,7 @@ void ServerA::build_catalog() {
 
 void ServerA::build_initial_batch() {
     try {
-        cur_ = XBuffer::create<UnitStateBatch>(4096 + std::size_t(opt_.units) * 128, cap_batch());
+        cur_ = XUntypedBuffer::create<UnitStateBatch>(4096 + std::size_t(opt_.units) * 128, cap_batch());
         rules::init_batch(cur_root(), opt_.units, opt_.seed);
         // The initial batch must also fit on the wire under the receive cap.
         (void)cur_.save_verified<UnitStateBatch>();
@@ -464,7 +464,7 @@ void ServerA::on_step_result(net::Frame frame) {
         if (reuse() && spare_ready_) {
             spare_.reload_verified<UnitStateBatch>(frame.payload);
         } else {
-            spare_ = XBuffer::load_verified<UnitStateBatch>(frame.payload, cap_batch());
+            spare_ = XUntypedBuffer::load_verified<UnitStateBatch>(frame.payload, cap_batch());
             spare_ready_ = true;
         }
     } catch (const std::exception& e) {
@@ -499,7 +499,7 @@ void ServerA::on_step_result(net::Frame frame) {
         b_.recycle_rx(std::move(frame.payload));
     } else {
         sw.restart();
-        spare_ = XBuffer();
+        spare_ = XUntypedBuffer();
         spare_ready_ = false;
         std::string().swap(frame.payload);
         destroy_us = sw.us();
@@ -670,7 +670,7 @@ void ServerA::serve_view(Client& c, net::Frame frame) {
             // A rejected wire leaves the buffer empty; the next one reloads it.
             c.req_buf.reload_verified<ViewRequest>(frame.payload);
         } else {
-            c.req_buf = XBuffer::load_verified<ViewRequest>(frame.payload, cap_view_request());
+            c.req_buf = XUntypedBuffer::load_verified<ViewRequest>(frame.payload, cap_view_request());
             c.req_ready = true;
         }
     } catch (const std::exception& e) {
@@ -705,12 +705,12 @@ void ServerA::serve_view(Client& c, net::Frame frame) {
 
     // Build the snapshot in its own arena from the public fields only.
     sw.restart();
-    TypedXBuffer<ViewSnapshot>& snap_buf = snap_buf_;
+    XBuffer<ViewSnapshot>& snap_buf = snap_buf_;
     try {
         if (reuse() && snap_ready_) {
             snap_buf.reset();
         } else {
-            snap_buf = TypedXBuffer<ViewSnapshot>::create(4096 + hits.size() * 64, cap_snapshot());
+            snap_buf = XBuffer<ViewSnapshot>::create(4096 + hits.size() * 64, cap_snapshot());
             snap_ready_ = true;
         }
         // A pin scope: plain references at plain speed; a failure inside is
@@ -744,7 +744,7 @@ void ServerA::serve_view(Client& c, net::Frame frame) {
     rec_.add("a.snap_build_us", build_us);
 
     // Save in the requested encoding. wire = the frame payload; xwire = the
-    // XOffset wire the client will verify (the payload itself, or for zstd
+    // XBuffer wire the client will verify (the payload itself, or for zstd
     // the compact wire before compression). Delta: the bytes that differ from
     // what this client holds (a key delta first, or after a KEY request).
     sw.restart();
@@ -830,9 +830,9 @@ void ServerA::serve_view(Client& c, net::Frame frame) {
         c.conn.recycle_rx(std::move(frame.payload));
     } else {
         sw.restart();
-        snap_buf = TypedXBuffer<ViewSnapshot>();
+        snap_buf = XBuffer<ViewSnapshot>();
         snap_ready_ = false;
-        c.req_buf = XBuffer();
+        c.req_buf = XUntypedBuffer();
         c.req_ready = false;
         destroy_us = sw.us();
         rec_.add("a.snap_destroy_us", destroy_us);
@@ -882,9 +882,9 @@ void ServerA::on_edit(Client& c, const net::Frame& frame) {
     }
     // Everything from a peer is verified in full, with a cap.
     metrics::Stopwatch sw;
-    XBuffer in;
+    XUntypedBuffer in;
     try {
-        in = XBuffer::load_verified<Snapshot>(frame.payload, XBuffer::maximum_capacity(net::kEditLimit));
+        in = XUntypedBuffer::load_verified<Snapshot>(frame.payload, XUntypedBuffer::maximum_capacity(net::kEditLimit));
     } catch (const std::exception& e) {
         reject(c, std::string("Edit: bad wire: ") + e.what(), false);
         return;
@@ -933,7 +933,7 @@ void ServerA::on_edit(Client& c, const net::Frame& frame) {
         rec_.add("a.forward_bytes", double(fwd.size()));
         if (opt_.check) {
             // What the other client gets: verified, with the content A accepted.
-            XResult<XBuffer> back = XBuffer::try_load_verified<Snapshot>(fwd, XBuffer::maximum_capacity(net::kEditLimit));
+            XResult<XUntypedBuffer> back = XUntypedBuffer::try_load_verified<Snapshot>(fwd, XUntypedBuffer::maximum_capacity(net::kEditLimit));
             std::string why;
             if (!back) why = "rebuilt wire rejected: " + back.error().message;
             else if (checks::snapshot_digest_of(back->root<Snapshot>()) != digest) why = "rebuilt content differs";
@@ -1045,7 +1045,7 @@ void ServerA::publish_events(std::uint64_t tick) {
             if (reuse() && event_buf_ready_) {
                 event_buf_.reset<UnitEvent>();
             } else {
-                event_buf_ = XBuffer::create<UnitEvent>(512, cap_event());
+                event_buf_ = XUntypedBuffer::create<UnitEvent>(512, cap_event());
                 event_buf_ready_ = true;
             }
             auto& e = event_buf_.root<UnitEvent>();
@@ -1062,7 +1062,7 @@ void ServerA::publish_events(std::uint64_t tick) {
             event_buf_.save_compact_into<UnitEvent>(event_wires_[n], XCompactOptions{0});
             if (event_wires_[n].size() > kCapEvent) throw Fatal{2, "capacity: a UnitEvent wire exceeds 4 KiB"};
             if (!reuse()) {
-                event_buf_ = XBuffer();
+                event_buf_ = XUntypedBuffer();
                 event_buf_ready_ = false;
             }
             ++n;

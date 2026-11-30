@@ -7,10 +7,10 @@
 //                        multiple of 8 bytes and every body starts 8-byte
 //                        aligned in the receive buffer (net.hpp).
 //
-// Bodies are fixed-width little-endian fields followed by XOffset bytes (a
+// Bodies are fixed-width little-endian fields followed by XBuffer bytes (a
 // schema hello or ack, a command wire, a delta, a save). On the server links
-// the fixed fields add up to a multiple of 8, so the XOffset bytes are 8-byte
-// aligned too. The XOffset bytes travel unchanged from the process that wrote
+// the fixed fields add up to a multiple of 8, so the XBuffer bytes are 8-byte
+// aligned too. The XBuffer bytes travel unchanged from the process that wrote
 // them to the one that reads them.
 //
 // Commands carry a sequence number per player (u32 seq, outside the command
@@ -58,7 +58,7 @@ constexpr std::uint32_t kProtocolVersion = 2;
 
 enum Frame : std::uint8_t {
     // client -> gateway
-    c_hello = 1,    // u32 protocol version, then a schema hello (xoffset_handshake.hpp)
+    c_hello = 1,    // u32 protocol version, then a schema hello (xbuffer_handshake.hpp)
     c_login = 2,    // u64 player, u64 resume token (0: new session), u64 ticket expiry (Unix s), 32 B ticket MAC
     c_command = 3,  // u32 seq, game::Command wire
     c_ping = 4,     // u64 client time
@@ -179,7 +179,7 @@ inline const char* login_fail_name(LoginFail f) {
 constexpr std::size_t kClientFrameLimit = 4096;     // client -> gateway
 constexpr std::size_t kCommandLimit = 4096;         // a command wire
 constexpr std::size_t kServerFrameLimit = 1 << 20;  // server links
-// A buffer whose limit fits a slot (XOFFSET_SLOT_MAX_BYTES, 256 KiB, less the
+// A buffer whose limit fits a slot (XBUFFER_SLOT_MAX_BYTES, 256 KiB, less the
 // slot's 64-byte header) lives in a slot of the library's slab and grows in
 // place, instead of in a mapping of its own: 40,000 players stay far below
 // vm.max_map_count. These limits fill the 128 KiB and 64 KiB slots. A limit

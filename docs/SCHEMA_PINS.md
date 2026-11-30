@@ -1,6 +1,6 @@
 # Pinning user schema signatures (K7)
 
-`XOFFSET_PIN_SCHEMA` pins a type's wire layout to a piece of signature text. When the layout computed by
+`XBUFFER_PIN_SCHEMA` pins a type's wire layout to a piece of signature text. When the layout computed by
 any compiler for any target platform differs from that text, **compilation fails** right away. In C++26
 builds the error message gives the layout that compiler computed; in C++20/C++23 builds it names the type,
 and `schema_pin<T>()` prints the layout. When the builds of both sending and receiving ends
@@ -15,14 +15,14 @@ found at build time, rather than at run time when `load_verified` rejects a diff
    #include "my_schema.hpp"
    #include <iostream>
    int main() {
-       std::cout << XOffsetDatastructure::schema_pin<game::Player>("game::Player") << "\n";
+       std::cout << xbuffer::schema_pin<game::Player>("game::Player") << "\n";
    }
    ```
 
    The output looks like:
 
    ```cpp
-   XOFFSET_PIN_SCHEMA(game::Player, "record[s:96,a:8]{@0:u64,...}");
+   XBUFFER_PIN_SCHEMA(game::Player, "record[s:96,a:8]{@0:u64,...}");
    ```
 
 2. Put the output into a pin file (for example `my_schema_pins.hpp`), commit it, and include it at least

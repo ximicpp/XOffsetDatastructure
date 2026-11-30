@@ -1,27 +1,27 @@
-// XOFFSET_FORCE_FULL_CHECK=1 (the default without NDEBUG and under ASan or
+// XBUFFER_FORCE_FULL_CHECK=1 (the default without NDEBUG and under ASan or
 // TSan): every admit runs the full check, so a sender's bad graph is
 // rejected instead of used, and every delta is checked. No exception of its
 // own: also built as test_receiver_forced_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 1
+#define XBUFFER_FORCE_FULL_CHECK 1
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include "../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct ForcedRoot {
     std::uint64_t id{};
     XVector<std::uint32_t> values;
 };
-XOFFSET_RECORD_DERIVED(ForcedRoot, (), id, values)
-XOFFSET_REGISTER_SCHEMA_NAME(ForcedRoot, "test.ReceiverForcedRoot")
+XBUFFER_RECORD_DERIVED(ForcedRoot, (), id, values)
+XBUFFER_REGISTER_SCHEMA_NAME(ForcedRoot, "test.ReceiverForcedRoot")
 
 static_assert(detail::force_full_check);
 
 int main() {
-    auto cap = XBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(XGrowPolicy::Automatic);
-    auto src = XBuffer::create<ForcedRoot>(4096, cap);
+    auto cap = XUntypedBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(XGrowPolicy::Automatic);
+    auto src = XUntypedBuffer::create<ForcedRoot>(4096, cap);
     auto& r = src.root<ForcedRoot>();
     r.id = 3;
     for (std::uint32_t i = 0; i < 40; ++i) r.values.push_back(i);
@@ -34,13 +34,13 @@ int main() {
 
     int failures = 0;
     XReceiver<XLink::server_peer> rx(cap);
-    auto dst = XBuffer::create<ForcedRoot>(4096, cap);
+    auto dst = XUntypedBuffer::create<ForcedRoot>(4096, cap);
     if (!rx.reload<ForcedRoot>(dst, wire)) { std::fputs("FAIL: forced admit of a valid wire\n", stderr); ++failures; }
     if (rx.reload<ForcedRoot>(dst, bad)) { std::fputs("FAIL: forced admit accepted a bad graph\n", stderr); ++failures; }
     if (rx.load<ForcedRoot>(bad)) { std::fputs("FAIL: forced admit load accepted a bad graph\n", stderr); ++failures; }
     // Deltas: a forced admit is apply_delta_verified (key, then a checked delta).
     XDeltaBaseline base(5);
-    auto replica = XBuffer::create<ForcedRoot>(4096, cap);
+    auto replica = XUntypedBuffer::create<ForcedRoot>(4096, cap);
     XDeltaCursor cur;
     if (!rx.apply_delta<ForcedRoot>(replica, src.save_delta<ForcedRoot>(base), cur) ||
         cur.last_check() != XDeltaCheck::key) {

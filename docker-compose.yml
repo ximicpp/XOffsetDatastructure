@@ -1,14 +1,14 @@
 version: '3.8'
 
 services:
-  xoffset-dev:
+  xbuffer-dev:
     build:
       context: .
       dockerfile: Dockerfile
       args:
         CLANG_P2996_COMMIT: a5270822dede40aaaf2c62381b89f110d2cfda4c
-    image: xoffset-clang-p2996:latest
-    container_name: xoffset-dev
+    image: xbuffer-clang-p2996:latest
+    container_name: xbuffer-dev
     volumes:
       - .:/workspace
     working_dir: /workspace

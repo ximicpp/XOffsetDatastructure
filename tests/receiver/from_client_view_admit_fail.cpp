@@ -1,13 +1,13 @@
 // Must not compile: a client uplink receiver never views unchecked data.
-#include "../../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct ClientViewRoot { std::uint32_t x{}; };
-XOFFSET_RECORD_DERIVED(ClientViewRoot, (), x)
-XOFFSET_REGISTER_SCHEMA_NAME(ClientViewRoot, "test.ClientViewRoot")
+XBUFFER_RECORD_DERIVED(ClientViewRoot, (), x)
+XBUFFER_REGISTER_SCHEMA_NAME(ClientViewRoot, "test.ClientViewRoot")
 
 int main() {
-    XReceiver<XLink::from_client> rx(XBuffer::maximum_capacity(4096));
+    XReceiver<XLink::from_client> rx(XUntypedBuffer::maximum_capacity(4096));
     std::string wire;
     return rx.view<ClientViewRoot, XCheck::admit>(wire) ? 0 : 1;
 }

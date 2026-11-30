@@ -26,9 +26,9 @@ P=$ROOT/mesh-$TAG
 rm -rf "$P"; mkdir -p "$P/src" "$P/android/bin"
 git -C "$REPO" archive "$FULL" | tar -x -C "$P/src"
 git -C "$REPO/external/typelayout" archive HEAD | tar -x -C "$P/src/external/typelayout"
-# only the boost libs the library uses (cmake/XOffsetDependencyLock.cmake checks their trees and
+# only the boost libs the library uses (cmake/XBufferDependencyLock.cmake checks their trees and
 # the licence file; a full --recursive checkout has ~160)
-BOOST_LIBS=$(sed -n 's#.*"external/boost/libs/\([a-z_]*\)/include|.*#\1#p' "$P/src/cmake/XOffsetDependencyLock.cmake")
+BOOST_LIBS=$(sed -n 's#.*"external/boost/libs/\([a-z_]*\)/include|.*#\1#p' "$P/src/cmake/XBufferDependencyLock.cmake")
 cp "$REPO/external/boost/LICENSE_1_0.txt" "$P/src/external/boost/"
 for l in $BOOST_LIBS; do
     d="$REPO/external/boost/libs/$l"; [ -e "$d/include" ] || { echo "missing boost lib $l" >&2; exit 1; }
@@ -37,8 +37,8 @@ done
 
 PROGS="xo_peer xo_peer_noexc xmesh_selftest xmesh_selftest_noexc"
 B=$(mktemp -d)
-cmake -S "$P/src" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_MESH_DEMO=ON \
-    -DXMESH_PEER_ONLY=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF \
+cmake -S "$P/src" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=20 -DXBUFFER_BUILD_MESH_DEMO=ON \
+    -DXMESH_PEER_ONLY=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF \
     -DCMAKE_TOOLCHAIN_FILE="$P/src/cmake/toolchains/android-arm64.cmake" -DANDROID_NDK="$NDK" > "$B.configure.log" 2>&1 \
     || { tail -20 "$B.configure.log" >&2; exit 1; }
 # shellcheck disable=SC2086

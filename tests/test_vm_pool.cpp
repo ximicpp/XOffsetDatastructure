@@ -1,5 +1,5 @@
 // The pool and OS owner are independently usable without C++26 reflection.
-#include "../xoffset_virtual_memory.hpp"
+#include "../xbuffer_virtual_memory.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -35,7 +35,7 @@ void operator delete[](void* ptr) noexcept { std::free(ptr); }
 void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
 void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
 
-using namespace XOffsetDatastructure::detail;
+using namespace xbuffer::detail;
 
 namespace {
 void check(bool condition, const char* message) {

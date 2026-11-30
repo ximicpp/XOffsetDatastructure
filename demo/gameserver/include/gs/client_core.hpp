@@ -24,8 +24,8 @@
 #include "gs/auth.hpp"
 #include "gs/game.hpp"  // the schema (examples/game_server), the protocol
 #include "gs/wire.hpp"
-#include "xoffset_handshake.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer_handshake.hpp"
+#include "xbuffer_receiver.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -274,12 +274,12 @@ public:
     virtual XStatus save_replicas(std::string& player_wire, std::string& city_wire) = 0;
     virtual bool previous_release() const = 0;  // game_v1::Player
 
-    TypedXBuffer<game::City>& city_replica() { return *city_; }
+    XBuffer<game::City>& city_replica() { return *city_; }
 
 protected:
     ClientSession(ClientCounters& counters, ClientOptions options)
         : counters_(&counters), options_(std::move(options)) {
-        auto city = TypedXBuffer<game::City>::try_create(512, XBuffer::maximum_capacity(kCityLimit));
+        auto city = XBuffer<game::City>::try_create(512, XUntypedBuffer::maximum_capacity(kCityLimit));
         if (!city) status_ = XStatus(city.error());
         else city_.emplace(std::move(*city));
     }
@@ -289,8 +289,8 @@ protected:
 
     XStatus status_;
     ClientOptions options_;
-    XReceiver<XLink::from_server> rx_{XBuffer::maximum_capacity(kPlayerLimit)};
-    std::optional<TypedXBuffer<game::City>> city_;
+    XReceiver<XLink::from_server> rx_{XUntypedBuffer::maximum_capacity(kPlayerLimit)};
+    std::optional<XBuffer<game::City>> city_;
     XDeltaCursor player_cursor_, city_cursor_;
 
 private:
@@ -514,12 +514,12 @@ class ClientCore final : public ClientSession {
 public:
     explicit ClientCore(ClientCounters& counters, ClientOptions options = {})
         : ClientSession(counters, std::move(options)) {
-        auto p = TypedXBuffer<PlayerT>::try_create(1024, XBuffer::maximum_capacity(kPlayerLimit));
+        auto p = XBuffer<PlayerT>::try_create(1024, XUntypedBuffer::maximum_capacity(kPlayerLimit));
         if (!p) status_ = XStatus(p.error());
         else player_.emplace(std::move(*p));
     }
 
-    TypedXBuffer<PlayerT>& player_replica() { return *player_; }
+    XBuffer<PlayerT>& player_replica() { return *player_; }
 
     ReplicaSummary summary() override {
         ReplicaSummary s;
@@ -554,7 +554,7 @@ private:
     }
     XStatus apply_player(const std::string& delta) override { return rx_.apply_delta(*player_, delta, player_cursor_); }
 
-    std::optional<TypedXBuffer<PlayerT>> player_;
+    std::optional<XBuffer<PlayerT>> player_;
 };
 
 // ---- Commands ------------------------------------------------------------------
@@ -565,7 +565,7 @@ private:
 class CommandWriter {
 public:
     CommandWriter() {
-        auto b = TypedXBuffer<game::Command>::try_create(256, XBuffer::maximum_capacity(kCommandLimit));
+        auto b = XBuffer<game::Command>::try_create(256, XUntypedBuffer::maximum_capacity(kCommandLimit));
         if (b) buf_.emplace(std::move(*b));
     }
     bool ok() const { return buf_.has_value(); }
@@ -587,7 +587,7 @@ public:
     }
 
 private:
-    std::optional<TypedXBuffer<game::Command>> buf_;
+    std::optional<XBuffer<game::Command>> buf_;
 };
 
 }  // namespace gs

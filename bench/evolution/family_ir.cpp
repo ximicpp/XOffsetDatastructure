@@ -22,9 +22,9 @@
 //   family_ir --row NAME [N]    N measured calls (default 20) after one warm-up;
 //                               with FAMILY_IR_COUNT=1 callgrind collects only
 //                               inside them (valgrind --collect-atstart=no)
-#include "xoffset_receiver.hpp"
-#include "xoffset_handshake.hpp"
-#include "slg/model_xoffset.hpp"
+#include "xbuffer_receiver.hpp"
+#include "xbuffer_handshake.hpp"
+#include "slg/model_xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -42,7 +42,7 @@
 
 namespace fbench {
 namespace v1 {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using slg::xm::Buff;
 using slg::xm::City;
 using slg::xm::Skill;
@@ -73,7 +73,7 @@ struct alignas(8) PlayerState {
 } // namespace v1
 
 namespace v2 {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using slg::xm::Buff;
 using slg::xm::City;
 using slg::xm::Skill;
@@ -106,18 +106,18 @@ struct alignas(8) PlayerState {
 } // namespace v2
 } // namespace fbench
 
-XOFFSET_RECORD(fbench::v1::Hero, id, level, star, name, skills, buffs, spare)
-XOFFSET_RECORD(fbench::v1::Army, army_id, owner_id, x, y, heroes, troops, buffs)
-XOFFSET_RECORD(fbench::v1::PlayerState, player_id, name, city, armies, heroes, research, items, spare)
-XOFFSET_RECORD(fbench::v2::Hero, id, level, star, name, skills, buffs, awaken, spare)
-XOFFSET_RECORD(fbench::v2::Army, army_id, owner_id, x, y, heroes, troops, buffs)
-XOFFSET_RECORD(fbench::v2::PlayerState, player_id, name, city, armies, heroes, research, items, vip_exp, spare)
-XOFFSET_REGISTER_SCHEMA_NAME(fbench::v1::PlayerState, "bench.family.PlayerState")
-XOFFSET_REGISTER_SCHEMA_NAME(fbench::v2::PlayerState, "bench.family.PlayerState")
-XOFFSET_SCHEMA_FAMILY(fbench::v2::PlayerState, fbench::v1::PlayerState)
+XBUFFER_RECORD(fbench::v1::Hero, id, level, star, name, skills, buffs, spare)
+XBUFFER_RECORD(fbench::v1::Army, army_id, owner_id, x, y, heroes, troops, buffs)
+XBUFFER_RECORD(fbench::v1::PlayerState, player_id, name, city, armies, heroes, research, items, spare)
+XBUFFER_RECORD(fbench::v2::Hero, id, level, star, name, skills, buffs, awaken, spare)
+XBUFFER_RECORD(fbench::v2::Army, army_id, owner_id, x, y, heroes, troops, buffs)
+XBUFFER_RECORD(fbench::v2::PlayerState, player_id, name, city, armies, heroes, research, items, vip_exp, spare)
+XBUFFER_REGISTER_SCHEMA_NAME(fbench::v1::PlayerState, "bench.family.PlayerState")
+XBUFFER_REGISTER_SCHEMA_NAME(fbench::v2::PlayerState, "bench.family.PlayerState")
+XBUFFER_SCHEMA_FAMILY(fbench::v2::PlayerState, fbench::v1::PlayerState)
 
 namespace {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using V1 = fbench::v1::PlayerState;
 using V2 = fbench::v2::PlayerState;
 static_assert(sizeof(V1) == sizeof(V2) && wire_schema_hash_v<V1>() == wire_schema_hash_v<V2>());
@@ -125,7 +125,7 @@ static_assert(sizeof(V1) == sizeof(V2) && wire_schema_hash_v<V1>() == wire_schem
 constexpr const char* kRows[] = {"send.same", "send.in_family", "recv.same", "recv.in_family",
                                  "delta.same", "delta.in_family"};
 
-XBuffer::MaximumCapacity cap() { return XBuffer::maximum_capacity(std::size_t(1) << 24); }
+XUntypedBuffer::MaximumCapacity cap() { return XUntypedBuffer::maximum_capacity(std::size_t(1) << 24); }
 
 [[noreturn]] void die(const char* what) {
     std::fprintf(stderr, "family_ir: %s\n", what);
@@ -161,8 +161,8 @@ void fill_hero(Hero& h, std::uint32_t& s, int id) {
 
 // The server's PlayerState: 4 armies of 9 heroes, 40 heroes of its own, a
 // city, research and items (about 10 KB, the SLG S-scale size).
-TypedXBuffer<V2> make_state() {
-    auto b = TypedXBuffer<V2>::create(std::size_t(64) << 10, cap());
+XBuffer<V2> make_state() {
+    auto b = XBuffer<V2>::create(std::size_t(64) << 10, cap());
     V2& p = b.plain_root();
     std::uint32_t s = 20261021;
     p.player_id = 900001;
@@ -210,11 +210,11 @@ struct Peer {
         if (!r.accepted() || r.entries.size() != 1 || r.entries[0].verdict != XSchemaVerdict::same)
             die("handshake: the client is not served the working version");
     }
-    void save_into(TypedXBuffer<V2>& state, std::string& out) const { state.save_verified_into(out); }
+    void save_into(XBuffer<V2>& state, std::string& out) const { state.save_verified_into(out); }
 };
 
 struct Fixture {
-    TypedXBuffer<V2> state = make_state();
+    XBuffer<V2> state = make_state();
     std::string wire;
     Fixture() { state.save_verified_into(wire); }
 };
@@ -223,7 +223,7 @@ struct Fixture {
 template <class R>
 [[gnu::noinline]] int recv_row(const Fixture& f, int n) {
     XReceiver<XLink::server_peer> rx(cap());
-    XBuffer dst(std::size_t(64) << 10, cap());
+    XUntypedBuffer dst(std::size_t(64) << 10, cap());
     if (!rx.reload<R>(dst, f.wire)) die("reload");
     int ok = 0;
     for (int i = 0; i < n; ++i) FAMILY_COLLECT(ok += bool(rx.reload<R>(dst, f.wire)));
@@ -247,7 +247,7 @@ template <class R>
     XReceiver<XLink::server_peer> rx(cap());
     XDeltaBaseline base(XDeltaRecord::touches);
     XDeltaCursor cursor;
-    XBuffer replica(std::size_t(64) << 10, cap());
+    XUntypedBuffer replica(std::size_t(64) << 10, cap());
     std::string d;
     f.state.save_delta_into(d, base);
     if (!rx.apply_delta<R>(replica, d, cursor)) die("key delta");
@@ -277,7 +277,7 @@ int check() {
     if (a != f.wire || b != f.wire) die("send rows differ from save_verified");
     // Receive: v1 reads the v2 wire with v2's fields kept in its spare bytes.
     XReceiver<XLink::server_peer> rx(cap());
-    XBuffer d1(4096, cap()), d2(4096, cap());
+    XUntypedBuffer d1(4096, cap()), d2(4096, cap());
     if (!rx.reload<V1>(d1, f.wire) || !rx.reload<V2>(d2, f.wire)) die("reload");
     const V1& o = d1.root<V1>();
     const V2& n = d2.root<V2>();
@@ -290,7 +290,7 @@ int check() {
     // Delta: two replicas, one per version, hold the server's image.
     XDeltaBaseline base(XDeltaRecord::touches);
     XDeltaCursor c1, c2;
-    XBuffer r1(4096, cap()), r2(4096, cap());
+    XUntypedBuffer r1(4096, cap()), r2(4096, cap());
     std::string d;
     f.state.save_delta_into(d, base);
     if (!rx.apply_delta<V1>(r1, d, c1) || !rx.apply_delta<V2>(r2, d, c2)) die("key delta");

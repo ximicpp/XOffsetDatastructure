@@ -15,11 +15,11 @@
 //   - proxies and JSON.
 // Records use field lists, so this runs in every build; no try/catch: also
 // built as test_xoptional_noexc.
-#include "../xoffset_receiver.hpp"
-#include "../xoffset_dump.hpp"
-#include "../xoffset_fixed_message.hpp"
-#include "../xoffset_schema_names.hpp"
-#include "../xoffset_shared_delta.hpp"
+#include "../xbuffer_receiver.hpp"
+#include "../xbuffer_dump.hpp"
+#include "../xbuffer_fixed_message.hpp"
+#include "../xbuffer_schema_names.hpp"
+#include "../xbuffer_shared_delta.hpp"
 
 #include <array>
 #include <cstdint>
@@ -29,8 +29,8 @@
 #include <string_view>
 #include <type_traits>
 
-using namespace XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+using namespace xbuffer;
+namespace xs = xbuffer::xsync;
 
 namespace {
 int failures = 0;
@@ -73,13 +73,13 @@ struct Tick {
 struct Hp { std::int32_t id{}; XOptional<std::int32_t> hp; };
 struct HasStat { XOptional<Stat> stat; };
 } // namespace xopt
-XOFFSET_RECORD(xopt::Stat, hp, mp)
-XOFFSET_RECORD(xopt::Unit, id, hp, nick, stat)
-XOFFSET_RECORD(xopt::World, tick, boss, units, xs, list, flag, small, triple, tail)
-XOFFSET_RECORD(xopt::Tick, id, seq, hp, stat)
-XOFFSET_RECORD(xopt::Hp, id, hp)
-XOFFSET_RECORD(xopt::HasStat, stat)
-XOFFSET_REGISTER_SCHEMA_NAME(xopt::World, "test.xoptional.World")
+XBUFFER_RECORD(xopt::Stat, hp, mp)
+XBUFFER_RECORD(xopt::Unit, id, hp, nick, stat)
+XBUFFER_RECORD(xopt::World, tick, boss, units, xs, list, flag, small, triple, tail)
+XBUFFER_RECORD(xopt::Tick, id, seq, hp, stat)
+XBUFFER_RECORD(xopt::Hp, id, hp)
+XBUFFER_RECORD(xopt::HasStat, stat)
+XBUFFER_REGISTER_SCHEMA_NAME(xopt::World, "test.xoptional.World")
 
 // Add-only family: v2 takes XOptional fields of plain types from v1's XSpare
 // bytes (all-zero bytes are an absent optional).
@@ -91,13 +91,13 @@ namespace xopt::v2 {
 struct Hero { std::int32_t id{}; XString name; XOptional<std::int32_t> star; };
 struct Root { std::uint64_t uid{}; XVector<Hero> heroes; std::int32_t level{}; XOptional<std::int64_t> vip; };
 } // namespace xopt::v2
-XOFFSET_RECORD(xopt::v1::Hero, id, name, spare)
-XOFFSET_RECORD(xopt::v1::Root, uid, heroes, level, spare)
-XOFFSET_RECORD(xopt::v2::Hero, id, name, star)
-XOFFSET_RECORD(xopt::v2::Root, uid, heroes, level, vip)
-XOFFSET_REGISTER_SCHEMA_NAME(xopt::v1::Root, "test.xoptional.Family")
-XOFFSET_REGISTER_SCHEMA_NAME(xopt::v2::Root, "test.xoptional.Family")
-XOFFSET_SCHEMA_FAMILY(xopt::v2::Root, xopt::v1::Root)
+XBUFFER_RECORD(xopt::v1::Hero, id, name, spare)
+XBUFFER_RECORD(xopt::v1::Root, uid, heroes, level, spare)
+XBUFFER_RECORD(xopt::v2::Hero, id, name, star)
+XBUFFER_RECORD(xopt::v2::Root, uid, heroes, level, vip)
+XBUFFER_REGISTER_SCHEMA_NAME(xopt::v1::Root, "test.xoptional.Family")
+XBUFFER_REGISTER_SCHEMA_NAME(xopt::v2::Root, "test.xoptional.Family")
+XBUFFER_SCHEMA_FAMILY(xopt::v2::Root, xopt::v1::Root)
 
 namespace {
 using xopt::Stat;
@@ -156,7 +156,7 @@ static_assert(std::string_view(wire_abi_signature<XOptional<XString>>()) ==
 static_assert(std::string_view(wire_abi_signature<XOptional<Stat>>()) ==
               "xoptional[s:12,a:4]<record[s:8,a:4]{@0:i32,@4:i32}>");
 static_assert(std::string_view(wire_abi_signature<xopt::Hp>()) == "record[s:12,a:4]{@0:i32,@4:xoptional[s:8,a:4]<i32>}");
-XOFFSET_PIN_SCHEMA(xopt::Unit,
+XBUFFER_PIN_SCHEMA(xopt::Unit,
     "record[s:40,a:4]{@0:i32,@4:xoptional[s:8,a:4]<i32>,"
     "@12:xoptional[s:16,a:4]<xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10}>,"
     "@28:xoptional[s:12,a:4]<record[s:8,a:4]{@0:i32,@4:i32}>}");
@@ -172,7 +172,7 @@ static_assert(schema_name_digest_v<xopt::Hp> == detail::fnv1a("{id:0,hp:4?}"));
 static_assert(schema_family_successor_v<xopt::v2::Root, xopt::v1::Root>);
 static_assert(wire_schema_hash_v<xopt::v2::Root>() == wire_schema_hash_v<xopt::v1::Root>());
 
-XBuffer::MaximumCapacity cap() { return XBuffer::maximum_capacity(1u << 20); }
+XUntypedBuffer::MaximumCapacity cap() { return XUntypedBuffer::maximum_capacity(1u << 20); }
 constexpr std::string_view kLong = "a-rather-long-nickname-on-the-heap";
 
 void api() {
@@ -206,8 +206,8 @@ void api() {
     CHECK(h2.hp && *h2.hp == 100);
 }
 
-TypedXBuffer<World> world() {
-    auto b = TypedXBuffer<World>::create(4096, cap());
+XBuffer<World> world() {
+    auto b = XBuffer<World>::create(4096, cap());
     b.edit([](World& v) {
         v.tick = 1;
         v.boss = std::int64_t{42};
@@ -239,7 +239,7 @@ bool world_ok(const World& g) {
            g.triple && (*g.triple)[2] == 3;
 }
 
-std::size_t offset_in(const XBuffer& b, const void* field) {
+std::size_t offset_in(const XUntypedBuffer& b, const void* field) {
     return static_cast<std::size_t>(static_cast<const char*>(field) - static_cast<const char*>(b.get_address()));
 }
 
@@ -247,7 +247,7 @@ void round_trip_and_tiers() {
     auto w = world();
     w.read([](const World& g) { CHECK(world_ok(g)); });
     const std::string wire = w.save_verified();
-    auto full = TypedXBuffer<World>::try_load_verified(wire, cap());
+    auto full = XBuffer<World>::try_load_verified(wire, cap());
     CHECK(full.has_value());
     if (full) CHECK(world_ok(full->plain_root()));
     XReceiver<XLink::from_client> client(cap());
@@ -266,7 +266,7 @@ void round_trip_and_tiers() {
         b.plain_root().units[1].hp.head_[0] = XOptionalState{2};
         b.plain_root().list.head_[0] = XOptionalState{255};
         const std::string odd = b.save_verified();
-        auto got = TypedXBuffer<World>::try_load_verified(odd, cap());
+        auto got = XBuffer<World>::try_load_verified(odd, cap());
         CHECK(got.has_value());
         if (got) {
             const World& g = got->plain_root();
@@ -284,17 +284,17 @@ void round_trip_and_tiers() {
         const std::string good = b.save_verified(XSaveOptions{XWireEmission::dense});
         std::string bad = good;
         bad[offset_in(b, &b.plain_root().flag.value_)] = char(2);
-        CHECK(!TypedXBuffer<World>::try_load_verified(bad, cap()).has_value());
+        CHECK(!XBuffer<World>::try_load_verified(bad, cap()).has_value());
         CHECK(!client.view<World>(bad).has_value());
         b.plain_root().flag.reset();   // absent: the bool byte is still checked
         std::string bad2 = b.save_verified(XSaveOptions{XWireEmission::dense});
         bad2[offset_in(b, &b.plain_root().flag.value_)] = char(3);
-        CHECK(!TypedXBuffer<World>::try_load_verified(bad2, cap()).has_value());
+        CHECK(!XBuffer<World>::try_load_verified(bad2, cap()).has_value());
         std::string bad3 = good;
         const std::size_t size_at = offset_in(b, &b.plain_root().list.value_) + 4;   // size_ of the vector head
         const std::uint32_t huge = 1u << 30;
         std::memcpy(&bad3[size_at], &huge, sizeof huge);
-        CHECK(!TypedXBuffer<World>::try_load_verified(bad3, cap()).has_value());
+        CHECK(!XBuffer<World>::try_load_verified(bad3, cap()).has_value());
         CHECK(!client.view<World>(bad3).has_value());
     }
 }
@@ -314,7 +314,7 @@ void shift_paths() {
               *v.units[2].hp == 101 && v.units[3].id == 3 && v.units[3].nick->view() == kLong &&
               v.units[5].nick->view() == kLong && v.units[4].stat->hp == 5);
     });
-    CHECK(TypedXBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
 }
 
 // A reset() frees a container's block: the compact image shrinks. Delta sync
@@ -323,7 +323,7 @@ void reset_delta_compact_clone_relayout() {
     auto w = world();
     const std::size_t before = w.save_compact().size();
     XDeltaBaseline base;
-    XBuffer held(4096, cap());
+    XUntypedBuffer held(4096, cap());
     XDeltaCursor cur;
     XReceiver<XLink::from_server> rx(cap());
     std::string delta;
@@ -354,7 +354,7 @@ void reset_delta_compact_clone_relayout() {
     CHECK(bool(rx.apply_delta<World>(held, delta, cur)));
     CHECK(held.root<World>().units[3].nick->view() == kLong && held.root<World>().list->size() == 1);
 
-    auto compact = TypedXBuffer<World>::try_load_verified(w.save_compact(), cap());
+    auto compact = XBuffer<World>::try_load_verified(w.save_compact(), cap());
     CHECK(compact.has_value());
     if (compact) CHECK(compact->plain_root().units[3].nick->view() == kLong && !compact->plain_root().boss);
 
@@ -366,7 +366,7 @@ void reset_delta_compact_clone_relayout() {
         CHECK(v.units[3].nick->view() == kLong && *v.units[0].hp == 5 && !v.boss && v.list->size() == 1 &&
               v.units[2].stat->hp == 77);
     });
-    CHECK(TypedXBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
 }
 
 void fixed_message_and_shared_delta() {
@@ -401,27 +401,27 @@ void fixed_message_and_shared_delta() {
 }
 
 void family() {
-    auto a = TypedXBuffer<xopt::v1::Root>::create(4096, cap());
+    auto a = XBuffer<xopt::v1::Root>::create(4096, cap());
     a.edit([](xopt::v1::Root& r) {
         r.uid = 9;
         r.heroes.emplace_back().id = 1;
     });
-    auto b2 = TypedXBuffer<xopt::v2::Root>::try_load_verified(a.save_verified(), cap());
+    auto b2 = XBuffer<xopt::v2::Root>::try_load_verified(a.save_verified(), cap());
     CHECK(b2.has_value());
     if (b2) CHECK(b2->plain_root().uid == 9 && !b2->plain_root().vip && !b2->plain_root().heroes[0].star);
-    auto c = TypedXBuffer<xopt::v2::Root>::create(4096, cap());
+    auto c = XBuffer<xopt::v2::Root>::create(4096, cap());
     c.edit([](xopt::v2::Root& r) {
         r.uid = 8;
         r.vip = std::int64_t{3};
         r.heroes.emplace_back().star = 5;
     });
     const std::string w2 = c.save_verified();
-    auto b1 = TypedXBuffer<xopt::v1::Root>::try_load_verified(w2, cap());
+    auto b1 = XBuffer<xopt::v1::Root>::try_load_verified(w2, cap());
     CHECK(b1.has_value());
     if (b1) {
         CHECK(b1->plain_root().uid == 8 && b1->plain_root().heroes.size() == 1);
         // The older version keeps the newer fields' bytes and sends them on.
-        auto back = TypedXBuffer<xopt::v2::Root>::try_load_verified(b1->save_verified(), cap());
+        auto back = XBuffer<xopt::v2::Root>::try_load_verified(b1->save_verified(), cap());
         CHECK(back.has_value());
         if (back) CHECK(*back->plain_root().vip == 3 && *back->plain_root().heroes[0].star == 5);
     }

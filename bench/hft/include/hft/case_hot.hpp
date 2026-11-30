@@ -5,11 +5,11 @@
 //
 //   raw    8-byte header {count, 0} + the Update records; the reader checks
 //          the count against the bytes and casts
-//   fixed  xoffset_fixed_message.hpp: place_fixed_batch / view_fixed_batch
+//   fixed  xbuffer_fixed_message.hpp: place_fixed_batch / view_fixed_batch
 //          (the same bytes as raw, plus the type tag the reader checks)
 //   sbe    SBE (real-logic 1.41 C++ codegen, SBE_NO_BOUNDS_CHECK: trusted
 //          link): a Packet message with a repeating group of updates
-//   xo     an XBuffer per packet, the general XOffset path: reset<Batch>,
+//   xo     an XUntypedBuffer per packet, the general XBuffer path: reset<Batch>,
 //          assign_range, save_verified_into; each reader reload_verified
 #pragma once
 #include <cstdio>
@@ -32,7 +32,7 @@
 
 namespace hft {
 
-// The general XOffset path's message: one packet.
+// The general XBuffer path's message: one packet.
 struct Batch {
     std::uint64_t seq_first;
     XVector<Update> updates;
@@ -40,8 +40,8 @@ struct Batch {
 
 }  // namespace hft
 
-XOFFSET_RECORD(hft::Batch, seq_first, updates)
-XOFFSET_REGISTER_SCHEMA_NAME(hft::Batch, "hft.Batch.v1")
+XBUFFER_RECORD(hft::Batch, seq_first, updates)
+XBUFFER_REGISTER_SCHEMA_NAME(hft::Batch, "hft.Batch.v1")
 
 namespace hft {
 
@@ -158,9 +158,9 @@ struct SbeFormat {
 struct XoFormat {
     static constexpr const char* name = "xo";
     static constexpr int kReaders = 4;
-    XBuffer pub = XBuffer::create<Batch>(16384);
-    XBuffer rdr[kReaders] = {XBuffer::create<Batch>(16384), XBuffer::create<Batch>(16384),
-                             XBuffer::create<Batch>(16384), XBuffer::create<Batch>(16384)};
+    XUntypedBuffer pub = XUntypedBuffer::create<Batch>(16384);
+    XUntypedBuffer rdr[kReaders] = {XUntypedBuffer::create<Batch>(16384), XUntypedBuffer::create<Batch>(16384),
+                             XUntypedBuffer::create<Batch>(16384), XUntypedBuffer::create<Batch>(16384)};
     std::string wire;
     // save_verified_into writes a std::string; the copy into the slot is
     // part of this path's cost.

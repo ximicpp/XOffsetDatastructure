@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""SLG scorecard from bench/slg JSONL: 20 main cells, XOffset ÷ the strongest rival.
+"""SLG scorecard from bench/slg JSONL: 20 main cells, XBuffer ÷ the strongest rival.
 
-usage: scorecard.py RAW_DIR [--bytes-dir DIR] [--xo xoffset_trusted]
+usage: scorecard.py RAW_DIR [--bytes-dir DIR] [--xo xbuffer_trusted]
                     [--rivals zpp_bits,cista_unchecked] [--shared-rivals zpp_bits,zpp_bits_dirty]
                     [--main-tag head] [--d3-tag d3]
                     [--env env.json] [--baseline scorecard.json] [--json OUT]
@@ -9,20 +9,20 @@ usage: scorecard.py RAW_DIR [--bytes-dir DIR] [--xo xoffset_trusted]
 RAW_DIR holds one JSONL per process, <tag>_<format>_<batch>.jsonl
 (tools/perf_gate/repro_scorecard.sh writes them so):
   <main-tag>  every format, SLG_NATIVE_OFF=1 (application-level rows)
-  <d3-tag>    SLG_D3=1 with native on (the shared-delta D* rows): XOffset, and the
+  <d3-tag>    SLG_D3=1 with native on (the shared-delta D* rows): XBuffer, and the
               rivals that have a shared encoding (--shared-rivals: zpp_bits, and the
               diagnostic format zpp_bits_dirty, whose U rows are zpp_bits')
 Every process of one batch runs the same seed, so cycle c of batch b carries the
 same messages in every format. A cell's ratio is taken per (batch, cycle >= 1)
 on the per-cycle sum of the cell's keys, averaged in log space within a batch;
 the point estimate is the geometric mean over batches. The D cells pair
-XOffset's D* rows (d3 processes) with every approach a rival has (susu, 4.0
+XBuffer's D* rows (d3 processes) with every approach a rival has (susu, 4.0
 plan: scored against the rival's strongest approach): each rival's per-client
 U* rows (main processes), and each shared-encoding rival's own D* rows (its d3
-processes, the same keys as XOffset's; column "<format> shared"). A run without
+processes, the same keys as XBuffer's; column "<format> shared"). A run without
 a rival's d3 processes (an older tree) scores the D cells against U* only.
 
-Per cell the scorecard names the strongest rival (the one XOffset is slowest
+Per cell the scorecard names the strongest rival (the one XBuffer is slowest
 against) and classes the ratio: win < 0.95, tie 0.95-1.05, loss > 1.05.
 UL.send (client uplink send) is report-only (susu, 4.0 plan). Bytes are
 report-only (wire format rule); they are zstd-3 sizes when --bytes-dir points
@@ -186,7 +186,7 @@ def evaluate(raw, xo_name, rivals, main_tag, d3_tag, shared_rivals=()):
             if res:
                 per[r] = res
         if xkind == "d3":
-            # The rival's shared encoding: its own D* rows, the same keys as XOffset's.
+            # The rival's shared encoding: its own D* rows, the same keys as XBuffer's.
             for r, run in sv.items():
                 res = ratio(xo["d3"], xkeys, run, xkeys) if xo["d3"] else None
                 if res:
@@ -195,7 +195,7 @@ def evaluate(raw, xo_name, rivals, main_tag, d3_tag, shared_rivals=()):
         cls = classify(per[best]["gm"]) if best else "missing"
         rows.append({"group": group, "cell": name, "label": label, "kind": kind,
                      "rivals": per, "best": best, "class": cls})
-    batches = {"xoffset": len(xo["main"]), "xoffset_d3": len(xo["d3"])}
+    batches = {"xbuffer": len(xo["main"]), "xbuffer_d3": len(xo["d3"])}
     batches.update({r: len(rv[r]) for r in rivals})
     batches.update({shared_col(r): len(v) for r, v in sv.items()})
     return rows, batches
@@ -255,7 +255,7 @@ def render(rows, batches, rivals, brows, zstd, env, baseline):
         out.append(f"- Run: {run.get('scale', 'M')} scale, {run.get('batches', '?')} batches × {run.get('cycles', '?')} cycles, "
                    f"seed {run.get('seed', '?')}, one process per format per batch, formats interleaved")
     out.append(f"- Batches: " + ", ".join(f"{k} {v}" for k, v in batches.items()))
-    out.append(f"- Ratio = xoffset_trusted ÷ the strongest rival (the one XOffset is slowest against), geometric mean over batches; brackets are the batch min–max. "
+    out.append(f"- Ratio = xbuffer_trusted ÷ the strongest rival (the one XBuffer is slowest against), geometric mean over batches; brackets are the batch min–max. "
                f"Rivals of the D cells include their shared-encoding approach (the \"shared\" columns, 4.0 W1). "
                f"Win < {WIN:.2f}, tie {WIN:.2f}–{LOSS:.2f}, loss > {LOSS:.2f}.\n")
     out.append(f"**Main cells {len(main)}: win {counts['win']}, tie {counts['tie']}, loss {counts['loss']}"
@@ -287,7 +287,7 @@ def render(rows, batches, rivals, brows, zstd, env, baseline):
     if brows:
         what = "after zstd-3" if zstd else "uncompressed (no compression build in this run)"
         out.append(f"\n## Bytes (report only, per-cycle median, {what}; A/B/S/SD not compressed)\n")
-        out.append("| Message | Key | XOffset | " + " | ".join(rivals) + " | " + " | ".join(f"÷ {r}" for r in rivals) + " |")
+        out.append("| Message | Key | XBuffer | " + " | ".join(rivals) + " | " + " | ".join(f"÷ {r}" for r in rivals) + " |")
         out.append("| --- | --- | ---: | " + " | ".join("---:" for _ in rivals) + " | " + " | ".join("---:" for _ in rivals) + " |")
         for b in brows:
             vals = [b["rivals"].get(r) for r in rivals]
@@ -301,7 +301,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("raw")
     ap.add_argument("--bytes-dir", help="run of the SLG_WITH_COMPRESSION=1 build (zstd-3 bytes)")
-    ap.add_argument("--xo", default="xoffset_trusted")
+    ap.add_argument("--xo", default="xbuffer_trusted")
     ap.add_argument("--rivals", default="zpp_bits,cista_unchecked")
     ap.add_argument("--shared-rivals", default="zpp_bits,zpp_bits_dirty",
                     help="formats whose d3-tag D* rows are a rival's shared encoding (absent ones are skipped)")

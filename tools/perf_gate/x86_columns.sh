@@ -5,16 +5,16 @@
 # container; then x86_columns.py judges the cells.
 #
 # usage: tools/perf_gate/x86_columns.sh <slg_bench> <outdir> [batches] [cycles]
-#   env FORMATS   formats to run (default "xoffset_trusted zpp_bits cista_unchecked")
+#   env FORMATS   formats to run (default "xbuffer_trusted zpp_bits cista_unchecked")
 #       TAG       file prefix (default head)
 #       CPU       core to pin (default 2)
 #       IMAGE     container image (default the gcc:16 digest local_validate uses)
-#       D3=1      also run, per batch, one SLG_D3=1 process (native on) per XOffset
+#       D3=1      also run, per batch, one SLG_D3=1 process (native on) per XBuffer
 #                 format under tag "<TAG>d3"; its D* rows are judged against the
 #                 rivals' U* rows of the same batch (x86_columns.py --d3-tag)
 set -euo pipefail
 BIN=$(readlink -f "$1"); OUT=$(readlink -f -m "$2"); NB=${3:-10}; CY=${4:-21}
-FORMATS=${FORMATS:-"xoffset_trusted zpp_bits cista_unchecked"}
+FORMATS=${FORMATS:-"xbuffer_trusted zpp_bits cista_unchecked"}
 TAG=${TAG:-head}; CPU=${CPU:-2}
 IMAGE=${IMAGE:-mirror.gcr.io/library/gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240}
 mkdir -p "$OUT"
@@ -30,12 +30,12 @@ for b in $(seq 1 "$NB"); do
     for f in $FORMATS; do run "$TAG" "-e SLG_NATIVE_OFF=1" "$f" "$b"; done
     if [[ ${D3:-0} == 1 ]]; then
         for f in $FORMATS; do
-            if [[ $f == xoffset* ]]; then run "${TAG}d3" "-e SLG_D3=1" "$f" "$b"; fi
+            if [[ $f == xbuffer* ]]; then run "${TAG}d3" "-e SLG_D3=1" "$f" "$b"; fi
         done
     fi
     echo "batch $b/$NB done $(date -u +%H:%M:%SZ)"
 done
-RIVALS=$(echo "$FORMATS" | tr ' ' '\n' | grep -v '^xoffset' | paste -sd,)
+RIVALS=$(echo "$FORMATS" | tr ' ' '\n' | grep -v '^xbuffer' | paste -sd,)
 D3ARGS=()
 if [[ ${D3:-0} == 1 ]]; then D3ARGS=(--d3-tag "${TAG}d3"); fi
 python3 "$(dirname "$0")/x86_columns.py" "$OUT" --tag "$TAG" "${D3ARGS[@]}" --rivals "$RIVALS"

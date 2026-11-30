@@ -5,7 +5,7 @@
 //          when the source is one contiguous range, otherwise a compacting
 //          preorder walk (packed, capacity = size). Each case clones one random arena three
 //          times: A and A2 run with the fast path, B with the element-wise
-//          reference path (XOFFSET_TEST_HOOKS switch). Checked:
+//          reference path (XBUFFER_TEST_HOOKS switch). Checked:
 //   a. determinism: A and A2 payload, free table and save bytes are equal
 //      (A and B bytes are NOT compared);
 //   b. legality: save_verified succeeds and its output loads again;
@@ -28,8 +28,8 @@
 // usage: test_subtree_copy [cases] [seed]
 // ============================================================================
 
-#define XOFFSET_TEST_HOOKS 1
-#include "../xoffsetdatastructure.hpp"
+#define XBUFFER_TEST_HOOKS 1
+#include "../xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -40,8 +40,8 @@
 #include <string_view>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
-namespace xd = XOffsetDatastructure::detail;
+namespace xo = xbuffer;
+namespace xd = xbuffer::detail;
 
 namespace sc {
 struct Pad {             // trivially copyable, 4 padding bytes
@@ -73,9 +73,9 @@ struct Root {
 };
 } // namespace sc
 
-XOFFSET_REGISTER_SCHEMA_NAME(sc::Root, "test.subtree_copy.root")
+XBUFFER_REGISTER_SCHEMA_NAME(sc::Root, "test.subtree_copy.root")
 
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct wire_record_layout<sc::Pad> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<sc::Leaf> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<sc::Mid> { static constexpr bool ordinary_members = true; };
@@ -95,7 +95,7 @@ static_assert(xo::has_implicit_padding_v<sc::Pad> && xo::has_implicit_padding_v<
 static_assert(offsetof(sc::Mid, name) == 4 && !xo::has_implicit_padding_v<xo::XKeyValue<std::uint32_t, xo::XString>>);
 
 namespace {
-using Buffer = xo::TypedXBuffer<sc::Root>;
+using Buffer = xo::XBuffer<sc::Root>;
 constexpr std::size_t kLimit = std::size_t(1) << 23;
 using Rng = std::mt19937_64;
 
@@ -104,8 +104,8 @@ using Rng = std::mt19937_64;
     std::abort();
 }
 
-xo::XBuffer::MaximumCapacity growable() {
-    return xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
+xo::XUntypedBuffer::MaximumCapacity growable() {
+    return xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 Buffer load(const std::string& wire) { return Buffer::load_verified(wire, growable()); }
@@ -138,7 +138,7 @@ void digest(const T& value, std::string& out) {
     } else {
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             (digest_member<T, I>(value, out), ...);
-        }(std::make_index_sequence<XOffsetDatastructure::schema::member_count_v<T>>{});
+        }(std::make_index_sequence<xbuffer::schema::member_count_v<T>>{});
     }
 }
 
@@ -150,9 +150,9 @@ template <class T> std::string digest_of(const T& value) {
 
 // ---- hygiene: padding, spare capacity, block tails, inline tails ----------
 // Block tails and spare capacity are zero only with the scrub switches
-// (XOFFSET_HARDENED); inline tails always are.
-constexpr bool kScrubBlocks = XOFFSET_SCRUB_ERASED && XOFFSET_SCRUB_POPPED;
-constexpr bool kScrubPadding = XOFFSET_SCRUB_PADDING != 0;
+// (XBUFFER_HARDENED); inline tails always are.
+constexpr bool kScrubBlocks = XBUFFER_SCRUB_ERASED && XBUFFER_SCRUB_POPPED;
+constexpr bool kScrubPadding = XBUFFER_SCRUB_PADDING != 0;
 bool all_zero(const void* p, std::size_t n) {
     auto* b = static_cast<const unsigned char*>(p);
     for (std::size_t i = 0; i < n; ++i) if (b[i]) return false;
@@ -206,7 +206,7 @@ void hygiene(const T& value, const std::string& where, bool padding) {
     } else if constexpr (std::is_class_v<T>) {
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             (hygiene_member<T, I>(value, where, padding), ...);
-        }(std::make_index_sequence<XOffsetDatastructure::schema::member_count_v<T>>{});
+        }(std::make_index_sequence<xbuffer::schema::member_count_v<T>>{});
     }
 }
 
@@ -594,7 +594,7 @@ void run_explicit_case(std::size_t index, Rng& rng, Coverage& cov) {
     xo::XWireHeader header{};
     std::memcpy(&header, wire.data(), sizeof(header));
     const auto room = std::size_t(header.used_bytes) + 8u * (rng() % 64);
-    auto cap = xo::XBuffer::maximum_capacity(room);
+    auto cap = xo::XUntypedBuffer::maximum_capacity(room);
     auto a = Buffer::load_verified(wire, cap);
     auto b = Buffer::load_verified(wire, cap);
     const auto before = digest_of(a.plain_root());

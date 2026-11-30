@@ -1,5 +1,5 @@
 // Map state demo: the schema handshake of each connection (library
-// xoffset_handshake.hpp; docs/SCHEMA_EVOLUTION.md). Additive helper next to
+// xbuffer_handshake.hpp; docs/SCHEMA_EVOLUTION.md). Additive helper next to
 // the frozen headers (10-28); OWNER: common-library thread.
 //
 // The client's Hello lists the version it works in of every root type it
@@ -13,7 +13,7 @@
 #include <string>
 #include <string_view>
 #include "mapdemo/schema.hpp"
-#include "xoffset_handshake.hpp"
+#include "xbuffer_handshake.hpp"
 
 namespace mapdemo::handshake {
 
