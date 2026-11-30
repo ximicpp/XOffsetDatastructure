@@ -78,9 +78,17 @@ namespace detail {
     inline constexpr bool force_full_check = XBUFFER_FORCE_FULL_CHECK != 0;
 
     struct ReceiverAccess {
+        // `cap`: the receiver's MaximumCapacity, for a destination without
+        // storage (XReceiver::reload).
         template <typename T>
-        static vstatus reload_admit(XUntypedBuffer& dst, std::span<const std::byte> wire) {
-            return dst.template reload_admit_v<T>(wire);
+        static vstatus reload_full(XUntypedBuffer& dst, std::span<const std::byte> wire,
+                                   const XUntypedBuffer::MaximumCapacity& cap) {
+            return dst.template reload_into<T>(wire, nullptr, cap);
+        }
+        template <typename T>
+        static vstatus reload_admit(XUntypedBuffer& dst, std::span<const std::byte> wire,
+                                    const XUntypedBuffer::MaximumCapacity& cap) {
+            return dst.template reload_admit_v<T>(wire, cap);
         }
         template <typename T>
         static vstatus load_admit(XUntypedBuffer& dst, std::span<const std::byte> wire, XUntypedBuffer::MaximumCapacity cap) {
@@ -235,8 +243,12 @@ class XReceiver {
 public:
     static constexpr XLink link = L;
 
-    /// `cap` bounds what load() may reserve for one wire. reload() is bounded
-    /// by the destination buffer's own maximum capacity.
+    /// `cap` describes every buffer this receiver gives storage to: load(),
+    /// and reload() or a key delta in apply_delta() into a destination
+    /// without storage (default constructed or moved from), which get the
+    /// limit, growth policy, pool and storage kind of `cap`; a wire or key
+    /// delta above it is refused with capacity_exceeded. A destination that
+    /// has storage is bounded by its own maximum capacity.
     explicit XReceiver(MaximumCapacity cap) noexcept : cap_(cap) {}
 
     MaximumCapacity maximum_capacity() const noexcept { return cap_; }
@@ -246,14 +258,16 @@ public:
     /// on success dst holds the sender's payload with typed root access; on
     /// failure dst is left empty without typed root access. Every reference
     /// into dst's previous content is invalidated. No host allocation per
-    /// message for dense wires once dst's free table has its size.
+    /// message for dense wires once dst's free table has its size. A dst
+    /// without storage is loaded as load() would (this receiver's capacity);
+    /// a dst with storage keeps its own maximum capacity.
     template <typename T, XCheck C = default_mutable_check<L>>
     [[nodiscard]] XStatus reload(XUntypedBuffer& dst, std::span<const std::byte> wire) {
         check_mutable<C>();
         if constexpr (C == XCheck::full || detail::force_full_check) {
-            return dst.template try_reload_verified<T>(wire);
+            return detail::try_v([&] { return detail::ReceiverAccess::reload_full<T>(dst, wire, cap_); });
         } else {
-            return detail::try_v([&] { return detail::ReceiverAccess::reload_admit<T>(dst, wire); });
+            return detail::try_v([&] { return detail::ReceiverAccess::reload_admit<T>(dst, wire, cap_); });
         }
     }
 
@@ -315,14 +329,17 @@ public:
     /// sender's. No map of checked bytes is kept, so a full apply that later
     /// follows admits on the same cursor verifies the whole payload once. On
     /// failure dst keeps its content (a failed key delta leaves it empty), as
-    /// with apply_delta_verified<T>.
+    /// with apply_delta_verified<T>. A key delta into a dst without storage
+    /// creates it with this receiver's capacity (refused with
+    /// capacity_exceeded above it, changing nothing); a dst with storage keeps
+    /// its own maximum capacity.
     template <typename T, XCheck C = default_mutable_check<L>>
     [[nodiscard]] XStatus apply_delta(XUntypedBuffer& dst, std::span<const std::byte> delta, XDeltaCursor& cursor) {
         check_mutable<C>();
         if constexpr (C == XCheck::full || detail::force_full_check) {
-            return dst.template try_apply_delta_verified<T>(delta, cursor);
+            return detail::try_v([&] { return detail::DeltaAccess::apply<T, false>(dst, delta, cursor, cap_); });
         } else {
-            return detail::try_v([&] { return detail::DeltaAccess::apply<T, true>(dst, delta, cursor); });
+            return detail::try_v([&] { return detail::DeltaAccess::apply<T, true>(dst, delta, cursor, cap_); });
         }
     }
 

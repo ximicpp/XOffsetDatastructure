@@ -40,6 +40,9 @@ if (XStatus r = rx.apply_delta<XCheck::full>(view, d, cursor); !r) {
 view.read([](const View& v) { use(v); });   // read in place
 ```
 
+`view` has no storage until the first key delta, which creates it with the
+receiver's `MaximumCapacity` (a key delta above that limit is refused with
+`capacity_exceeded` and changes nothing); from then on `view` keeps that limit.
 `apply_delta` returns an `XStatus` and does not throw. On a trusted link
 (server to server, server to client) the receiver's default check is admit
 (`xbuffer_receiver.hpp`, section 3, "Trusted links"), which checks only the

@@ -916,10 +916,12 @@ namespace xbuffer {
 
         // upstream == nullptr: this buffer's own reload scratch. The small
         // image's in-place path is always inline at the caller (a receive
-        // loop); any other wire takes reload_into_general.
-        template <typename T>
+        // loop); any other wire takes reload_into_general. `fresh`: the
+        // XReceiver's capacity (empty for the low-level entries), used only
+        // by the general path when this buffer has no storage.
+        template <typename T, typename... Fresh>
         XBUFFER_DETAIL_INLINE detail::vstatus reload_into(std::span<const std::byte> data,
-                                                          XMemoryResource* upstream) {
+                                                          XMemoryResource* upstream, const Fresh&... fresh) {
             constexpr const char* who = "reload_verified<T>()";
             const std::size_t size = data.size_bytes();
             if (admit_image<T>(data) && size <= small_reload_max && detail::small_reload_fast_path &&
@@ -937,7 +939,32 @@ namespace xbuffer {
                 XBUFFER_ROLLBACK_END(reset_arena(0))
                 return detail::vok();
             }
+            return reload_into_general<T>(data, upstream, fresh...);
+        }
+        // An XReceiver's reload: a buffer that has storage keeps its own
+        // limit; one without storage takes reload_into_empty.
+        template <typename T>
+        XBUFFER_DETAIL_NOINLINE detail::vstatus reload_into_general(std::span<const std::byte> data,
+                                                                    XMemoryResource* upstream,
+                                                                    const MaximumCapacity& fresh) {
+            if (this->data() == nullptr) [[unlikely]] return reload_into_empty<T>(data, upstream, fresh);
             return reload_into_general<T>(data, upstream);
+        }
+        // An XReceiver's reload into a buffer without storage (default
+        // constructed or moved from): storage with the receiver's
+        // MaximumCapacity (limit, growth policy, pool, storage kind), as the
+        // receiver's load gives, then the existing path. On failure the
+        // buffer is without storage again (a wire above the limit:
+        // capacity_exceeded).
+        template <typename T>
+        XBUFFER_DETAIL_COLD detail::vstatus reload_into_empty(std::span<const std::byte> data,
+                                                              XMemoryResource* upstream,
+                                                              const MaximumCapacity& fresh) {
+            XBUFFER_VTRY(this->create_receiver_storage(std::min<size_type>(data.size_bytes(), fresh.value), fresh));
+            XBUFFER_ROLLBACK_BEGIN
+                XBUFFER_VTRY(reload_into_general<T>(data, upstream));
+            XBUFFER_ROLLBACK_END(this->drop_receiver_storage())
+            return detail::vok();
         }
         template <typename T>
         XBUFFER_DETAIL_NOINLINE detail::vstatus reload_into_general(std::span<const std::byte> data,
@@ -1488,7 +1515,7 @@ namespace xbuffer {
         // compare, one copy and the stores that publish T's root at offset
         // 40, inline in the caller. Everything else takes the general path.
         template <typename T>
-        XBUFFER_DETAIL_INLINE detail::vstatus reload_admit_v(std::span<const std::byte> data) {
+        XBUFFER_DETAIL_INLINE detail::vstatus reload_admit_v(std::span<const std::byte> data, const MaximumCapacity& fresh) {
             const std::size_t size = data.size_bytes();
             if (admit_image<T>(data) && this->can_reload_image_in_place(size)) [[likely]] {
                 if (!this->reload_image_in_place(reinterpret_cast<const char*>(data.data()), size)) [[unlikely]]
@@ -1496,7 +1523,7 @@ namespace xbuffer {
                 publish_loaded_root<T>(detail::image_root<T>(*this));
                 return detail::vok();
             }
-            return reload_admit_general<T>(data);
+            return reload_admit_general<T>(data, fresh);
         }
 
         // An injected storage failure of reload_image_in_place: the buffer
@@ -1504,6 +1531,26 @@ namespace xbuffer {
         XBUFFER_DETAIL_COLD detail::vstatus reload_storage_failed() {
             reset_arena(0);
             XBUFFER_VFAIL(XBadAlloc, XErrc::out_of_storage, detail::arena_failure_message);
+        }
+
+        // A buffer that has storage keeps its own limit; one without storage
+        // (default constructed or moved from) takes the existing path with
+        // the receiver's MaximumCapacity for its storage (see
+        // reload_into_empty).
+        template <typename T>
+        XBUFFER_DETAIL_NOINLINE detail::vstatus reload_admit_general(std::span<const std::byte> data,
+                                                                     const MaximumCapacity& fresh) {
+            if (this->data() == nullptr) [[unlikely]] return reload_admit_into_empty<T>(data, fresh);
+            return reload_admit_general<T>(data);
+        }
+        template <typename T>
+        XBUFFER_DETAIL_COLD detail::vstatus reload_admit_into_empty(std::span<const std::byte> data,
+                                                                    const MaximumCapacity& fresh) {
+            XBUFFER_VTRY(this->create_receiver_storage(std::min<size_type>(data.size_bytes(), fresh.value), fresh));
+            XBUFFER_ROLLBACK_BEGIN
+                XBUFFER_VTRY(reload_admit_general<T>(data));
+            XBUFFER_ROLLBACK_END(this->drop_receiver_storage())
+            return detail::vok();
         }
 
         template <typename T>

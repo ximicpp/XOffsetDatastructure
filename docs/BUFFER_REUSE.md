@@ -72,6 +72,10 @@ in.read([](const Msg& m) { handle(m); });
 
 ## Semantics
 
+- `XBuffer<Msg> in;` has no storage until the first reload, which gives it storage as
+  `rx.load<Msg>(wire)` would, from the receiver's `MaximumCapacity` (a wire above that limit is
+  refused with `capacity_exceeded`, and `in` stays without storage). From then on `in` has its own
+  limit, `in.maximum_capacity()`, and later reloads are bounded by it.
 - A full-check reload accepts and rejects exactly what `XBuffer<T>::load(wire, that buffer's
   maximum capacity)` does (the same validator, the same rejection set). A wire larger than the buffer's
   `maximum_capacity()` is rejected with `capacity_exceeded` before anything is copied.

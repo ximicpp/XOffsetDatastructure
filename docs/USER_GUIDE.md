@@ -487,8 +487,11 @@ parameters (the low-level `storage_kind()`, section 11, reports it):
   run at thread exit, so on those targets the caches are off and everything uses the global
   structures (`XBUFFER_THREAD_CACHES` defaults to 0 there and to 1 elsewhere; Clang targeting
   MinGW uses native TLS and keeps the caches).
-- A default-constructed empty `XBuffer<T>` can go straight to `XReceiver::reload`; storage is
-  created by the rules of `load` without a limit (64 MiB, Explicit).
+- A default-constructed (or moved-from) `XBuffer<T>` has no storage and can go straight to
+  `XReceiver::reload`, or to a key delta in `XReceiver::apply_delta`: it gets its storage as the
+  receiver's `load` would, from the receiver's `MaximumCapacity` (limit, growth policy, pool,
+  storage kind), and a wire or key delta above that limit is refused with `capacity_exceeded`. From
+  then on the buffer has its own limit, which later reloads keep.
 
 ### 3.5 Buffers that move: proxies, field accessors, pinned scopes
 
@@ -938,7 +941,9 @@ interface (section 11) carries no promise.
 
 `XReceiver<L>`: the constructor from a capacity, `maximum_capacity()`, `reload(XBuffer<T>&, wire)`,
 `load<T>(wire)` (`XResult<XBuffer<T>>`), `view<T>(wire)`, `apply_delta(XBuffer<T>&, delta, cursor)`
-and `apply_sync(...)`.
+and `apply_sync(...)`. The receiver's capacity describes every buffer it gives storage to: `load`,
+and a `reload` or key delta into a buffer without storage (default constructed or moved from); a
+buffer that has storage is bounded by its own limit.
 
 | # | Guarantee | Interface / mechanism |
 | --- | --- | --- |
