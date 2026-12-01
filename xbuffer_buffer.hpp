@@ -284,16 +284,21 @@ namespace xbuffer {
             return detail::find_root<T>(*this);
         }
 
-        // The root for a pin scope, after the entry move (see edit).
+        // The root for a pin scope, after the entry move and the room for
+        // `expected_growth` (see edit). A payload that may move moves now, as
+        // it cannot inside the scope; one that does not move (or an open
+        // scope) grows in place up to the limit, as an Explicit buffer does
+        // not grow inside the scope. Room that cannot be made is left to the
+        // operation inside, which fails as without it.
         template<typename T>
         T* pin_root(size_type expected_growth) {
+            size_type want = expected_growth;
             if (!pinned() && !address_stable()) {
                 const size_type used = arena() ? static_cast<size_type>(arena()->used_end) : 0;
                 const size_type limit = reservation_limit();
-                size_type want = expected_growth;
                 if (used > limit / 2) want = std::max(want, limit - used + 1u);
-                if (want != 0) (void)make_room(want);
             }
+            if (want != 0) (void)make_room(want);
             T* root_ptr = find_verified_root_ptr<T>();
             if (!root_ptr) record_error(XErrc::no_root);
             return root_ptr;
@@ -347,9 +352,11 @@ namespace xbuffer {
         // Pin scope: f(T& root) with plain references at plain speed. The
         // payload does not move while it runs (an operation that would need
         // to fails with `borrowed`), and blocks the containers retire are
-        // reused only after it. On entry a Relocating buffer whose
-        // reservation is more than half used moves first, or makes room for
-        // `expected_growth` bytes. False when an operation inside failed
+        // reused only after it. On entry the buffer makes room for
+        // `expected_growth` bytes, on every kind of storage (a buffer that
+        // may move cannot move inside the scope, and an Explicit buffer does
+        // not grow inside it), and a Relocating buffer whose reservation is
+        // more than half used moves first. False when an operation inside failed
         // (the first failure is error()); the failing operation has no
         // effect, and with exceptions the rest of f is skipped.
         // f may not return a pointer, reference, string_view or span.
@@ -954,16 +961,18 @@ namespace xbuffer {
         // constructed or moved from): storage with the receiver's
         // MaximumCapacity (limit, growth policy, pool, storage kind), as the
         // receiver's load gives, then the existing path. On failure the
-        // buffer is without storage again (a wire above the limit:
-        // capacity_exceeded).
+        // buffer is as before: without storage, its own growth policy (a
+        // wire above the limit: capacity_exceeded).
         template <typename T>
         XBUFFER_DETAIL_COLD detail::vstatus reload_into_empty(std::span<const std::byte> data,
                                                               XMemoryResource* upstream,
                                                               const MaximumCapacity& fresh) {
-            XBUFFER_VTRY(this->create_receiver_storage(std::min<size_type>(data.size_bytes(), fresh.value), fresh));
+            const XGrowPolicy own = this->growth_policy();
             XBUFFER_ROLLBACK_BEGIN
+                XBUFFER_VTRY(this->create_receiver_storage(std::min<size_type>(data.size_bytes(), fresh.value),
+                                                           fresh));
                 XBUFFER_VTRY(reload_into_general<T>(data, upstream));
-            XBUFFER_ROLLBACK_END(this->drop_receiver_storage())
+            XBUFFER_ROLLBACK_END(this->drop_receiver_storage(own))
             return detail::vok();
         }
         template <typename T>
@@ -1546,10 +1555,12 @@ namespace xbuffer {
         template <typename T>
         XBUFFER_DETAIL_COLD detail::vstatus reload_admit_into_empty(std::span<const std::byte> data,
                                                                     const MaximumCapacity& fresh) {
-            XBUFFER_VTRY(this->create_receiver_storage(std::min<size_type>(data.size_bytes(), fresh.value), fresh));
+            const XGrowPolicy own = this->growth_policy();
             XBUFFER_ROLLBACK_BEGIN
+                XBUFFER_VTRY(this->create_receiver_storage(std::min<size_type>(data.size_bytes(), fresh.value),
+                                                           fresh));
                 XBUFFER_VTRY(reload_admit_general<T>(data));
-            XBUFFER_ROLLBACK_END(this->drop_receiver_storage())
+            XBUFFER_ROLLBACK_END(this->drop_receiver_storage(own))
             return detail::vok();
         }
 

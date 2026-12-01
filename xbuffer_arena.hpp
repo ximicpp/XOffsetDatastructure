@@ -2739,15 +2739,20 @@ namespace xbuffer {
         // with the receiver's MaximumCapacity (limit, growth policy, pool,
         // storage kind), as the receiver's load gives, for `size` bytes of
         // content (the existing reload or delta path grows it as needed);
-        // above the limit, capacity_exceeded and still no storage.
+        // above the limit, capacity_exceeded and still no storage. On any
+        // failure, here or in the path after it, the caller puts the buffer
+        // back as before (drop_receiver_storage, with its own growth policy).
         XBUFFER_DETAIL_COLD detail::vstatus create_receiver_storage(size_type size, const MaximumCapacity& cap) {
             if (size > cap.value) XBUFFER_VFAIL(XBadAlloc, XErrc::capacity_exceeded, detail::arena_failure_message);
             packed_.growth_policy = cap.growth;
             return init_fresh_body(std::max(size, min_payload_size()), cap.value, cap.pool, cap.storage, cap.reserve);
         }
         // The same buffer after the reload or delta failed: without storage
-        // again, as before it.
-        XBUFFER_DETAIL_COLD void drop_receiver_storage() noexcept { *this = XBufferCore(); }
+        // again, with the growth policy it had before (`own`).
+        XBUFFER_DETAIL_COLD void drop_receiver_storage(XGrowPolicy own) noexcept {
+            *this = XBufferCore();
+            packed_.growth_policy = own;
+        }
 
     private:
         // Cold half of ensure_storage, out of line so the inlined reinit

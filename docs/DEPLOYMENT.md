@@ -238,7 +238,7 @@ another client, which validates it again. There are four rules.
    buffer lifecycle, receive and send, and mutate only through `buf.edit(...)` or `buf.root()` proxies (not non-const
    `plain_root()`): mutations inside `edit()` and proxies fail softly via `SoftFailScope`, leave the
    failing operation without effect, and record the error in `buf.error()` instead of invoking the
-   fatal handler. Call `buf.make_room(bytes)` or pass `expected_growth` to `edit()` before multi-step
+   fatal handler. Call `buf.grow(bytes)` or pass `expected_growth` to `edit()` before multi-step
    edits so a later step does not run after an earlier allocation fails, and register
    `set_fatal_handler(...)` for diagnostics. Leave headroom in `maximum_capacity` ("largest valid
    message + the most one edit can add") for buffers that will be modified. Read-only views
