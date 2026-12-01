@@ -5277,9 +5277,9 @@
       "sha256": "6c4b93b7605cd3ddbf2731834bedcc13f690cfb2341fe79516a2d32501730cca"
     },
     "tests/test_delta_sync.cpp": {
-      "bytes": 93106,
+      "bytes": 93122,
       "mode": 420,
-      "sha256": "58e449e78db3a2c0b19e690b6b96dc837a48e979a7bf488c550cbde009c0a3d7"
+      "sha256": "f00db4a43c4a828aca26a5740b64551cddf594b6599434a6b9622b2193723583"
     },
     "tests/test_dump.cpp": {
       "bytes": 7090,
