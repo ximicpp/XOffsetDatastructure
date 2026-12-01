@@ -78,7 +78,7 @@ XSchemaHelloResult peer = accept_schema_hello<game::Player, game::Chat>(hello, a
 if (!peer.valid) close();                 // not a handshake message; ack is empty
 send(ack);
 if (!peer.accepted()) close();            // the ack names the refused root types
-// from here on: the same load_verified / save calls as between two programs of one version
+// from here on: the same load / save calls as between two programs of one version
 ```
 
 - For each root type the hello carries the root type id, the fingerprint (`schema_hash`) and the field-name
@@ -92,7 +92,7 @@ if (!peer.accepted()) close();            // the ack names the refused root type
 - Verdict 1, `convert`, is retired: no program writes it, and `read_schema_ack` reads an ack that has it
   (from 4.2 or earlier) as a rejection.
 - Without a handshake, `peek_wire_fingerprint(wire)` gives the root type id and fingerprint a wire
-  carries, and `load_verified` refuses a wire of another fingerprint.
+  carries, and the load (`XBuffer<T>::load`, `XReceiver`) refuses a wire of another fingerprint.
 
 ## 3. Adding a field
 
@@ -215,16 +215,16 @@ through it:
 // Global scope: the older generations whose stored data still loads, oldest first.
 XBUFFER_SCHEMA_LINEAGE(game::Player, game_g1::Player, game_g2::Player)
 
-XBuffer<game::Player> p = evolve_load_verified<game::Player>(stored, XUntypedBuffer::maximum_capacity(1 << 24));
+XBuffer<game::Player> p = evolve_load_verified<game::Player>(stored, maximum_capacity(1 << 24));
 ```
 
 - Each entry is the **last** version of that generation's family (it names every field the generation
   ever had); images of its earlier versions have the same fingerprint and load as it. The working version
   goes last when it is not listed. Every entry registers the same schema name and their fingerprints
   differ pairwise, checked at compile time.
-- `evolve_load_verified<W>` verifies an image as its own generation (`load_verified` of that type, with
-  the cap), then upgrades it step by step to `W`. An image of `W`'s own generation is a plain
-  `load_verified<W>`; an image of no listed generation is refused with `load_verified`'s message.
+- `evolve_load_verified<W>` verifies an image as its own generation (the full check of a load of that type,
+  with the cap), then upgrades it step by step to `W`. An image of `W`'s own generation is a plain
+  `XBuffer<W>::load`; an image of no listed generation is refused with that load's message.
 - **One-way.** The upgraded object is saved as the working generation; nothing writes the old one again.
   Keep a backup of the old image until the upgraded one is saved.
 
@@ -233,7 +233,7 @@ order:
 
 | Change | Default behavior |
 | --- | --- |
-| Added field | Takes the initial value given by `make<T>()` |
+| Added field | Takes the value it has in a new root (`XBuffer<T>::create`) |
 | Removed field | Dropped |
 | Reordered, inserted in the middle | Matched by name |
 | Renamed | Equals a removal plus an addition; needs a hook |

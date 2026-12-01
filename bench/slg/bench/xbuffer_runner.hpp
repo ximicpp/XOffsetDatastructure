@@ -96,7 +96,7 @@ template <class M> class XBufferRunnerT final : public Runner {
     }
     static constexpr auto kPeer = xbuffer::XLink::server_peer;
     static constexpr auto kClient = xbuffer::XLink::from_server;
-    // A native delta sender between ticks (docs/USER_GUIDE.md 4.7): relayout the
+    // A native delta sender between ticks (docs/USER_GUIDE.md 4.4): relayout the
     // buffer it edits in place when the hint says so; true when it did. Only on
     // a sender, never on a receiver's copy.
     template <class T> static bool relayout_sender(xbuffer::XUntypedBuffer& b) {

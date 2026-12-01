@@ -162,7 +162,7 @@ other formats (the PERF_GOAL gates keep the default A/B/C/D set):
   `relayout_advised()` and calls `relayout()` when it is true (the count is
   `LN.relayouts`). It does not fire at S or M scale. SN and the views do not
   call it: SN's players get fresh content before every save, and the views
-  keep spare capacity on purpose (docs/USER_GUIDE.md section 4.7).
+  keep spare capacity on purpose (docs/USER_GUIDE.md section 4.4).
 
 - client uplink (`include/slg/uplink.hpp`, 2026-11-10, 3.5 W4, report only):
   UL, every online client sends the server one march order per round (4

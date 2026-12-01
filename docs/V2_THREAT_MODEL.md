@@ -33,22 +33,25 @@ the standard library itself.
 Untrusted bytes can only enter through the interfaces below, which all validate with the same
 strength:
 
-- `XUntypedBuffer::load_verified<T>`, `XBuffer<T>::load`;
+- `XBuffer<T>::load` / `try_load`, and the full tier of `XReceiver` (`load`, `reload`, `apply_delta`;
+  the tiers are described below);
 - Schema evolution: `evolve_load_verified<W>` for stored data of an older generation (picks the
-  generation from the wire header, then goes through `load_verified` above), `accept_schema_hello` and
-  `read_schema_ack` (handshake messages, also through `load_verified`, with additional 64 KiB and entry
-  count limits). Network messages of an older generation have no entry point: the handshake refuses the
-  peer, and a wire of another fingerprint fails `load_verified`.
+  generation from the wire header, then runs the same full check), `accept_schema_hello` and
+  `read_schema_ack` (handshake messages, also fully checked, with additional 64 KiB and entry count
+  limits). Network messages of an older generation have no entry point: the handshake refuses the
+  peer, and a wire of another fingerprint fails the full check.
 
-- Reloading into an existing buffer: `reload_verified` / `try_reload_verified`, `begin_verified_reload`
-  (receives directly into an existing buffer's storage), and the same entry points on movable slot
-  storage (R1);
-- `load_verified<T>` with an `upstream` argument (the validation bitmap comes from a memory resource
-  supplied by the caller; validation itself is the same);
+- The low-level interface (USER_GUIDE section 11, reached through `raw()`), which the typed entry points
+  above call: `XUntypedBuffer::load_verified<T>` / `try_load_verified<T>`, including the form with an
+  `upstream` argument (the validation bitmap comes from a memory resource supplied by the caller;
+  validation itself is the same), reloading into an existing buffer with `reload_verified` /
+  `try_reload_verified` and `begin_verified_reload` (receives directly into an existing buffer's
+  storage), and the same entry points on movable slot storage (R1);
 - Client builds: each of the entry points above is separately compiled code in the C++20 field-list
   build and in the no-exception build (`try_` entry points).
 
-`load_unverified` does not validate and is **not** an entry point for untrusted input.
+The low-level unverified load (`XUntypedBuffer::load_unverified`) does not validate and is **not** an
+entry point for untrusted input.
 
 Receive checks have three tiers (decided 2026-11-04; the trusted and bounds tier interfaces were added
 in 3.4): the trusted tier checks only wire header admission and the image bounds, and is for server to
@@ -77,12 +80,12 @@ in section 5.
 
 | ID | Threat | Status | Basis / gap |
 | --- | --- | --- | --- |
-| T1 | A crafted wire makes the receiver read or write out of bounds | **Protected** (a server built with `XBUFFER_CHECK_UPLINK=0` is not protected against client uplink, see 4.1) | Full validation (WIRE_FORMAT section 5); ASan+UBSan CI with Clang and GCC 16; libFuzzer on every PR (multiple schemas, section 5); pre-release GCC 16 ASan+UBSan differential fuzzing of 4.8 million cases with no disagreement. Gap: daily long fuzz runs are not yet running (section 5, F4) |
+| T1 | A crafted wire makes the receiver read or write out of bounds | **Protected** (a server built with `XBUFFER_CHECK_UPLINK=0` is not protected against client uplink, see 4.1) | Full validation (WIRE_FORMAT section 5); every library PR runs the `pr` tier of `tools/local_validate.sh` (a GCC 16 ASan+UBSan build with the full CTest, and a short `test_v2_fuzz` differential run); every release runs the full pre-release fuzz round (`tools/fuzz_prerelease.sh`: libFuzzer on multiple schemas, GCC 16 ASan+UBSan differential fuzzing; section 5) and ships only with no findings. Gap: no continuous fuzzing between releases (section 5) |
 | T2 | Tampering with field values (A3) | **Not protected** | A wire that only changes scalar values passes validation; the wire header has no checksum (format 2.1 removed the always-zero `crc32c`) and no MAC. TLS or message signatures must be used outside the library |
 | T3 | Forging schema identity | No privilege gained | The schema fingerprint (64-bit FNV-1a) is a consistency check, not authentication: an attacker copying the fingerprint can only make the receiver fully validate against **the receiver's own type** |
 | T4 | Resource exhaustion | **Bounded by default** (M1: 64 MiB default when no limit is passed) | See 3.1; servers receiving client data should still set a smaller limit (DEPLOYMENT section 5) |
 | T5 | Old bytes of deleted data sent with the wire (A4) | **Partly protected** (since 2026-11-16, performance first); essentially protected with `XBUFFER_HARDENED=1`, or with `save_compact` for types without implicit padding | Freed blocks are still zeroed (P1, M3). The default build does not zero bytes vacated by containers (P2) or padding bytes (P3), and `save_verified` and delta sync send them as they are; since 2026-11-17 `reset` does not zero either, so a reused buffer carries bytes of its previous content into the slack and padding of the next (P4). `XBUFFER_HARDENED=1` turns on M4 and M6 (the default behavior in internal-4.0.0 and earlier); `save_compact` never carries old bytes from holes, container slack or string tails in any build, but copies the implicit padding of records as it is (P3, P4). See 3.2 and 4.1 |
-| T6 | Different compilers interpret the same wire differently | One case found and fixed | When an enum key defines only `operator<=>`, Clang and GCC order sets oppositely and reject each other's wires; the fix and the CI cross-read job are in the GCC 16 port PR |
+| T6 | Different compilers interpret the same wire differently | One case found and fixed | When an enum key defines only `operator<=>`, Clang and GCC order sets oppositely and reject each other's wires; the fix is in the GCC 16 port PR, and the `wire-matrix` step of `tools/local_validate.sh` (daily and release tiers) has every compiler load every other compiler's wire corpus |
 | T7 | Invalid business values (negative gold and the like) | **Not protected** | Not part of structural validation; check them as ordinary business input |
 | T8 | Amplifying cost with old-generation images (schema evolution) | **Bounded** | Only stored data converts (`evolve_load_verified`); no message from a peer does. An image of the oldest generation of a lineage costs one more full validation plus one conversion per step; the converted object can be larger than the image (new fields, wider types). The conversion target buffer's limit defaults to the `maximum_capacity` passed to the load, and exceeding it fails. Estimate the amplification from the lineage length and shorten it if needed. `fuzz_schema_evolution` covers this entry point |
 
@@ -97,7 +100,7 @@ inside holes. A 184-byte wire can declare a `used_bytes` close to 2 GiB:
 | 184 B | 1 GiB | Accepted, reserves 1 GiB, 67 ms | Rejected |
 | 184 B | 2047 MiB | Accepted, reserves 2 GiB, 140 ms, RSS +8 MiB | Rejected |
 
-Without a limit, `load_verified` reserves the size the wire declares. Consequences:
+Without a limit, a checked load reserves the size the wire declares. Consequences:
 
 - Server: every 184-byte message takes 2 GiB of address space and about 140 ms of CPU. A few dozen
   concurrent ones can exhaust the commit limit (failing outright with `vm.overcommit_memory=2`) or slow
@@ -139,7 +142,7 @@ handles them is under "Status" after the table.
 
 | Path | Example | Measured |
 | --- | --- | --- |
-| P1 freed blocks (holes) | After replacing a string with a longer value, erasing elements that hold heap strings, or vector migration, the old block goes into the free table with its content unchanged | Old strings (`SECRET-TOKEN-…`, `TOPSECRET-player-name`) appeared in the wire, and remained after `load_verified` and saving again |
+| P1 freed blocks (holes) | After replacing a string with a longer value, erasing elements that hold heap strings, or vector migration, the old block goes into the free table with its content unchanged | Old strings (`SECRET-TOKEN-…`, `TOPSECRET-player-name`) appeared in the wire, and remained after a checked load and saving again |
 | P2 spare container capacity | After `vector.clear()` or a shrinking `resize()`, `[size, capacity)` still holds the old elements | Old element bytes appeared in the wire |
 | P3 object padding bytes | Structs with implicit padding (such as `{uint8_t; uint64_t;}`). When reallocated from a free block, or copied in from a temporary on the stack, the padding bytes carry old arena content or stack content | Measured (2026-10-21, Mac): an `alignas(8)` `Troop` with 12 bytes of data and `sizeof` 16; the temporary in `troops.push_back({1, 2, 3})` carried 4 bytes of indeterminate padding that were written into the wire verbatim; two builds of the same data differed by 1 byte at offset 3884 (2 versus 0). With an explicit `std::int32_t pad{};` they were identical. So P3 both makes wires nondeterministic and leaks bytes from the sender's stack |
 
@@ -179,7 +182,7 @@ padding of records as it is, so for types with implicit padding it carries the b
   implicit padding: find it at compile time with `XBUFFER_REQUIRE_NO_PADDING(T)` or
   `XBUFFER_REJECT_IMPLICIT_PADDING` and turn it into explicit fields. Padded records the caller assigns
   directly are out of the library's reach in any build.
-- P4, reset (not zeroed by default since 2026-11-17): `reset<T>()` only marks the buffer empty, and the
+- P4, reset (not zeroed by default since 2026-11-17): `reset()` only marks the buffer empty, and the
   bytes of the previous content stay past the new `used_end`. The blocks of the new content are
   allocated from that range; the values written overwrite the old bytes, but the parts of a block that
   are not written (a vector's slack, the bytes from a string's end to the end of its block, implicit
@@ -214,7 +217,7 @@ the zeroing on reset too, and all are turned on by the switches of section 4.1; 
 
 | ID | Mitigation | Impact |
 | --- | --- | --- |
-| M1 | When `load_verified` gets no limit, it uses the default limit (64 MiB, adjustable with `XBUFFER_DEFAULT_MAXIMUM_CAPACITY`) and rejects larger wires before reserving; pass `maximum_capacity` explicitly for larger wires | Public API behavior change: wires larger than 64 MiB need an explicit limit. Read path performance unchanged |
+| M1 | When a checked load gets no limit, it uses the default limit (64 MiB, adjustable with `XBUFFER_DEFAULT_MAXIMUM_CAPACITY`) and rejects larger wires before reserving; pass `maximum_capacity` explicitly for larger wires | Public API behavior change: wires larger than 64 MiB need an explicit limit. Read path performance unchanged |
 | M2 | The error for an insufficient limit became `used_bytes … exceeds maximum_capacity …` (previously the generic `XBuffer arena allocation failed`) | Diagnostics only |
 | M3 | Blocks are zeroed when freed, so holes in the arena are 0 (P1); output paths unchanged | Changes the bytes of wires with holes (goldens need updating); the cost is on the free path, proportional to the bytes freed. Holes of a loaded wire keep the sender's bytes, and saving directly after loading forwards them unchanged (no local memory leaks, but a malicious sender can smuggle bytes downstream). The first implementation zero-filled holes at output time and made formal output about 22% slower, so it was changed to zeroing on free |
 | M4 | (Off by default) Zero the element bytes vacated when a container shrinks (P2): `XBUFFER_SCRUB_ERASED=1` covers `clear`, shrinking `resize`, `erase` and assigning a shorter value; `XBUFFER_SCRUB_POPPED=1` covers `pop_back` | Cost only on the modification path, proportional to the bytes removed; when on, `clear()` is O(n) |
@@ -277,10 +280,10 @@ every entry point of section 2, and a release ships only with no findings. Entry
 
 | Entry point | Harness (ASan+UBSan) |
 | --- | --- |
-| `load_verified` (with and without `upstream`), `XBuffer<T>::load`, `try_load_verified` | `fuzz_v2_wire`, `fuzz_wire_schemas` (libFuzzer); `test_v2_fuzz` (GCC 16 differential, with an independent oracle) |
-| `reload_verified`, `begin_verified_reload`, movable slot storage | Same as above (the reload, direct and slot columns, compared byte for byte with loading into a new buffer) |
+| `XBuffer<T>::load` / `try_load`; low level: `load_verified` (with and without `upstream`), `try_load_verified` | `fuzz_v2_wire`, `fuzz_wire_schemas` (libFuzzer); `test_v2_fuzz` (GCC 16 differential, with an independent oracle) |
+| `XReceiver::reload`; low level: `reload_verified`, `begin_verified_reload`; movable slot storage | Same as above (the reload, direct and slot columns, compared byte for byte with loading into a new buffer) |
 | Schema evolution: `evolve_load_verified`, `accept_schema_hello`, `read_schema_ack` | `fuzz_schema_evolution` |
-| Delta apply: `try_apply_delta_verified` / `apply_delta_verified` (3.3) | `fuzz_delta_sync` (both reflection and field-list builds): the fast paths (none, in_place) are compared with full validation on a cloned copy for verdict, error and result; on rejection the copy and cursor are unchanged; accepted results can be validated and loaded again |
+| Delta apply: `XReceiver::apply_delta` (full tier); low level: `try_apply_delta_verified` / `apply_delta_verified` (3.3) | `fuzz_delta_sync` (both reflection and field-list builds): the fast paths (none, in_place) are compared with full validation on a cloned copy for verdict, error and result; on rejection the copy and cursor are unchanged; accepted results can be validated and loaded again |
 | Trusted tier (3.4): `reload`, `load`, `apply_delta` (admit) of `XReceiver<server_peer / from_server>` | Whole buffer: column 6 of `v2_fuzz_core.hpp` (`fuzz_v2_wire`, `test_v2_fuzz`): what the full tier accepts must be accepted with byte-identical results, and what the oracle rejects at the header stage must be rejected. Deltas: `fuzz_delta_sync` runs admit on another clone: what the full tier accepts must be accepted with the same result, parse-stage errors must be the same, and on rejection the copy and cursor are unchanged. Inputs admit additionally accepts are not read |
 | Shared deltas (3.5): `XReceiver<server_peer / from_server>::apply_sync` (XS 2.0 since 4.0, full and admit) | `fuzz_shared_delta` (both reflection and field-list builds): four kinds of input, raw root records and operation sections, real message streams with tampering, whole messages, and key messages; each first goes through full, which on rejection leaves records and cursor unchanged and whose accepted results can be validated and loaded again; what full accepts then goes through admit on a copy, and records and cursor must be the same. Admit does not read inputs full rejects (the message body trusts the sender) |
 | Add-only type evolution: one wire, image delta or shared delta body read by several versions of one family (`XBUFFER_SCHEMA_FAMILY`, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) sections 1 to 4) | `fuzz_schema_family` (both reflection and field-list builds), the in-place pair: three versions of one family get every input; a later version accepts nothing an earlier one rejects (full and admit tiers, shared delta change and whole bodies), versions that accept a wire re-save the same bytes, an edit by the earliest version keeps every byte of the later ones, and versions that accept a body end it at the same place and hold the same bytes after applying it |
@@ -325,7 +328,7 @@ are kept but do not run. The daily long runs moved to a cloud Docker host runnin
 - Remaining gap: no short PR runs (the merge evidence for PRs is `tools/local_validate.sh`).
 
 - **F1 coverage-guided fuzzing**: libFuzzer harnesses (`LLVMFuzzerTestOneInput`) with entry points
-  `load_verified`, built with P2996 Clang and the
+  the checked loads, built with P2996 Clang and the
   compiler-rt already pinned in CI; seeds are the cross-compiler wire corpus.
 - **F2 multiple schemas**: besides the existing differential fuzz schema, add the schemas of the
   cross-compiler corpus (enum keys, fixed-size arrays, floating point, bool, nested vectors).
@@ -333,7 +336,9 @@ are kept but do not run. The daily long runs moved to a cloud Docker host runnin
   reservation and peak memory stay under a fixed multiple of the limit, turning R1/R2 into regression
   checks.
 - **F4 how it runs**: a short run (for example 5 minutes) on every PR and a long daily scheduled run;
-  crashing inputs are added to the regression corpus automatically.
+  crashing inputs are added to the regression corpus automatically. (What runs now is the status at the
+  top of this section: the short differential run in every PR's local validation, and the pre-release
+  round instead of the daily run.)
 
 ## 6. How to reproduce
 

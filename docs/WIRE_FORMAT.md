@@ -25,8 +25,8 @@ The image is one storage region (a slot or a VM reservation). It starts with a
 | 32 | `free_dir` | u32 | offset of the free directory, 0 for none |
 | 36 | `free_bytes` | u32 | bytes in free blocks (the directory block excluded) |
 
-All fields are little-endian. `make<T>()` writes T's fingerprint (`schema_hash`,
-`root_type_id`); a load, a clone or a key delta brings the sender's.
+All fields are little-endian. Creating the root (`XBuffer<T>::create`) writes T's fingerprint
+(`schema_hash`, `root_type_id`); a load, a clone or a key delta brings the sender's.
 
 **Root.** The root object is the first block, at offset 40. An image has a root
 exactly when `used_bytes > 40`. Root types are aligned to at most 8.
@@ -192,7 +192,8 @@ image: its re-save is the same bytes).
 every block in validation (preorder) order, strings of at most 10 bytes
 inline, empty containers without storage, no free blocks and no extents. With
 `XCompactOptions{.slack_div = 0}` every container has capacity equal to size
-and the bytes equal `XCompactor::compact` followed by `save_verified`. The
+and the bytes equal a compaction into a new buffer followed by `save_verified` (the tests
+compare them with the compaction oracle `XCompactor` in `tests/support/`). The
 default (`slack_div = 8`) gives vectors of at least 8 elements (not strings)
 size / 8 + 1 zeroed spare elements. Either is an ordinary dense wire and loads
 with no special handling.
@@ -252,7 +253,8 @@ A receiver chooses a tier (`XReceiver`, docs/USER_GUIDE.md section 8):
 - **bounds** (read-only views of client uplinks): the admit checks and a walk
   that keeps every read in bounds. A view never allocates, so it does not read
   the free directory.
-- **full** (`load_verified`, `reload_verified`, `XCheck::full`): the admit
+- **full** (`XBuffer<T>::load`, `XCheck::full` of `XReceiver`; low level `load_verified`,
+  `reload_verified`): the admit
   checks, then:
   - **Free directory:** 8-aligned, at or after offset 40, inside the image;
     `n < cap`; sizes strictly ascending multiples of 8; unused entries

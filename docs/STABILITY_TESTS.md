@@ -15,7 +15,7 @@ There are two builds: the server's C++26 reflection build and the client's C++20
 | K0 | Relocatable: the payload holds no absolute addresses, and after any change it can be moved as a whole to any address and read and written there | `test_type_safety` (reflection build only), `test_inheritance` | Types with raw pointers, member pointers, function pointers, vtables or `std::string`/`std::vector` are rejected by compile-time admission (`is_byte_copy_safe_v`) |
 | | | `test_admission_typelayout` (reflection build only) | XBuffer's own admission agrees with TypeLayout's `is_byte_copy_safe_v` |
 | | | `test_schema_describe` | In the field-list build, records with a field list are admitted as usual; types that cannot have a field list, such as `std::string` and polymorphic types, are not admitted |
-| | | Configure-time check `polymorphic_rejection` (`cmake/XBufferBuildChecks.cmake`) | Calling `XUntypedBuffer::make<T>` with a polymorphic type must fail to compile with the error `Type is not byte-copy safe`; a positive control runs first to rule out a broken toolchain |
+| | | Configure-time check `polymorphic_rejection` (`cmake/XBufferBuildChecks.cmake`) | Making a root of a polymorphic type (the low-level `make<T>` every root goes through) must fail to compile with the error `Type is not byte-copy safe`; a positive control runs first to rule out a broken toolchain |
 | | | `test_stability_contract` (parts of K3 and K5), `test_v2_golden` | Load the output into a buffer at a new address, then read, modify and send again; write-read-write is byte-identical |
 | | | `test_clone`, `test_v2_fuzz` (copy check) | A modified buffer with holes is copied as a whole to another address with `clone()` / `clone_into()`, without a wire: bytes, free table and re-save are the same, and the same later changes produce the same bytes |
 | K1 | Schemas are plain C++ aggregates, no IDL: the server derives layout and fingerprint by reflection, the client adds one field-list line | `test_zero_boilerplate`, `test_reflection_core`, `test_reflection_advanced`, `test_type_signatures` (all reflection build only) | Aggregates can be created, read and saved with no boilerplate; reflection walks the members; signature text |
@@ -29,14 +29,14 @@ There are two builds: the server's C++26 reflection build and the client's C++20
 | K3 | Independent output: `save_verified` emits a copy owned by the caller, and the buffer can keep changing after sending | `test_stability_contract` (K3 part) | After saving, modifying, growing, clearing and destroying the source buffer, the sent wire is unchanged and still loads the original content |
 | | | `test_verified_paths` | `save_verified_into` does not overlap the source storage, and is rejected when the owner changes in a callback |
 | K4 | Receive checks come in three tiers; the full tier's structural validation rejects truncation, out-of-range offsets, overlap, incomplete tiling, invalid values and schema mismatches (the trusted and bounds tier interfaces were added in 3.4, with their tests) | `test_wire_validation`, `test_validation_granules` | Malicious offsets, container headers, free directories and payload metadata are rejected before dereferencing |
-| | | `test_v2_fuzz` | An independent spec oracle agrees with `load_verified`, `reload_verified` and receiving directly into a reused slot (`begin_verified_reload`) on accepting/rejecting mutated wires; aborting a direct receive midway, under-reporting lengths and declared lengths disagreeing with the header are always rejected |
+| | | `test_v2_fuzz` | An independent spec oracle agrees with every full-check receive path (`XBuffer<T>::load`, and the low-level `load_verified`, `reload_verified` and receiving directly into a reused slot with `begin_verified_reload`) on accepting/rejecting mutated wires; aborting a direct receive midway, under-reporting lengths and declared lengths disagreeing with the header are always rejected |
 | | | `fuzz_v2_wire_replay`, `fuzz_wire_schemas_replay` (with `_corpus`; no-exception versions `_replay_noexc`) | The two libFuzzer harnesses compiled without libFuzzer, replaying the crash inputs in `tests/fuzz/regressions/` and their own seed corpora; every ci.yml job (P2996 Clang, GCC 16, two sanitizers, arm64, Windows) includes them; while Actions is off, the full CTest and the daily long run (GCC 16 ASan+UBSan) run them |
 | | | `test_reload_reset` | Receiving directly into a reused slot |
 | K5 | After receiving, modify and send again; free space is carried along in the image (free directory and free blocks) and does not degrade | `test_stability_contract` (K5 part) | After reloading, free-then-allocate reuses holes and the tail does not grow; the receiver's allocation decisions are byte-identical to the sender's; the same holds on the second hop |
 | | | `test_free_table_policy` (`lifecycle_move_swap_reload`) | Free blocks survive move, swap and reload byte for byte, and allocation decisions after reloading equal the original buffer's |
 | K6 | Schema fingerprints must match exactly, otherwise rejected | `test_schema_envelope`, `test_wire_admission` | Mismatched schema hash, root type id, magic or endianness mark is rejected; V1 wires are explicitly rejected |
 | K7 | Object representation is the same across compilers and platforms; once a user schema's signature is pinned, a mismatch fails the build | `check_compat`, `check_signature_regeneration`, `check_signature_matrix` | The signatures of 3 test types on 4 target platforms match the baseline |
-| | | `test_cross_compiler_wire` + CI job `cross-compiler-wire` | The 5 corpus wires written by P2996 Clang and GCC 16 are byte-identical and pass `load_verified` on each other |
+| | | `test_cross_compiler_wire` + CI job `cross-compiler-wire` | The 5 corpus wires written by P2996 Clang and GCC 16 are byte-identical and pass the full check on each other |
 | | | CI job `gcc16` | GCC 16 runs the full CTest |
 | | | `test_schema_pin`, `schema_pin_mismatch` | After a user schema's signature is pinned with `XBUFFER_PIN_SCHEMA`, compilation passes when the layout matches the pinned value; otherwise the build fails with an error containing `XBuffer schema pin mismatch (K7)`. Both builds run them, so the build also fails on the clients' native compilers (NDK Clang, MSVC, clang-cl, MinGW GCC) |
 
@@ -49,7 +49,7 @@ client target runs `tools/native_targets.sh` once:
 | Check | What it tests | Status (internal-4.2.0 and internal-4.3.0) |
 |---|---|---|
 | Full CTest on the target (Release) | The tests of K0–K7 above that run in both builds pass on the target's compiler and standard library | Windows x64 (native MSVC 19.44 C++20 and C++23, 214/214 each), macOS 12.0 arm64 (Apple clang 21, C++20 and C++23, 214/214 each) and the iOS 14.0 simulator (Apple clang 21, C++20, 214/214) all pass on internal-4.2.0; physical real devices verified on 2026-11-24 with Wire 3.0: Android 11 arm64-v8a (NDK 27, 206/206) and iPhone 15 Pro Max arm64 (`minos 14.0`, `XBUFFER_USE_PMR=0`, 207/207) ([CLIENT_TARGETS.md](CLIENT_TARGETS.md), [DEVICE_TESTING.md](DEVICE_TESTING.md)). On internal-4.3.0 the cloud Wine/QEMU columns (MSVC 19.44 C++20 and C++23, clang-cl 19 and MinGW GCC 16 under Wine; Android NDK r29 and r30 under QEMU) pass 247/247 each plus 52 no-exceptions tests |
-| Reading the reference corpus | All 27 corpus files written by the server's C++26 reflection build are accepted by the target's `load_verified` | Accepted by all of the targets above (27/27 Wire 3.0 files across Linux, Windows, macOS, iOS simulator, physical Android 11 and physical iPhone 15 Pro Max; on internal-4.3.0 also every cloud column, 8 builds, 64 reads) |
+| Reading the reference corpus | All 27 corpus files written by the server's C++26 reflection build are accepted by the target's full-check load | Accepted by all of the targets above (27/27 Wire 3.0 files across Linux, Windows, macOS, iOS simulator, physical Android 11 and physical iPhone 15 Pro Max; on internal-4.3.0 also every cloud column, 8 builds, 64 reads) |
 | Writing the corpus, `diff -r` | The corpus written by the target is byte-identical to the reference | Byte-identical on all of the targets above |
 | Engine macros (`test_engine_macros`, `test_engine_macros_noexc`, in the full CTest) | The client headers build and run after the function-like macros engines define first (Unreal Engine's `check`, `verify`, `ensure`, `LIKELY`; Apple `AssertMacros.h`'s `check`, `verify`, `require`) | Added in internal-4.3.0; runs wherever the full CTest runs |
 
@@ -62,7 +62,7 @@ The scope of the guarantee is in [USER_GUIDE.md](USER_GUIDE.md) section 8, and p
 Only the changed bytes are sent; the receiver merges them and checks per the link's tier (API added in
 3.3, promoted to a core promise in internal-3.5.0). Whole-state deltas (format 2.0): `test_delta_sync` (rejection
 cases and random streams, including no-exception builds), `test_delta_format` (golden files of the frozen
-delta wire 1.0), `fuzz_delta_sync` (pre-release ASan fuzz, both server and client builds, admit versus full
+delta wire 2.0), `fuzz_delta_sync` (pre-release ASan fuzz, both server and client builds, admit versus full
 differential), `test_receiver` (`apply_delta`'s default tier per link). Full conditions in
 [USER_GUIDE.md](USER_GUIDE.md) section 8.
 
@@ -78,6 +78,22 @@ each message is received by full and admit clients and compared with the server;
 reuse within one message, spilling to the cold region and slot numbers above 255, reuse and growth of the
 march ring; including no-exception builds), `test_shared_delta_publisher_errors` (one error case per
 contract and slot check).
+
+## K10 (core promise, since 2.0.0): one add-only family, one wire
+
+Versions of one add-only family (`XSpare`, `XBUFFER_SCHEMA_FAMILY`) read and write each other's bytes
+without conversion, in both directions, and a peer of another generation is refused at connect time
+(`make_schema_hello`, `accept_schema_hello`, `read_schema_ack`). The tests were added with the API (E0
+before 2.0.0): `test_xspare` (`XSpare<N>`: its own signature token, opaque bytes that pass every check
+and are kept on re-save), `test_schema_family` (three versions of one type tree: the add-only relation
+at compile time, one fingerprint for the family, wires, image deltas and edits read and kept across
+versions), `test_schema_family_xs` (shared deltas between the versions of a family),
+`test_schema_handshake` (hello and ack round trips, every outcome of `read_schema_ack`, the limits of a
+handshake message, the field-name digest), `schema_family_*_fail` (changes that are not add-only fail
+the build with a named diagnostic), `fuzz_schema_family_replay` (with `_corpus`) and
+`fuzz_schema_family` (pre-release ASan fuzz: a later version accepts nothing an earlier one rejects, and
+versions that accept an input keep the same bytes). Full conditions in [USER_GUIDE.md](USER_GUIDE.md)
+section 8.
 
 ## What is not in CTest
 

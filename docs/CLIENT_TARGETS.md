@@ -113,8 +113,8 @@ refused. The client only sends `make_schema_hello<...>()` and reads `read_schema
 throws, and the client has no conversion code.
 
 Engines without exceptions (`-fno-exceptions`, MSVC `/EHs-c- /D_HAS_EXCEPTIONS=0`) receive with
-`try_load_verified` / `try_reload_verified` / `try_begin_verified_reload` and route other failures to
-`set_fatal_handler` ([USER_GUIDE.md](USER_GUIDE.md) 6.2). `tools/no_exceptions_differential.sh`
+`XBuffer<T>::try_load` or an `XReceiver` (both return `XResult` / `XStatus`; the low-level direct
+receive has `try_begin_verified_reload`) and route other failures to `set_fatal_handler` ([USER_GUIDE.md](USER_GUIDE.md) 6.2). `tools/no_exceptions_differential.sh`
 compares builds with and without exceptions on the same mutated wires.
 
 ## Scope

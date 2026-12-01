@@ -170,10 +170,10 @@ and a receiver built for the link.
 struct ViewTarget {
     using tables = std::tuple<Head, Unit>;           // table K's record type; table 0 is the root
     template <unsigned K> static constexpr bool keyed = K == kUnit;   // units enter and leave
-    XUntypedBuffer* buf;                                    // the client's view
+    XBuffer<View>* buf;                              // the client's view
     std::vector<bool> held;                          // slot held
 
-    View& v() { return buf->root<View>(); }
+    View& v() { return buf->plain_root(); }
     template <unsigned K> std::int64_t find(std::uint32_t id) {
         if constexpr (K == kHead) return id == 0 ? 0 : -1;
         else return id < held.size() && held[id] ? std::int64_t(id) : -1;
@@ -193,9 +193,9 @@ struct ViewTarget {
     }
 };
 
-XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
+XReceiver<XLink::from_server> rx(maximum_capacity(1 << 20));
 xs::XSyncCursor cursor;                              // which stream and version the view holds
-ViewTarget t{&view};
+ViewTarget t{&view, {}};
 if (xs::is_key(msg)) empty_units(t);                 // a key message enters every entry
 if (XStatus r = rx.apply_sync(msg, cursor, t); !r) ask_for_key();   // r.code(), r.error().message
 ```
@@ -317,7 +317,7 @@ entry twice, the target refused an enter).
 - What `full` accepts writes only plain bytes of the record type (bools 0
   or 1; padding inside a plain member is copied as sent) and changes
   containers through library operations in the receiver's arena: a buffer
-  that holds the records stays one that `load_verified<T>` accepts.
+  that holds the records stays one that the full check of `XBuffer<T>::load` accepts.
   `fuzz_shared_delta` checks this for every message it accepts, and that
   `admit` gives the same records as `full` on every message `full` accepts.
 - `full` rejects a malformed message without changing anything; `admit`
@@ -357,5 +357,5 @@ zpp_bits sender of the same cases. CHANGELOG.md has the measured ratios.
 - Compression: messages are small and sent as they are; a transport can
   compress them (the bench counts zstd-3 bytes).
 - A receiver that is not a target: the bench's and the example's targets are
-  slots in an XUntypedBuffer view, but any storage that gives a stable reference per
+  slots in an `XBuffer<View>`, but any storage that gives a stable reference per
   entry works.
