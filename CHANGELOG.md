@@ -5,6 +5,15 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Fixed: the full check refuses a free directory of fewer than two entries (`invalid_payload`,
+  "invalid free blocks"): `XBuffer<T>::load`, `XReceiver` `load`, `reload` and `apply_delta` with
+  `XCheck::full` (the default on `XLink::from_client`), and the low-level `load_verified`,
+  `reload_verified` and `apply_delta_verified`. A refused delta leaves the replica and the cursor as
+  they were. The library never writes such a directory, so no wire it writes is affected, and the wire
+  format is unchanged. Every earlier 2.0.0 preview accepted such a wire from an untrusted sender, and
+  editing the buffer after that was not memory safe. Upgrade wherever data from untrusted senders is
+  received with the full check. `XCheck::admit` (trusted links) still takes the free directory as the
+  sender's promise, as documented.
 - Fixed: with Android NDK r30, `save_compact` of a root whose compact size equals its `sizeof` warned
   `'memset' will set 0 bytes` (failing `-Werror` builds); the dead branch is now `if constexpr`.
 - Renamed to XBuffer. The library was XOffsetDatastructure; from 2.0.0 every name follows the new

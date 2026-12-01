@@ -215,9 +215,11 @@ kept in host memory.
   stack linked through its blocks' first words (0 ends it).
 - **Directory.** `{u32 n, u32 cap}` then `cap` entries `{u32 size, u32 head}`:
   the `n` used entries with ascending sizes (multiples of 8), then unused
-  entries `{0xFFFFFFFF, 0}` (`n < cap`, so a scan needs no bound). A size whose
-  stack is empty may keep its entry with head 0. The scan compares four
-  entries a step; a binary search narrows directories of more than 16 sizes.
+  entries `{0xFFFFFFFF, 0}` (`n < cap`, so a scan needs no bound). A directory
+  has at least two entries (`cap >= 2`): the allocator keeps an unused entry
+  after each insertion only from two entries up. A size whose stack is empty
+  may keep its entry with head 0. The scan compares four entries a step; a
+  binary search narrows directories of more than 16 sizes.
 - **First directory.** The first retired block of at least 40 bytes hosts it
   at its end; otherwise a 72-byte directory (8 entries) is bumped at
   `used_bytes`. A full directory is compacted when at most half of its entries
@@ -257,11 +259,15 @@ A receiver chooses a tier (`XReceiver`, docs/USER_GUIDE.md section 8):
   `reload_verified`): the admit
   checks, then:
   - **Free directory:** 8-aligned, at or after offset 40, inside the image;
-    `n < cap`; sizes strictly ascending multiples of 8; unused entries
-    `{0xFFFFFFFF, 0}`. Every stack's blocks are 8-aligned, at or after offset
-    40, inside the image, with second word 0; the stacks hold at most
-    `used_bytes / 8` blocks and their sizes add up to `free_bytes`. The
-    directory block and the free blocks are registered as free ranges.
+    at least two entries (`cap >= 2`) and `n < cap`; sizes strictly ascending
+    multiples of 8; unused entries `{0xFFFFFFFF, 0}`. Every stack's blocks are
+    8-aligned, at or after offset 40, inside the image, with second word 0; the
+    stacks hold at most `used_bytes / 8` blocks and their sizes add up to
+    `free_bytes`. The directory block and the free blocks are registered as
+    free ranges. Of a free block the check reads the first 8 bytes only, so
+    an accepted image may hold other bytes in the rest of one. No value
+    depends on them: they can end up in the spare capacity of a block
+    allocated there. A writer always writes zeros there.
   - **Graph walk:** a walk from the root in member order. Each binding must be
     exact. Every extent derived from a head must be in bounds and 8-aligned.
     Live blocks may not overlap each other or a free range.

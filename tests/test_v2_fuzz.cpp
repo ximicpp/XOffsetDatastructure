@@ -10,7 +10,9 @@
 // The golden pool and the page boundary wires depend on the seed only. Each
 // case draws from its own stream case_rng(seed, case), so a failing case
 // replays without the cases before it. Cases are numbered 0..cases-1; the
-// page boundary cases are b0..b1504 whatever `cases` is. A replay starts with
+// page boundary cases are b0..b1504 whatever `cases` is, and the directory size
+// cases d0 (a free directory of one entry, refused) and d1 (its twin of two
+// entries, accepted), unmutated. A replay starts with
 // a fresh reload_verified target buffer, while the full run reuses one buffer
 // for every case (see v2_fuzz_core.hpp); a failure that depends on that
 // buffer's history reproduces only in the full run.
@@ -26,9 +28,10 @@ static_assert(requires(Buffer& b) { b.clone(); b.clone_into(b); });
 namespace {
 constexpr int kBoundaryMutants = 301; // per page boundary wire, the first unmutated
 constexpr std::uint64_t kBoundaryStream = std::uint64_t(1) << 63;
+constexpr std::uint64_t kDirectoryStream = std::uint64_t(1) << 62;
 
 struct Inputs {
-    std::vector<std::string> pool, boundary;
+    std::vector<std::string> pool, boundary, directory;
     std::vector<std::vector<std::size_t>> pool_heads, boundary_heads;
 };
 
@@ -38,6 +41,7 @@ Inputs make_inputs(std::uint64_t seed) {
     Inputs in;
     in.pool = seed_pool(rng, 64);
     in.boundary = page_boundary_wires(rng);
+    in.directory = directory_size_wires(rng);
     for (const auto& w : in.pool) in.pool_heads.push_back(oracle(w, true).heads);
     for (const auto& w : in.boundary) in.boundary_heads.push_back(oracle(w, true).heads);
     return in;
@@ -114,16 +118,20 @@ void compare_small_reload_off(const std::string& w, const std::string& id) {
     ++small_reload_compared;
 }
 
-// Case `id` (a number, or b<k> for page boundary case k).
+// Case `id` (a number, b<k> for page boundary case k, d<k> for directory
+// size case k).
 Outcome run_case(const Inputs& in, std::uint64_t seed, const std::string& id) {
-    const bool boundary = id.front() == 'b';
+    const bool boundary = id.front() == 'b', directory = id.front() == 'd';
     std::uint64_t k = 0;
-    const char* first = id.data() + (boundary ? 1 : 0);
+    const char* first = id.data() + (boundary || directory ? 1 : 0);
     const char* last = id.data() + id.size();
     if (first == last || std::from_chars(first, last, k).ptr != last) fail("bad case id '" + id + "'");
     std::string w;
-    auto rng = case_rng(seed, boundary ? kBoundaryStream | k : k);
-    if (boundary) {
+    auto rng = case_rng(seed, boundary ? kBoundaryStream | k : directory ? kDirectoryStream | k : k);
+    if (directory) {
+        if (k >= in.directory.size()) fail("no directory size case " + id);
+        w = in.directory[k];
+    } else if (boundary) {
         if (k >= in.boundary.size() * kBoundaryMutants) fail("no page boundary case " + id);
         const auto base = std::size_t(k / kBoundaryMutants);
         const int m = int(k % kBoundaryMutants);
@@ -188,12 +196,21 @@ int main(int argc, char** argv) {
     // Both sides of the inline bitmap limit, each also mutated.
     const std::size_t boundary_cases = in.boundary.size() * kBoundaryMutants;
     for (std::size_t k = 0; k < boundary_cases; ++k) count(c, run_case(in, seed, "b" + std::to_string(k)));
+    // A free directory of one entry is refused, its twin of two accepted
+    // (and exercised).
+    for (std::size_t k = 0; k < in.directory.size(); ++k) {
+        const auto o = run_case(in, seed, "d" + std::to_string(k));
+        if (o != (k == 0 ? Outcome::PayloadReject : Outcome::Accepted))
+            fail("directory size case d" + std::to_string(k) + ": unexpected outcome");
+        count(c, o);
+    }
     if (sparse == 0) fail("no sparse wire in the pool");
     if (check_library_emissions(in.pool) == 0) fail("no pool wire is sent with zero runs skipped");
     if (inflated_comparisons == 0) fail("no sparse wire was compared with its dense payload");
     if (composed_comparisons == 0) fail("no composed wire was compared with assign + save_compact");
     std::cout << "test_v2_fuzz: seed=" << seed << " golden=" << in.pool.size() << " sparse=" << sparse << " cases=" << cases
-              << " boundary_cases=" << boundary_cases << " accepted=" << c.accepted
+              << " boundary_cases=" << boundary_cases << " directory_cases=" << in.directory.size()
+              << " accepted=" << c.accepted
               << " header_rejects=" << c.header_rejects << " payload_rejects=" << c.payload_rejects
               << " sparse_vs_dense=" << inflated_comparisons << " composed=" << composed_comparisons
               << " cursor_off_compared=" << cursor_compared

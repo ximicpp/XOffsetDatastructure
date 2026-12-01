@@ -53,6 +53,44 @@ int main() {
         std::fputs("FAIL: forced admit of a delta was not checked\n", stderr);
         ++failures;
     }
+    // A free directory of one entry (docs/WIRE_FORMAT.md section 4) after the
+    // compact image: the forced full check refuses it on every entry, the
+    // view included (it checks a copy); the twin with two entries passes.
+    {
+        const std::string compact = src.save_compact<ForcedRoot>();
+        for (std::uint32_t entries : {1u, 2u}) {
+            std::string w = compact;
+            const auto put = [&](std::size_t at, std::uint32_t v) { std::memcpy(w.data() + at, &v, sizeof(v)); };
+            const auto at = static_cast<std::uint32_t>(w.size());
+            w.resize(at + 8 + 8 * entries);
+            put(at, 0);
+            put(at + 4, entries);
+            for (std::uint32_t k = 0; k < entries; ++k) {
+                put(at + 8 + 8 * k, 0xFFFFFFFFu);
+                put(at + 12 + 8 * k, 0);
+            }
+            put(offsetof(XWireHeader, used_bytes), static_cast<std::uint32_t>(w.size()));
+            put(offsetof(XWireHeader, free_dir), at);
+            put(offsetof(XWireHeader, free_bytes), 0);
+            const bool accept = entries == 2;
+            auto view = rx.view<ForcedRoot>(w);
+            auto reload = rx.reload<ForcedRoot>(dst, w);
+            auto load = rx.load_untyped<ForcedRoot>(w);
+            const auto refused = [](XErrc code) { return code == XErrc::invalid_payload; };
+            if (bool(view) != accept || (!accept && !refused(view.code()))) {
+                std::fprintf(stderr, "FAIL: forced view of a %u-entry free directory\n", unsigned(entries));
+                ++failures;
+            }
+            if (bool(reload) != accept || (!accept && !refused(reload.code()))) {
+                std::fprintf(stderr, "FAIL: forced reload of a %u-entry free directory\n", unsigned(entries));
+                ++failures;
+            }
+            if (bool(load) != accept || (!accept && !refused(load.code()))) {
+                std::fprintf(stderr, "FAIL: forced load of a %u-entry free directory\n", unsigned(entries));
+                ++failures;
+            }
+        }
+    }
     if (failures) return 1;
     std::puts("test_receiver_forced: ok");
     return 0;

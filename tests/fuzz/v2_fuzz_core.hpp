@@ -350,7 +350,7 @@ bool free_regions(OracleRun& run, std::uint32_t dir, std::uint32_t free_bytes) {
     const std::uint64_t used = run.used;
     if (dir % 8 || dir < kBegin || std::uint64_t(dir) + 8 > used) return run.bad("free directory");
     const auto n = run.rd<std::uint32_t>(dir), cap = run.rd<std::uint32_t>(dir + 4);
-    if (n >= cap || std::uint64_t(dir) + 8 + 8 * std::uint64_t(cap) > used) return run.bad("free directory");
+    if (cap < 2 || n >= cap || std::uint64_t(dir) + 8 + 8 * std::uint64_t(cap) > used) return run.bad("free directory");
     run.ranges.push_back({dir, std::uint64_t(dir) + 8 + 8 * std::uint64_t(cap)});
     std::uint64_t total = 0, blocks = 0;
     std::uint32_t previous = 0;
@@ -1498,13 +1498,45 @@ std::vector<std::string> page_boundary_wires(std::mt19937_64& rng) {
     return out;
 }
 
-// Seed corpus for fuzz_v2_wire: the golden pool plus the page boundary wires,
-// one file per wire. Returns the number written.
+// A free directory of one entry and its twin of two (docs/WIRE_FORMAT.md
+// section 4): the dense compact form of a built wire, which has no free
+// block, with an empty directory of that many entries appended as the
+// image's only free region. The first is refused (a directory has at least
+// two entries), the second accepted.
+std::vector<std::string> directory_size_wires(std::mt19937_64& rng) {
+    const std::string compact = dense_of(canonical_wire(build_wire(rng)));
+    xo::XWireHeader h;
+    std::memcpy(&h, compact.data(), kHeader);
+    if (h.extent_count != 0 || h.free_dir != 0 || h.used_bytes != compact.size())
+        fail("directory size wires: the compact wire is not dense without free blocks");
+    std::vector<std::string> out;
+    for (std::uint32_t entries : {1u, 2u}) {
+        std::string w = compact;
+        const auto at = static_cast<std::uint32_t>(w.size());
+        w.resize(at + 8 + 8 * entries);
+        const auto put = [&](std::size_t pos, std::uint32_t v) { std::memcpy(w.data() + pos, &v, 4); };
+        put(at, 0);
+        put(at + 4, entries);
+        for (std::uint32_t k = 0; k < entries; ++k) {
+            put(at + 8 + 8 * k, 0xFFFFFFFFu);
+            put(at + 12 + 8 * k, 0);
+        }
+        put(offsetof(xo::XWireHeader, used_bytes), static_cast<std::uint32_t>(w.size()));
+        put(offsetof(xo::XWireHeader, free_dir), at);
+        put(offsetof(xo::XWireHeader, free_bytes), 0);
+        out.push_back(std::move(w));
+    }
+    return out;
+}
+
+// Seed corpus for fuzz_v2_wire: the golden pool, the page boundary wires and
+// the directory size wires, one file per wire. Returns the number written.
 std::size_t write_v2_seed_corpus(const std::string& dir) {
     std::mt19937_64 rng(20261021);
     std::filesystem::create_directories(dir);
     auto pool = seed_pool(rng, 64);
     for (auto& w : page_boundary_wires(rng)) pool.push_back(std::move(w));
+    for (auto& w : directory_size_wires(rng)) pool.push_back(std::move(w));
     for (std::size_t i = 0; i < pool.size(); ++i) {
         const auto path = dir + "/seed-" + std::to_string(i) + ".wire";
         std::FILE* f = std::fopen(path.c_str(), "wb");

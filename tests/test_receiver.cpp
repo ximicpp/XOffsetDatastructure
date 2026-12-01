@@ -105,6 +105,13 @@ XUntypedBuffer make_source(std::uint64_t seed, std::size_t scale) {
 
 std::size_t used(const XBufferCore& b) { return static_cast<std::size_t>(b.arena()->used_end); }
 
+std::uint32_t word_of(const std::string& w, std::size_t at) {
+    std::uint32_t v;
+    std::memcpy(&v, w.data() + at, sizeof(v));
+    return v;
+}
+void put_word(std::string& w, std::size_t at, std::uint32_t v) { std::memcpy(w.data() + at, &v, sizeof(v)); }
+
 bool used_bytes_equal(const XBufferCore& a, const XBufferCore& b) {
     return used(a) == used(b) && std::memcmp(a.data(), b.data(), used(a)) == 0;
 }
@@ -304,6 +311,36 @@ void full_rejects_bad_free_blocks() {
         auto st = rx.reload<RxRoot, XCheck::full>(dst, patched(b.at, b.value));
         need(!st && st.code() == XErrc::invalid_payload, b.what);
         need(!dst.has_root<RxRoot>(), "rejected free blocks left a root");
+    }
+    // A directory of one entry (n = 0, one unused entry) as the only free
+    // region, after a compact image: rejected (a directory has at least two
+    // entries); the twin with two entries is accepted.
+    {
+        const std::string compact = src.save_compact<RxRoot>();
+        need(word_of(compact, offsetof(XWireHeader, extent_count)) == 0 &&
+                 word_of(compact, offsetof(XWireHeader, free_dir)) == 0,
+             "compact source wire");
+        for (std::uint32_t entries : {1u, 2u}) {
+            std::string w = compact;
+            const auto at = static_cast<std::uint32_t>(w.size());
+            w.resize(at + 8 + 8 * entries);
+            put_word(w, at, 0);
+            put_word(w, at + 4, entries);
+            for (std::uint32_t k = 0; k < entries; ++k) {
+                put_word(w, at + 8 + 8 * k, 0xFFFFFFFFu);
+                put_word(w, at + 12 + 8 * k, 0);
+            }
+            put_word(w, offsetof(XWireHeader, used_bytes), static_cast<std::uint32_t>(w.size()));
+            put_word(w, offsetof(XWireHeader, free_dir), at);
+            put_word(w, offsetof(XWireHeader, free_bytes), 0);
+            auto st = rx.reload<RxRoot, XCheck::full>(dst, w);
+            if (entries == 1) {
+                need(!st && st.code() == XErrc::invalid_payload, "directory of one entry");
+                need(!dst.has_root<RxRoot>(), "rejected free blocks left a root");
+            } else {
+                need(bool(st), "directory of two entries");
+            }
+        }
     }
     // Admit does not read them.
     need(rx.reload<RxRoot>(dst, patched(offsetof(XWireHeader, free_bytes), header.free_bytes + 8)).has_value(),
