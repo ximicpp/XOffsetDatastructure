@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""SLG cells with two-sided 95% CIs, for any XOffset format against any rival set.
+"""SLG cells with two-sided 95% CIs, for any XBuffer format against any rival set.
 
-usage: slg_analyze.py RAW_DIR --xo xoffset_trusted --rivals a,b,c [--shared s1,s2] [--title T] [--json OUT]
+usage: slg_analyze.py RAW_DIR --xo xbuffer_trusted --rivals a,b,c [--shared s1,s2] [--title T] [--json OUT]
 Same pairing as tools/perf_gate/scorecard.py: per (batch, cycle >= 1) log ratio of the cell's
 per-cycle key sums, mean within a batch; across batches: geometric mean with a Student t
 95% interval in log space (n = batches), and the batch min-max.
@@ -43,7 +43,7 @@ def ratio(xo, xkeys, rival, rkeys):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("raw")
-    ap.add_argument("--xo", default="xoffset_trusted")
+    ap.add_argument("--xo", default="xbuffer_trusted")
     ap.add_argument("--rivals", required=True)
     ap.add_argument("--shared", default="")
     ap.add_argument("--main-tag", default="head")

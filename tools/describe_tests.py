@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the XOFFSET_RECORD lines the C++20/C++23 builds need into the test tree.
+"""Writes the XBUFFER_RECORD lines the C++20/C++23 builds need into the test tree.
 
 Only records that a C++20 build actually asks for get a line: each round compiles
 every translation unit with a C++20 compiler (-fsyntax-only), collects the records
@@ -8,16 +8,16 @@ their lines under C++26 reflection (P2996 Clang), and inserts each line at globa
 scope right after the record's definition. Rounds repeat until no record is
 missing (a described root exposes its member records).
 
-Every line is written as XOFFSET_RECORD_DERIVED(T, (bases...), members...), the
+Every line is written as XBUFFER_RECORD_DERIVED(T, (bases...), members...), the
 field list without the ordinary-record declaration: a test record keeps exactly
-the ordinary declarations it already has (XOFFSET_ORDINARY_RECORDS or a
+the ordinary declarations it already has (XBUFFER_ORDINARY_RECORDS or a
 wire_record_layout specialization), so the C++26 build takes the same paths as
 before, and the C++20 build gates SHIFT, stable_erase_if and raw receive on the
 same declarations.
 
-A record whose definition uses XOFFSET_TEST_ALLOCATOR_CTORS (tests/test_allocator_ctors.hpp)
+A record whose definition uses XBUFFER_TEST_ALLOCATOR_CTORS (tests/test_allocator_ctors.hpp)
 keeps its allocator constructor only in the C++26 reflection build; it is described
-with the constructors dropped, and its line is written under #if !XOFFSET_TEST_ALLOCATOR_CTORS.
+with the constructors dropped, and its line is written under #if !XBUFFER_TEST_ALLOCATOR_CTORS.
 
   tools/describe_tests.py --compile-commands <C++26 build>/compile_commands.json
                           [--cxx20 g++-13] [--p2996 /opt/p2996-toolchain] [--rounds 8]
@@ -43,7 +43,7 @@ MISSING = re.compile(r"describe_detail::of<(.+?)>'")
 def cxx26_only():
     """Programs the C++20/C++23 builds do not build (tests/CMakeLists.txt list + tools/examples)."""
     text = open(os.path.join(REPO, "tests/CMakeLists.txt")).read()
-    m = re.search(r"set\(XOFFSET_CXX26_ONLY_TESTS\n(.*?)\)", text, re.S)
+    m = re.search(r"set\(XBUFFER_CXX26_ONLY_TESTS\n(.*?)\)", text, re.S)
     names = set(m.group(1).split()) if m else set()
     return names | {"export_signatures", "check_compat", "demo", "describe_dump"}
 
@@ -80,13 +80,13 @@ def missing_records(cxx, path, flags):
 
 
 HELPER = r'''
-#define main xoffset_describe_tests_hidden_main
+#define main xbuffer_describe_tests_hidden_main
 #include "%(tu)s"
 #undef main
 #include "describe_dump.hpp"
 #include <cstdio>
 template <class T> void one(const char* spelled) {
-    const auto lines = xoffset_describe_dump::lines<T>();
+    const auto lines = xbuffer_describe_dump::lines<T>();
     constexpr auto loc = std::meta::source_location_of(^^T);
     std::printf("%%s\t%%s\t%%u\t%%s\n", spelled, loc.file_name(), (unsigned)loc.line(),
                 lines.empty() ? "" : lines.back().c_str());
@@ -104,7 +104,7 @@ def describe(p2996, path, flags, names, work):
     open(src, "w").write(HELPER % {"tu": path, "calls": calls})
     lib = os.path.join(p2996, "lib/x86_64-unknown-linux-gnu")
     cmd = [os.path.join(p2996, "bin/clang++"), "-std=c++26", "-freflection", "-fexpansion-statements",
-           "-stdlib=libc++", f"-Wl,-rpath,{lib}", "-DXOFFSET_TEST_ALLOCATOR_CTORS=0", "-I" + os.path.join(REPO, "tools"),
+           "-stdlib=libc++", f"-Wl,-rpath,{lib}", "-DXBUFFER_TEST_ALLOCATOR_CTORS=0", "-I" + os.path.join(REPO, "tools"),
            "-I" + os.path.dirname(path)] + flags + [src, "-o", exe]
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
@@ -123,12 +123,12 @@ def first_error(stderr):
 
 
 def as_field_list(record, spelled):
-    """XOFFSET_RECORD(T, m...) -> XOFFSET_RECORD_DERIVED(T, (), m...); names spelled as the C++20 compiler did."""
+    """XBUFFER_RECORD(T, m...) -> XBUFFER_RECORD_DERIVED(T, (), m...); names spelled as the C++20 compiler did."""
     record = record.replace("<local or unnamed scope>::", "")
-    m = re.match(r"XOFFSET_RECORD\((.*)\)$", record)
+    m = re.match(r"XBUFFER_RECORD\((.*)\)$", record)
     if m:
         name, _, members = m.group(1).partition(", ")
-        record = f"XOFFSET_RECORD_DERIVED({name}, (), {members})" if members else f"XOFFSET_RECORD_DERIVED({name}, ())"
+        record = f"XBUFFER_RECORD_DERIVED({name}, (), {members})" if members else f"XBUFFER_RECORD_DERIVED({name}, ())"
     return record
 
 
@@ -242,7 +242,7 @@ def scan(text):
                 parens += 1
             elif tok == ")":
                 parens -= 1
-                # A macro invocation at namespace scope, as XOFFSET_REGISTER_SCHEMA_NAME(T, "n"),
+                # A macro invocation at namespace scope, as XBUFFER_REGISTER_SCHEMA_NAME(T, "n"),
                 # needs no semicolon.
                 if parens == 0 and re.match(r"[A-Z_][A-Z0-9_]*$", item_tokens[0]) and "{" not in item_tokens:
                     finish(line_here)
@@ -310,8 +310,8 @@ def insert_lines(path, entries):
         after, reopen = insertion(text, def_line)
         if after is None:
             raise RuntimeError(f"{path}:{def_line}: no record definition found")
-        if "XOFFSET_TEST_ALLOCATOR_CTORS" in definition_text(text, def_line):
-            record = "#if !XOFFSET_TEST_ALLOCATOR_CTORS\n" + record + "\n#endif"
+        if "XBUFFER_TEST_ALLOCATOR_CTORS" in definition_text(text, def_line):
+            record = "#if !XBUFFER_TEST_ALLOCATOR_CTORS\n" + record + "\n#endif"
         groups.setdefault((after, reopen), []).append((def_line, record))
     lines = text.split("\n")
     for (after, reopen), recs in sorted(groups.items(), key=lambda kv: -kv[0][0]):
@@ -349,7 +349,7 @@ def main():
             usable = []
             for n in names:
                 if "()::" in n or n.startswith("std::"):
-                    problems[(path, n)] = "local class or std type: no XOFFSET_RECORD line possible"
+                    problems[(path, n)] = "local class or std type: no XBUFFER_RECORD line possible"
                 else:
                     usable.append(n)
             spelled = [n.replace("{anonymous}::", "") for n in usable]
@@ -361,7 +361,7 @@ def main():
                     problems[(path, n)] = "describe helper failed: " + first_error(err)
                 continue
             for (n, (sp, file, lineno, record)) in zip(usable, rows):
-                if not record.startswith("XOFFSET_RECORD"):
+                if not record.startswith("XBUFFER_RECORD"):
                     problems[(path, n)] = record or "no line printed"
                     continue
                 inserts.setdefault(file, set()).add((lineno, as_field_list(record, sp)))

@@ -7,9 +7,9 @@
 // bytes through compact, relayout-free resends and edits elsewhere; a shared
 // delta carries a spare member as plain bytes. Records use field lists, so
 // this runs in every build; no try/catch: also built as test_xspare_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
-#include "../xoffset_receiver.hpp"
-#include "../xoffset_shared_delta.hpp"
+#define XBUFFER_FORCE_FULL_CHECK 0
+#include "../xbuffer_receiver.hpp"
+#include "../xbuffer_shared_delta.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -18,8 +18,8 @@
 #include <string_view>
 #include <type_traits>
 
-using namespace XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+using namespace xbuffer;
+namespace xs = xbuffer::xsync;
 
 namespace {
 int failures = 0;
@@ -51,13 +51,13 @@ struct Root {
 struct Bytes { std::int32_t a{}; std::uint8_t raw[8]{}; };
 struct Spare { std::int32_t a{}; XSpare<8> raw{}; };
 } // namespace sp
-XOFFSET_RECORD(sp::Item, id, on, kind, spare)
-XOFFSET_RECORD(sp::Root, tick, level, pad4, name, items, later, spare)
-XOFFSET_RECORD(sp::Bytes, a, raw)
-XOFFSET_RECORD(sp::Spare, a, raw)
-XOFFSET_REGISTER_SCHEMA_NAME(sp::Root, "test.xspare.Root")
-XOFFSET_REGISTER_SCHEMA_NAME(sp::Bytes, "test.xspare.Same")
-XOFFSET_REGISTER_SCHEMA_NAME(sp::Spare, "test.xspare.Same")
+XBUFFER_RECORD(sp::Item, id, on, kind, spare)
+XBUFFER_RECORD(sp::Root, tick, level, pad4, name, items, later, spare)
+XBUFFER_RECORD(sp::Bytes, a, raw)
+XBUFFER_RECORD(sp::Spare, a, raw)
+XBUFFER_REGISTER_SCHEMA_NAME(sp::Root, "test.xspare.Root")
+XBUFFER_REGISTER_SCHEMA_NAME(sp::Bytes, "test.xspare.Same")
+XBUFFER_REGISTER_SCHEMA_NAME(sp::Spare, "test.xspare.Same")
 
 // The type itself.
 static_assert(sizeof(XSpare<1>) == 1 && sizeof(XSpare<8>) == 8 && sizeof(XSpare<13>) == 13);
@@ -77,7 +77,7 @@ static_assert(std::string_view(wire_abi_signature<std::uint8_t[8]>()) == "array[
 static_assert(std::string_view(wire_abi_signature<sp::Spare>()) == "record[s:12,a:4]{@0:i32,@4:spare[8]}");
 static_assert(std::string_view(wire_abi_signature<sp::Bytes>()) == "record[s:12,a:4]{@0:i32,@4:array[8]<u8char>}");
 static_assert(wire_schema_hash_v<sp::Bytes>() != wire_schema_hash_v<sp::Spare>());
-XOFFSET_PIN_SCHEMA(sp::Item, "record[s:8,a:4]{@0:i32,@4:bool,@5:u8char,@6:spare[2]}");
+XBUFFER_PIN_SCHEMA(sp::Item, "record[s:8,a:4]{@0:i32,@4:bool,@5:u8char,@6:spare[2]}");
 
 // A shared delta sees a spare member as one plain member.
 static_assert(xs::sd_detail::Members<sp::Item>::kind<3> == xs::sd_detail::kMemberPlain);
@@ -87,7 +87,7 @@ static_assert(xs::sd_detail::Info<sp::Root>::plain_bytes == 8 + 4 + 4 + 12);
 
 namespace {
 
-XBuffer::MaximumCapacity cap() { return XBuffer::maximum_capacity(1u << 20); }
+XUntypedBuffer::MaximumCapacity cap() { return XUntypedBuffer::maximum_capacity(1u << 20); }
 
 template <std::size_t N>
 bool zero(const XSpare<N>& s) {
@@ -113,7 +113,7 @@ void defaults() {
     CHECK(zero(s));
     sp::Item item;
     CHECK(zero(item.spare));
-    auto b = TypedXBuffer<sp::Root>::create(4096, cap());
+    auto b = XBuffer<sp::Root>::create(4096, cap());
     auto& r = b.plain_root();
     CHECK(zero(r.pad4) && zero(r.spare));
     r.items.emplace_back();
@@ -125,8 +125,8 @@ void defaults() {
 
 // What a newer peer sends: fields in the spare bytes, the list kept for later
 // filled with records.
-TypedXBuffer<sp::Root> newer_image() {
-    auto b = TypedXBuffer<sp::Root>::create(4096, cap());
+XBuffer<sp::Root> newer_image() {
+    auto b = XBuffer<sp::Root>::create(4096, cap());
     auto& r = b.plain_root();
     r.tick = 7;
     r.level = 3;
@@ -158,7 +158,7 @@ void opaque_on_every_tier() {
     XReceiver<XLink::server_peer> peer(cap());
     for (auto e : emissions) {
         const std::string wire = src.save_verified(XSaveOptions{e});
-        auto full = TypedXBuffer<sp::Root>::try_load_verified(wire, cap());
+        auto full = XBuffer<sp::Root>::try_load_verified(wire, cap());
         CHECK(full.has_value());
         if (!full) continue;
         CHECK(newer_bytes_kept(full->plain_root()));
@@ -173,7 +173,7 @@ void opaque_on_every_tier() {
         r.name.assign("x");
         r.items.pop_back();
         for (const std::string& again : {full->save_compact(), full->save_verified()}) {
-            auto back = TypedXBuffer<sp::Root>::try_load_verified(again, cap());
+            auto back = XBuffer<sp::Root>::try_load_verified(again, cap());
             CHECK(back.has_value());
             if (back) {
                 CHECK(back->plain_root().level == 99 && back->plain_root().name.view() == "x");

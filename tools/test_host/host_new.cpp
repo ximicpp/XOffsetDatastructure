@@ -1,4 +1,4 @@
-// The host's operator new and delete (see xoffset_test_host.h). In an ordinary
+// The host's operator new and delete (see xbuffer_test_host.h). In an ordinary
 // executable a program's replacements also serve the C++ runtime's own allocations
 // (std::string growth in libc++, std::pmr's new_delete_resource); a library loaded
 // later cannot take them over, so the host defines all twenty forms and forwards
@@ -7,15 +7,15 @@
 // malloc and free, the new handler, and the nothrow, array and sized forms calling
 // the basic ones.
 #include "host_core.hpp"
-#include "xoffset_host_new.hpp"
-#include "xoffset_test_host.h"
+#include "xbuffer_host_new.hpp"
+#include "xbuffer_test_host.h"
 
 #include <atomic>
 #include <cstdlib>
 
 namespace {
 
-std::atomic<const void*> g_program[XOFFSET_HOST_NEW_COUNT];
+std::atomic<const void*> g_program[XBUFFER_HOST_NEW_COUNT];
 // The host's own threads (the UIKit main thread, the command-line host's main thread)
 // keep the default functions: a program that counts allocations process-wide would
 // otherwise count the app's user interface too.
@@ -56,7 +56,7 @@ void* default_new_aligned(std::size_t n, std::align_val_t a) {
 // One declaration per form gives the pointer types (forward_type_<index>).
 #define XO_TYPE(index, ret, name, params) ret forward_type_##index params;
 namespace {
-XOFFSET_HOST_NEW_FUNCTIONS(XO_TYPE)
+XBUFFER_HOST_NEW_FUNCTIONS(XO_TYPE)
 }
 
 void* operator new(std::size_t n) {
@@ -156,14 +156,14 @@ void operator delete[](void* p, std::size_t n, std::align_val_t a) noexcept {
     ::operator delete[](p, a);
 }
 
-namespace xoffset_test_host {
+namespace xbuffer_test_host {
 
-const void* const host_new_functions[XOFFSET_HOST_NEW_COUNT] = {XOFFSET_HOST_NEW_FUNCTIONS(XOFFSET_HOST_NEW_ADDRESS)};
+const void* const host_new_functions[XBUFFER_HOST_NEW_COUNT] = {XBUFFER_HOST_NEW_FUNCTIONS(XBUFFER_HOST_NEW_ADDRESS)};
 
 void keep_host_allocations_on_this_thread() noexcept { t_host_thread = true; }
 
 void set_new_functions(const void* const* program_functions) {
-    for (int i = 0; i < XOFFSET_HOST_NEW_COUNT; ++i) {
+    for (int i = 0; i < XBUFFER_HOST_NEW_COUNT; ++i) {
         const void* f = program_functions[i];
         if (f && f != host_new_functions[i]) g_program[i].store(f, std::memory_order_release);
     }
@@ -173,4 +173,4 @@ void reset_new_functions() noexcept {
     for (auto& f : g_program) f.store(nullptr, std::memory_order_release);
 }
 
-}  // namespace xoffset_test_host
+}  // namespace xbuffer_test_host

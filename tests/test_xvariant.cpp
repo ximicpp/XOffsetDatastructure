@@ -22,11 +22,11 @@
 //   - proxies and JSON.
 // Records use field lists, so this runs in every build; no try/catch: also
 // built as test_xvariant_noexc.
-#include "../xoffset_receiver.hpp"
-#include "../xoffset_dump.hpp"
-#include "../xoffset_fixed_message.hpp"
-#include "../xoffset_schema_names.hpp"
-#include "../xoffset_shared_delta.hpp"
+#include "../xbuffer_receiver.hpp"
+#include "../xbuffer_dump.hpp"
+#include "../xbuffer_fixed_message.hpp"
+#include "../xbuffer_schema_names.hpp"
+#include "../xbuffer_shared_delta.hpp"
 
 #include <array>
 #include <cstdint>
@@ -36,8 +36,8 @@
 #include <string_view>
 #include <type_traits>
 
-using namespace XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+using namespace xbuffer;
+namespace xs = xbuffer::xsync;
 
 namespace {
 int failures = 0;
@@ -80,21 +80,21 @@ struct Pair { std::int64_t seq{}; XVariant<Damage, Heal> ev; };
 struct Swapped { std::int64_t seq{}; XVariant<Heal, Damage> ev; };
 struct Renamed { std::int64_t seq{}; XVariant<Hit, Heal> ev; };
 } // namespace xvar
-XOFFSET_RECORD(xvar::Damage, amount, source)
-XOFFSET_RECORD(xvar::Heal, amount)
-XOFFSET_RECORD(xvar::Buff, id, x, y)
-XOFFSET_RECORD(xvar::Hit, amount, origin)
-XOFFSET_RECORD(xvar::Tagged, mode, level, target)
-XOFFSET_RECORD(xvar::Unit, id, hp, ev, name, tail)
-XOFFSET_RECORD(xvar::World, tick, ev, units, events, maybe, nested, tail, tail2)
-XOFFSET_RECORD(xvar::Tick, id, seq, ev)
-XOFFSET_RECORD(xvar::Pair, seq, ev)
-XOFFSET_RECORD(xvar::Swapped, seq, ev)
-XOFFSET_RECORD(xvar::Renamed, seq, ev)
-XOFFSET_REGISTER_SCHEMA_NAME(xvar::World, "test.xvariant.World")
-XOFFSET_REGISTER_SCHEMA_NAME(xvar::Pair, "test.xvariant.Pair")
-XOFFSET_REGISTER_SCHEMA_NAME(xvar::Swapped, "test.xvariant.Pair")
-XOFFSET_REGISTER_SCHEMA_NAME(xvar::Renamed, "test.xvariant.Pair")
+XBUFFER_RECORD(xvar::Damage, amount, source)
+XBUFFER_RECORD(xvar::Heal, amount)
+XBUFFER_RECORD(xvar::Buff, id, x, y)
+XBUFFER_RECORD(xvar::Hit, amount, origin)
+XBUFFER_RECORD(xvar::Tagged, mode, level, target)
+XBUFFER_RECORD(xvar::Unit, id, hp, ev, name, tail)
+XBUFFER_RECORD(xvar::World, tick, ev, units, events, maybe, nested, tail, tail2)
+XBUFFER_RECORD(xvar::Tick, id, seq, ev)
+XBUFFER_RECORD(xvar::Pair, seq, ev)
+XBUFFER_RECORD(xvar::Swapped, seq, ev)
+XBUFFER_RECORD(xvar::Renamed, seq, ev)
+XBUFFER_REGISTER_SCHEMA_NAME(xvar::World, "test.xvariant.World")
+XBUFFER_REGISTER_SCHEMA_NAME(xvar::Pair, "test.xvariant.Pair")
+XBUFFER_REGISTER_SCHEMA_NAME(xvar::Swapped, "test.xvariant.Pair")
+XBUFFER_REGISTER_SCHEMA_NAME(xvar::Renamed, "test.xvariant.Pair")
 
 // Add-only family: v2 appends Buff into the room v1 reserved with
 // XVariantSpare<12, 8>, and takes an XVariant from v1's XSpare bytes (all-zero
@@ -107,11 +107,11 @@ namespace xvar::v2 {
 using Event = XVariant<Damage, Heal, Buff>;
 struct Root { std::uint64_t uid{}; Event ev; XVector<Event> log; std::int32_t level{}; XVariant<Damage, Heal> extra; };
 } // namespace xvar::v2
-XOFFSET_RECORD(xvar::v1::Root, uid, ev, log, level, spare)
-XOFFSET_RECORD(xvar::v2::Root, uid, ev, log, level, extra)
-XOFFSET_REGISTER_SCHEMA_NAME(xvar::v1::Root, "test.xvariant.Family")
-XOFFSET_REGISTER_SCHEMA_NAME(xvar::v2::Root, "test.xvariant.Family")
-XOFFSET_SCHEMA_FAMILY(xvar::v2::Root, xvar::v1::Root)
+XBUFFER_RECORD(xvar::v1::Root, uid, ev, log, level, spare)
+XBUFFER_RECORD(xvar::v2::Root, uid, ev, log, level, extra)
+XBUFFER_REGISTER_SCHEMA_NAME(xvar::v1::Root, "test.xvariant.Family")
+XBUFFER_REGISTER_SCHEMA_NAME(xvar::v2::Root, "test.xvariant.Family")
+XBUFFER_SCHEMA_FAMILY(xvar::v2::Root, xvar::v1::Root)
 
 namespace {
 using xvar::Buff;
@@ -178,7 +178,7 @@ static_assert(std::string_view(wire_abi_signature<xvar::v1::Event>()) ==
 static_assert(std::string_view(wire_abi_signature<xvar::Inner>()) == "xvariant[s:4,a:2,n:2]<i16|enum<u8char>>");
 static_assert(std::string_view(wire_abi_signature<XOptional<xvar::Inner>>()) ==
               "xoptional[s:6,a:2]<xvariant[s:4,a:2,n:2]<i16|enum<u8char>>>");
-XOFFSET_PIN_SCHEMA(xvar::Pair,
+XBUFFER_PIN_SCHEMA(xvar::Pair,
     "record[s:24,a:8]{@0:i64,@8:xvariant[s:16,a:8,n:8]<record[s:8,a:4]{@0:i32,@4:i32}|record[s:8,a:8]{@0:i64}>}");
 static_assert(names_are<xvar::Pair>("{seq:0,ev:8({amount:0,source:4}|{amount:0})}"));
 static_assert(names_are<xvar::Unit>("{id:0,hp:4,ev:8({amount:0,source:4}|{amount:0}|{id:0,x:4,y:8}),name:24,tail:36}"));
@@ -193,7 +193,7 @@ static_assert(schema_name_digest_v<xvar::Pair> != schema_name_digest_v<xvar::Ren
 static_assert(schema_family_successor_v<xvar::v2::Root, xvar::v1::Root>);
 static_assert(wire_schema_hash_v<xvar::v2::Root>() == wire_schema_hash_v<xvar::v1::Root>());
 
-XBuffer::MaximumCapacity cap() { return XBuffer::maximum_capacity(1u << 20); }
+XUntypedBuffer::MaximumCapacity cap() { return XUntypedBuffer::maximum_capacity(1u << 20); }
 constexpr std::string_view kLong = "a-rather-long-name-on-the-heap";
 
 bool bytes_zero(const Event& e, std::size_t from, std::size_t to) {
@@ -255,8 +255,8 @@ void api() {
     CHECK(o && o->holds<Damage>());
 }
 
-TypedXBuffer<World> world() {
-    auto b = TypedXBuffer<World>::create(4096, cap());
+XBuffer<World> world() {
+    auto b = XBuffer<World>::create(4096, cap());
     b.edit([](World& v) {
         v.tick = 1;
         v.ev.emplace<Heal>(42);
@@ -287,7 +287,7 @@ bool world_ok(const World& g) {
            *g.nested.get_if<xvar::Tagged>()->target == 5;
 }
 
-std::size_t offset_in(const XBuffer& b, const void* field) {
+std::size_t offset_in(const XUntypedBuffer& b, const void* field) {
     return static_cast<std::size_t>(static_cast<const char*>(field) - static_cast<const char*>(b.get_address()));
 }
 
@@ -295,7 +295,7 @@ void round_trip_and_tiers() {
     auto w = world();
     w.read([](const World& g) { CHECK(world_ok(g)); });
     const std::string wire = w.save_verified();
-    auto full = TypedXBuffer<World>::try_load_verified(wire, cap());
+    auto full = XBuffer<World>::try_load_verified(wire, cap());
     CHECK(full.has_value());
     if (full) CHECK(world_ok(full->plain_root()));
     XReceiver<XLink::from_client> client(cap());
@@ -317,7 +317,7 @@ void round_trip_and_tiers() {
         odd[at + Event::storage_size] = char(0xee);
         odd[at + 10] = char(0x55);   // an unused storage byte of Heal
         odd[at + 15] = char(0x66);   // a byte after the index
-        auto got = TypedXBuffer<World>::try_load_verified(odd, cap());
+        auto got = XBuffer<World>::try_load_verified(odd, cap());
         CHECK(got.has_value());
         if (got) {
             const World& g = got->plain_root();
@@ -351,13 +351,13 @@ void shift_paths() {
               v.units[3].name.view() == kLong && v.units[4].ev.holds<Damage>() && v.units[5].name.view() == kLong);
         CHECK(v.events.size() == 3 && v.events[0].holds<Buff>() && v.events[1].empty() && v.events[2].holds<Heal>());
     });
-    CHECK(TypedXBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
 }
 
 void delta_compact_clone_relayout() {
     auto w = world();
     XDeltaBaseline base;
-    XBuffer held(4096, cap());
+    XUntypedBuffer held(4096, cap());
     XDeltaCursor cur;
     XReceiver<XLink::from_server> rx(cap());
     std::string delta;
@@ -379,7 +379,7 @@ void delta_compact_clone_relayout() {
               h.units[1].ev.empty() && h.events[1].holds<Damage>() && !h.maybe && h.maybe->empty() &&
               h.nested.get_if<Heal>()->amount == 77);
     }
-    auto compact = TypedXBuffer<World>::try_load_verified(w.save_compact(), cap());
+    auto compact = XBuffer<World>::try_load_verified(w.save_compact(), cap());
     CHECK(compact.has_value());
     if (compact) CHECK(compact->plain_root().ev.holds<Damage>() && compact->plain_root().units[3].name.view() == kLong);
     auto copy = w.clone();
@@ -389,7 +389,7 @@ void delta_compact_clone_relayout() {
         CHECK(v.ev.holds<Damage>() && v.units[0].ev.holds<Heal>() && v.units[3].name.view() == kLong &&
               v.events[2].get_if<Heal>()->amount == 11);
     });
-    CHECK(TypedXBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
 }
 
 void fixed_message_and_shared_delta() {
@@ -431,7 +431,7 @@ void fixed_message_and_shared_delta() {
 // version reserved: the older reader sees an unknown index, keeps the bytes
 // and relays them; the newer reader reads the value. And back.
 void family() {
-    auto c = TypedXBuffer<xvar::v2::Root>::create(4096, cap());
+    auto c = XBuffer<xvar::v2::Root>::create(4096, cap());
     c.edit([](xvar::v2::Root& r) {
         r.uid = 8;
         r.ev.emplace<Buff>(1, 2, 3);
@@ -440,7 +440,7 @@ void family() {
         r.extra.emplace<Heal>(9);
     });
     const std::string w2 = c.save_verified();
-    auto b1 = TypedXBuffer<xvar::v1::Root>::try_load_verified(w2, cap());
+    auto b1 = XBuffer<xvar::v1::Root>::try_load_verified(w2, cap());
     CHECK(b1.has_value());
     XReceiver<XLink::from_client> client(cap());
     auto view = client.view<xvar::v1::Root>(w2);
@@ -455,7 +455,7 @@ void family() {
         // The older version edits other fields and sends the newer bytes on.
         r.level = 3;
         r.log.emplace_back().emplace<Heal>(10);
-        auto back = TypedXBuffer<xvar::v2::Root>::try_load_verified(b1->save_verified(), cap());
+        auto back = XBuffer<xvar::v2::Root>::try_load_verified(b1->save_verified(), cap());
         CHECK(back.has_value());
         if (back) {
             const xvar::v2::Root& n = back->plain_root();
@@ -466,13 +466,13 @@ void family() {
     }
     // An older writer: the newer reader reads its alternatives, and an empty
     // variant where the older version had spare bytes.
-    auto a = TypedXBuffer<xvar::v1::Root>::create(4096, cap());
+    auto a = XBuffer<xvar::v1::Root>::create(4096, cap());
     a.edit([](xvar::v1::Root& r) {
         r.uid = 9;
         r.ev.emplace<Heal>(1);
         r.log.emplace_back().emplace<Damage>(2, 3);
     });
-    auto b2 = TypedXBuffer<xvar::v2::Root>::try_load_verified(a.save_verified(), cap());
+    auto b2 = XBuffer<xvar::v2::Root>::try_load_verified(a.save_verified(), cap());
     CHECK(b2.has_value());
     if (b2) {
         const xvar::v2::Root& n = b2->plain_root();

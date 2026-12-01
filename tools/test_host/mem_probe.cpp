@@ -16,7 +16,7 @@
 //
 // Every line printed is "key value"; the available-memory figure is
 // os_proc_available_memory() on iOS, MemAvailable on Linux and Android.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -37,7 +37,7 @@
 #endif
 #endif
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 
@@ -61,12 +61,12 @@ long long available_mib() {
 #endif
 }
 
-XBuffer::MaximumCapacity vm_cap(std::size_t bytes) {
-    return XBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity vm_cap(std::size_t bytes) {
+    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
 int probe_va(std::size_t cap_mib, std::size_t max_count) {
-    std::vector<XBuffer> live;
+    std::vector<XUntypedBuffer> live;
     live.reserve(max_count);
     std::string why = "max_count reached";
     while (live.size() < max_count) {
@@ -88,7 +88,7 @@ int probe_va(std::size_t cap_mib, std::size_t max_count) {
 
 bool single_ok(std::size_t bytes) {
     try {
-        XBuffer b(64 * 1024, vm_cap(bytes));
+        XUntypedBuffer b(64 * 1024, vm_cap(bytes));
         return true;
     } catch (const std::exception&) {
         return false;
@@ -125,7 +125,7 @@ int probe_commit(std::size_t step_mib, std::size_t limit_mib, const char* progre
         std::cout.flush();
     };
     const std::size_t per_buffer = 1024 * MiB;  // below the 2 GiB payload limit
-    std::vector<XBuffer> live;
+    std::vector<XUntypedBuffer> live;
     std::size_t committed = 0, in_current = 0;
     std::string why = "limit reached";
     note("step_mib " + std::to_string(step_mib) + " limit_mib " + std::to_string(limit_mib) +
@@ -136,7 +136,7 @@ int probe_commit(std::size_t step_mib, std::size_t limit_mib, const char* progre
                 live.emplace_back(64 * 1024, vm_cap(per_buffer));
                 in_current = 0;
             }
-            XBuffer& b = live.back();
+            XUntypedBuffer& b = live.back();
             const std::size_t before = b.get_size();
             if (!b.grow(step_mib * MiB)) {
                 why = "grow failed";

@@ -1,12 +1,12 @@
-// SLG prototype: runner for cista (v0.16) in offset mode, used the way XOffset is
+// SLG prototype: runner for cista (v0.16) in offset mode, used the way XBuffer is
 // used: the receiver copies the wire into a buffer it owns, deserializes it in place
 // (cista::deserialize with the runner's mode; the default "cista" format uses
 // mode::DEEP_CHECK), runs the game logic on the deserialized object, and serializes
 // it again. Containers that grow past their deserialized size move to the heap (cista's
 // own behaviour); dropping the object walks it once to free those (cista_free.hpp,
 // timed where the drop happens), and the buffer is freed or reused.
-// Each player and the map shard are such a deserialized object, like the XOffset runner
-// keeps one XBuffer each. "cista_unchecked" (mode::CAST: cista's trusted-input
+// Each player and the map shard are such a deserialized object, like the XBuffer runner
+// keeps one XUntypedBuffer each. "cista_unchecked" (mode::CAST: cista's trusted-input
 // path, a reinterpret_cast with no checks and no traversal) is a
 // diagnostic format for the "opponent does not validate" column, not in the default
 // format list.
@@ -249,7 +249,7 @@ public:
         for (int q = 0; q < sc.report_reads && !wires.empty(); ++q) {
             const Bytes& w = wires[std::size_t(q) % wires.size()];
             if (reuse) {
-                // One timer around receive + query (see xoffset_runner.hpp); Direct
+                // One timer around receive + query (see xbuffer_runner.hpp); Direct
                 // times the two parts separately around the untimed copy.
                 if constexpr (!Direct) {
                     timed(st, "D.read", [&] {

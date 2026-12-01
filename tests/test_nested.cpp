@@ -7,10 +7,10 @@
 #include <cassert>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct InnerObject {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     using allocator_type = XAllocator;
 
     // Primary allocator constructor.
@@ -34,7 +34,7 @@ struct InnerObject {
 };
 
 struct MiddleObject {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     MiddleObject(Allocator allocator) 
         : name(allocator), inner(allocator) {}
@@ -45,7 +45,7 @@ struct MiddleObject {
 };
 
 struct OuterObject {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     OuterObject(Allocator allocator) 
         : title(allocator), middle(allocator), innerList(allocator) {}
@@ -55,21 +55,21 @@ struct OuterObject {
     MiddleObject middle;
     XVector<InnerObject> innerList;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(MiddleObject, (), name, inner)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(MiddleObject, (), name, inner)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(InnerObject, (), id, data)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(InnerObject, (), id, data)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(OuterObject, (), title, middle, innerList)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(OuterObject, (), title, middle, innerList)
 #endif
 
 bool test_nested_structures() {
     std::cout << "\n[TEST] Nested Structures\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* obj = xbuf.make<OuterObject>();
     
     // Test 1: Initialize nested structure
@@ -118,7 +118,7 @@ bool test_nested_structures() {
     // Test 5: Persistence
     std::cout << "Test 5: Persistence of nested structures... ";
     auto buffer = xbuf.get_buffer();
-    XBuffer loaded_buf(buffer.data(), buffer.size());
+    XUntypedBuffer loaded_buf(buffer.data(), buffer.size());
     auto& loaded = loaded_buf.unsafe_root<OuterObject>();
     
     assert(loaded.title == "OuterTitle");

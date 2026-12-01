@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, relocate and consume a standalone XOffset installation; no downloads.
+"""Build, relocate and consume a standalone XBuffer installation; no downloads.
 
 The full suite needs the explicit P2996 compiler and matching libc++. The storage
 suite also supports the platform's default generator/compiler (including MSVC).
@@ -25,17 +25,17 @@ DEPENDENCY_ROOTS = ["external/typelayout/include"] + [
      "container_hash", "type_traits", "winapi", "intrusive", "predef")]
 DEPENDENCY_LICENSES = ["external/boost/LICENSE_1_0.txt", "external/typelayout/LICENSE",
                        "external/typelayout/LICENSE_1_0.txt"]
-# Source path -> installed name under share/XOffsetDatastructure.
-RELEASE_FILES = {"XOFFSET_VERSION": "VERSION", "CHANGELOG.md": "CHANGELOG.md",
+# Source path -> installed name under share/XBuffer.
+RELEASE_FILES = {"XBUFFER_VERSION": "VERSION", "CHANGELOG.md": "CHANGELOG.md",
                  "docs/ALPHA_COMPATIBILITY.md": "ALPHA_COMPATIBILITY.md"}
 VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|preview|rc)\.(0|[1-9][0-9]*))?")
 
 
 def read_version(source: Path) -> dict[str, str]:
-    full = (source / "XOFFSET_VERSION").read_text(encoding="utf-8").strip()
+    full = (source / "XBUFFER_VERSION").read_text(encoding="utf-8").strip()
     match = VERSION_PATTERN.fullmatch(full)
     if not match:
-        raise ValueError("XOFFSET_VERSION must be MAJOR.MINOR.PATCH with at most one prerelease identifier, without leading zeros")
+        raise ValueError("XBUFFER_VERSION must be MAJOR.MINOR.PATCH with at most one prerelease identifier, without leading zeros")
     return {"full": full, "numeric": ".".join(match.group(1, 2, 3)),
             "prerelease": ".".join(match.group(4, 5)) if match.group(4) else ""}
 
@@ -48,29 +48,29 @@ def render_version_config(template_text: str, version: dict[str, str]) -> str:
     major = version["numeric"].split(".", 1)[0]
     is_pre = "TRUE" if version["prerelease"] else "FALSE"
     return (template_text
-            .replace("@XOFFSET_VERSION_FULL@", version["full"])
-            .replace("@XOFFSET_VERSION_NUMERIC@", version["numeric"])
-            .replace("@XOFFSET_VERSION_MAJOR@", major)
-            .replace("@XOFFSET_IS_PRERELEASE@", is_pre))
+            .replace("@XBUFFER_VERSION_FULL@", version["full"])
+            .replace("@XBUFFER_VERSION_NUMERIC@", version["numeric"])
+            .replace("@XBUFFER_VERSION_MAJOR@", major)
+            .replace("@XBUFFER_IS_PRERELEASE@", is_pre))
 
 
 def version_config_assertions(version: dict[str, str]) -> dict[str, str]:
-    return {"XOffsetDatastructure_VERSION": '"' + version["full"] + '"',
-            "XOffsetDatastructure_VERSION_NUMERIC": '"' + version["numeric"] + '"',
-            "XOffsetDatastructure_VERSION_PRERELEASE": '"' + version["prerelease"] + '"',
-            "XOffsetDatastructure_IS_PRERELEASE": "TRUE" if version["prerelease"] else "FALSE",
-            "XOffsetDatastructure_VERSION_COMPATIBILITY": '"' + version_compatibility(version) + '"'}
+    return {"XBuffer_VERSION": '"' + version["full"] + '"',
+            "XBuffer_VERSION_NUMERIC": '"' + version["numeric"] + '"',
+            "XBuffer_VERSION_PRERELEASE": '"' + version["prerelease"] + '"',
+            "XBuffer_IS_PRERELEASE": "TRUE" if version["prerelease"] else "FALSE",
+            "XBuffer_VERSION_COMPATIBILITY": '"' + version_compatibility(version) + '"'}
 
 
 def version_probe_source(version: dict[str, str]) -> str:
     """Configure-only checks for version discovery and metadata consistency."""
     checks = "\n".join('if(NOT "${' + name + '}" STREQUAL ' + value + ')\n'
-                       '  message(FATAL_ERROR "XOffset version metadata mismatch: ' + name + '")\nendif()'
+                       '  message(FATAL_ERROR "XBuffer version metadata mismatch: ' + name + '")\nendif()'
                        for name, value in version_config_assertions(version).items())
     return ("cmake_minimum_required(VERSION 3.13)\n"
-            "project(XOffsetVersionQuery LANGUAGES CXX)\n"
-            "find_package(XOffsetDatastructure ${XOFFSET_VERSION_REQUEST} CONFIG REQUIRED COMPONENTS ${XOFFSET_COMPONENT})\n"
-            + checks + '\nmessage(STATUS "XOFFSET_FULL_VERSION=' + version["full"] + '")\n')
+            "project(XBufferVersionQuery LANGUAGES CXX)\n"
+            "find_package(XBuffer ${XBUFFER_VERSION_REQUEST} CONFIG REQUIRED COMPONENTS ${XBUFFER_COMPONENT})\n"
+            + checks + '\nmessage(STATUS "XBUFFER_FULL_VERSION=' + version["full"] + '")\n')
 
 
 def digest(path: Path) -> str:
@@ -82,48 +82,48 @@ def manifest(root: Path) -> dict[str, str]:
             for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-FULL_OWN_HEADERS = ('xoffsetdatastructure.hpp', 'xoffset_arena.hpp', 'xoffset_containers.hpp', 'xoffset_wire.hpp', 'xoffset_schema_hash.hpp', 'xoffset_buffer.hpp', 'xoffset_compactor.hpp', 'xoffset_registration.hpp', 'xoffset_schema_family.hpp', 'xoffset_admission.hpp', 'xoffset_core_lifetime.hpp', 'xoffset_fixed_string.hpp', 'xoffset_schema.hpp', 'xoffset_schema_describe.hpp', 'xoffset_schema_reflect.hpp', 'xoffset_verified_paths.hpp', 'xoffset_schema_names.hpp', 'xoffset_handshake.hpp', 'xoffset_evolution.hpp', 'xoffset_schema_freeze.hpp', 'xoffset_fixed_message.hpp', 'xoffset_delta.hpp', 'xoffset_receiver.hpp', 'xoffset_shared_delta.hpp', 'xoffset_shared_publisher.hpp', 'xoffset_proxy.hpp', 'xoffset_dump.hpp')
+FULL_OWN_HEADERS = ('xbuffer.hpp', 'xbuffer_arena.hpp', 'xbuffer_containers.hpp', 'xbuffer_wire.hpp', 'xbuffer_schema_hash.hpp', 'xbuffer_buffer.hpp', 'xbuffer_compactor.hpp', 'xbuffer_registration.hpp', 'xbuffer_schema_family.hpp', 'xbuffer_admission.hpp', 'xbuffer_core_lifetime.hpp', 'xbuffer_fixed_string.hpp', 'xbuffer_schema.hpp', 'xbuffer_schema_describe.hpp', 'xbuffer_schema_reflect.hpp', 'xbuffer_verified_paths.hpp', 'xbuffer_schema_names.hpp', 'xbuffer_handshake.hpp', 'xbuffer_evolution.hpp', 'xbuffer_schema_freeze.hpp', 'xbuffer_fixed_message.hpp', 'xbuffer_delta.hpp', 'xbuffer_receiver.hpp', 'xbuffer_shared_delta.hpp', 'xbuffer_shared_publisher.hpp', 'xbuffer_proxy.hpp', 'xbuffer_dump.hpp')
 
 
 def audit_install(prefix: Path, source: Path, suite: str, forbidden: list[Path]) -> dict:
     """Check the exact distributed header/license surface and exported interfaces."""
     version = read_version(source)
-    expected = {"include/xoffset_virtual_memory.hpp": digest(source / "xoffset_virtual_memory.hpp"),
-                "include/xoffset_slot_storage.hpp": digest(source / "xoffset_slot_storage.hpp"),
-                "include/xoffset_error.hpp": digest(source / "xoffset_error.hpp"),
-                "include/xoffset_config.hpp": digest(source / "xoffset_config.hpp"),
-                "include/xoffset_version.hpp": digest(source / "xoffset_version.hpp"),
-                "share/XOffsetDatastructure/licenses/LICENSE": digest(source / "LICENSE")}
+    expected = {"include/xbuffer_virtual_memory.hpp": digest(source / "xbuffer_virtual_memory.hpp"),
+                "include/xbuffer_slot_storage.hpp": digest(source / "xbuffer_slot_storage.hpp"),
+                "include/xbuffer_error.hpp": digest(source / "xbuffer_error.hpp"),
+                "include/xbuffer_config.hpp": digest(source / "xbuffer_config.hpp"),
+                "include/xbuffer_version.hpp": digest(source / "xbuffer_version.hpp"),
+                "share/XBuffer/licenses/LICENSE": digest(source / "LICENSE")}
     for path, installed in RELEASE_FILES.items():
-        expected["share/XOffsetDatastructure/" + installed] = digest(source / path)
-    config_dir = "lib/cmake/XOffsetDatastructure/"
-    config = prefix / config_dir / "XOffsetDatastructureConfig.cmake"
-    configured = source.parent / "producer-build/XOffsetDatastructureConfig.cmake"
+        expected["share/XBuffer/" + installed] = digest(source / path)
+    config_dir = "lib/cmake/XBuffer/"
+    config = prefix / config_dir / "XBufferConfig.cmake"
+    configured = source.parent / "producer-build/XBufferConfig.cmake"
     expected[config_dir + configured.name] = digest(configured)
-    template = source / "cmake/XOffsetDatastructureConfigVersion.cmake.in"
+    template = source / "cmake/XBufferConfigVersion.cmake.in"
     version_text = render_version_config(template.read_text(encoding="utf-8"), version)
-    expected[config_dir + "XOffsetDatastructureConfigVersion.cmake"] = hashlib.sha256(version_text.encode("utf-8")).hexdigest()
+    expected[config_dir + "XBufferConfigVersion.cmake"] = hashlib.sha256(version_text.encode("utf-8")).hexdigest()
     if suite == "full":
         for own_header in FULL_OWN_HEADERS:
             expected["include/" + own_header] = digest(source / own_header)
         for tree in DEPENDENCY_ROOTS:
             for path, checksum in manifest(source / tree).items():
-                key = "include/xoffset-deps/" + path
+                key = "include/xbuffer-deps/" + path
                 if key in expected and expected[key] != checksum:
                     raise ValueError("Conflicting dependency header: " + path)
                 expected[key] = checksum
         for path in DEPENDENCY_LICENSES:
             name = path.removeprefix("external/")
-            expected["share/XOffsetDatastructure/licenses/" + name] = digest(source / path)
+            expected["share/XBuffer/licenses/" + name] = digest(source / path)
     actual = manifest(prefix)
     for path, checksum in expected.items():
         if actual.get(path) != checksum:
             raise ValueError("Missing or changed installed file: " + path)
-    allowed_extras = {"lib/cmake/XOffsetDatastructure/XOffsetTargets.cmake"}
+    allowed_extras = {"lib/cmake/XBuffer/XBufferTargets.cmake"}
     if suite == "full":
-        allowed_extras.add("share/XOffsetDatastructure/xoffset-third-party-manifest.txt")
-        metadata = prefix / "share/XOffsetDatastructure/xoffset-third-party-manifest.txt"
-        if metadata.read_bytes() != (source.parent / "producer-build/xoffset-third-party-manifest.txt").read_bytes():
+        allowed_extras.add("share/XBuffer/xbuffer-third-party-manifest.txt")
+        metadata = prefix / "share/XBuffer/xbuffer-third-party-manifest.txt"
+        if metadata.read_bytes() != (source.parent / "producer-build/xbuffer-third-party-manifest.txt").read_bytes():
             raise ValueError("Dependency manifest does not match configured inputs")
     if set(actual) != set(expected) | allowed_extras:
         raise ValueError("Unexpected or missing package files: " + str(sorted(set(actual) ^ (set(expected) | allowed_extras))))
@@ -132,7 +132,7 @@ def audit_install(prefix: Path, source: Path, suite: str, forbidden: list[Path])
         declarations = re.findall(r"^set\(" + re.escape(name) + r"\s+([^\n]+)\)$", text, re.MULTILINE)
         if declarations != [value]:
             raise ValueError("Package version metadata differs from VERSION: " + name)
-    for config in (prefix / "lib/cmake/XOffsetDatastructure").glob("*.cmake"):
+    for config in (prefix / "lib/cmake/XBuffer").glob("*.cmake"):
         text = config.read_text(encoding="utf-8")
         for path in forbidden:
             if str(path) in text or path.as_posix() in text:
@@ -144,7 +144,7 @@ def audit_install(prefix: Path, source: Path, suite: str, forbidden: list[Path])
                 if item.startswith("/") or re.match(r"^[A-Za-z]:[/\\]", item):
                     raise ValueError("Absolute exported interface: " + item)
     return {"version": version, "files": actual, "file_count": len(actual), "dependency_header_count":
-            sum(path.startswith("include/xoffset-deps/") for path in actual)}
+            sum(path.startswith("include/xbuffer-deps/") for path in actual)}
 
 
 def check_ctest_xml(path: Path) -> int:
@@ -254,9 +254,9 @@ def main(argv=None):
         producer = out / "producer-build"
         prefix = out / "original-prefix"
         configure("producer-configure", snapshot, producer, [
-            "-DXOFFSET_STORAGE_ONLY=" + ("ON" if args.suite == "storage" else "OFF"),
-            "-DXOFFSET_BUILD_TESTS=OFF", "-DXOFFSET_BUILD_TOOLS=OFF", "-DXOFFSET_BUILD_EXAMPLES=OFF",
-            "-DXOFFSET_INSTALL=ON", "-DCMAKE_INSTALL_PREFIX=" + str(prefix),
+            "-DXBUFFER_STORAGE_ONLY=" + ("ON" if args.suite == "storage" else "OFF"),
+            "-DXBUFFER_BUILD_TESTS=OFF", "-DXBUFFER_BUILD_TOOLS=OFF", "-DXBUFFER_BUILD_EXAMPLES=OFF",
+            "-DXBUFFER_INSTALL=ON", "-DCMAKE_INSTALL_PREFIX=" + str(prefix),
             "-DCMAKE_INSTALL_LIBDIR=lib", "-DCMAKE_INSTALL_INCLUDEDIR=include", "-DCMAKE_INSTALL_DATADIR=share"])
         run("producer-build", ["cmake", "--build", str(producer), "--config", "Release", "--parallel", str(args.jobs)])
         run("producer-install", ["cmake", "--install", str(producer), "--config", "Release"])
@@ -276,8 +276,8 @@ def main(argv=None):
         snapshot.rename(hidden)
         external = out / "consumer-build"
         configure("consumer-configure", consumer, external, [
-            "-DXOFFSET_CONSUMER_COMPONENT=" + args.suite,
-            "-DXOffsetDatastructure_DIR=" + str(relocated / "lib/cmake/XOffsetDatastructure"),
+            "-DXBUFFER_CONSUMER_COMPONENT=" + args.suite,
+            "-DXBuffer_DIR=" + str(relocated / "lib/cmake/XBuffer"),
             "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"])
         run("consumer-build", ["cmake", "--build", str(external), "--config", "Release", "--parallel", str(args.jobs)])
         run("consumer-test", ["ctest", "--test-dir", str(external), "-C", "Release", "--output-on-failure",
@@ -286,8 +286,8 @@ def main(argv=None):
         version_source = out / "version-consumer-source"
         version_source.mkdir()
         (version_source / "CMakeLists.txt").write_text(version_probe_source(record["version"]), encoding="utf-8")
-        version_flags = ["-DXOFFSET_COMPONENT=" + args.suite,
-                         "-DXOffsetDatastructure_DIR=" + str(relocated / "lib/cmake/XOffsetDatastructure"),
+        version_flags = ["-DXBUFFER_COMPONENT=" + args.suite,
+                         "-DXBuffer_DIR=" + str(relocated / "lib/cmake/XBuffer"),
                          "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF"]
         configure("version-unversioned-accepted", version_source, out / "version-unversioned-build", version_flags)
         numeric = record["version"]["numeric"]
@@ -307,25 +307,25 @@ def main(argv=None):
                             ("too-high-numeric", "999.0.0"), ("range-above", f"{next_patch}...<{next_major}"))
         for name, request in accept_cases:
             configure("version-" + name + "-accepted", version_source, out / ("version-" + name + "-build"),
-                      version_flags + ["-DXOFFSET_VERSION_REQUEST=" + request])
+                      version_flags + ["-DXBUFFER_VERSION_REQUEST=" + request])
             record["version_request_acceptances"].append(request)
         for name, request in reject_cases:
             output = configure("version-" + name + "-rejected", version_source, out / ("version-" + name + "-build"),
-                               version_flags + ["-DXOFFSET_VERSION_REQUEST=" + request], expected_failure=True)
+                               version_flags + ["-DXBUFFER_VERSION_REQUEST=" + request], expected_failure=True)
             if "not accepted" not in output or record["version"]["full"] not in output:
                 raise ValueError("Numeric version rejection had an unrelated cause: " + name)
             record["version_request_rejections"].append(request)
         if args.suite == "storage":
             output = configure("missing-full-rejected", consumer, out / "missing-full-build", [
-                "-DXOFFSET_CONSUMER_COMPONENT=full",
-                "-DXOffsetDatastructure_DIR=" + str(relocated / "lib/cmake/XOffsetDatastructure")], expected_failure=True)
+                "-DXBUFFER_CONSUMER_COMPONENT=full",
+                "-DXBuffer_DIR=" + str(relocated / "lib/cmake/XBuffer")], expected_failure=True)
             if "storage-only installation" not in output:
                 raise ValueError("Full component rejection had an unrelated cause")
         hidden.rename(snapshot)
         subproject = out / "subproject-build"
         configure("subproject-configure", consumer, subproject, [
-            "-DXOFFSET_SOURCE=" + str(snapshot), "-DXOFFSET_CONSUMER_COMPONENT=" + args.suite,
-            "-DXOFFSET_STORAGE_ONLY=" + ("ON" if args.suite == "storage" else "OFF")])
+            "-DXBUFFER_SOURCE=" + str(snapshot), "-DXBUFFER_CONSUMER_COMPONENT=" + args.suite,
+            "-DXBUFFER_STORAGE_ONLY=" + ("ON" if args.suite == "storage" else "OFF")])
         run("subproject-build", ["cmake", "--build", str(subproject), "--config", "Release", "--parallel", str(args.jobs)])
         run("subproject-test", ["ctest", "--test-dir", str(subproject), "-C", "Release", "--output-on-failure",
                                 "--output-junit", str(out / "subproject-tests.xml")])

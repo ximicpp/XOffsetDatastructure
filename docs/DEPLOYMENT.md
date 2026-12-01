@@ -1,25 +1,25 @@
-# XOffsetDatastructure Deployment Guide (2.0.0-preview.8)
+# XBuffer Deployment Guide (2.0.0-preview.8)
 
-This guide is for engineers integrating XOffset into servers and clients. It covers the
+This guide is for engineers integrating XBuffer into servers and clients. It covers the
 prerequisites for releases, security and networking. API usage is in [USER_GUIDE.md](USER_GUIDE.md),
 and the input boundary in [ALPHA_COMPATIBILITY.md](ALPHA_COMPATIBILITY.md).
 
 ## 1. Scope
 
-XOffset moves mutable state **between C++ programs that share the same schema**: between servers,
+XBuffer moves mutable state **between C++ programs that share the same schema**: between servers,
 and between servers and clients. Compilers and platforms may differ; the schema must be the same.
 It is not a cross-language protocol and not a long-term storage format.
 
 Server to client is a core use case, next to server to server ([README](../README.md)). Client status
 in internal-4.2.0 (details in [CLIENT_TARGETS.md](CLIENT_TARGETS.md)):
 
-- Clients build with the C++20/C++23 field lists (`XOFFSET_RECORD`, each platform's native
+- Clients build with the C++20/C++23 field lists (`XBUFFER_RECORD`, each platform's native
   compiler, zero submodules) and servers with C++26 reflection; the wire is byte-identical. On internal-4.2.0,
   Windows x64 (native MSVC 19.44 C++20 and C++23, 214/214 each), macOS 12.0 arm64 (Apple clang 21
   C++20 and C++23, 214/214 each) and the iOS 14.0 simulator (Apple clang 21 C++20, 214/214) pass the
   full tests, read the 27-file Wire 3.0 reference corpus written by the server, and after editing save
   the same bytes as the server; on 2026-11-24 physical Android 11 arm64-v8a (NDK 27 Clang 18, 206/206)
-  and iPhone 15 Pro Max arm64 (`minos 14.0`, `XOFFSET_USE_PMR=0`, 207/207) also verified full CTest and
+  and iPhone 15 Pro Max arm64 (`minos 14.0`, `XBUFFER_USE_PMR=0`, 207/207) also verified full CTest and
   27/27 Wire 3.0 corpus identity. On internal-4.3.0 the cloud Wine/QEMU columns (MSVC 19.44 C++20 and C++23, clang-cl 19,
   MinGW GCC 16, Android NDK r29/r30) pass 247/247 each plus 52 no-exceptions tests, with the same
   corpus bytes as the server.
@@ -29,7 +29,7 @@ in internal-4.2.0 (details in [CLIENT_TARGETS.md](CLIENT_TARGETS.md)):
   and on an iPhone 15 Pro Max (iOS 26.6.2) CTest, the reference corpus and both demo clients all
   passed; steps in [DEVICE_TESTING.md](DEVICE_TESTING.md).
 - Client performance data exists only for slg on one iPhone 15 Pro Max ([DEVICE_TESTING.md](DEVICE_TESTING.md)
-  section 9: in scenarios A, B and C xoffset takes 0.18 to 0.31 of FlatBuffers' time, D read-only
+  section 9: in scenarios A, B and C xbuffer takes 0.18 to 0.31 of FlatBuffers' time, D read-only
   battle report 0.86); all other timing comes from Apple M4.
 
 ## 2. Same-version releases
@@ -55,7 +55,7 @@ in internal-4.2.0 (details in [CLIENT_TARGETS.md](CLIENT_TARGETS.md)):
 [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) has the rule. In short:
 
 1. **Reserve bytes in every release** (`XSpare<N>` at the end of the records that will grow). A later
-   version that only takes new fields from them and declares `XOFFSET_SCHEMA_FAMILY` keeps the
+   version that only takes new fields from them and declares `XBUFFER_SCHEMA_FAMILY` keeps the
    fingerprint and the bytes: servers and clients of every version of the family talk with no
    conversion, deltas included, and update in any order. "Server and clients release together" above
    does not apply to such a change.
@@ -64,7 +64,7 @@ in internal-4.2.0 (details in [CLIENT_TARGETS.md](CLIENT_TARGETS.md)):
    client prompts for an update, and the connection closes. Release such a change with the clients, or
    run the old and the new service side by side until the old clients are gone. Nothing converts
    messages per peer.
-3. **Stored data of an older generation** loads once through `XOFFSET_SCHEMA_LINEAGE` and
+3. **Stored data of an older generation** loads once through `XBUFFER_SCHEMA_LINEAGE` and
    `evolve_load_verified` and is saved in the new generation; keep a backup of the old images until then.
 
 At release, freeze the current version with `schema_freeze freeze` and put `schema_freeze check` in
@@ -79,20 +79,20 @@ Toolchains verified for internal-3.1.0 (local platform matrix, internal-3.1.0 RC
 | Use | Platform | Compiler and standard library |
 | --- | --- | --- |
 | Server | Linux x86-64, Linux arm64 | GCC 16.2 (libstdc++), or clang-p2996 `d77eff1` (with its libc++). Both produce byte-identical wires and can be mixed |
-| Client | Windows x64 | MinGW-w64 GCC 16.2 (`tools/build_mingw_toolchain.sh`, `cmake/toolchains/mingw-w64-x86_64.cmake`). GCC's MinGW TLS is emulated, so per-thread caches are off on this target (`XOFFSET_THREAD_CACHES=0`) |
+| Client | Windows x64 | MinGW-w64 GCC 16.2 (`tools/build_mingw_toolchain.sh`, `cmake/toolchains/mingw-w64-x86_64.cmake`). GCC's MinGW TLS is emulated, so per-thread caches are off on this target (`XBUFFER_THREAD_CACHES=0`) |
 | Client | Android, iOS, macOS, Windows (MSVC, clang-cl) | No usable toolchain for internal-3.1.0; since internal-3.2.0 they use the C++20/C++23 field-list build: Windows MSVC 19.44 (C++20 and C++23 214/214 each on internal-4.2.0), Apple clang 21 for iOS (simulator `minos 14.0` 214/214 on internal-4.2.0; physical iPhone 15 Pro Max 207/207) and macOS (`minos 12.0`, C++20 and C++23 214/214 each on internal-4.2.0), physical Android 11 arm64-v8a (NDK 27, 206/206), plus cloud Android NDK r29/r30, clang-cl 19 and MinGW GCC 16 (247/247 each on internal-4.3.0); see [CLIENT_TARGETS.md](CLIENT_TARGETS.md) |
 
 - Pinned compiler sources: clang-p2996 in `toolchains/README.md`, the GCC 16 image digest in
   `tools/local_validate.sh`, and the MinGW toolchain recipe in `tools/build_mingw_toolchain.sh`.
   MSVC and clang-cl have no reflection and can only use the C++20 field-list build.
-- MinGW and MSVC have different C++ ABIs: an XOffset module built with MinGW can only be used by an
+- MinGW and MSVC have different C++ ABIs: an XBuffer module built with MinGW can only be used by an
   MSVC-built engine through a C interface.
 - Within one executable, all translation units must use the same header version, compile options
-  and dependencies. The same applies to the hardening switches (`XOFFSET_HARDENED`,
-  `XOFFSET_SCRUB_*` and others, V2_THREAT_MODEL section 4.1): they change the behavior of inline
+  and dependencies. The same applies to the hardening switches (`XBUFFER_HARDENED`,
+  `XBUFFER_SCRUB_*` and others, V2_THREAT_MODEL section 4.1): they change the behavior of inline
   functions. Sender and receiver need not use the same switches; the wire format does not depend on
   them.
-- Type signatures (K7): pin every root type you send or receive with `XOFFSET_PIN_SCHEMA`
+- Type signatures (K7): pin every root type you send or receive with `XBUFFER_PIN_SCHEMA`
   ([SCHEMA_PINS.md](SCHEMA_PINS.md)) and put the pin file in the server's and every client's build.
   If any build computes a different layout, compilation fails right away instead of `load_verified`
   rejecting at run time. When changing the schema on purpose, regenerate the pin file and review its
@@ -103,17 +103,17 @@ Toolchains verified for internal-3.1.0 (local platform matrix, internal-3.1.0 RC
 
 Data sent by clients to the server, and any data from the network, is untrusted input.
 
-- **Always use `load_verified`** (or `TypedXBuffer<T>::load`), **and always
+- **Always use `load_verified`** (or `XBuffer<T>::load`), **and always
   set `maximum_capacity`** (section 5). Checking the actual wire length is not enough: a sparse wire
   can declare a size close to the payload limit (about 2 GiB) in a few hundred bytes and make the
   receiver reserve that size and validate the whole graph, exhausting resources. Without a limit,
   the library rejects larger wires before reserving, using the default limit (64 MiB, adjustable with
-  `XOFFSET_DEFAULT_MAXIMUM_CAPACITY`), and the error names the declared size and the limit; but the
+  `XBUFFER_DEFAULT_MAXIMUM_CAPACITY`), and the error names the declared size and the limit; but the
   default is a fallback, not a budget for each request, so set it explicitly per section 5 when
   receiving untrusted data. The structural safety guarantee (K4) assumes a limit is set.
 - Receive client uplink with `XReceiver<XLink::from_client>`: it checks by default (`view` uses the
   bounds tier, `reload` and the others the full tier), and the trusted tier does not compile on it.
-  `-DXOFFSET_CHECK_UPLINK=0` turns that default off (a switch since 2026-11-17, default 1): the client
+  `-DXBUFFER_CHECK_UPLINK=0` turns that default off (a switch since 2026-11-17, default 1): the client
   link then checks only the wire header, like the trusted links. **Do not build a server that faces
   outside clients with it**; any client could then send one crafted message that makes the server
   read or write out of bounds (V2_THREAT_MODEL section 4.1).
@@ -143,17 +143,17 @@ by `save_verified` and delta sync may contain elements already erased from
 containers, and content the buffer held before it was reset. When sending to receivers that should not see that
 content (typically clients), choose one:
 
-- Build the server with `-DXOFFSET_HARDENED=1` (CMake: `-DXOFFSET_HARDENED=ON`) to restore zeroing;
+- Build the server with `-DXBUFFER_HARDENED=1` (CMake: `-DXBUFFER_HARDENED=ON`) to restore zeroing;
 - Or send on that path with `save_compact`: it writes no holes, and rewrites slack and string tails
   as 0. It copies the implicit padding of records as it is, so this holds only for types without
   implicit padding (P3 below).
 
-| Source | Default build | `XOFFSET_HARDENED=1` build | What you need to do |
+| Source | Default build | `XBUFFER_HARDENED=1` build | What you need to do |
 | --- | --- | --- | --- |
 | P1 freed blocks (holes): old blocks left after replacing a string with a longer value, erasing elements, or vector migration | Blocks are zeroed when freed, so holes in the arena are themselves 0 (not a switch) | Same | When forwarding received data, the bytes in the sender's wire holes are sent on unchanged (they are the sender's bytes, not this end's memory). Rebuild with `save_compact` before forwarding, see section 4.2 |
-| P2 spare container capacity: old elements in `[size, capacity)` after `clear()`, shrinking `resize()`, `erase`, `pop_back`; old string tails after shortening | Old elements and characters stay in the slack and are sent with the wire until a later append overwrites them | Vacated bytes are zeroed on shrink (`XOFFSET_SCRUB_ERASED`, `XOFFSET_SCRUB_POPPED`; `clear()` is therefore O(n)) | In the default build, send buffers from which content the receiver must not see was erased with `save_compact` |
-| P3 implicit padding bytes in structs | Padding carries bytes from the value the element was built from (usually on the stack) or, after a reset, bytes of the previous content; wires with the same content may differ. Every path copies padding as it is, `save_compact` included. `XMap` entries are records too (`XMap<std::int32_t, std::int64_t>` has 4 padding bytes per entry) | Container elements built or moved by the library (including `XMap` key-value pairs) have their padding zeroed (`XOFFSET_SCRUB_PADDING`) | Add `XOFFSET_REQUIRE_NO_PADDING(T)` to schemas sent to clients, or define `XOFFSET_REJECT_IMPLICIT_PADDING` globally, so implicit padding fails to compile; add explicit fields per the error. Types without implicit padding are not affected |
-| P4 content from before a reset: after `reset<T>()`, bytes of the previous content stay in the slack, string tails and padding of the new content's blocks | Not zeroed. **One send buffer that builds messages for different receivers in turn carries content of the previous receiver's message inside the next wire** | `reset` zeroes all used bytes (`XOFFSET_SCRUB_RESET`) | In the default build, for a send buffer used for different receivers in turn: build with `-DXOFFSET_SCRUB_RESET=1`, or send with `save_compact` (only for types without implicit padding, P3), or give each receiver its own buffer |
+| P2 spare container capacity: old elements in `[size, capacity)` after `clear()`, shrinking `resize()`, `erase`, `pop_back`; old string tails after shortening | Old elements and characters stay in the slack and are sent with the wire until a later append overwrites them | Vacated bytes are zeroed on shrink (`XBUFFER_SCRUB_ERASED`, `XBUFFER_SCRUB_POPPED`; `clear()` is therefore O(n)) | In the default build, send buffers from which content the receiver must not see was erased with `save_compact` |
+| P3 implicit padding bytes in structs | Padding carries bytes from the value the element was built from (usually on the stack) or, after a reset, bytes of the previous content; wires with the same content may differ. Every path copies padding as it is, `save_compact` included. `XMap` entries are records too (`XMap<std::int32_t, std::int64_t>` has 4 padding bytes per entry) | Container elements built or moved by the library (including `XMap` key-value pairs) have their padding zeroed (`XBUFFER_SCRUB_PADDING`) | Add `XBUFFER_REQUIRE_NO_PADDING(T)` to schemas sent to clients, or define `XBUFFER_REJECT_IMPLICIT_PADDING` globally, so implicit padding fails to compile; add explicit fields per the error. Types without implicit padding are not affected |
+| P4 content from before a reset: after `reset<T>()`, bytes of the previous content stay in the slack, string tails and padding of the new content's blocks | Not zeroed. **One send buffer that builds messages for different receivers in turn carries content of the previous receiver's message inside the next wire** | `reset` zeroes all used bytes (`XBUFFER_SCRUB_RESET`) | In the default build, for a send buffer used for different receivers in turn: build with `-DXBUFFER_SCRUB_RESET=1`, or send with `save_compact` (only for types without implicit padding, P3), or give each receiver its own buffer |
 
 Still keep in mind:
 
@@ -174,7 +174,7 @@ safety problem; it is a side channel that bypasses business checks.
 Rebuild with `save_compact` before forwarding:
 
 ```cpp
-XBuffer in = XBuffer::load_verified<ChatMsg>(wire_from_a, XBuffer::maximum_capacity(1u << 20));
+XUntypedBuffer in = XUntypedBuffer::load_verified<ChatMsg>(wire_from_a, XUntypedBuffer::maximum_capacity(1u << 20));
 // ... business checks ...
 std::string to_b = in.save_compact<ChatMsg>();   // not in.save_verified<ChatMsg>()
 ```
@@ -190,8 +190,8 @@ It **does not cover** two places, which need separate handling:
 
 - **Implicit padding in structs**: the root object and container elements are copied as whole bytes,
   so padding bytes are carried along, and validation does not check padding. Forwarded types must
-  have no implicit padding: add `XOFFSET_REQUIRE_NO_PADDING(T)` to the forwarded root type (it also
-  checks the records and container elements it contains), or define `XOFFSET_REJECT_IMPLICIT_PADDING`
+  have no implicit padding: add `XBUFFER_REQUIRE_NO_PADDING(T)` to the forwarded root type (it also
+  checks the records and container elements it contains), or define `XBUFFER_REJECT_IMPLICIT_PADDING`
   globally, so padding fails to compile; add explicit fields per the error.
 - **The field values themselves**: scalars and string contents are what A sent, and `save_compact`
   forwards them as they are. Check them as ordinary business input (length, range, banned words and
@@ -256,7 +256,7 @@ reservations.
 | --- | --- | --- |
 | Server receiving client data | Default `maximum_capacity` of **1 MiB**; check the length before reading a wire and drop it if larger | Client uplink messages are mostly KB-sized; adjust upward to 2x the largest valid business message |
 | Server to server | Set the limit to the largest valid size of that kind of state (one state block can reach hundreds of MB) | Data between servers counts as authenticated, but abnormal data must still not bring down the process |
-| Client receiving or building | Set `maximum_capacity` to what the client needs instead of the 64 MiB default; keep small and many buffers on slots (`<= SLOT_MAX`), and use `XBuffer::relocating(max)` or `XBufferPool` for large long-lived ones. On iOS, Apple's Extended Virtual Addressing capability adds address space; it has not been run on a device by this project yet | Without the entitlement, an iPhone limits one process to ~3.4 GiB of virtual address space, shared with the rest of the app (~50 64 MiB VM buffers if nothing else used any) |
+| Client receiving or building | Set `maximum_capacity` to what the client needs instead of the 64 MiB default; keep small and many buffers on slots (`<= SLOT_MAX`), and use `XUntypedBuffer::relocating(max)` or `XBufferPool` for large long-lived ones. On iOS, Apple's Extended Virtual Addressing capability adds address space; it has not been run on a device by this project yet | Without the entitlement, an iPhone limits one process to ~3.4 GiB of virtual address space, shared with the rest of the app (~50 64 MiB VM buffers if nothing else used any) |
 
 On an iPhone 15 Pro Max (iOS 26.6.2) **without** Extended Virtual Addressing, one process can
 reserve about 3.4 GiB of address space (~50 buffers of the default 64 MiB VM reservation), and the
@@ -270,19 +270,19 @@ lists it as uncovered). Keep three details in mind when enabling it:
 
 - It expands **virtual address space** (what uncommitted `PROT_NONE` reservations consume), not
   physical RAM: Jetsam still enforces the device's physical memory limit, so call
-  `XBuffer::trim_slot_storage()` / `pool.clear()` on scene transitions or backgrounding.
+  `XUntypedBuffer::trim_slot_storage()` / `pool.clear()` on scene transitions or backgrounding.
 - Check any third-party library in the same process that assumes pointers fit in low address ranges
-  (e.g. legacy pointer-tagging runtimes); XOffset uses 32-bit arena-relative offsets and full 64-bit
+  (e.g. legacy pointer-tagging runtimes); XBuffer uses 32-bit arena-relative offsets and full 64-bit
   host pointers and is unaffected.
 - Even with Extended Virtual Addressing enabled, avoid creating thousands of simultaneous
   `Automatic + 64 MiB` VM buffers: use `XReceiver::view` for read-only receives, slots (`<= SLOT_MAX`)
-  for small messages, or `XBuffer::relocating(max)` for variable-size long-lived buffers. A limit of
+  for small messages, or `XUntypedBuffer::relocating(max)` for variable-size long-lived buffers. A limit of
   a multiple of 4 MiB minus 64 bytes (such as `64 MiB - 64`) avoids mapping one extra 4 MiB granule
   per VM buffer. Android and desktop systems already provide much larger virtual address spaces.
 
 On Linux, one process can keep about 32,700 VM-backed buffers alive at once (each takes 2 of the
 default `vm.max_map_count` of 65,530 mappings); past that, creating a buffer fails with
-`out_of_storage`. Buffers on slots (small Explicit and small `XBuffer::relocating(max)` buffers) do
+`out_of_storage`. Buffers on slots (small Explicit and small `XUntypedBuffer::relocating(max)` buffers) do
 not count. All size limits are in USER_GUIDE section 5.1.
 
 Also limit the number of concurrent buffers, queue lengths, total memory and per-request processing
@@ -309,7 +309,7 @@ not measurements.
 
 Dictionaries use `contrib/zstd_dict` (separate C++17 component, zstd 1.5.x; see its README):
 
-- Train from real server wires: `xoffset_zstd_dict train --id N --binding auto INPUT...`
+- Train from real server wires: `xbuffer_zstd_dict train --id N --binding auto INPUT...`
   (deterministic).
 - The dictionary id is its version and is in every frame header; clients report it when subscribing,
   and frames with another id are rejected before decoding. Keep old dictionaries until old clients
@@ -326,17 +326,17 @@ Dictionaries use `contrib/zstd_dict` (separate C++17 component, zstd 1.5.x; see 
 - [ ] All senders and receivers work in one generation: the same schema, or versions of one add-only family (section 2.1); a change of generation releases server and clients together
 - [ ] Versions or schema fingerprints are compared at handshake (`XSchemaHello`, `accept_schema_hello`, `read_schema_ack`)
 - [ ] Every platform builds with a verified toolchain from the table in section 3, targeting only 64-bit little-endian platforms
-- [ ] Every root type sent or received is pinned with `XOFFSET_PIN_SCHEMA`, and the pin file is in the server's and every client's build
+- [ ] Every root type sent or received is pinned with `XBUFFER_PIN_SCHEMA`, and the pin file is in the server's and every client's build
 - [ ] Network input only goes through `load_verified` paths, with `maximum_capacity` set
-- [ ] A server that faces outside clients is not built with `XOFFSET_CHECK_UPLINK=0`, and the receiver of a client connection is `XReceiver<XLink::from_client>` (section 4)
-- [ ] Schemas sent to clients have no implicit padding (`XOFFSET_REQUIRE_NO_PADDING` or `XOFFSET_REJECT_IMPLICIT_PADDING`), and buffers sent down contain only data visible to the client
-- [ ] When a buffer sent to clients had elements erased that clients must not see, or one send buffer is used for different clients in turn: the server is built with `XOFFSET_HARDENED=1`, or that path sends with `save_compact` (section 4.1; the default build does not zero bytes vacated by containers, and a reset does not zero either)
+- [ ] A server that faces outside clients is not built with `XBUFFER_CHECK_UPLINK=0`, and the receiver of a client connection is `XReceiver<XLink::from_client>` (section 4)
+- [ ] Schemas sent to clients have no implicit padding (`XBUFFER_REQUIRE_NO_PADDING` or `XBUFFER_REJECT_IMPLICIT_PADDING`), and buffers sent down contain only data visible to the client
+- [ ] When a buffer sent to clients had elements erased that clients must not see, or one send buffer is used for different clients in turn: the server is built with `XBUFFER_HARDENED=1`, or that path sends with `save_compact` (section 4.1; the default build does not zero bytes vacated by containers, and a reset does not zero either)
 - [ ] The server has a wire length limit for client data (suggested starting point 1 MiB)
 - [ ] Client uplink data is rebuilt with `save_compact` before forwarding, and forwarded types have no implicit padding (section 4.2)
 - [ ] When received data is modified and sent again: the receiver fully validates and runs business checks (adding an application-level digest when needed), direct client links are same-version only, and no-exception clients leave limit headroom on buffers they modify (section 4.3)
 - [ ] Clients use a smaller `maximum_capacity` or `XBufferPool`
 - [ ] There is authentication outside the library (TLS or signatures) and business field checks
 - [ ] The number of concurrent buffers and the total memory budget are limited
-- [ ] Each buffer, with its proxies, handles and delta baselines, is used by one thread at a time, reads included; one state goes to many connections as one saved copy, and builds with `XOFFSET_HARDENED=1` save, send and clone outside pin scopes (`edit`, `read`, `build`): inside one those calls are refused with `borrowed`, and `save_compact` is allowed ([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer))
+- [ ] Each buffer, with its proxies, handles and delta baselines, is used by one thread at a time, reads included; one state goes to many connections as one saved copy, and builds with `XBUFFER_HARDENED=1` save, send and clone outside pin scopes (`edit`, `read`, `build`): inside one those calls are refused with `borrowed`, and `save_compact` is allowed ([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer))
 - [ ] Client links chose compression per section 6.1 (zstd-3 for large snapshots, dictionary or batching for small messages, lz4 when CPU is tight), with a limit on the decompressed length
 - [ ] When using dictionaries: both ends compare the dictionary id, the dictionary is bound to the schema, and it is retrained with a new id when the schema changes

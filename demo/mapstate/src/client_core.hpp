@@ -2,7 +2,7 @@
 //
 // Shared by the headless sampler, the --evil probe, the offline --self-check
 // and --replay modes and the raylib window client. Every snapshot is its own
-// verified XBuffer held by SnapshotHolder; all field reads go to that live
+// verified XUntypedBuffer held by SnapshotHolder; all field reads go to that live
 // buffer (design section 5). The holder is replaced only at a frame
 // boundary, so no reference outlives its buffer. A compressed snapshot is
 // decompressed first (codec.hpp) and then verified like any other wire.
@@ -25,7 +25,7 @@
 #include "mapdemo/result.hpp"
 #include "mapdemo/rules.hpp"
 #include "mapdemo/schema.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer_receiver.hpp"
 
 namespace mapdemo::client {
 
@@ -66,9 +66,9 @@ struct Options {
 Result<Options> parse_options(int argc, char** argv);
 const char* usage_text();
 
-// The XOffset receive path's error as the client reports it: its message,
+// The XBuffer receive path's error as the client reports it: its message,
 // the text load_verified throws in a build with exceptions.
-inline Error xoffset_error(const XError& e) { return Error{e.message}; }
+inline Error xbuffer_error(const XError& e) { return Error{e.message}; }
 
 // Owns the current snapshot buffer. view() is valid until the next replace();
 // callers replace only at the start of a frame and never keep references
@@ -77,11 +77,11 @@ class SnapshotHolder {
 public:
     bool empty() const noexcept { return root_ == nullptr; }
     const ViewSnapshot& view() const noexcept { return *root_; }
-    const XBuffer& buffer() const noexcept { return *buf_; }
+    const XUntypedBuffer& buffer() const noexcept { return *buf_; }
     // --buffers fresh: destroys the previous buffer (returns that destroy
     // time in microseconds, 0 when there was none), then takes ownership of
     // `next`.
-    double replace(XBuffer&& next);
+    double replace(XUntypedBuffer&& next);
     // --buffers reuse: verifies `wire` into the held buffer in place
     // (try_reload_verified; try_load_verified the first time). Everything
     // read from the old content dies here. On a rejected wire the holder is
@@ -108,7 +108,7 @@ public:
     void save_verified_into(std::string& out) { buf_->save_verified_into<ViewSnapshot>(out); }
 
 private:
-    std::optional<XBuffer> buf_;
+    std::optional<XUntypedBuffer> buf_;
     const ViewSnapshot* root_ = nullptr;
     XReceiver<XLink::from_server> rx_{cap_snapshot()};
 };
@@ -167,7 +167,7 @@ const char* category_name(net::ViewCategory c) noexcept;
 std::string join_path(const std::string& dir, const char* file);   // dir/file; file alone when dir is empty
 
 // client_snapshots.csv (INTERFACES.md section 6): one row per snapshot.
-// wire_bytes / wire_digest describe the XOffset wire that was verified;
+// wire_bytes / wire_digest describe the XBuffer wire that was verified;
 // net_bytes is the frame payload (smaller for zstd).
 inline constexpr const char* kEventsCsvHeader =
     "tick,part,encoding,count,wire_bytes,net_bytes,digest,decode_us,verify_us,check_ok";
@@ -252,7 +252,7 @@ private:
         net::ViewCategory category = net::ViewCategory::Normal;
         Rect rect{};
         std::size_t visible = 0;
-        std::size_t wire_bytes = 0;      // the XOffset wire (after decompression)
+        std::size_t wire_bytes = 0;      // the XBuffer wire (after decompression)
         std::size_t net_bytes = 0;       // the frame payload
         codec::Encoding encoding = codec::Encoding::Dense;
         std::uint64_t digest = 0;
@@ -271,10 +271,10 @@ private:
 
     const Options& opt_;
     net::Conn conn_;
-    std::optional<XBuffer> catalog_;
+    std::optional<XUntypedBuffer> catalog_;
     const MapCatalog* catalog_root_ = nullptr;
     Rect scene_ = scene_bounds();
-    std::optional<XBuffer> req_buf_;   // reuse: reset<ViewRequest>() for every request
+    std::optional<XUntypedBuffer> req_buf_;   // reuse: reset<ViewRequest>() for every request
 
     bool inflight_ = false;
     bool bye_ = false;
@@ -323,7 +323,7 @@ private:
     codec::EventEncoder events_raw_;          // re-packs verified wires for the digest
     std::vector<std::string_view> event_wires_;
     std::string event_raw_;
-    std::optional<XBuffer> event_buf_;        // reuse: reloaded for every event
+    std::optional<XUntypedBuffer> event_buf_;        // reuse: reloaded for every event
     std::uint64_t event_frames_[codec::kEventEncodingCount] = {};
     std::uint64_t events_ = 0, last_event_tick_ = 0, event_part_ = 0;
     metrics::CsvFile events_csv_;
@@ -342,7 +342,7 @@ private:
     std::uint64_t edit_sent_ns_ = 0;
     EditRecord edit_;
     std::uint64_t edits_sent_ = 0, edits_acked_ = 0, forwards_ = 0;
-    std::optional<XBuffer> fwd_buf_;          // reuse: reloaded for every Forward
+    std::optional<XUntypedBuffer> fwd_buf_;          // reuse: reloaded for every Forward
     metrics::CsvFile edits_csv_, forwards_csv_;
     bool edits_csv_open_ = false;
 };

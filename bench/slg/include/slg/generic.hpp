@@ -1,5 +1,5 @@
 // SLG prototype: game logic, deep copy and digest, written once as templates.
-// The same code runs on slg::stdm (std containers) and slg::xm (XOffset containers):
+// The same code runs on slg::stdm (std containers) and slg::xm (XBuffer containers):
 // both models use the same member names, and the containers share the subset of the
 // std interface used here (size, operator[], emplace_back, erase, clear, reserve,
 // map operator[]/find/erase, pair-like map elements with first/second).
@@ -296,8 +296,8 @@ template <class P> void season_edits(P& p, uint64_t seed, int ops) {
 
 // ---- scenario C: map shard ticks ----------------------------------------
 
-// One stable compaction per tick: std containers use std::erase_if, XOffset
-// vectors stable_erase_if (March opts in, see model_xoffset.hpp), cista vectors
+// One stable compaction per tick: std containers use std::erase_if, XBuffer
+// vectors stable_erase_if (March opts in, see model_xbuffer.hpp), cista vectors
 // remove_if + erase.
 template <class V> void remove_arrived(V& marches) {
     if constexpr (requires { marches.stable_erase_if([](const auto&) { return false; }); })

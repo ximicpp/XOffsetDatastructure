@@ -1,19 +1,19 @@
 // Schema handshake over a byte stream: the framing the library leaves to the
 // application, in its simplest form.
 //
-//   frame = u32 little-endian length + that many bytes (an XOffset wire)
+//   frame = u32 little-endian length + that many bytes (an XBuffer wire)
 //
 // The first frame each way is the handshake (hello, then ack); every later
 // frame is one message. Compression, if any, goes inside a frame. The
 // "connection" here is two in-memory byte queues so the example runs alone.
-#include "../xoffset_handshake.hpp"
+#include "../xbuffer_handshake.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <string>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Player {
     XString name;
@@ -21,8 +21,8 @@ struct Player {
     XVector<std::int32_t> items;
     XSpare<16> spare{};  // bytes a later version can add fields in (docs/SCHEMA_EVOLUTION.md)
 };
-XOFFSET_RECORD(Player, name, level, items, spare)
-XOFFSET_REGISTER_SCHEMA_NAME(Player, "example.Player")
+XBUFFER_RECORD(Player, name, level, items, spare)
+XBUFFER_REGISTER_SCHEMA_NAME(Player, "example.Player")
 
 namespace {
 
@@ -77,7 +77,7 @@ int main() {
     }
 
     // From here on: ordinary messages.
-    auto player = TypedXBuffer<Player>::create();
+    auto player = XBuffer<Player>::create();
     auto p = player.root();   // a proxy: p.name() is the field name
     p.name() = "susu";
     p.level() = 3;
@@ -85,7 +85,7 @@ int main() {
     send_frame(to_client, player.save_compact());
 
     if (!receive_frame(to_client, frame, 1u << 20)) return 1;
-    auto received = TypedXBuffer<Player>::load_verified(frame, XBuffer::maximum_capacity(1u << 20));
+    auto received = XBuffer<Player>::load_verified(frame, XUntypedBuffer::maximum_capacity(1u << 20));
     std::printf("handshake ok (%s <-> %s); %s level %d\n", peer.label.c_str(), "example-server-1.0",
                 received.root().name().copy().c_str(), int(received.root().level()));
     return 0;

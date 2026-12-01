@@ -45,7 +45,7 @@ def probe(source,variant):
 
 def diagnose(source,variant):
     fields=('core_scans','core_moved_bytes','core_new','core_whole','core_split','wire_scans','wire_split','wire_reuse','wire_retire','wire_flush','wire_transfer_blocks','expand_attempts','expand_existing','expand_grown','element_migration_bytes','metadata_allocation_calls','metadata_allocated_bytes','max_owner_metadata_capacity')
-    anchor='namespace XOffsetDatastructure {'
+    anchor='namespace xbuffer {'
     if source.count(anchor)!=1:raise RuntimeError('diagnostic namespace drift')
     prefix='namespace s3_diagnostics {\n'+''.join('inline std::uint64_t '+f+'=0;\n' for f in fields)+'}\n'
     source=source.replace(anchor,prefix+anchor)
@@ -107,9 +107,9 @@ def prepare(a):
         common+=['-isystem',str(a.deps.resolve()/'typelayout/include'),'-L'+a.library,'-Wl,-rpath,'+a.library]
         compiler=run([a.compiler,'--version']).stdout
         source=a.source.resolve();inputs=out/'inputs';inputs.mkdir()
-        for name in ['xoffsetdatastructure.hpp','xoffset_virtual_memory.hpp']:shutil.copy2(source/name,inputs/name)
+        for name in ['xbuffer.hpp','xbuffer_virtual_memory.hpp']:shutil.copy2(source/name,inputs/name)
         for directory in ['tests','tools']:shutil.copytree(ROOT/directory,inputs/directory,ignore=shutil.ignore_patterns('__pycache__'))
-        input_identity=manifest(inputs);original=(inputs/'xoffsetdatastructure.hpp').read_text()
+        input_identity=manifest(inputs);original=(inputs/'xbuffer.hpp').read_text()
         expected=json.loads((ROOT/'tools/stage3-preregister.json').read_text())
         for name,digest in expected['baseline_headers'].items():
             if sha(source/name)!=digest:raise RuntimeError('F baseline hash mismatch')
@@ -117,7 +117,7 @@ def prepare(a):
         for variant in a.variants.split(','):
             if variant not in VARIANTS:raise RuntimeError('unknown variant')
             folder=out/variant;folder.mkdir();snap=folder/'source';snap.mkdir()
-            for name in ['xoffsetdatastructure.hpp','xoffset_virtual_memory.hpp']:shutil.copy2(inputs/name,snap/name)
+            for name in ['xbuffer.hpp','xbuffer_virtual_memory.hpp']:shutil.copy2(inputs/name,snap/name)
             for directory in ['tests','tools']:shutil.copytree(inputs/directory,snap/directory)
             generated=original
             if variant!='F':
@@ -139,10 +139,10 @@ def prepare(a):
     assert(physical.user_offset+std::uint64_t(physical.user_bytes)==buffer.arena()->used_end);
     assert(result%8==0);'''
                 policy.write_text(data.replace(old,new))
-            (snap/'xoffsetdatastructure.hpp').write_text(generated)
+            (snap/'xbuffer.hpp').write_text(generated)
             diag=folder/'diagnostic';diag.mkdir()
-            for name in ['xoffset_virtual_memory.hpp']:shutil.copy2(snap/name,diag/name)
-            (diag/'xoffsetdatastructure.hpp').write_text(probe(generated,variant))
+            for name in ['xbuffer_virtual_memory.hpp']:shutil.copy2(snap/name,diag/name)
+            (diag/'xbuffer.hpp').write_text(probe(generated,variant))
             # Relative ../header includes in tests and harnesses select their actual snapshot.
             for directory in ['tests','tools']:shutil.copytree(snap/directory,diag/directory)
             fields=['core_scans','core_moved_bytes','core_new','core_whole','core_split','wire_scans','wire_split','wire_reuse','wire_retire','wire_flush','wire_transfer_blocks','expand_attempts','expand_existing','expand_grown','element_migration_bytes','metadata_allocation_calls','metadata_allocated_bytes','max_owner_metadata_capacity']
@@ -162,9 +162,9 @@ def prepare(a):
                      'failures':('diagnostic/tests/test_allocator_failures.cpp',['-DS3_PROBE=1']),
                      'micro':('source/tools/bench_vm_allocator.cpp',['-DNDEBUG']),
                      'diag':('diagnostic/tools/bench_vm_allocator.cpp',['-DS3_PROBE=1','-DS3_DIAGNOSTIC=1']),
-                     'fragment_diag':('diagnostic/tools/observe_bench_vm_followup.cpp',['-DS3_PROBE=1','-DXOFFSET_BENCH_FOLLOWUP=1']),
+                     'fragment_diag':('diagnostic/tools/observe_bench_vm_followup.cpp',['-DS3_PROBE=1','-DXBUFFER_BENCH_FOLLOWUP=1']),
                      'trace_diag':('diagnostic/tools/observe_bench_vm_automatic_trace.cpp',['-DS3_PROBE=1']),
-                     'fragment':('source/tools/bench_vm_followup.cpp',['-DNDEBUG','-DXOFFSET_BENCH_FOLLOWUP=1']),
+                     'fragment':('source/tools/bench_vm_followup.cpp',['-DNDEBUG','-DXBUFFER_BENCH_FOLLOWUP=1']),
                      'trace':('source/tools/bench_vm_automatic_trace.cpp',['-DNDEBUG']),
                      'policies':('source/tests/test_storage_policies.cpp',[]),
                      'tail':('source/tests/test_tail_expansion.cpp',[]),

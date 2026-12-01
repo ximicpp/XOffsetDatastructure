@@ -12,10 +12,10 @@
 #include <string>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct SimpleData {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     SimpleData(Allocator alloc) : name(alloc) {}
 #endif
@@ -23,8 +23,8 @@ struct SimpleData {
     int32_t id = 0;
     XString name;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(SimpleData, (), id, name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(SimpleData, (), id, name)
 #endif
 
 // ============================================================================
@@ -34,7 +34,7 @@ bool test_make_duplicate() {
     std::cout << "\n[TEST] make<T>() throws on duplicate call\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     xbuf.make<SimpleData>();
 
     bool threw = false;
@@ -57,7 +57,7 @@ bool test_root_empty() {
     std::cout << "\n[TEST] root<T>() throws on empty buffer\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
 
     bool threw = false;
     try {
@@ -79,7 +79,7 @@ bool test_save_compact() {
     std::cout << "\n[TEST] save() produces compact output\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(8192);  // large buffer
+    XUntypedBuffer xbuf(8192);  // large buffer
     auto* data = xbuf.make<SimpleData>();
     data->id = 99;
     data->name = "CompactTest";
@@ -92,7 +92,7 @@ bool test_save_compact() {
     std::cout << "  [OK] save() output is compact (< 8192 original)\n";
 
     // Verify round-trip
-    XBuffer loaded = XBuffer::load_unverified(compact);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(compact);
     assert(loaded.unsafe_has_root<SimpleData>());
     auto& r = loaded.unsafe_root<SimpleData>();
     assert(r.id == 99);
@@ -109,7 +109,7 @@ bool test_has_root_states() {
     std::cout << "\n[TEST] has_root<T>() on various states\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     assert(!xbuf.has_root<SimpleData>());
     std::cout << "  Before make: has_root = false ... [OK]\n";
 
@@ -141,7 +141,7 @@ bool test_payload_limit() {
         for (auto growth : {XGrowPolicy::Explicit, XGrowPolicy::Automatic}) {
             bool rejected = false;
             try {
-                auto b = XBuffer::create<SimpleData>(4096, XBuffer::maximum_capacity(bytes).with_growth(growth));
+                auto b = XUntypedBuffer::create<SimpleData>(4096, XUntypedBuffer::maximum_capacity(bytes).with_growth(growth));
             } catch (const XException& e) {
                 rejected = e.code() == XErrc::capacity_exceeded &&
                            std::string(e.what()).find("2 GiB") != std::string::npos;
@@ -151,7 +151,7 @@ bool test_payload_limit() {
         }
         bool legacy = false;
         try {
-            XBuffer b(4096, XBuffer::max_capacity(bytes));
+            XUntypedBuffer b(4096, XUntypedBuffer::max_capacity(bytes));
         } catch (const XException& e) {
             legacy = e.code() == XErrc::capacity_exceeded;
         }
@@ -159,7 +159,7 @@ bool test_payload_limit() {
         if (!legacy) return false;
         std::cout << "  " << (bytes >> 20) << " MiB rejected at create ... [OK]\n";
     }
-    auto b = XBuffer::create<SimpleData>(4096, XBuffer::maximum_capacity(XBufferCore::MAX_PAYLOAD)
+    auto b = XUntypedBuffer::create<SimpleData>(4096, XUntypedBuffer::maximum_capacity(XBufferCore::MAX_PAYLOAD)
                                                   .with_growth(XGrowPolicy::Automatic));
     b.root<SimpleData>().name.assign(std::string(1u << 20, 'x'));
     assert(b.root<SimpleData>().name.size() == (1u << 20));

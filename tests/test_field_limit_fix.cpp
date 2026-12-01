@@ -3,12 +3,12 @@
 // Purpose: Verify that structures with > 10 fields now work correctly
 // ============================================================================
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include <boost/typelayout.hpp>
 #include <iostream>
 #include <cassert>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // Test struct with 15 fields (previously would fail!)
 struct LargeStruct {
@@ -105,7 +105,7 @@ void test_serialization_with_large_struct() {
     std::cout << "[Test 2] Serialization with Large Struct\n";
     std::cout << "-----------------------------------------\n";
     
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     
     // Create and populate large struct
     auto* data = xbuf.make<LargeStruct>();
@@ -125,7 +125,7 @@ void test_serialization_with_large_struct() {
     std::cout << "\n  Serialized size: " << binary.size() << " bytes\n";
     
     // Deserialize
-    XBuffer xbuf2 = XBuffer::load_unverified(binary);
+    XUntypedBuffer xbuf2 = XUntypedBuffer::load_unverified(binary);
     auto& data2 = xbuf2.unsafe_root<LargeStruct>();
     
     std::cout << "\n  After deserialization:\n";

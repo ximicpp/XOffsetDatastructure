@@ -52,7 +52,7 @@ java -Dsbe.output.dir="$OUT/gen" -Dsbe.target.language=Cpp -Dsbe.validation.stop
   -jar "$SBE_JAR" bench/hft/schema/hft-sbe.xml 2>&1 | grep -v '^Picked up' || true
 [ -f "$OUT/gen/hft_sbe/Snapshot.h" ] || { echo "SBE code generation failed" >&2; exit 1; }
 
-BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XOffsetDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
+BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
 build() {  # build OUTPUT [flags...]
   local out=$1; shift
   "$P2996_ROOT/bin/clang++" -O2 -DNDEBUG -std=c++26 -freflection -fexpansion-statements -stdlib=libc++ "$@" \

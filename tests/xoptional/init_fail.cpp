@@ -3,17 +3,17 @@
 // per build, chosen by XOPTIONAL_FAIL_<CASE>; tests/CMakeLists.txt checks each
 // diagnostic. The forms that compile ({}, copies, XOptional<T>::of) are in
 // tests/test_xoptional.cpp.
-#include "../../xoffsetdatastructure.hpp"
+#include "../../xbuffer.hpp"
 
 #include <cstdint>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Unit {
     std::int32_t id{};
     XOptional<std::int32_t> hp;
 };
-XOFFSET_RECORD(Unit, id, hp)
+XBUFFER_RECORD(Unit, id, hp)
 
 #if defined(XOPTIONAL_FAIL_VALUE)          // XOptional<T>{x} would put x in the state byte
 XOptional<std::int32_t> a{5};

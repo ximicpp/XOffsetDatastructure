@@ -1,12 +1,12 @@
-// Must not compile: XOFFSET_SCHEMA_FAMILY(Next, Base) where Next is not an
+// Must not compile: XBUFFER_SCHEMA_FAMILY(Next, Base) where Next is not an
 // add-only successor of Base. One case per build, chosen by FAMILY_FAIL_<CASE>;
 // tests/CMakeLists.txt checks each diagnostic. The cases that hold are in
 // tests/test_schema_family.cpp.
-#include "../../xoffsetdatastructure.hpp"
+#include "../../xbuffer.hpp"
 
 #include <cstdint>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace base {
 struct Item { std::int32_t id{}; std::int32_t count{}; };
@@ -21,8 +21,8 @@ struct Hero {
     XSpare<16> spare{};
 };
 } // namespace base
-XOFFSET_RECORD(base::Item, id, count)
-XOFFSET_RECORD(base::Hero, id, level, name, bag, later, flag, power, spare)
+XBUFFER_RECORD(base::Item, id, count)
+XBUFFER_RECORD(base::Hero, id, level, name, bag, later, flag, power, spare)
 
 namespace next {
 #if defined(FAMILY_FAIL_PADDING)          // a new field in what was padding
@@ -114,39 +114,39 @@ struct Hero {
 } // namespace next
 
 #if defined(FAMILY_FAIL_LIST)
-XOFFSET_RECORD(next::Rune, name, level)
+XBUFFER_RECORD(next::Rune, name, level)
 #elif defined(FAMILY_FAIL_NESTED_PADDING)
-XOFFSET_RECORD(next::PaddedSub, tag, val)
+XBUFFER_RECORD(next::PaddedSub, tag, val)
 #elif defined(FAMILY_FAIL_LIST_PADDING)
-XOFFSET_RECORD(next::PaddedRune, tag, id)
+XBUFFER_RECORD(next::PaddedRune, tag, id)
 #endif
 #if defined(FAMILY_FAIL_ELEMENT)
-XOFFSET_RECORD(next::Item, id, count, extra)
+XBUFFER_RECORD(next::Item, id, count, extra)
 #else
-XOFFSET_RECORD(next::Item, id, count)
+XBUFFER_RECORD(next::Item, id, count)
 #endif
 #if defined(FAMILY_FAIL_PADDING)
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, side, power, spare)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, side, power, spare)
 #elif defined(FAMILY_FAIL_REMOVED)
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, was_power, spare)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, was_power, spare)
 #elif defined(FAMILY_FAIL_RENAMED)
-XOFFSET_RECORD(next::Hero, id, rank, name, bag, later, flag, power, spare)
+XBUFFER_RECORD(next::Hero, id, rank, name, bag, later, flag, power, spare)
 #elif defined(FAMILY_FAIL_CONTAINER)
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, title, spare)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, power, title, spare)
 #elif defined(FAMILY_FAIL_SPARE_PADDING)
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, guild, mood, vip, rank)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, power, guild, mood, vip, rank)
 #elif defined(FAMILY_FAIL_MOVED)
-XOFFSET_RECORD(next::Hero, level, id, name, bag, later, flag, power, spare)
+XBUFFER_RECORD(next::Hero, level, id, name, bag, later, flag, power, spare)
 #elif defined(FAMILY_FAIL_SIZE)
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, spare, extra)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, power, spare, extra)
 #elif defined(FAMILY_FAIL_NESTED_PADDING)
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, sub, spare)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, power, sub, spare)
 #elif defined(FAMILY_FAIL_OPTIONAL_CONTAINER)
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, title)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, power, title)
 #else
-XOFFSET_RECORD(next::Hero, id, level, name, bag, later, flag, power, spare)
+XBUFFER_RECORD(next::Hero, id, level, name, bag, later, flag, power, spare)
 #endif
 
-XOFFSET_SCHEMA_FAMILY(next::Hero, base::Hero)
+XBUFFER_SCHEMA_FAMILY(next::Hero, base::Hero)
 
 int main() { return 0; }

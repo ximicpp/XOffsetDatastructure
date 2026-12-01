@@ -21,11 +21,11 @@
 //      bytes) and one taken from spare bytes in v2.
 //
 // Field lists, so the client build (C++20) runs it too. Built like
-// fuzz_wire_schemas.cpp: as the fuzzer, with XOFFSET_FUZZ_SEED_MAIN as
+// fuzz_wire_schemas.cpp: as the fuzzer, with XBUFFER_FUZZ_SEED_MAIN as
 // fuzz_schema_family_seeds, and with replay_main.cpp as
 // fuzz_schema_family_replay (any compiler).
 #include "v2_fuzz_core.hpp"
-#include "../../xoffset_shared_delta.hpp"
+#include "../../xbuffer_shared_delta.hpp"
 #include "../schema_family/player_versions.hpp"
 
 #include <filesystem>
@@ -80,19 +80,19 @@ struct Unit {
 struct Units { std::uint64_t tick{}; xo::XVector<Unit> units; };
 } // namespace v3
 } // namespace ff
-XOFFSET_RECORD(ff::v1::Unit, hp, on, kind, more, name, marks, spare, act, extra)
-XOFFSET_RECORD(ff::v2::Unit, hp, on, kind, team, elite, name, marks, shield, spare, act, pick, extra)
-XOFFSET_RECORD(ff::v3::Unit, hp, on, kind, team, elite, name, marks, shield, speed, act, pick, extra)
-XOFFSET_RECORD(ff::v1::Units, tick, units)
-XOFFSET_RECORD(ff::v2::Units, tick, units)
-XOFFSET_RECORD(ff::v3::Units, tick, units)
-XOFFSET_REGISTER_SCHEMA_NAME(ff::v1::Units, "fuzz.family.Units")
-XOFFSET_REGISTER_SCHEMA_NAME(ff::v2::Units, "fuzz.family.Units")
-XOFFSET_REGISTER_SCHEMA_NAME(ff::v3::Units, "fuzz.family.Units")
-XOFFSET_SCHEMA_FAMILY(ff::v2::Unit, ff::v1::Unit)
-XOFFSET_SCHEMA_FAMILY(ff::v3::Unit, ff::v2::Unit)
-XOFFSET_SCHEMA_FAMILY(ff::v2::Units, ff::v1::Units)
-XOFFSET_SCHEMA_FAMILY(ff::v3::Units, ff::v2::Units)
+XBUFFER_RECORD(ff::v1::Unit, hp, on, kind, more, name, marks, spare, act, extra)
+XBUFFER_RECORD(ff::v2::Unit, hp, on, kind, team, elite, name, marks, shield, spare, act, pick, extra)
+XBUFFER_RECORD(ff::v3::Unit, hp, on, kind, team, elite, name, marks, shield, speed, act, pick, extra)
+XBUFFER_RECORD(ff::v1::Units, tick, units)
+XBUFFER_RECORD(ff::v2::Units, tick, units)
+XBUFFER_RECORD(ff::v3::Units, tick, units)
+XBUFFER_REGISTER_SCHEMA_NAME(ff::v1::Units, "fuzz.family.Units")
+XBUFFER_REGISTER_SCHEMA_NAME(ff::v2::Units, "fuzz.family.Units")
+XBUFFER_REGISTER_SCHEMA_NAME(ff::v3::Units, "fuzz.family.Units")
+XBUFFER_SCHEMA_FAMILY(ff::v2::Unit, ff::v1::Unit)
+XBUFFER_SCHEMA_FAMILY(ff::v3::Unit, ff::v2::Unit)
+XBUFFER_SCHEMA_FAMILY(ff::v2::Units, ff::v1::Units)
+XBUFFER_SCHEMA_FAMILY(ff::v3::Units, ff::v2::Units)
 
 namespace {
 using P1 = fam::v1::Player;
@@ -106,16 +106,16 @@ using R2 = ff::v2::Units;
 using R3 = ff::v3::Units;
 static_assert(sizeof(U1) == sizeof(U2) && sizeof(U2) == sizeof(U3));
 
-xo::XBuffer::MaximumCapacity grow_cap() {
-    return xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
+xo::XUntypedBuffer::MaximumCapacity grow_cap() {
+    return xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 // ---- modes 0 and 3: whole wires ----------------------------------------------------
 
 template <class P>
 xo::XStatus admit(const std::string& w) {
-    static xo::XReceiver<xo::XLink::server_peer> rx(xo::XBuffer::maximum_capacity(kLimit));
-    static xo::XBuffer target(4096, xo::XBuffer::maximum_capacity(kLimit));
+    static xo::XReceiver<xo::XLink::server_peer> rx(xo::XUntypedBuffer::maximum_capacity(kLimit));
+    static xo::XUntypedBuffer target(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
     return rx.reload<P>(target, w);
 }
 
@@ -172,22 +172,22 @@ void wires(const std::string& w) {
 
 // Three units, one per version, in one buffer (containers need one).
 struct Units {
-    xo::XBuffer buf = xo::XBuffer::create<ff::v3::Units>(std::size_t(1) << 16, grow_cap());
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<ff::v3::Units>(std::size_t(1) << 16, grow_cap());
     Units() { buf.root<ff::v3::Units>().units.resize(3); }
     template <class U> U& at(std::size_t i) { return reinterpret_cast<U&>(buf.root<ff::v3::Units>().units[i]); }
 };
 
 template <class U>
 std::string whole_of(const U& u) {
-    std::string out(XOffsetDatastructure::xsync::XRecordBody<U>::whole_room(u) + 64, '\0');
-    char* e = XOffsetDatastructure::xsync::XRecordBody<U>::put_whole(out.data(), u);
+    std::string out(xbuffer::xsync::XRecordBody<U>::whole_room(u) + 64, '\0');
+    char* e = xbuffer::xsync::XRecordBody<U>::put_whole(out.data(), u);
     out.resize(std::size_t(e - out.data()));
     return out;
 }
 
 template <bool Change>
 void bodies(const std::string& body) {
-    namespace xsd = XOffsetDatastructure::xsync;
+    namespace xsd = xbuffer::xsync;
     const char* b = body.data();
     const char* end = b + body.size();
     auto check = [&]<class U>() {
@@ -301,7 +301,7 @@ void fill_root(P& p, std::mt19937_64& rng) {
 
 template <class P>
 std::string seed_wire(std::mt19937_64& rng) {
-    auto b = xo::TypedXBuffer<P>::create(4096, grow_cap());
+    auto b = xo::XBuffer<P>::create(4096, grow_cap());
     fill_root(b.plain_root(), rng);
     return b.save_verified(xo::XSaveOptions{rng() % 2 ? xo::XWireEmission::free_runs : xo::XWireEmission::dense});
 }
@@ -317,7 +317,7 @@ void write(const std::string& dir, int i, char tag, const std::string& bytes) {
 // 48 seeds: wires of each version (of both roots), change and whole bodies
 // of each version.
 int write_family_seeds(const std::string& dir) {
-    namespace xsd = XOffsetDatastructure::xsync;
+    namespace xsd = xbuffer::xsync;
     std::filesystem::create_directories(dir);
     std::mt19937_64 rng(20261124);
     int n = 0;
@@ -357,15 +357,15 @@ int write_family_seeds(const std::string& dir) {
 }
 } // namespace
 
-extern "C" int XOffsetFuzzWriteSeeds(const char* dir) {
+extern "C" int XBufferFuzzWriteSeeds(const char* dir) {
     std::cout << "fuzz_schema_family: wrote " << write_family_seeds(dir) << " seeds to " << dir << "\n";
     return 0;
 }
 
-#ifdef XOFFSET_FUZZ_SEED_MAIN
+#ifdef XBUFFER_FUZZ_SEED_MAIN
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "usage: fuzz_schema_family_seeds <dir>\n"; return 2; }
-    return XOffsetFuzzWriteSeeds(argv[1]);
+    return XBufferFuzzWriteSeeds(argv[1]);
 }
 #else
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {

@@ -11,7 +11,7 @@ namespace {
 
 using namespace mapdemo;
 
-// A failure the XOffset library cannot return in a build without exceptions
+// A failure the XBuffer library cannot return in a build without exceptions
 // (say an arena that runs out while a request is built) ends the run like
 // an error that stops it: message on stderr, exit code 2. With exceptions
 // the same failures arrive as exceptions and main() reports them.
@@ -67,7 +67,7 @@ int client_main(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
-    XOffsetDatastructure::set_fatal_handler(on_fatal);
+    xbuffer::set_fatal_handler(on_fatal);
 #if MAPDEMO_EXCEPTIONS
     try {
         return client_main(argc, argv);

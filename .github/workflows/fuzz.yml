@@ -45,7 +45,7 @@ on:
         description: 'manual: fuzzing seconds per target (at most 16200)'
         default: '3600'
       inject_crash:
-        description: 'Drill: build with -DXOFFSET_FUZZ_INJECT_CRASH=ON and feed the XOFFSET-INJECT input'
+        description: 'Drill: build with -DXBUFFER_FUZZ_INJECT_CRASH=ON and feed the XBUFFER-INJECT input'
         type: boolean
         default: false
       watch_hours:
@@ -71,8 +71,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  XOFFSET_FUZZ_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'pr' }}
-  XOFFSET_FUZZ_INJECT: ${{ github.event_name == 'workflow_dispatch' && inputs.inject_crash || false }}
+  XBUFFER_FUZZ_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'pr' }}
+  XBUFFER_FUZZ_INJECT: ${{ github.event_name == 'workflow_dispatch' && inputs.inject_crash || false }}
 
 jobs:
   libfuzzer:
@@ -105,28 +105,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          case "$XOFFSET_FUZZ_MODE" in
+          case "$XBUFFER_FUZZ_MODE" in
             pr)      SECS=300;  EXTRA="" ;;
             nightly) SECS=3600; EXTRA="-fork=4 -ignore_crashes=1 -ignore_ooms=1 -ignore_timeouts=1 -use_value_profile=1" ;;
             manual)  SECS="${{ inputs.seconds }}"
                      EXTRA="-fork=4 -ignore_crashes=1 -ignore_ooms=1 -ignore_timeouts=1 -use_value_profile=1" ;;
-            *) echo "::error::unknown mode '$XOFFSET_FUZZ_MODE'"; exit 1 ;;
+            *) echo "::error::unknown mode '$XBUFFER_FUZZ_MODE'"; exit 1 ;;
           esac
           if ! [[ "$SECS" =~ ^[0-9]+$ ]] || [ "$SECS" -lt 10 ] || [ "$SECS" -gt 16200 ]; then
             echo "::error::seconds must be an integer from 10 to 16200, got '$SECS'"; exit 1
           fi
           {
-            echo "XOFFSET_FUZZ_SECONDS=$SECS"
+            echo "XBUFFER_FUZZ_SECONDS=$SECS"
             echo "FUZZ_MODE_FLAGS=$EXTRA"
           } >> "$GITHUB_ENV"
           mkdir -p "build/fuzz-report/$T"
-          echo "$XOFFSET_FUZZ_MODE: $SECS s for $T, flags: $FUZZ_FLAGS $EXTRA, inject=$XOFFSET_FUZZ_INJECT"
+          echo "$XBUFFER_FUZZ_MODE: $SECS s for $T, flags: $FUZZ_FLAGS $EXTRA, inject=$XBUFFER_FUZZ_INJECT"
 
       - name: Pull P2996 Docker image
         run: |
           IMAGE=$(python3 -c 'import json; print(json.load(open("toolchains/vm-validation.json"))["profiles"]["linux-p2996"]["image"])')
           docker pull --platform linux/amd64 "$IMAGE"
-          echo "XOFFSET_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "XBUFFER_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       - name: Prepare pinned CMake
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -147,8 +147,8 @@ jobs:
           RT_LIB=$(find build/rt-pkg/x -type d -path '*/lib/clang/*/lib' | head -n 1)
           test -n "$RT_LIB"
           cp -rL "$RT_LIB" build/fuzz-resource/lib
-          RES=$(docker run --rm --platform linux/amd64 "$XOFFSET_CI_IMAGE" /opt/p2996-toolchain/bin/clang++ -print-resource-dir)
-          CID=$(docker create --platform linux/amd64 "$XOFFSET_CI_IMAGE")
+          RES=$(docker run --rm --platform linux/amd64 "$XBUFFER_CI_IMAGE" /opt/p2996-toolchain/bin/clang++ -print-resource-dir)
+          CID=$(docker create --platform linux/amd64 "$XBUFFER_CI_IMAGE")
           docker cp -L "$CID:$RES/include" build/fuzz-resource/include
           docker rm "$CID"
           find build/fuzz-resource -name '*fuzzer*' | tee build/fuzz-runtime-listing.txt
@@ -161,7 +161,7 @@ jobs:
         run: |
           set -euo pipefail
           SANITIZER="halt_on_error=1"
-          if docker run --rm --platform linux/amd64 "$XOFFSET_CI_IMAGE" test -x /opt/p2996-toolchain/bin/llvm-symbolizer; then
+          if docker run --rm --platform linux/amd64 "$XBUFFER_CI_IMAGE" test -x /opt/p2996-toolchain/bin/llvm-symbolizer; then
             SANITIZER="$SANITIZER:external_symbolizer_path=/opt/p2996-toolchain/bin/llvm-symbolizer"
           else
             echo "::warning::no llvm-symbolizer in the image; stacks and signatures will lack function names"
@@ -174,8 +174,8 @@ jobs:
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \\
             -e ASAN_OPTIONS=detect_leaks=1:$SANITIZER \\
             -e UBSAN_OPTIONS=print_stacktrace=1:$SANITIZER \\
-            -e T -e FUZZER -e FUZZ_FLAGS -e FUZZ_MODE_FLAGS -e XOFFSET_FUZZ_SECONDS -e XOFFSET_FUZZ_INJECT \\
-            "$XOFFSET_CI_IMAGE" "\$@"
+            -e T -e FUZZER -e FUZZ_FLAGS -e FUZZ_MODE_FLAGS -e XBUFFER_FUZZ_SECONDS -e XBUFFER_FUZZ_INJECT \\
+            "$XBUFFER_CI_IMAGE" "\$@"
           EOF
           chmod +x build/xo-docker
           cat build/xo-docker
@@ -227,14 +227,14 @@ jobs:
         run: |
           set -o pipefail
           INJECT=OFF
-          if [ "$XOFFSET_FUZZ_INJECT" = true ]; then INJECT=ON; fi
+          if [ "$XBUFFER_FUZZ_INJECT" = true ]; then INJECT=ON; fi
           build/xo-docker bash -euo pipefail -c "
             cmake -S . -B build/fuzz -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_COMPILER=/opt/p2996-toolchain/bin/clang++ \
               '-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -resource-dir=/runtime' \
               -DCMAKE_BUILD_RPATH=/opt/p2996-toolchain/lib/x86_64-unknown-linux-gnu \
-              -DXOFFSET_BUILD_FUZZERS=ON -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_BUILD_TOOLS=OFF \
-              -DXOFFSET_FUZZER_LINK_LIBS=-l:libstdc++.so.6 -DXOFFSET_FUZZ_INJECT_CRASH=$INJECT
+              -DXBUFFER_BUILD_FUZZERS=ON -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_BUILD_TOOLS=OFF \
+              -DXBUFFER_FUZZER_LINK_LIBS=-l:libstdc++.so.6 -DXBUFFER_FUZZ_INJECT_CRASH=$INJECT
             cmake --build build/fuzz --parallel 4 --target ${{ matrix.build }}" \
             2>&1 | tee "build/build-$T.log"
 
@@ -250,14 +250,14 @@ jobs:
             BIN=build/fuzz/bin/Debug
             mkdir -p build/fuzz-seeds/$T build/fuzz-work/$T build/fuzz-artifacts
             $BIN/${{ matrix.seeds }} build/fuzz-seeds/$T
-            if [ "$XOFFSET_FUZZ_INJECT" = true ]; then
+            if [ "$XBUFFER_FUZZ_INJECT" = true ]; then
               # Run the drill input on its own: fork mode drops crashing
               # initial-corpus inputs without saving them as artifacts, and
               # libFuzzer never saves an input file it is given directly, so
               # a crash is copied into the artifacts here.
               mkdir -p build/fuzz-inject
-              IN=build/fuzz-inject/XOFFSET-INJECT
-              printf "XOFFSET-INJECT" > $IN
+              IN=build/fuzz-inject/XBUFFER-INJECT
+              printf "XBUFFER-INJECT" > $IN
               if ! $FUZZER $FUZZ_FLAGS $IN; then
                 cp $IN build/fuzz-artifacts/$T-crash-$(sha1sum < $IN | cut -c1-40)
               fi
@@ -271,7 +271,7 @@ jobs:
             set +e
             # New inputs go to fuzz-work (the first directory); the restored
             # corpus and the seeds are read only.
-            $FUZZER -max_total_time=$XOFFSET_FUZZ_SECONDS $FUZZ_FLAGS $FUZZ_MODE_FLAGS -print_final_stats=1 \
+            $FUZZER -max_total_time=$XBUFFER_FUZZ_SECONDS $FUZZ_FLAGS $FUZZ_MODE_FLAGS -print_final_stats=1 \
               -artifact_prefix=build/fuzz-artifacts/$T- \
               build/fuzz-work/$T build/fuzz-corpus/$T build/fuzz-seeds/$T
             echo $? > build/fuzz-exit-$T' \
@@ -294,7 +294,7 @@ jobs:
           build/xo-docker bash -c '$FUZZER -runs=0 $FUZZ_FLAGS build/fuzz-corpus/$T' \
             > "build/fuzz-report/$T/corpus.log" 2>&1 || true
           grep -m1 INITED "build/fuzz-report/$T/corpus.log" || true
-          echo "XOFFSET_FUZZ_MERGED=1" >> "$GITHUB_ENV"
+          echo "XBUFFER_FUZZ_MERGED=1" >> "$GITHUB_ENV"
 
       - name: Replay, minimize and sign findings
         if: always() && steps.fuzz.outcome == 'success'
@@ -305,16 +305,16 @@ jobs:
       - name: Summary
         if: always() && steps.fuzz.outcome == 'success'
         run: >-
-          python3 tools/fuzz_findings.py summary --target "$T" --mode "$XOFFSET_FUZZ_MODE"
-          --seconds "$XOFFSET_FUZZ_SECONDS" --log "build/fuzz-$T.log"
+          python3 tools/fuzz_findings.py summary --target "$T" --mode "$XBUFFER_FUZZ_MODE"
+          --seconds "$XBUFFER_FUZZ_SECONDS" --log "build/fuzz-$T.log"
           --before "build/fuzz-report/$T/before.txt" --corpus "build/fuzz-corpus/$T"
           --corpus-log "build/fuzz-report/$T/corpus.log" --merge-log "build/fuzz-report/$T/merge.log"
           --exit-file "build/fuzz-exit-$T" --findings "build/fuzz-report/$T/findings.json"
           --out "build/fuzz-report/$T"
 
-      # Drill runs carry the XOFFSET-INJECT input and stay out of the cache.
+      # Drill runs carry the XBUFFER-INJECT input and stay out of the cache.
       - name: Save corpus
-        if: always() && env.XOFFSET_FUZZ_MERGED == '1' && env.XOFFSET_FUZZ_INJECT != 'true'
+        if: always() && env.XBUFFER_FUZZ_MERGED == '1' && env.XBUFFER_FUZZ_INJECT != 'true'
         uses: actions/cache/save@v4
         with:
           path: build/fuzz-corpus/${{ matrix.target }}
@@ -322,8 +322,8 @@ jobs:
 
       - name: Upload corpus
         if: >-
-          always() && env.XOFFSET_FUZZ_MERGED == '1' && env.XOFFSET_FUZZ_INJECT != 'true'
-          && env.XOFFSET_FUZZ_MODE != 'pr'
+          always() && env.XBUFFER_FUZZ_MERGED == '1' && env.XBUFFER_FUZZ_INJECT != 'true'
+          && env.XBUFFER_FUZZ_MODE != 'pr'
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-corpus-${{ matrix.target }}
@@ -360,7 +360,7 @@ jobs:
   # differential fuzz (test_v2_fuzz) runs there for most of the budget, four
   # processes, seeds YYYYMMDD*10 + i, with the sanitizer flags of ci.yml's
   # gcc16-sanitizer job (plus -O1 for throughput). A failing process dumps its input wire
-  # (XOFFSET_FUZZ_DUMP_DIR) and names its `test_v2_fuzz --replay` command;
+  # (XBUFFER_FUZZ_DUMP_DIR) and names its `test_v2_fuzz --replay` command;
   # tools/fuzz_gcc16.py turns that into findings.json.
   gcc16-diff:
     name: GCC 16 differential fuzz (ASan+UBSan)
@@ -368,8 +368,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.mode == 'manual' && 330 || 90 }}
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
-      XOFFSET_GCC_SANITIZE: >-
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_SANITIZE: >-
         -fsanitize=address,undefined
         -fno-sanitize-recover=undefined -fno-omit-frame-pointer
     steps:
@@ -382,10 +382,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          case "$XOFFSET_FUZZ_MODE" in
+          case "$XBUFFER_FUZZ_MODE" in
             nightly) SECS=2700 ;;
             manual)  SECS="${{ inputs.seconds }}" ;;
-            *) echo "::error::gcc16-diff does not run in mode '$XOFFSET_FUZZ_MODE'"; exit 1 ;;
+            *) echo "::error::gcc16-diff does not run in mode '$XBUFFER_FUZZ_MODE'"; exit 1 ;;
           esac
           if ! [[ "$SECS" =~ ^[0-9]+$ ]] || [ "$SECS" -lt 10 ] || [ "$SECS" -gt 16200 ]; then
             echo "::error::seconds must be an integer from 10 to 16200, got '$SECS'"; exit 1
@@ -393,22 +393,22 @@ jobs:
           DAY=$(date -u +%Y%m%d)
           SEEDS="$((DAY * 10)) $((DAY * 10 + 1)) $((DAY * 10 + 2)) $((DAY * 10 + 3))"
           { echo "DIFF_SECONDS=$SECS"; echo "DIFF_SEEDS=$SEEDS"; } >> "$GITHUB_ENV"
-          echo "$XOFFSET_FUZZ_MODE: $SECS s, seeds $SEEDS"
+          echo "$XBUFFER_FUZZ_MODE: $SECS s, seeds $SEEDS"
           mkdir -p build/gcc16-diff/logs build/gcc16-diff/report
           cat > build/gcc-docker <<EOF
           #!/bin/bash
           exec docker run --rm --platform linux/amd64 \\
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \\
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \\
-            -e XOFFSET_GCC_SANITIZE -e XOFFSET_FUZZ_DUMP_DIR \\
+            -e XBUFFER_GCC_SANITIZE -e XBUFFER_FUZZ_DUMP_DIR \\
             -e ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:handle_abort=1 \\
             -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \\
-            "$XOFFSET_GCC_IMAGE" "\$@"
+            "$XBUFFER_GCC_IMAGE" "\$@"
           EOF
           chmod +x build/gcc-docker
 
       - name: Pull GCC 16 image
-        run: docker pull --platform linux/amd64 "$XOFFSET_GCC_IMAGE"
+        run: docker pull --platform linux/amd64 "$XBUFFER_GCC_IMAGE"
 
       - name: Prepare pinned CMake
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -420,9 +420,9 @@ jobs:
           build/gcc-docker bash -euo pipefail -c '
             g++ --version | head -n 1
             cmake -S . -B build/gcc16-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ \
-              "-DCMAKE_CXX_FLAGS=-O1 $XOFFSET_GCC_SANITIZE" \
+              "-DCMAKE_CXX_FLAGS=-O1 $XBUFFER_GCC_SANITIZE" \
               -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined \
-              -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_BUILD_TOOLS=OFF
+              -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_BUILD_TOOLS=OFF
             cmake --build build/gcc16-asan --parallel 4 --target test_v2_fuzz' \
             2>&1 | tee build/gcc16-diff/build.log
 
@@ -459,7 +459,7 @@ jobs:
           LIMIT=$((DIFF_SECONDS * 2 + 300))
           i=0
           for SEED in $DIFF_SEEDS; do
-            ( XOFFSET_FUZZ_DUMP_DIR=build/gcc16-diff/dump/p$i build/gcc-docker \
+            ( XBUFFER_FUZZ_DUMP_DIR=build/gcc16-diff/dump/p$i build/gcc-docker \
                 timeout -s KILL "$LIMIT" build/gcc16-asan/bin/Debug/test_v2_fuzz "$DIFF_CASES" "$SEED" \
                 > "build/gcc16-diff/logs/p$i.log" 2>&1
               echo $? > "build/gcc16-diff/logs/p$i.exit" ) &
@@ -472,7 +472,7 @@ jobs:
         if: always() && steps.diff.outcome == 'success'
         run: >-
           python3 tools/fuzz_gcc16.py diff --logs build/gcc16-diff/logs --seeds "$DIFF_SEEDS"
-          --cases "$DIFF_CASES" --image "$XOFFSET_GCC_IMAGE" --out build/gcc16-diff/report
+          --cases "$DIFF_CASES" --image "$XBUFFER_GCC_IMAGE" --out build/gcc16-diff/report
 
       - name: Upload logs and findings
         if: always()
@@ -506,8 +506,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
-      XOFFSET_GCC_SANITIZE: >-
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_SANITIZE: >-
         -fsanitize=address,undefined
         -fno-sanitize-recover=undefined -fno-omit-frame-pointer
     steps:
@@ -533,10 +533,10 @@ jobs:
           exec docker run --rm --platform linux/amd64 \\
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \\
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \\
-            -e XOFFSET_GCC_SANITIZE \\
+            -e XBUFFER_GCC_SANITIZE \\
             -e ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:handle_abort=1 \\
             -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \\
-            "$XOFFSET_GCC_IMAGE" "\$@"
+            "$XBUFFER_GCC_IMAGE" "\$@"
           EOF
           chmod +x build/gcc-docker
           for T in v2_wire wire_schemas; do
@@ -544,7 +544,7 @@ jobs:
           done
 
       - name: Pull GCC 16 image
-        run: docker pull --platform linux/amd64 "$XOFFSET_GCC_IMAGE"
+        run: docker pull --platform linux/amd64 "$XBUFFER_GCC_IMAGE"
 
       - name: Prepare pinned CMake
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -556,9 +556,9 @@ jobs:
           build/gcc-docker bash -euo pipefail -c '
             g++ --version | head -n 1
             cmake -S . -B build/gcc16-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ \
-              "-DCMAKE_CXX_FLAGS=-O1 $XOFFSET_GCC_SANITIZE" \
+              "-DCMAKE_CXX_FLAGS=-O1 $XBUFFER_GCC_SANITIZE" \
               -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined \
-              -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_BUILD_TOOLS=OFF
+              -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_BUILD_TOOLS=OFF
             cmake --build build/gcc16-asan --parallel 4 --target fuzz_v2_wire_replay fuzz_wire_schemas_replay
             for T in v2_wire wire_schemas; do
               build/gcc16-asan/bin/Debug/fuzz_${T}_replay --write-seeds build/gcc16-replay/seeds/$T
@@ -568,7 +568,7 @@ jobs:
       - name: Replay
         id: replay
         run: >-
-          python3 tools/fuzz_gcc16.py replay --image "$XOFFSET_GCC_IMAGE" --out build/gcc16-replay/report
+          python3 tools/fuzz_gcc16.py replay --image "$XBUFFER_GCC_IMAGE" --out build/gcc16-replay/report
           --spec v2_wire:build/gcc16-asan/bin/Debug/fuzz_v2_wire_replay:build/gcc16-replay/corpus/fuzz-corpus-v2_wire:tests/fuzz/regressions/v2_wire:build/gcc16-replay/seeds/v2_wire
           --spec wire_schemas:build/gcc16-asan/bin/Debug/fuzz_wire_schemas_replay:build/gcc16-replay/corpus/fuzz-corpus-wire_schemas:tests/fuzz/regressions/wire_schemas:build/gcc16-replay/seeds/wire_schemas
 

@@ -16,8 +16,8 @@
 #     --expect gcc16-diff,gcc16-replay --mode nightly \
 #     --sha "$(git rev-parse HEAD)" --ref main --run-id <name> --run-url <link>
 #
-# --inject is the drill: builds with XOFFSET_FUZZ_INJECT_CRASH=ON and adds an
-# XOFFSET-INJECT input to the v2_wire replay, which must come back as one
+# --inject is the drill: builds with XBUFFER_FUZZ_INJECT_CRASH=ON and adds an
+# XBUFFER-INJECT input to the v2_wire replay, which must come back as one
 # finding. The libFuzzer jobs need P2996 Clang and are not run here.
 #
 # Exit status: 0 when the run finished (findings or not; see needs.json),
@@ -26,7 +26,7 @@ set -uo pipefail
 
 # Same image and sanitizer flags as the gcc16 jobs in ci.yml and fuzz.yml.
 IMAGE=gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
-export XOFFSET_GCC_SANITIZE='-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer'
+export XBUFFER_GCC_SANITIZE='-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer'
 
 OUT='' SECS=2700 INJECT=OFF
 while [ $# -gt 0 ]; do
@@ -57,7 +57,7 @@ cat > build/gcc-docker <<EOF
 exec docker run --rm --platform linux/amd64 \\
   -v "$ROOT:/workspace" -w /workspace \\
   -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \\
-  -e XOFFSET_GCC_SANITIZE -e XOFFSET_FUZZ_DUMP_DIR \\
+  -e XBUFFER_GCC_SANITIZE -e XBUFFER_FUZZ_DUMP_DIR \\
   -e ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:handle_abort=1 \\
   -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \\
   "$1" "\$@"
@@ -94,8 +94,8 @@ trap finish EXIT
 
 echo "== fuzz nightly $START, $(git rev-parse --short HEAD), $SECS s, inject=$INJECT"
 # TypeLayout plus only the Boost libraries the build uses (the ones locked in
-# cmake/XOffsetDependencyLock.cmake), not all of Boost's submodules.
-BOOST_LIBS=$(grep -o 'external/boost/libs/[^|]*' cmake/XOffsetDependencyLock.cmake | sed 's#^external/boost/##; s#/include$##' | sort -u)
+# cmake/XBufferDependencyLock.cmake), not all of Boost's submodules.
+BOOST_LIBS=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sed 's#^external/boost/##; s#/include$##' | sort -u)
 { git submodule update --init --force external/typelayout external/boost &&
   git -C external/boost submodule update --init --force $BOOST_LIBS; } > "$OUT/submodules.log" 2>&1 ||
   { echo "submodule checkout failed, see submodules.log"; exit 0; }
@@ -118,9 +118,9 @@ fi
 build/gcc-docker bash -euo pipefail -c "
   g++ --version | head -n 1
   cmake -S . -B build/gcc16-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ \
-    \"-DCMAKE_CXX_FLAGS=-O1 \$XOFFSET_GCC_SANITIZE\" \
+    \"-DCMAKE_CXX_FLAGS=-O1 \$XBUFFER_GCC_SANITIZE\" \
     -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined \
-    -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_FUZZ_INJECT_CRASH=$INJECT
+    -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_FUZZ_INJECT_CRASH=$INJECT
   cmake --build build/gcc16-asan --parallel \$(nproc) --target test_v2_fuzz fuzz_v2_wire_replay fuzz_wire_schemas_replay fuzz_schema_evolution_replay fuzz_delta_sync_replay fuzz_shared_delta_replay fuzz_schema_family_replay
   for T in v2_wire wire_schemas schema_evolution delta_sync shared_delta schema_family; do
     build/gcc16-asan/bin/Debug/fuzz_\${T}_replay --write-seeds $WORK/seeds/\$T
@@ -136,7 +136,7 @@ CASES=$(python3 -c "import sys; t0, t1, s = map(float, sys.argv[1:]); per = max(
 echo "== gcc16-diff: fixed ${T0}s, 2000 cases ${T1}s, $CASES cases per process, seeds $SEEDS"
 LIMIT=$((SECS * 2 + 300)) i=0
 for S in $SEEDS; do
-  ( XOFFSET_FUZZ_DUMP_DIR=$WORK/diff/dump/p$i build/gcc-docker timeout -s KILL "$LIMIT" $BIN/test_v2_fuzz "$CASES" "$S" \
+  ( XBUFFER_FUZZ_DUMP_DIR=$WORK/diff/dump/p$i build/gcc-docker timeout -s KILL "$LIMIT" $BIN/test_v2_fuzz "$CASES" "$S" \
       > "$WORK/diff/logs/p$i.log" 2>&1
     echo $? > "$WORK/diff/logs/p$i.exit" ) &
   i=$((i + 1))
@@ -155,7 +155,7 @@ echo "== gcc16-diff: $DIFF"
 # not available without the P2996 jobs); the drill adds one inject input.
 V2_EXTRA=''
 if [ "$INJECT" = ON ]; then
-  mkdir -p "$WORK/drill" && printf 'XOFFSET-INJECT' > "$WORK/drill/XOFFSET-INJECT" && V2_EXTRA=":$WORK/drill"
+  mkdir -p "$WORK/drill" && printf 'XBUFFER-INJECT' > "$WORK/drill/XBUFFER-INJECT" && V2_EXTRA=":$WORK/drill"
 fi
 mkdir -p "$OUT/gcc16-replay"
 python3 tools/fuzz_gcc16.py replay --image "$IMAGE" --out "$OUT/gcc16-replay" \

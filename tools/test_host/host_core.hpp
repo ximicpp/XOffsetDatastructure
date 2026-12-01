@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace xoffset_test_host {
+namespace xbuffer_test_host {
 
 struct Options {
     std::string root;          // data directory (created when missing)
@@ -64,7 +64,7 @@ bool timed_run() noexcept;
 void start_command_thread(int argc, char** argv, const Options& options);
 
 // host_new.cpp: the host's operator new and delete, which forward to a hosted
-// program's replacements (xoffset_test_host.h).
+// program's replacements (xbuffer_test_host.h).
 extern const void* const host_new_functions[];
 void set_new_functions(const void* const* program_functions);
 // Back to the defaults between two programs run in one process.
@@ -72,4 +72,4 @@ void reset_new_functions() noexcept;
 // Called on the host's own threads: their allocations keep the default functions.
 void keep_host_allocations_on_this_thread() noexcept;
 
-}  // namespace xoffset_test_host
+}  // namespace xbuffer_test_host

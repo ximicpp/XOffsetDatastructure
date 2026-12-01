@@ -103,11 +103,11 @@ const Limits& limits(TypeId type, Scale scale) noexcept {
     return kLimits[t < 6 ? t : 0][s < 3 ? s : 0];
 }
 
-XBuffer::MaximumCapacity cap_of(std::uint32_t bytes) {
-    return XBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity cap_of(std::uint32_t bytes) {
+    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
-std::uint64_t used_end(const XBuffer& b) noexcept {
+std::uint64_t used_end(const XUntypedBuffer& b) noexcept {
     const auto* a = b.arena();
     return a ? std::uint64_t(a->used_end) : 0;
 }
@@ -117,7 +117,7 @@ Result<Object> make_with_cap(std::uint64_t seed, Scale scale, std::string_view c
 #if XMESH_EXCEPTIONS
     try {
 #endif
-        XBuffer buf = XBuffer::create<X>(4096, cap_of(cap));
+        XUntypedBuffer buf = XUntypedBuffer::create<X>(4096, cap_of(cap));
         state0<XFamily, X>(buf.root<X>(), seed, scale, creator);
         return Object(Traits<X>::id, std::move(buf));
 #if XMESH_EXCEPTIONS
@@ -128,7 +128,7 @@ Result<Object> make_with_cap(std::uint64_t seed, Scale scale, std::string_view c
 }
 
 template <class X>
-Result<std::string> save_as(XBuffer& buf, SaveMode mode, XWireEmission emission = XWireEmission::free_runs) {
+Result<std::string> save_as(XUntypedBuffer& buf, SaveMode mode, XWireEmission emission = XWireEmission::free_runs) {
 #if XMESH_EXCEPTIONS
     try {
 #endif
@@ -197,7 +197,7 @@ Result<Object> receive_object(TypeId type, Scale scale, std::string_view wire) {
     return with_type(type, [&](auto tag) -> Result<Object> {
         using X = typename decltype(tag)::type;
         const std::span<const std::byte> bytes(reinterpret_cast<const std::byte*>(wire.data()), wire.size());
-        XResult<XBuffer> in = XBuffer::try_load_verified<X>(bytes, cap_of(receive_cap(type, scale)));
+        XResult<XUntypedBuffer> in = XUntypedBuffer::try_load_verified<X>(bytes, cap_of(receive_cap(type, scale)));
         if (!in) return Error{"load_verified: " + in.error().message};
         return Object(type, std::move(*in));
     });

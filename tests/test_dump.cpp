@@ -6,10 +6,10 @@
 #include <string>
 #include <string_view>
 
-#include "../xoffset_dump.hpp"
-#include "../xoffset_receiver.hpp"
+#include "../xbuffer_dump.hpp"
+#include "../xbuffer_receiver.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace dump_test {
 
@@ -54,13 +54,13 @@ struct Record {
 
 } // namespace dump_test
 
-XOFFSET_RECORD(dump_test::CompositeKey, zone, local_id)
-XOFFSET_RECORD(dump_test::BaseEntity, id)
-XOFFSET_RECORD_DERIVED(dump_test::DerivedNote, (dump_test::BaseEntity), code)
-XOFFSET_RECORD(dump_test::Pos, x, y)
-XOFFSET_RECORD(dump_test::Record,
+XBUFFER_RECORD(dump_test::CompositeKey, zone, local_id)
+XBUFFER_RECORD(dump_test::BaseEntity, id)
+XBUFFER_RECORD_DERIVED(dump_test::DerivedNote, (dump_test::BaseEntity), code)
+XBUFFER_RECORD(dump_test::Pos, x, y)
+XBUFFER_RECORD(dump_test::Record,
                id, active, tag, kind, ratio, name, pair, path, flags, stats, labels, cells)
-XOFFSET_REGISTER_SCHEMA_NAME(dump_test::Record, "test.dump.Record")
+XBUFFER_REGISTER_SCHEMA_NAME(dump_test::Record, "test.dump.Record")
 
 namespace {
 
@@ -80,8 +80,8 @@ bool has_sub(std::string_view text, std::string_view sub) {
 } // namespace
 
 int main() {
-    auto cap = XBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
-    auto created = TypedXBuffer<dump_test::Record>::try_create(4096, cap);
+    auto cap = XUntypedBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
+    auto created = XBuffer<dump_test::Record>::try_create(4096, cap);
     need(bool(created), "try_create dump record");
     if (!created) return 1;
     auto& buf = *created;

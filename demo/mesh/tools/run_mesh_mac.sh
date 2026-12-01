@@ -167,7 +167,7 @@ CPU=$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu)
 [ "${XO_SKIP_DISK_CHECK:-0}" = 1 ] || [ "$(freeg /System/Volumes/Data)" -ge 8 ] || stop "less than 8 GB free on the Mac disk"
 [ "${XO_SKIP_DISK_CHECK:-0}" = 1 ] || [ "$(freeg /Volumes/XOffsetCS)" -ge 8 ] || stop "less than 8 GB free on /Volumes/XOffsetCS"
 mkdir -p "$XOQ_OUT/build" "$XOQ_OUT/mesh/selftest" "$XOQ_OUT/mesh/devices" "$XOQ_OUT/mailbox/logs"
-CMAKE_COMMON="-G Ninja -DCMAKE_BUILD_TYPE=Release -DXOFFSET_BUILD_MESH_DEMO=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_CXX_STANDARD=20"
+CMAKE_COMMON="-G Ninja -DCMAKE_BUILD_TYPE=Release -DXBUFFER_BUILD_MESH_DEMO=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_CXX_STANDARD=20"
 PROGS="xo_peer xo_peer_noexc xmesh_selftest xmesh_selftest_noexc"
 OK_MAC=0; OK_IOS=0; OK_AND=0; OK_VM=0
 
@@ -219,15 +219,15 @@ for _, rt, dt in sorted(out)[:6]: print(rt, dt)
     row "ios simulator" booted "$(echo "$rt" | sed 's/.*SimRuntime\.//'), $(echo "$dt" | sed 's/.*SimDeviceType\.//')"
     # shellcheck disable=SC2086
     cmake -S "$SRC" -B "$IB" $CMAKE_COMMON -DXMESH_PEER_ONLY=ON -DCMAKE_TOOLCHAIN_FILE="$SRC/cmake/toolchains/ios-simulator.cmake" \
-        -DXOFFSET_IOS_SIM_DEVICE="$IOS_UDID" -DXOFFSET_TEST_HOST=ON > "$XOQ_OUT/build/ios-configure.log" 2>&1 \
-        && cmake --build "$IB" --parallel "$CPU" --target $PROGS xoffset_test_host_bundle > "$XOQ_OUT/build/ios-build.log" 2>&1
-    if [ $? = 0 ] && [ -d "$IB/bin/Release/xoffset_test_host.app" ]; then
+        -DXBUFFER_IOS_SIM_DEVICE="$IOS_UDID" -DXBUFFER_TEST_HOST=ON > "$XOQ_OUT/build/ios-configure.log" 2>&1 \
+        && cmake --build "$IB" --parallel "$CPU" --target $PROGS xbuffer_test_host_bundle > "$XOQ_OUT/build/ios-build.log" 2>&1
+    if [ $? = 0 ] && [ -d "$IB/bin/Release/xbuffer_test_host.app" ]; then
         OK_IOS=1; row "ios build" built "xo_peer[_noexc], xmesh_selftest[_noexc] and the test host app with libxoh_xo_peer"
     else row "ios build" "**failed**" "build/ios-*.log"; fail; fi
 }
 ios_up
 IOSBIN=$IB/bin/Release
-export XO_HOST_BACKEND=sim XO_HOST_APP=$IOSBIN/xoffset_test_host.app XO_HOST_STATE=$IB/host-state XO_HOST_TIMEOUT=5400
+export XO_HOST_BACKEND=sim XO_HOST_APP=$IOSBIN/xbuffer_test_host.app XO_HOST_STATE=$IB/host-state XO_HOST_TIMEOUT=5400
 # ios_peer EXC|NOEXC ARGS...: one xo_peer run on the simulator (exc: the test host app unless XO_IOS_RUN=spawn)
 ios_peer() {
     local which=$1; shift
@@ -381,8 +381,8 @@ colima_up() {
     RT_UP=1
     vm "cd $SRC && python3 tools/prepare_vm_cmake.py --platform linux-\$(uname -m) --out /opt/cmake-tool" > "$XOQ_OUT/build/colima-cmake-tool.log" 2>&1 \
         || { row colima "**not run**" "prepare_vm_cmake failed (build/colima-cmake-tool.log)"; fail; return; }
-    vm "export PATH=/opt/cmake-tool/root/bin:\$PATH; cmake -S $SRC -B $VB -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DXOFFSET_BUILD_MESH_DEMO=ON \
-            -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_CXX_STANDARD=20 \
+    vm "export PATH=/opt/cmake-tool/root/bin:\$PATH; cmake -S $SRC -B $VB -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DXBUFFER_BUILD_MESH_DEMO=ON \
+            -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_CXX_STANDARD=20 \
         && cmake --build $VB -j $CPU --target xo_hub $PROGS" > "$XOQ_OUT/build/colima-build.log" 2>&1 \
         || { row colima "**failed**" "hub and device build (build/colima-build.log)"; fail; return; }
     vm "uname -srm; g++ --version | head -1" > "$XOQ_OUT/build/colima-env.txt" 2>&1

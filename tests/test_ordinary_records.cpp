@@ -1,9 +1,9 @@
-// XOFFSET_ORDINARY_RECORDS: one declaration for several record types turns on
+// XBUFFER_ORDINARY_RECORDS: one declaration for several record types turns on
 // wire_record_layout<T>::ordinary_members and StableEraseOrdinaryMembers<T>
 // (SHIFT relocation, stable_erase_if). Records declared this way must behave
 // and serialize exactly like undeclared twins. The build-failure cases
 // (overlapping members, base class, bit-field) are ordinary_records_*_fail.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace orec {
 struct alignas(8) Skill { std::int32_t id{}; std::int32_t level{}; };
@@ -36,18 +36,18 @@ struct alignas(8) PlainHero {
 };
 struct PlainRoot { xo::XVector<PlainHero> heroes; };
 } // namespace orec
-XOFFSET_RECORD_DERIVED(orec::Skill, (), id, level)
-XOFFSET_RECORD_DERIVED(orec::Buff, (), id, stacks, expire_ms)
-XOFFSET_RECORD_DERIVED(orec::Hero, (), id, level, star, name, skills, buffs)
-XOFFSET_RECORD_DERIVED(orec::Root, (), heroes)
-XOFFSET_RECORD_DERIVED(orec::PlainSkill, (), id, level)
-XOFFSET_RECORD_DERIVED(orec::PlainBuff, (), id, stacks, expire_ms)
-XOFFSET_RECORD_DERIVED(orec::PlainHero, (), id, level, star, name, skills, buffs)
-XOFFSET_RECORD_DERIVED(orec::PlainRoot, (), heroes)
+XBUFFER_RECORD_DERIVED(orec::Skill, (), id, level)
+XBUFFER_RECORD_DERIVED(orec::Buff, (), id, stacks, expire_ms)
+XBUFFER_RECORD_DERIVED(orec::Hero, (), id, level, star, name, skills, buffs)
+XBUFFER_RECORD_DERIVED(orec::Root, (), heroes)
+XBUFFER_RECORD_DERIVED(orec::PlainSkill, (), id, level)
+XBUFFER_RECORD_DERIVED(orec::PlainBuff, (), id, stacks, expire_ms)
+XBUFFER_RECORD_DERIVED(orec::PlainHero, (), id, level, star, name, skills, buffs)
+XBUFFER_RECORD_DERIVED(orec::PlainRoot, (), heroes)
 
-XOFFSET_ORDINARY_RECORDS(orec::Hero, orec::Skill, orec::Buff)
-XOFFSET_REGISTER_SCHEMA_NAME(orec::Root, "test.ordinary_records.root")
-XOFFSET_REGISTER_SCHEMA_NAME(orec::PlainRoot, "test.ordinary_records.plain")
+XBUFFER_ORDINARY_RECORDS(orec::Hero, orec::Skill, orec::Buff)
+XBUFFER_REGISTER_SCHEMA_NAME(orec::Root, "test.ordinary_records.root")
+XBUFFER_REGISTER_SCHEMA_NAME(orec::PlainRoot, "test.ordinary_records.plain")
 // stable_erase_if alone, without the raw/SHIFT declaration.
 template<> struct xo::StableEraseOrdinaryMembers<orec::PlainHero> : std::true_type {};
 
@@ -68,17 +68,17 @@ struct Base { std::int32_t a{}; };
 struct Derived : Base { std::int32_t b{}; };
 struct Bits { std::uint32_t a : 4; std::uint32_t b : 28; };
 } // namespace orec_checks
-XOFFSET_RECORD_DERIVED(orec_checks::Disjoint, (), e, x)
-XOFFSET_RECORD_DERIVED(orec_checks::Derived, (orec_checks::Base), b)
+XBUFFER_RECORD_DERIVED(orec_checks::Disjoint, (), e, x)
+XBUFFER_RECORD_DERIVED(orec_checks::Derived, (orec_checks::Base), b)
 static_assert(xo::detail::ordinary_record_members_disjoint<orec::Hero>());
 static_assert(xo::detail::ordinary_record_members_disjoint<orec_checks::Disjoint>());
-#if XOFFSET_SCHEMA_REFLECTION // overlapping ([[no_unique_address]]) members: no field list possible
+#if XBUFFER_SCHEMA_REFLECTION // overlapping ([[no_unique_address]]) members: no field list possible
 static_assert(!xo::detail::ordinary_record_members_disjoint<orec_checks::Overlap>());
 #endif
 static_assert(xo::detail::ordinary_record_has_no_bases<orec::Hero>());
 static_assert(!xo::detail::ordinary_record_has_no_bases<orec_checks::Derived>());
 static_assert(xo::detail::ordinary_record_has_no_bit_fields<orec::Hero>());
-#if XOFFSET_SCHEMA_REFLECTION // a bit-field cannot be listed in a field list
+#if XBUFFER_SCHEMA_REFLECTION // a bit-field cannot be listed in a field list
 static_assert(!xo::detail::ordinary_record_has_no_bit_fields<orec_checks::Bits>());
 #endif
 
@@ -120,7 +120,7 @@ template <class Root> std::string describe(const Root& root) {
 }
 
 auto policy() {
-    return xo::XBuffer::maximum_capacity(std::size_t(16) << 20).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(std::size_t(16) << 20).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 // SLG-style season edits: recruit (append), dismiss (middle erase),
@@ -128,7 +128,7 @@ auto policy() {
 template <class Root> std::vector<std::string> run() {
     std::vector<std::string> wires;
     Rng rng{20261022};
-    xo::XBuffer buf = xo::XBuffer::create<Root>(8192, policy());
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<Root>(8192, policy());
     std::int32_t next = 1;
     for (int i = 0; i < 30; ++i) fill(buf.root<Root>().heroes.emplace_back(), rng, next++);
     for (int op = 0; op < 600; ++op) {
@@ -146,7 +146,7 @@ template <class Root> std::vector<std::string> run() {
         }
         if (op % 61 == 0) {
             std::string wire = buf.save_verified<Root>();
-            xo::XBuffer loaded = xo::XBuffer::load_verified<Root>(wire, policy());
+            xo::XUntypedBuffer loaded = xo::XUntypedBuffer::load_verified<Root>(wire, policy());
             if (describe(loaded.root<Root>()) != describe(buf.root<Root>())) fail("reload content");
             if (loaded.save_verified<Root>() != wire) fail("write-read-write bytes");
             wires.push_back(std::move(wire));
@@ -163,10 +163,10 @@ template <class Root> std::vector<std::string> run() {
 // hold the live content only.
 template <class Root> std::string comparable(const std::string& wire) {
     constexpr std::size_t header = sizeof(xo::XWireHeader);
-#if XOFFSET_SCRUB_ERASED && XOFFSET_SCRUB_POPPED
+#if XBUFFER_SCRUB_ERASED && XBUFFER_SCRUB_POPPED
     return wire.substr(header);
 #else
-    xo::XBuffer loaded = xo::XBuffer::load_verified<Root>(wire, policy());
+    xo::XUntypedBuffer loaded = xo::XUntypedBuffer::load_verified<Root>(wire, policy());
     return loaded.save_compact<Root>().substr(header);
 #endif
 }

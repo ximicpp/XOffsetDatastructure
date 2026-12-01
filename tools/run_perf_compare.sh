@@ -13,7 +13,7 @@ fi
 
 timestamp="$(date +%Y%m%d-%H%M%S)"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/build/perf_compare/$timestamp}"
-TMP_ROOT="$(mktemp -d /tmp/xoffset-perf-compare.XXXXXX)"
+TMP_ROOT="$(mktemp -d /tmp/xbuffer-perf-compare.XXXXXX)"
 BASELINE_TREE="$TMP_ROOT/baseline"
 CURRENT_BUILD_DIR="$TMP_ROOT/current-build"
 BASELINE_BUILD_DIR="$TMP_ROOT/baseline-build"
@@ -44,7 +44,7 @@ prepare_baseline_tree() {
         cat <<'EOF' >> "$BASELINE_TREE/tools/CMakeLists.txt"
 
 add_executable(bench_compare bench_compare.cpp)
-configure_xoffset_target(bench_compare)
+configure_xbuffer_target(bench_compare)
 EOF
     fi
 }
@@ -78,13 +78,13 @@ prepare_baseline_tree
 cmake -S "$ROOT_DIR" -B "$CURRENT_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_COMPILER="$CLANG_CXX" \
     -DCMAKE_C_COMPILER="$CLANG_C" \
-    '-DCMAKE_CXX_FLAGS=-DXOFFSET_BENCH_VERSION_LABEL=\"current_frozen\"'
+    '-DCMAKE_CXX_FLAGS=-DXBUFFER_BENCH_VERSION_LABEL=\"current_frozen\"'
 cmake --build "$CURRENT_BUILD_DIR" --target bench_compare -j 8
 
 cmake -S "$BASELINE_TREE" -B "$BASELINE_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_COMPILER="$CLANG_CXX" \
     -DCMAKE_C_COMPILER="$CLANG_C" \
-    '-DCMAKE_CXX_FLAGS=-DXOFFSET_BENCH_VERSION_LABEL=\"boost_baseline\"'
+    '-DCMAKE_CXX_FLAGS=-DXBUFFER_BENCH_VERSION_LABEL=\"boost_baseline\"'
 cmake --build "$BASELINE_BUILD_DIR" --target bench_compare -j 8
 
 "$BASELINE_BIN" > "$BASELINE_TSV"

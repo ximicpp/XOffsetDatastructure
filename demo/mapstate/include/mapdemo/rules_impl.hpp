@@ -1,7 +1,7 @@
 // Map state demo: rule bodies (MAP_DEMO_DESIGN section 3). OWNER: common-library thread.
 //
 // Everything depends only on (seed, unit id, tick, event number). The same
-// template code runs on the XOffset batch (B) and on the std reference model
+// template code runs on the XBuffer batch (B) and on the std reference model
 // (A --check, selftest); the demo is built with -ffp-contract=off and uses
 // float arithmetic only, so both models stay bitwise identical.
 #pragma once

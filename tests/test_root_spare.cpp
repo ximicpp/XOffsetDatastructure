@@ -20,7 +20,7 @@
 //     the watched heads outside the root count with the root's spare;
 //   - save_verified, save_verified_into (every output shape) and the general
 //     path after the free state was lost pick the same wire.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -30,7 +30,7 @@
 #include <random>
 #include <string>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace rs {
 struct Skill {
@@ -105,24 +105,24 @@ struct ArrayHeads {
     Lane pair[2];
 };
 } // namespace rs
-XOFFSET_RECORD(rs::Skill, id, level)
-XOFFSET_RECORD(rs::Item, id, number, uuid, timestamp)
-XOFFSET_RECORD(rs::Position, x, y, z)
-XOFFSET_RECORD(rs::Equip, id, number, uuid, timestamp, level, attributes)
-XOFFSET_RECORD(rs::Character, id, name, level, healthpoint, manapoint, speed, pos, items, path, attributes, equips,
+XBUFFER_RECORD(rs::Skill, id, level)
+XBUFFER_RECORD(rs::Item, id, number, uuid, timestamp)
+XBUFFER_RECORD(rs::Position, x, y, z)
+XBUFFER_RECORD(rs::Equip, id, number, uuid, timestamp, level, attributes)
+XBUFFER_RECORD(rs::Character, id, name, level, healthpoint, manapoint, speed, pos, items, path, attributes, equips,
                skills)
-XOFFSET_RECORD(rs::Lane, tag, values)
-XOFFSET_RECORD(rs::Deep, depth, inner)
-XOFFSET_RECORD(rs::Nested, id, lane, deep, keys, rows)
-XOFFSET_RECORD(rs::Quad, a, b, c, d)
-XOFFSET_RECORD(rs::Hex, q0, q1, q2, q3)
-XOFFSET_RECORD(rs::Wide64, id, h0, h1, h2, h3)
-XOFFSET_RECORD(rs::Wide65, id, h0, h1, h2, h3, extra)
-XOFFSET_RECORD(rs::ArrayHeads, lanes, pair)
-XOFFSET_REGISTER_SCHEMA_NAME(rs::Character, "test.root_spare.character")
-XOFFSET_REGISTER_SCHEMA_NAME(rs::Nested, "test.root_spare.nested")
-XOFFSET_REGISTER_SCHEMA_NAME(rs::Wide64, "test.root_spare.wide64")
-XOFFSET_REGISTER_SCHEMA_NAME(rs::Wide65, "test.root_spare.wide65")
+XBUFFER_RECORD(rs::Lane, tag, values)
+XBUFFER_RECORD(rs::Deep, depth, inner)
+XBUFFER_RECORD(rs::Nested, id, lane, deep, keys, rows)
+XBUFFER_RECORD(rs::Quad, a, b, c, d)
+XBUFFER_RECORD(rs::Hex, q0, q1, q2, q3)
+XBUFFER_RECORD(rs::Wide64, id, h0, h1, h2, h3)
+XBUFFER_RECORD(rs::Wide65, id, h0, h1, h2, h3, extra)
+XBUFFER_RECORD(rs::ArrayHeads, lanes, pair)
+XBUFFER_REGISTER_SCHEMA_NAME(rs::Character, "test.root_spare.character")
+XBUFFER_REGISTER_SCHEMA_NAME(rs::Nested, "test.root_spare.nested")
+XBUFFER_REGISTER_SCHEMA_NAME(rs::Wide64, "test.root_spare.wide64")
+XBUFFER_REGISTER_SCHEMA_NAME(rs::Wide65, "test.root_spare.wide65")
 
 namespace {
 using xo::detail::wire_prefers_compact;
@@ -137,11 +137,11 @@ void need(bool ok, const std::string& what) { if (!ok) fail(what); }
 constexpr xo::XSaveOptions kRuns{.emission = xo::XWireEmission::free_runs};
 constexpr xo::XSaveOptions kDense{.emission = xo::XWireEmission::dense};
 
-const auto kCap = xo::XBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Automatic);
+const auto kCap = xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Automatic);
 
 template <class T>
-xo::TypedXBuffer<T> fresh() {
-    auto b = xo::TypedXBuffer<T>::create(4096, kCap);
+xo::XBuffer<T> fresh() {
+    auto b = xo::XBuffer<T>::create(4096, kCap);
     b.plain_root().id = 42;
     return b;
 }
@@ -192,10 +192,10 @@ bool rule(const Image& i, std::int64_t spare) {
 // may rewrite the free blocks' link words) the choice is the same: the
 // compact wire, or the free-run wire of the recomputed image.
 template <class T>
-void check_entries(xo::TypedXBuffer<T>& b, const std::string& expected, bool compact, const std::string& where) {
+void check_entries(xo::XBuffer<T>& b, const std::string& expected, bool compact, const std::string& where) {
     for (int round = 0; round < 2; ++round) {
         need(b.save_verified() == expected, where + ": save_verified");
-        need(b.xo::XBuffer::template save_verified<T>() == expected, where + ": XBuffer::save_verified");
+        need(b.xo::XUntypedBuffer::template save_verified<T>() == expected, where + ": XUntypedBuffer::save_verified");
         std::string out;
         b.save_verified_into(out);
         need(out == expected, where + ": save_verified_into (empty output)");
@@ -225,13 +225,13 @@ void check_entries(xo::TypedXBuffer<T>& b, const std::string& expected, bool com
     b.inband_lose();
     need(b.save_verified() == again, where + ": save_verified (free state lost)");
     b.inband_lose();
-    need(b.xo::XBuffer::template save_verified<T>() == again, where + ": XBuffer::save_verified (free state lost)");
+    need(b.xo::XUntypedBuffer::template save_verified<T>() == again, where + ": XUntypedBuffer::save_verified (free state lost)");
 }
 
 // The default sends the compact wire, which loads with the same contents.
 template <class T, class Same>
-void expect_compact(xo::TypedXBuffer<T>& b, Same same, const std::string& where) {
-    using B = xo::TypedXBuffer<T>;
+void expect_compact(xo::XBuffer<T>& b, Same same, const std::string& where) {
+    using B = xo::XBuffer<T>;
     const auto compact = b.save_compact();
     const auto h = header_of(compact);
     need(h.extent_count == 0 && h.free_dir == 0 && h.free_bytes == 0 && compact.size() == h.used_bytes,
@@ -248,8 +248,8 @@ void expect_compact(xo::TypedXBuffer<T>& b, Same same, const std::string& where)
 
 // The default sends the image, as free_runs does.
 template <class T, class Same>
-void expect_image(xo::TypedXBuffer<T>& b, Same same, const std::string& where) {
-    using B = xo::TypedXBuffer<T>;
+void expect_image(xo::XBuffer<T>& b, Same same, const std::string& where) {
+    using B = xo::XBuffer<T>;
     const auto runs = b.save_verified(kRuns);
     check_entries(b, runs, false, where);
     auto loaded = B::load(runs);
@@ -261,7 +261,7 @@ std::size_t count(double base, double k) { return std::size_t(base * k + 0.5); }
 
 // The 2024 make_character's counts times k (items, path, attributes, equips
 // of 8 attributes, skills), every container filled by push_back.
-xo::TypedXBuffer<rs::Character> character(double k, std::uint64_t seed = 0) {
+xo::XBuffer<rs::Character> character(double k, std::uint64_t seed = 0) {
     auto b = fresh<rs::Character>();
     auto& r = b.plain_root();
     std::mt19937_64 rng(seed);
@@ -365,7 +365,7 @@ void check_random_shapes() {
         std::string into;
         b.save_verified_into(into);
         need(into == wire, where + ": save_verified_into differs");
-        auto loaded = xo::TypedXBuffer<rs::Character>::load(wire);
+        auto loaded = xo::XBuffer<rs::Character>::load(wire);
         need(same_character(loaded.plain_root(), r), where + ": the wire loads different contents");
         compacts += compact;
         images += !compact;
@@ -411,7 +411,7 @@ void tight_rows(rs::Nested& r, std::size_t count, std::size_t each) {
 }
 
 void check_nested() {
-    using Buffer = xo::TypedXBuffer<rs::Nested>;
+    using Buffer = xo::XBuffer<rs::Nested>;
     static_assert(xo::detail::root_head_count<rs::Nested>() == 4);
     static_assert(xo::detail::root_head_count<rs::Character>() == 5);
     static_assert(xo::detail::root_head_count<rs::Wide64>() == 64 && xo::detail::root_head_count<rs::Wide65>() == 65);

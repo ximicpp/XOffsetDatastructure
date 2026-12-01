@@ -2,7 +2,7 @@
 // index must equal std::lower_bound on the same sorted data (duplicates,
 // empty and one-element ranges, keys below/above/between), and XMap/XSet with
 // scalar keys must match std::map/std::set after random insert/find/erase.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace lbi {
 enum class Kind : std::uint8_t { a = 1, b = 3, c = 7, d = 200 };
@@ -28,9 +28,9 @@ struct Root {
     xo::XMap<xo::XString, std::int32_t> named;  // non-scalar key keeps the old loop
 };
 } // namespace lbi
-XOFFSET_RECORD_DERIVED(lbi::Root, (), wide, narrow, tiny, ids, small, kinds, reals, named)
+XBUFFER_RECORD_DERIVED(lbi::Root, (), wide, narrow, tiny, ids, small, kinds, reals, named)
 
-XOFFSET_REGISTER_SCHEMA_NAME(lbi::Root, "test.lower_bound_index.root")
+XBUFFER_REGISTER_SCHEMA_NAME(lbi::Root, "test.lower_bound_index.root")
 
 namespace {
 [[noreturn]] void fail(const std::string& message) {
@@ -116,12 +116,12 @@ template <class X, class S> void same_set(const X& x, const S& s, const char* na
 }
 
 auto policy() {
-    return xo::XBuffer::maximum_capacity(std::size_t(16) << 20).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(std::size_t(16) << 20).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 void containers() {
     Rng rng{7};
-    xo::XBuffer buf = xo::XBuffer::create<lbi::Root>(16 * 1024, policy());
+    xo::XUntypedBuffer buf = xo::XUntypedBuffer::create<lbi::Root>(16 * 1024, policy());
     std::map<std::int64_t, std::int64_t> wide;
     std::map<std::int32_t, std::int32_t> narrow;
     std::map<std::uint8_t, std::int32_t> tiny;
@@ -176,7 +176,7 @@ void containers() {
         }
         if (op % 1999 == 0) {
             std::string wire = buf.save_verified<lbi::Root>();
-            buf = xo::XBuffer::load_verified<lbi::Root>(wire, policy());
+            buf = xo::XUntypedBuffer::load_verified<lbi::Root>(wire, policy());
         }
     }
     const auto& r = buf.root<lbi::Root>();

@@ -39,7 +39,7 @@
 // Inputs come from std::mt19937_64 raw output only: its sequence is fixed by
 // the standard, while the distributions differ between standard libraries.
 // Each draw is a separate statement, never two arguments of one call.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <array>
 #include <compare>
@@ -58,7 +58,7 @@
 #include <utility>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace cw {
 enum class Kind : std::uint8_t { none = 0, sword = 1, bow = 2, staff = 3 };
@@ -124,24 +124,24 @@ struct VarRoot {
     std::uint32_t tail{};
 };
 } // namespace cw
-XOFFSET_RECORD_DERIVED(cw::Vec3, (), x, y, z)
-XOFFSET_RECORD_DERIVED(cw::Item, (), id, equipped, kind, weight, name, stats)
-XOFFSET_RECORD_DERIVED(cw::Unit, (), hp, pos, slots, tag)
-XOFFSET_RECORD_DERIVED(cw::Root, (), epoch, title, items, units, labels, keys, attrs, ranks, rank_set)
+XBUFFER_RECORD_DERIVED(cw::Vec3, (), x, y, z)
+XBUFFER_RECORD_DERIVED(cw::Item, (), id, equipped, kind, weight, name, stats)
+XBUFFER_RECORD_DERIVED(cw::Unit, (), hp, pos, slots, tag)
+XBUFFER_RECORD_DERIVED(cw::Root, (), epoch, title, items, units, labels, keys, attrs, ranks, rank_set)
 
-XOFFSET_RECORD(cw::OptUnit, id, hp, nick, pos)
-XOFFSET_RECORD(cw::OptRoot, epoch, boss, motd, units, marks, list, flag, level, tail)
-XOFFSET_RECORD(cw::VarRoot, epoch, ev, log, marks, last, note, tail)
+XBUFFER_RECORD(cw::OptUnit, id, hp, nick, pos)
+XBUFFER_RECORD(cw::OptRoot, epoch, boss, motd, units, marks, list, flag, level, tail)
+XBUFFER_RECORD(cw::VarRoot, epoch, ev, log, marks, last, note, tail)
 
-XOFFSET_REGISTER_SCHEMA_NAME(cw::Root, "cross_compiler.v2.root")
-XOFFSET_REGISTER_SCHEMA_NAME(cw::OptRoot, "cross_compiler.v2.optional_root")
-XOFFSET_REGISTER_SCHEMA_NAME(cw::VarRoot, "cross_compiler.v2.variant_root")
+XBUFFER_REGISTER_SCHEMA_NAME(cw::Root, "cross_compiler.v2.root")
+XBUFFER_REGISTER_SCHEMA_NAME(cw::OptRoot, "cross_compiler.v2.optional_root")
+XBUFFER_REGISTER_SCHEMA_NAME(cw::VarRoot, "cross_compiler.v2.variant_root")
 
 namespace {
-using Buffer = xo::TypedXBuffer<cw::Root>;
+using Buffer = xo::XBuffer<cw::Root>;
 constexpr std::size_t kCapacity = 32u << 20;
 xo::XBufferCore::MaximumCapacity cap() {
-    return xo::XBuffer::maximum_capacity(kCapacity).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(kCapacity).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 [[noreturn]] void fail(const std::string& message) {
@@ -346,7 +346,7 @@ struct Edited {
 
 template <class R>
 Edited edited_as(const std::string& wire) {
-    auto b = xo::TypedXBuffer<R>::load(wire, cap());
+    auto b = xo::XBuffer<R>::load(wire, cap());
     edit(b.plain_root());
     return {b.save_verified(kRuns), b.save_compact(kTight)};
 }
@@ -366,10 +366,10 @@ struct Case {
 };
 
 template <class R>
-bool resaves_identically(const std::string& wire, const std::function<std::string(xo::TypedXBuffer<R>&)>& resave) {
+bool resaves_identically(const std::string& wire, const std::function<std::string(xo::XBuffer<R>&)>& resave) {
     xo::XWireHeader header{};
     std::memcpy(&header, wire.data(), sizeof(header));
-    auto loaded = xo::TypedXBuffer<R>::load(wire, cap());
+    auto loaded = xo::XBuffer<R>::load(wire, cap());
     if (resave) return resave(loaded) == wire;
     return loaded.save_verified(kRuns) == wire ||
            (header.extent_count != 0 &&
@@ -379,11 +379,11 @@ bool resaves_identically(const std::string& wire, const std::function<std::strin
 // A case of another root type R.
 template <class R>
 Case root_case(const char* name, std::function<std::string()> make,
-               std::function<std::string(xo::TypedXBuffer<R>&)> resave = {}) {
+               std::function<std::string(xo::XBuffer<R>&)> resave = {}) {
     Case c{name, std::move(make), {}, {}, {}, {}};
     c.resaves_identically = [resave](const std::string& wire) { return resaves_identically<R>(wire, resave); };
     c.edited = [](const std::string& wire) { return edited_as<R>(wire); };
-    c.load = [](const std::string& wire) { (void)xo::TypedXBuffer<R>::load(wire, cap()); };
+    c.load = [](const std::string& wire) { (void)xo::XBuffer<R>::load(wire, cap()); };
     return c;
 }
 
@@ -392,8 +392,8 @@ Edited edited(const Case& c, const std::string& wire) {
 }
 
 std::vector<Case> cases() {
-    using OptBuffer = xo::TypedXBuffer<cw::OptRoot>;
-    using VarBuffer = xo::TypedXBuffer<cw::VarRoot>;
+    using OptBuffer = xo::XBuffer<cw::OptRoot>;
+    using VarBuffer = xo::XBuffer<cw::VarRoot>;
     return {
         {"empty", [] {
             auto b = Buffer::create(4096, cap());

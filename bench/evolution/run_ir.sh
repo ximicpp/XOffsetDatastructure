@@ -16,7 +16,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 mkdir -p "$OUT"
-BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XOffsetDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
+BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
 "$P2996_ROOT/bin/clang++" -O3 -DNDEBUG -std=c++26 -freflection -fexpansion-statements -stdlib=libc++ \
   -Wno-nontrivial-memcall -I. $BOOST -isystem external/typelayout/include -Ibench/slg -Ibench/slg/include \
   bench/evolution/evolution_ir.cpp -o "$OUT/evolution_ir" \

@@ -7,10 +7,10 @@
 #include <cassert>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct CompactTestType {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     CompactTestType(Allocator allocator) 
         : data(allocator), strings(allocator) {}
@@ -20,8 +20,8 @@ struct CompactTestType {
     XVector<int> data;
     XVector<XString> strings;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(CompactTestType, (), value, data, strings)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(CompactTestType, (), value, data, strings)
 #endif
 
 bool test_memory_compaction() {
@@ -29,7 +29,7 @@ bool test_memory_compaction() {
     std::cout << std::string(50, '-') << "\n";
     
     // Create initial buffer with extra space
-    XBuffer xbuf(16384);
+    XUntypedBuffer xbuf(16384);
     auto* obj = xbuf.make<CompactTestType>();
     
     // Test 1: Fill with data
@@ -55,7 +55,7 @@ bool test_memory_compaction() {
     
     // Test 3: Perform automatic compaction (C++26 reflection-based)
     std::cout << "Test 3: Compact memory (automatic)... ";
-    XBuffer compact_buf = XCompactor::compact<CompactTestType>(xbuf);
+    XUntypedBuffer compact_buf = XCompactor::compact<CompactTestType>(xbuf);
     assert(compact_buf.get_size() > 0);
     std::cout << "[OK]\n";
     

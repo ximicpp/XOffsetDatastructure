@@ -1,6 +1,6 @@
 #include "consumer.hpp"
 void mutate_owner(Owner& owner) {
-#ifdef XOFFSET_CONSUMER_FULL
+#ifdef XBUFFER_CONSUMER_FULL
     for (std::uint32_t i = 0; i != 20000; ++i) owner.plain_root().values.push_back(i);
     owner.plain_root().text = "allocated in another translation unit";
 #else
@@ -12,7 +12,7 @@ void mutate_owner(Owner& owner) {
 #endif
 }
 void validate_owner(Owner& owner) {
-#ifdef XOFFSET_CONSUMER_FULL
+#ifdef XBUFFER_CONSUMER_FULL
     assert(owner.plain_root().marker == 0x12345678);
     assert(owner.plain_root().values.size() == 20000);
     for (std::uint32_t i = 0; i != 20000; ++i) assert(owner.plain_root().values[i] == i);

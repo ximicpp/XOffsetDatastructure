@@ -1,7 +1,7 @@
 // Stage3 isolated wire boundary checks. Compile against F or a generated
 // snapshot and pass its name: F, A-wire, B-wire. These checks deliberately
 // distinguish policy-specific addresses from common safety requirements.
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include "../tests/allocator_model_support.hpp"
 #include <array>
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include <unistd.h>
 #endif
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct WireAllocatorModelRoot {
     std::uint64_t marker{};
@@ -24,7 +24,7 @@ struct WireAllocatorModelRoot {
     XString label;
     XVector<XString> nested;
 };
-XOFFSET_REGISTER_SCHEMA_NAME(WireAllocatorModelRoot, "test.WireAllocatorModelRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(WireAllocatorModelRoot, "test.WireAllocatorModelRoot")
 
 namespace {
 using Header = XBufferCore::AllocationHeader;
@@ -530,7 +530,7 @@ bool lower_stored_alignment_corner() {
     return header(result).alignment < stronger;
 }
 
-void check_root_values(XBuffer& buffer, unsigned cycle, const std::string& label,
+void check_root_values(XUntypedBuffer& buffer, unsigned cycle, const std::string& label,
                        std::uint32_t count, bool post_mutation) {
     auto& root = buffer.root<WireAllocatorModelRoot>();
     require(root.marker == 0x735731abcULL, "root marker changed over owner/wire lifecycle");
@@ -554,8 +554,8 @@ void check_root_values(XBuffer& buffer, unsigned cycle, const std::string& label
 void root_wire_lifecycle() {
     for (const auto policy : {XGrowPolicy::Explicit, XGrowPolicy::Automatic}) {
         constexpr std::size_t maximum = 4 * 1024 * 1024;
-        const auto cap = XBuffer::maximum_capacity(maximum).with_growth(policy);
-        auto buffer = XBuffer::create<WireAllocatorModelRoot>(65536, cap);
+        const auto cap = XUntypedBuffer::maximum_capacity(maximum).with_growth(policy);
+        auto buffer = XUntypedBuffer::create<WireAllocatorModelRoot>(65536, cap);
         buffer.root<WireAllocatorModelRoot>().marker = 0x735731abcULL;
         for (unsigned cycle = 0; cycle < 24; ++cycle) {
             // Reacquire root and bindings for every new owner. Deliberately retire
@@ -580,12 +580,12 @@ void root_wire_lifecycle() {
                 root.nested.emplace_back() = std::string(19 + cycle + i * 11, 'a' + (cycle + i) % 23);
             check_root_values(buffer, cycle, label, count, false);
             const auto frame = buffer.save_verified<WireAllocatorModelRoot>();
-            auto loaded = XBuffer::load_verified<WireAllocatorModelRoot>(frame, cap);
+            auto loaded = XUntypedBuffer::load_verified<WireAllocatorModelRoot>(frame, cap);
             check_root_values(loaded, cycle, label, count, false);
             require(loaded.grow(65536), "loaded root could not restore mutation headroom");
-            XBuffer moved(std::move(loaded));
+            XUntypedBuffer moved(std::move(loaded));
             check_root_values(moved, cycle, label, count, false);
-            auto peer = XBuffer::create<WireAllocatorModelRoot>(65536, cap);
+            auto peer = XUntypedBuffer::create<WireAllocatorModelRoot>(65536, cap);
             peer.root<WireAllocatorModelRoot>().marker = 0xdeadbeef;
             swap(moved, peer);
             require(moved.root<WireAllocatorModelRoot>().marker == 0xdeadbeef, "peer root lost during swap");

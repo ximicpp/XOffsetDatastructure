@@ -11,7 +11,7 @@
 // reject. An accepted wire must re-save byte-identically, and after an edit
 // must re-save to a wire that loads again and re-saves identically.
 //
-// Built three times: as the fuzzer; with XOFFSET_FUZZ_SEED_MAIN as
+// Built three times: as the fuzzer; with XBUFFER_FUZZ_SEED_MAIN as
 // fuzz_wire_schemas_seeds, which writes a seed corpus; and without libFuzzer,
 // linked with replay_main.cpp, as fuzz_wire_schemas_replay (any compiler).
 #include "v2_fuzz_core.hpp"
@@ -78,22 +78,22 @@ struct Var {
     std::uint64_t tail{};
 };
 } // namespace ms
-XOFFSET_RECORD_DERIVED(ms::Cell, (), color, reserved, value)
-XOFFSET_RECORD_DERIVED(ms::Fixed, (), arr, cells, grid, marks, blob)
-XOFFSET_RECORD_DERIVED(ms::Inner, (), name, tags, score)
-XOFFSET_RECORD_DERIVED(ms::Maps, (), index, by_id)
-XOFFSET_RECORD_DERIVED(ms::Deep, (), cube, text, flag, ratio)
-XOFFSET_RECORD_DERIVED(ms::Opt, (), level, flag, name, inner, marks, list, cell)
-XOFFSET_RECORD_DERIVED(ms::Hit, (), amount, source, color, crit)
-XOFFSET_RECORD_DERIVED(ms::Var, (), ev, log, small, last, marks, tail)
+XBUFFER_RECORD_DERIVED(ms::Cell, (), color, reserved, value)
+XBUFFER_RECORD_DERIVED(ms::Fixed, (), arr, cells, grid, marks, blob)
+XBUFFER_RECORD_DERIVED(ms::Inner, (), name, tags, score)
+XBUFFER_RECORD_DERIVED(ms::Maps, (), index, by_id)
+XBUFFER_RECORD_DERIVED(ms::Deep, (), cube, text, flag, ratio)
+XBUFFER_RECORD_DERIVED(ms::Opt, (), level, flag, name, inner, marks, list, cell)
+XBUFFER_RECORD_DERIVED(ms::Hit, (), amount, source, color, crit)
+XBUFFER_RECORD_DERIVED(ms::Var, (), ev, log, small, last, marks, tail)
 
-XOFFSET_REGISTER_SCHEMA_NAME(ms::Fixed, "fuzz.schemas.fixed")
-XOFFSET_REGISTER_SCHEMA_NAME(ms::Maps, "fuzz.schemas.maps")
-XOFFSET_REGISTER_SCHEMA_NAME(ms::Deep, "fuzz.schemas.deep")
-XOFFSET_REGISTER_SCHEMA_NAME(ms::Opt, "fuzz.schemas.optional")
-XOFFSET_REGISTER_SCHEMA_NAME(ms::Var, "fuzz.schemas.variant")
+XBUFFER_REGISTER_SCHEMA_NAME(ms::Fixed, "fuzz.schemas.fixed")
+XBUFFER_REGISTER_SCHEMA_NAME(ms::Maps, "fuzz.schemas.maps")
+XBUFFER_REGISTER_SCHEMA_NAME(ms::Deep, "fuzz.schemas.deep")
+XBUFFER_REGISTER_SCHEMA_NAME(ms::Opt, "fuzz.schemas.optional")
+XBUFFER_REGISTER_SCHEMA_NAME(ms::Var, "fuzz.schemas.variant")
 
-namespace XOffsetDatastructure {
+namespace xbuffer {
 template<> struct wire_record_layout<ms::Cell> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<ms::Fixed> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<ms::Inner> { static constexpr bool ordinary_members = true; };
@@ -272,8 +272,8 @@ void check(const std::string& w, std::mt19937_64& rng) {
 
 template <class Root>
 std::string seed(std::mt19937_64& rng) {
-    auto b = xo::TypedXBuffer<Root>::create(4096,
-        xo::XBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
+    auto b = xo::XBuffer<Root>::create(4096,
+        xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
     for (int i = int(1 + rng() % 12); i > 0; --i) edit(b.plain_root(), rng);
     return b.save_verified();
 }
@@ -308,15 +308,15 @@ int write_schema_seeds(const std::string& dir) {
 }
 } // namespace
 
-extern "C" int XOffsetFuzzWriteSeeds(const char* dir) {
+extern "C" int XBufferFuzzWriteSeeds(const char* dir) {
     std::cout << "fuzz_wire_schemas: wrote " << write_schema_seeds(dir) << " seeds to " << dir << "\n";
     return 0;
 }
 
-#ifdef XOFFSET_FUZZ_SEED_MAIN
+#ifdef XBUFFER_FUZZ_SEED_MAIN
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "usage: fuzz_wire_schemas_seeds <dir>\n"; return 2; }
-    return XOffsetFuzzWriteSeeds(argv[1]);
+    return XBufferFuzzWriteSeeds(argv[1]);
 }
 #else
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {

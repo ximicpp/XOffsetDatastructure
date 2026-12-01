@@ -1,7 +1,7 @@
 # Performance numbers (2.0.0-preview.8)
 
-Current published numbers, how they were measured, and their limits. Ratios are XOffset ÷ rival:
-**below 1 means XOffset is faster**. Compression is never timed; sizes are after zstd level 3. Older
+Current published numbers, how they were measured, and their limits. Ratios are XBuffer ÷ rival:
+**below 1 means XBuffer is faster**. Compression is never timed; sizes are after zstd level 3. Older
 per-release tables (internal-3.0.0 to internal-3.6.0) are in the Git history of this file. The tables were measured on
 internal-4.3.0; in the benchmark programs 2.0.0-preview.1 changes machine code only in growth paths that can report a
 capacity error, and instruction counts stay within 0.1% of internal-4.3.0 per run and 0.5% per stage
@@ -27,7 +27,7 @@ Each cell times only data writing, sending and receiving.
 | Tree | `c210e09e` (release candidate; the release commit changes only the version and documentation) |
 | Command | `tools/perf_gate/repro_scorecard.sh` (`ZSTD=1`, [RELEASING.md](RELEASING.md) section 2b) |
 | Samples | M scale, one process per format, 8 interleaved batches × 21 cycles, seed 20261021, geometric mean over batches |
-| Trust model | XOffset `xoffset_trusted` row; rivals zpp_bits (`v4.7.6`) and `cista_unchecked` (`v0.16`, plus zpp_bits's shared-encoding approach for the D cells); no rival runs a separate verification pass |
+| Trust model | XBuffer `xbuffer_trusted` row; rivals zpp_bits (`v4.7.6`) and `cista_unchecked` (`v0.16`, plus zpp_bits's shared-encoding approach for the D cells); no rival runs a separate verification pass |
 | Verdict | Against the strongest rival of each cell: win < 0.95, tie 0.95–1.05, loss > 1.05 |
 
 **19 main cells: 17 wins, 2 ties, 0 losses.** The ties are DP (1.001 [0.92–1.11]) and DC (0.965
@@ -49,7 +49,7 @@ DC 0.965, DPTW.recv 0.744, DCTW.recv 0.596), so no alignment re-judge was requir
 
 ### Reading the scorecard (review of 2026-11-17, updated for internal-4.3.0)
 
-The directions hold: XOffset leads where encoding and decoding are skipped and pays about 1.0–1.4x
+The directions hold: XBuffer leads where encoding and decoding are skipped and pays about 1.0–1.4x
 where containers are read and written through relative offsets. How far it leads depends on message
 size and on the checks the receiver runs (section 2): the lead is largest at 1–12 KB, not for the
 largest messages, and only full validation of messages below about 80 bytes loses, narrowly. Since
@@ -58,7 +58,7 @@ verdict.
 
 - **S and SD against zpp_bits include a decode the trusted tier does not need.** The storage process's
   `store_check` (`bench/slg/bench/runner.hpp`) decodes the whole player for a format without a
-  stand-alone check, while trusted XOffset only copies the bytes. On the same basis the ratios against
+  stand-alone check, while trusted XBuffer only copies the bytes. On the same basis the ratios against
   zpp_bits (S 0.099, SD 0.184 in internal-4.3.0) are about 1.4–1.5x higher (review of internal-4.0.0: 0.24 instead of
   0.171, 0.41 instead of 0.276). Their strongest rival is cista_unchecked (0.251 and 0.270), so both
   stay wins.
@@ -68,13 +68,13 @@ verdict.
 - **The Mac run is against zpp_bits only.** After PR #290 (d13ef15b) the Mac mini scored 18 wins,
   1 tie, 0 losses with zpp_bits as the only rival. cista_unchecked, the strongest cloud rival of six
   cells (B, S, SD, EBW.recv, UPW.recv, UCW.recv), was not run there, so it is not the same measure.
-- **zpp_bits always checks bounds.** Receive cells against it compare a checked decoder with XOffset's
+- **zpp_bits always checks bounds.** Receive cells against it compare a checked decoder with XBuffer's
   unchecked trusted tier, as the trust model intends. Equal-check figures: UL.recv (bounds tier), the
   full-validation rows of [bench/cppcon2024](../bench/cppcon2024/README.md) and section 2.
 - **UPW.recv depends on the host.** On internal-4.1.0 it scored 0.900 on a 2.3 GHz cloud Xeon and 0.976
   [0.941, 1.012] (tie) on a 2.1 GHz Xeon with 48 KiB L1d; on the internal-4.2.0 Skylake host it scored 0.966
   [0.87–1.08] (tie) and on the internal-4.3.0 host (2.1 GHz Xeon, 4 cores) 0.913 [0.83–1.01] (win).
-- **Bytes.** XOffset's wire carries spare capacity and free blocks: 1.11–1.37x zpp_bits after zstd-3
+- **Bytes.** XBuffer's wire carries spare capacity and free blocks: 1.11–1.37x zpp_bits after zstd-3
   (shared deltas DP 0.68x / 1.04x vs `zpp_bits_dirty shared`, DC 0.38x / 1.01x vs
   `zpp_bits_dirty shared`), 1.34–1.54x uncompressed between servers (`A`/`B`/`S`/`SD`). Bytes are report
   only; the wire format is not tuned for them.
@@ -89,7 +89,7 @@ receive tiers, from clean and churned sender buffers, against zpp::bits, cista, 
 Buffers and cereal with the published adapters. Cloud Xeon 2.1 GHz (48 KiB L1d, 2 MiB L2 per core),
 GCC 16.2 `-O3`, 31 processes pinned to one core, each cell paired within a process; ratios against the
 strongest rival of the tier, medians; [results](../bench/premises/results/2026-11-25/summary.md) with
-every interval. XOffset runs with its defaults (`XWireEmission::automatic`).
+every interval. XBuffer runs with its defaults (`XWireEmission::automatic`).
 
 Buffer as filled:
 
@@ -155,7 +155,7 @@ is measured on the same final state; the strongest rival is zpp::bits in every c
   scorecard's seed, D cells not run, the same host): trusted tier 15 wins, 0 ties, 0 losses (closest
   UL.recv 0.859 against FlatBuffers without the Verifier and UPW.recv 0.894); FlatBuffers, Protocol
   Buffers and cereal are never the strongest rival except FlatBuffers in UL.recv, and in SD on the
-  checked tier. With every receiver checking (XOffset `reload_verified`, cista `DEEP_CHECK`, the
+  checked tier. With every receiver checking (XBuffer `reload_verified`, cista `DEEP_CHECK`, the
   FlatBuffers Verifier): 14 wins, 1 loss (UL.recv 1.26 against zpp::bits: small orders, see above).
 
 ### Realistic nested RPG character and the CppCon 2024 `Character` (all 8 libraries)
@@ -180,7 +180,7 @@ Host: cloud x86-64 Linux (Intel Xeon Skylake @ 2.19 GHz, 32 KiB L1d / 4 MiB L2 p
 GCC 16.2 `-std=c++26 -freflection -O3 -DNDEBUG`, pinned to CPU 2, medians over 9
 independent processes with randomized library order, compression not timed; includes the
 `2.0.0-preview.3` fast paths for `save_verified`, `XReceiver::load` (`try_v_emplace`
-NRVO + direct `SlotSlab` copy), `load_verified` / `TypedXBuffer::load`, and inline
+NRVO + direct `SlotSlab` copy), `load_verified` / `XBuffer::load`, and inline
 single-word granule validation. Full tables:
 [`bench/cppcon2024/results/2026-11-26-realistic/summary.md`](../bench/cppcon2024/results/2026-11-26-realistic/summary.md)
 and [`classic_summary.md`](../bench/cppcon2024/results/2026-11-26-realistic/classic_summary.md).
@@ -189,9 +189,9 @@ and [`classic_summary.md`](../bench/cppcon2024/results/2026-11-26-realistic/clas
 
 | Library | Varied RPC (trusted) | Fresh session (trusted) | Hop: recv→edit→send (trusted) | Equal-check varied / fresh | Hop (equal-check) | In-place `rw_rich` | Wire, raw / zstd-3 (B) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| XOffset (reserved) | **942** | **1,157** | 6,325 | 4,668 / 4,715 | 10,385 | **509** | 16,256 / 10,850 |
-| XOffset (compacted†) | 1,027 | 1,328 | **1,818** | **3,201** / **3,418** | **3,923** | 509 | 17,224 / 10,969 |
-| XOffset (unreserved) | 1,559 | 1,642 | 2,227 | 5,369 / 5,419 | 6,041 | 509 | 20,872 / 11,407 |
+| XBuffer (reserved) | **942** | **1,157** | 6,325 | 4,668 / 4,715 | 10,385 | **509** | 16,256 / 10,850 |
+| XBuffer (compacted†) | 1,027 | 1,328 | **1,818** | **3,201** / **3,418** | **3,923** | 509 | 17,224 / 10,969 |
+| XBuffer (unreserved) | 1,559 | 1,642 | 2,227 | 5,369 / 5,419 | 6,041 | 509 | 20,872 / 11,407 |
 | cista offset | 11,250 | 11,223 | 13,451 | 46,404 / 44,202 | 49,372 | 836 | 18,450 / 11,218 |
 | cista raw | 12,045 | 11,610 | 13,790 | 41,808 / 38,627 | 43,045 | 721 | 18,450 / 11,190 |
 | zpp::bits | 14,143 | 36,971 | 15,429 | 14,143 / 36,971 | 15,429 | 657\* | 11,860 / 9,834 |
@@ -200,24 +200,24 @@ and [`classic_summary.md`](../bench/cppcon2024/results/2026-11-26-realistic/clas
 | MessagePack | 55,891 | 76,421 | 60,636 | 55,891 / 76,421 | 60,636 | 657\* | 12,515 / 11,036 |
 | Protocol Buffers | 108,441 | 150,721 | 103,785 | 108,441 / 150,721 | 103,785 | 606 | 13,889 / 12,247 |
 
-† `XOffset (compacted)` is the default `save_compact()` / `relayout()` layout (`slack_div = 8`,
+† `XBuffer (compacted)` is the default `save_compact()` / `relayout()` layout (`slack_div = 8`,
 keeping `size / 8 + 1` spare slots per vector >= 8 elements and canonical preorder blocks).
 Exact `reserve(size)` leaves zero headroom in `items`, so inserting a looted item during `Hop`
 doubles the 48-element item map and triggers `XWireEmission::automatic` compaction (`6,325` ns
 vs `1,818` ns with `slack_div = 8` and `2,227` ns on an organic unreserved buffer). \* Shared
 `std` container model.
 
-- **Iso-byte L1d-resident control (`Flat-3KB` → `Rich-3KB`, both fit in 32 KiB L1d)**: XOffset
+- **Iso-byte L1d-resident control (`Flat-3KB` → `Rich-3KB`, both fit in 32 KiB L1d)**: XBuffer
   scales only with wire bytes (`124 → 165` ns, 1.34x for 3,160 → 4,384 B). `zpp::bits` widens
   from 5.8x to **12.0x** same-shape (`1,986` ns), **16.9x** on 16 varied shapes (`3,290` ns),
   and **39.3x** fresh (`11,343` ns); `cista raw/offset` from 10.8–10.9x to **18.2–18.4x**;
   `FlatBuffers` from 11.3x to **45.7x** (`50.5x` varied, `57.0x` fresh).
-- **Strict equal-check tier (`Rich-12KB`, every receiver validates)**: XOffset `reload_verified`
+- **Strict equal-check tier (`Rich-12KB`, every receiver validates)**: XBuffer `reload_verified`
   / `load_verified` leads `zpp::bits` by **3.0–4.4x** on varied reuse (`4,668` / `3,201` ns vs
   `14,143` ns) and **7.8–10.8x** on fresh loads (`4,715` / `3,418` ns vs `36,971` ns),
   `cista DEEP_CHECK` by **8.2–14.5x**, `FlatBuffers + Verifier` by **9.7–19.6x**, and
   `Protocol Buffers` by **23.2–44.1x**.
-- **Read-only zero-copy `view` (`Rich-12KB`, send + view without unpack)**: XOffset **249 ns**
+- **Read-only zero-copy `view` (`Rich-12KB`, send + view without unpack)**: XBuffer **249 ns**
   (`view_admit`) / **1,591 ns** (`view_bounds`) vs `Cap'n Proto` 10,178 ns, `cista`
   10,017–10,143 ns / 38,280–43,395 ns, and `FlatBuffers` 22,654 ns / 33,640 ns (nested table
   construction dominates the sender).
@@ -231,7 +231,7 @@ vs `1,818` ns with `slack_div = 8` and `2,227` ns on an organic unreserved buffe
 
 | Library | Send + receive, reuse / fresh (ns) | Read/write, 2024 / tuned (ns) | Wire, raw / zstd-3 (B) |
 | --- | ---: | ---: | ---: |
-| XOffset | **121** / **231** | **310** / **123** | 3,160 / 3,023 |
+| XBuffer | **121** / **231** | **310** / **123** | 3,160 / 3,023 |
 | zpp::bits | 775 / 2,166 | 675\* / 171\* | 2,916 / 2,926 |
 | FlatBuffers | 1,311 / 2,518 | 675\* / — | 3,680 / 3,128 |
 | cista offset | 1,377 / 1,647 | 597 / 136 | 3,216 / 2,992 |
@@ -257,14 +257,14 @@ is by design.
 ## 3. Memory and relocation tax
 
 - **Memory** (internal-4.3.0, tree `5a54d9d1`, SLG demo cases at M scale, one process per format,
-  `slg_bench --mode proc`, built with every rival as in section 2): xoffset_trusted RSS 538.3 MiB
+  `slg_bench --mode proc`, built with every rival as in section 2): xbuffer_trusted RSS 538.3 MiB
   (peak the same), 0.92x the most frugal rival (Protocol Buffers 583.9 MiB; zpp::bits 595.8,
   FlatBuffers 595.9, cereal 597.6, cista 698.5); page tables 2.25 MiB, 0.42% of RSS. Both memory gates
   hold (RSS at most 1.10x the best rival, page tables at most 1% of RSS);
   [memory.md](../bench/premises/results/2026-11-25/memory.md). internal-4.3.0 and internal-3.6.0 built the same way
   on one host measured 536.3 and 542.8 MiB; the 663.5 MiB published for internal-3.6.0 came from another host
   and build, so compare RSS within one host only.
-- **Relocation tax** (`bench/reloc`, XOffset container ÷ the std container with the same function,
+- **Relocation tax** (`bench/reloc`, XBuffer container ÷ the std container with the same function,
   Mac M4, last measured for internal-3.3.0): 17 of 19 items within 1.05. The two above are `vec.push_back`
   (each stored element recomputes the data pointer) and `set.erase.fresh` against `flat_set` (bounds
   re-check and slot clearing), both about 1.09–1.12.
@@ -285,4 +285,4 @@ Method: [DEVICE_TESTING.md](DEVICE_TESTING.md).
   (`complexity_bench.cpp`) adds 16-shape varied reuse (L2-resident), fresh per-message allocations,
   and mutating server-to-server hops, but does not model multi-GB cold-RAM server working sets. The
   L1 effects of section 2 move with the core's cache sizes.
-- A ratio far below 1 says XOffset leads on this workload, not that the margin holds elsewhere.
+- A ratio far below 1 says XBuffer leads on this workload, not that the margin holds elsewhere.

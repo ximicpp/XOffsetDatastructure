@@ -3,7 +3,7 @@
 
 Invoked through the symlinks cl, link and lib next to this file (CMake's
 cmake/toolchains/msvc-wine-x86_64.cmake points at them). The MSVC tree is
-$XOFFSET_MSVC_ROOT (default /opt/msvc), laid out as a Visual Studio
+$XBUFFER_MSVC_ROOT (default /opt/msvc), laid out as a Visual Studio
 installation: VC/Tools/MSVC/<version> and Windows Kits/10; the newest version
 of each is used.
 
@@ -14,7 +14,7 @@ diagnostics name files the Linux side can open.
 """
 import glob, os, re, subprocess, sys, tempfile
 
-ROOT = os.environ.get("XOFFSET_MSVC_ROOT", "/opt/msvc")
+ROOT = os.environ.get("XBUFFER_MSVC_ROOT", "/opt/msvc")
 TOOL = os.path.basename(sys.argv[0])
 
 

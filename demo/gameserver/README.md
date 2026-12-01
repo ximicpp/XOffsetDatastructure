@@ -1,6 +1,6 @@
 # Game server demo
 
-A multi-process SLG / MMO back end built on XOffset. It shows how the patterns in
+A multi-process SLG / MMO back end built on XBuffer. It shows how the patterns in
 [docs/GAME_SERVER_ARCHITECTURE.md](../../docs/GAME_SERVER_ARCHITECTURE.md) look with real TCP links, several
 logic nodes, Redis as the store, and a load generator that measures them:
 
@@ -15,7 +15,7 @@ logic nodes, Redis as the store, and a load generator that measures them:
                                                               loader threads (claim scripts)   --->
 ```
 
-Everything that crosses a process boundary is XOffset bytes inside a small frame: a client command is the
+Everything that crosses a process boundary is XBuffer bytes inside a small frame: a client command is the
 command's wire, a downlink is a delta, a save is the arena image, a migration is the player's and city's
 images. Nothing is encoded or decoded per field anywhere. On a logic node a command is read where it
 landed in the receive buffer, changed in place, and its delta is written straight into the send buffer:
@@ -70,21 +70,21 @@ that dies loses its players' changes since their last save, migrated or not.
 The common shape of SLG and MMO back ends (cloudwu's Skynet, Pitaya, Nakama, Orleans and Akka based
 services, and the in-house stacks they inspired):
 
-| Concern | Common practice | This demo | XOffset's part |
+| Concern | Common practice | This demo | XBuffer's part |
 | --- | --- | --- | --- |
 | Client connections | Gateway processes hold long-lived TCP (or WebSocket / KCP) connections, length-prefixed frames, never run game logic | `gs_gateway`, one event loop, frames of at most 4 KiB from clients | The gateway forwards the client's command bytes unchanged |
 | Version checks | A protocol version at login; mismatched clients are told to update | The first frame carries the protocol version and the schema hello (`accept_schema_hello`) | Add-only families pass, other generations are refused |
 | Login and reconnect | A ticket from the login service; a session token; a dropped connection may resume within a grace period, then the client gets a full state | An HMAC-SHA-256 ticket the gateway checks without state; `g_login_ok` only once the node has the player; reconnect within 15 s resumes and brings key deltas | A key delta is the full state; the client keeps one receive path |
 | Exactly what happened | Sequence numbers per command, idempotent retries, an answer for every request | `u32 seq` on every command, deduplicated by the node; every command ends in an ack on its delta or a result code | — |
-| Liveness, abuse | Heartbeats, per-session rate limits, frame size caps | Ping every 2 s, closed after 10 s of silence; token bucket per session; length checked before buffering | `XReceiver<XLink::from_client>` (bounds tier, default `XOFFSET_CHECK_UPLINK=1`) checks the structure, game rules the values |
-| Game logic | Entities sharded by id over nodes; inside a node, actors or single-threaded services own entities (no locks) | `gs_logic`: N shard threads, each with its own event loop and its own link from every gateway; one `TypedXBuffer` per entity, owned by one shard; messages between shards are jobs posted to their loops | Commands read in place (`view`), changed in place (proxies, `edit()`), every change touched (`touch`, `touch_set`); no object model to keep in sync with a wire format |
+| Liveness, abuse | Heartbeats, per-session rate limits, frame size caps | Ping every 2 s, closed after 10 s of silence; token bucket per session; length checked before buffering | `XReceiver<XLink::from_client>` (bounds tier, default `XBUFFER_CHECK_UPLINK=1`) checks the structure, game rules the values |
+| Game logic | Entities sharded by id over nodes; inside a node, actors or single-threaded services own entities (no locks) | `gs_logic`: N shard threads, each with its own event loop and its own link from every gateway; one `XBuffer` per entity, owned by one shard; messages between shards are jobs posted to their loops | Commands read in place (`view`), changed in place (proxies, `edit()`), every change touched (`touch`, `touch_set`); no object model to keep in sync with a wire format |
 | Ownership | One owner per entity, decided by a store or a coordinator (Redis, etcd, ZooKeeper); a node that lost an entity must not write it | An owner record per entity in Redis (`gs:owner:<kind>:<id>`), checked by the same Lua script that writes the save; a login goes to the home node, which claims the player or answers `redirect` | — |
 | State to clients | Snapshot on login, then deltas or events; full resync on gaps | Key delta at login and resume; after a command, small deltas for the entities it changed, written straight into the link's send buffer | `try_save_delta_into` a span with `touched_only`: the touched bytes that changed (about 23 B per command here); a digest in Debug and sanitizer builds catches a change nobody touched |
 | Persistence | Redis as the hot store, MySQL / MongoDB as cold storage; one blob per player (often a protobuf blob); dirty flags, periodic write-back, a write on logout | Write-behind thread, pipelined save scripts, dirty entities saved every second and on logout; a backlog that keeps the newest save per entity while Redis is away; a spill file at shutdown | The blob is the arena image (`save_verified_into`), loaded with `reload` at the trusted tier |
 | Cross-server moves | Serialize the player, send it to the target, switch the owner, resync the client; drain a server before a restart | Two-step handoff: `n_migrate` (both images, the source's owner token) -> owner record moved (`transfer`) -> `n_migrate_ack` to the source and `l_moved` to the gateway -> key deltas; the source keeps the player until the ack, and Redis decides when none comes. `POST /drain`, `POST /rebalance` | The images are sent as they are |
 | Cross-entity requests | Messages between actors by id (alliance, mail, trade) | Joining an alliance: player's shard -> alliance's shard (on any node) -> back, by id | — |
 | Scenes and AOI | Grid or cross-linked-list AOI on scene servers, viewport updates | Not repeated here: see shared deltas ([SHARED_DELTA.md](../../docs/SHARED_DELTA.md)) and [`demo/mapstate`](../mapstate/README.md) | Shared deltas per viewport |
-| Hot update | Scripts or config tables reloaded without a restart; rolling upgrades of the servers | Config table as an XOffset image each shard loads; `POST /reload-config` gives every shard the new bytes in turn. A rolling upgrade from `gs_logic_v1` (the previous release's `Player`) to `gs_logic`: drain, stop, start, rebalance, node by node | Add-only schema evolution lets clients and servers update in any order: both releases share links, saves and migrations |
+| Hot update | Scripts or config tables reloaded without a restart; rolling upgrades of the servers | Config table as an XBuffer image each shard loads; `POST /reload-config` gives every shard the new bytes in turn. A rolling upgrade from `gs_logic_v1` (the previous release's `Player`) to `gs_logic`: drain, stop, start, rebalance, node by node | Add-only schema evolution lets clients and servers update in any order: both releases share links, saves and migrations |
 | Client platforms | Engines build Windows, iOS and Android clients, often without exceptions (MSVC `/EHs-c-`, `-fno-exceptions`); the protocol code is shared by the client and the bots | The client core (`client_core.hpp`): protocol, replicas and sequence rules with no socket and no exception; `gs_bot` and `gs_client` (POSIX or Winsock) are built on it; `gs_client` builds with MSVC `/EHs-c-` and plays against the Linux servers | Every entry the client uses reports failures as values (`try_*`, `XStatus` / `XResult`); `edit()` fails softly |
 | Monitoring, load tests | Metrics per process, bots that replay player behavior | Prometheus `/metrics` per process; `gs_bot` with latency percentiles, byte counts, CPU per process; a same-machine A/B script | — |
 
@@ -129,7 +129,7 @@ loader threads)
   any bytes already read, and that shard's loop reads and writes it from then on. Links to and from the
   other nodes (`n_hello`) stay on the IO thread. A link that has not passed the handshake gets no other
   frame through.
-- A shard owns players (with their cities) and alliances, `(id / nodes) % shards`: one `TypedXBuffer`
+- A shard owns players (with their cities) and alliances, `(id / nodes) % shards`: one `XBuffer`
   each, plus a delta baseline per client stream and `last_seq`. A command runs on the shard's thread from
   the receive buffer to the send buffer ([The command path](#the-command-path)).
 - Messages between shards and nodes (alliance joins, migrations) and the answers of the storage threads
@@ -308,7 +308,7 @@ incarnation claimed are refused), and exits with 3: `superseded by a newer incar
 
 Client connections use `u32 length | u8 type | body` (little-endian): every byte counts on a mobile
 link. Server links (gateway to node, node to node) use `u32 length | u8 type | u8 pad | u16 0 | body`
-with the body padded to a multiple of 8, and their fixed fields add up to a multiple of 8, so the XOffset
+with the body padded to a multiple of 8, and their fixed fields add up to a multiple of 8, so the XBuffer
 bytes inside start 8-byte aligned in the receive buffer. The full list is in `include/gs/protocol.hpp`.
 Limits close a connection before its body is buffered: 4 KiB on client connections, 1 MiB on server
 links.
@@ -384,7 +384,7 @@ shard counts are all closed and connected again).
 | A library call fails on a shard (out of memory, a buffer at its limit) | Shards use the `try_*` entry points; a failed save keeps the entity dirty, a failed delta sends key deltas next; a job that throws anyway is logged, counted and dropped | The command's result; the node keeps running |
 
 A player buffer may grow to 128 KiB less the 64-byte slot header, a city to 64 KiB less it: at their
-limit they still fit the slot class below the next (`XOFFSET_SLOT_MAX_BYTES` is 256 KiB), so they stay
+limit they still fit the slot class below the next (`XBUFFER_SLOT_MAX_BYTES` is 256 KiB), so they stay
 in pinned slots inside 4 MiB chunks and never take a memory mapping of their own. A buffer past the slot
 classes gets its own mapping, and Linux allows 65,530 per process by default (`vm.max_map_count`): with
 a 256 KiB player limit (one mapping per player) the node aborted at about 28,500 players. With these
@@ -396,7 +396,7 @@ The demo sources are in the Git repository, not in the release source archive (w
 README); build from a checkout. Linux or macOS, with Redis (`redis-server`, `redis-cli`) installed:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_GAMESERVER_DEMO=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=20 -DXBUFFER_BUILD_GAMESERVER_DEMO=ON
 cmake --build build --target gs_logic gs_logic_v1 gs_gateway gs_bot gs_client gs_client_noexc
 # bots, seconds, commands per second per bot, logic nodes, shards per node
 demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
@@ -426,7 +426,7 @@ and the client core's unit tests with the real MSVC on Linux (`cl.exe` under win
 that `.exe` against the Linux servers in `BIN_DIR`. On Windows itself:
 
 ```sh
-cmake -S . -B build -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_GAMESERVER_DEMO=ON
+cmake -S . -B build -DXBUFFER_CXX_STANDARD=20 -DXBUFFER_BUILD_GAMESERVER_DEMO=ON
 cmake --build build --config Release --target gs_client_noexc
 ```
 
@@ -640,7 +640,7 @@ Only what the four guarantees need is in; these are out, on purpose:
 | Left out | Why |
 | --- | --- |
 | Changes to the library, the wire header or `game_schema.hpp` | Every gap this demo closed was in the application layer: sequence numbers, owner records and tickets live in the frames and in Redis |
-| TLS | Terminated at the load balancer or a proxy in production, independent of XOffset; [Operations](#operations) says where it goes |
+| TLS | Terminated at the load balancer or a proxy in production, independent of XBuffer; [Operations](#operations) says where it goes |
 | Cold storage, Redis availability (Sentinel, Cluster) | Storage operations; the design relies only on Redis's compare-then-write scripts |
 | Moving a dead node's players to other nodes on its own | Needs membership management (an etcd-like service); a supervisor restarts the node, and its players get `retry_later` for those seconds |
 | Alliance migration | Alliances stay on their home node; joins get `retry_later` while it restarts |

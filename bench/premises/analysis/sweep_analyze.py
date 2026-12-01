@@ -2,7 +2,7 @@
 """Analysis of the premises sweep (premises_bench JSONL, one file per process).
 
 usage: sweep_analyze.py RAW_DIR OUT_JSON > tables.md
-Ratios are XOffset ÷ rival, paired within a process (same process, cells shuffled), then
+Ratios are XBuffer ÷ rival, paired within a process (same process, cells shuffled), then
 median over processes with an exact order-statistic 95% CI. Verdict per project rule on the
 median (win < 0.95, tie 0.95-1.05, loss > 1.05); "firm" when the whole CI is in that band.
 """
@@ -23,7 +23,7 @@ SHORT = {"zpp_bits": "zpp", "cista_raw_unchecked": "cista raw U", "cista_offset_
          "flatbuffers_verify": "FB+Verifier", "protobuf": "pb", "cereal": "cereal",
          "flatbuffers_view_noverify": "FB view", "flatbuffers_view_verify": "FB view+Verifier"}
 DIRTS = ["clean", "rw1", "rw100000", "g0.25", "g0.5", "g1", "g2", "g4", "g8"]
-# The same dirty sender after one relayout() (XOffset only): rows of their own, not fit points.
+# The same dirty sender after one relayout() (XBuffer only): rows of their own, not fit points.
 RELAYOUT_DIRTS = ["g8+relayout"]
 CHURNS = ["churn100000", "churn100000+relayout"]   # rivals: churn100000 (same logical state)
 
@@ -105,7 +105,7 @@ def main():
 def size_sections(ns, info, res, zpp_bytes):
     # ---------------- size sweep
     xo_bytes = {s: info[("size", "xo_admit", s, "clean")]["bytes"] for s in SIZES}
-    print("## 1. Size sweep, clean sender: XOffset ÷ rival (median [95% CI] verdict)\n")
+    print("## 1. Size sweep, clean sender: XBuffer ÷ rival (median [95% CI] verdict)\n")
     for tier, xo_fmt, rivals in (("trusted", "xo_admit", TRUSTED), ("checked", "xo_full", CHECKED)):
         print(f"### Tier {tier}: {xo_fmt}\n")
         hdr = "| k | zpp B | XO B | XO zstd | XO ns | " + " | ".join(SHORT[r] for r in rivals) + " | ÷ strongest |"
@@ -139,7 +139,7 @@ def size_sections(ns, info, res, zpp_bytes):
         print(f"| {s} | " + " | ".join(fmt_ns(median(list(ns[("size", f, s, "clean")].values()))) for f in allf) + " |")
     print()
     # cost of full validation relative to admit, and zpp
-    print("### Cost of XOffset's full check: xo_full ÷ xo_admit, and xo_full ÷ zpp_bits\n")
+    print("### Cost of XBuffer's full check: xo_full ÷ xo_admit, and xo_full ÷ zpp_bits\n")
     print("| k | full ÷ admit | full ÷ zpp |")
     print("| --- | --- | --- |")
     for s in SIZES:
@@ -148,7 +148,7 @@ def size_sections(ns, info, res, zpp_bytes):
         print(f"| {s} | {a['median']:.2f} [{a['lo']:.2f}–{a['hi']:.2f}] | {cell(z)} |")
     print()
     # read-only views (report only)
-    print("### Read-only receive (report only): XOffset view ÷ FlatBuffers view\n")
+    print("### Read-only receive (report only): XBuffer view ÷ FlatBuffers view\n")
     print("| k | view admit ÷ FB view | view bounds ÷ FB view+Verifier | view bounds ÷ zpp |")
     print("| --- | --- | --- | --- |")
     res["views"] = {}

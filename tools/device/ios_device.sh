@@ -11,7 +11,7 @@
 #                      (device, default: the only paired iPhone devicectl lists)
 #   --build DIR        build directory (default build/ios-<mode>)
 #   --steps LIST       comma-separated, in this order (default build,info,ctest,corpus,slg,mem):
-#                        build   configure + build with -DXOFFSET_TEST_HOST=ON, sign (device:
+#                        build   configure + build with -DXBUFFER_TEST_HOST=ON, sign (device:
 #                                sign_ios_app.sh with the Apple ID signed in to Xcode)
 #                        info    @info: model, iOS, memory, thermal state
 #                        ctest   the whole CTest suite, one program per app launch
@@ -135,12 +135,12 @@ else
     UDID=${UDID:-booted}
     xcrun simctl list devices booted | grep -q Booted || { echo "no booted simulator" >&2; exit 2; }
     printf 'simulator: %s\n' "$(xcrun simctl list devices | grep -m1 "${UDID/booted/Booted}" | sed 's/^ *//')" > "$OUT/device.txt"
-    TC=ios-simulator.cmake; DEVOPT=-DXOFFSET_IOS_SIM_DEVICE=$UDID
+    TC=ios-simulator.cmake; DEVOPT=-DXBUFFER_IOS_SIM_DEVICE=$UDID
 fi
-APP=$B/bin/Release/xoffset_test_host.app
-[ "$MODE" = local ] && APP=$B/bin/Release/xoffset_test_host
+APP=$B/bin/Release/xbuffer_test_host.app
+[ "$MODE" = local ] && APP=$B/bin/Release/xbuffer_test_host
 SIGNED=$APP
-[ "$MODE" = device ] && SIGNED=$B/signed/xoffset_test_host.app
+[ "$MODE" = device ] && SIGNED=$B/signed/xbuffer_test_host.app
 export XO_HOST_BACKEND=$MODE XO_HOST_DEVICE=$UDID XO_HOST_APP=$SIGNED XO_HOST_STATE=$B/host-state
 [ "$MODE" = device ] && export XO_HOST_INSTALL=1
 host() { python3 "$HOSTRUN" "$@"; }   # host PROGRAM ARGS...: one run in the app
@@ -153,9 +153,9 @@ step_build() {
     log "build ($TC)"
     local fb=()
     [ -n "$FBI" ] && [ -n "$FBG" ] && fb=(-DXO_SLG_FLATBUFFERS_INCLUDE="$FBI" -DXO_SLG_GENERATED="$FBG")
-    cmake -S "$REPO" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 \
-        ${TC:+-DCMAKE_TOOLCHAIN_FILE="$REPO/cmake/toolchains/$TC"} "$DEVOPT" -DXOFFSET_TEST_HOST=ON \
-        -DXOFFSET_BUILD_DEMOS=ON -DMAPDEMO_CLIENT_ONLY=ON ${ZSTD:+-DMAPDEMO_ZSTD_URL=$ZSTD} \
+    cmake -S "$REPO" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=20 \
+        ${TC:+-DCMAKE_TOOLCHAIN_FILE="$REPO/cmake/toolchains/$TC"} "$DEVOPT" -DXBUFFER_TEST_HOST=ON \
+        -DXBUFFER_BUILD_DEMOS=ON -DMAPDEMO_CLIENT_ONLY=ON ${ZSTD:+-DMAPDEMO_ZSTD_URL=$ZSTD} \
         ${fb[@]+"${fb[@]}"} ${EXTRA[@]+"${EXTRA[@]}"} > "$OUT/configure.log" 2>&1 \
         && cmake --build "$B" -j "$JOBS" -- -k 0 > "$OUT/build.log" 2>&1 \
         || { bad build "configure.log, build.log ($(grep -c '^FAILED:' "$OUT/build.log" 2>/dev/null) targets failed; -k 0 builds the rest)"; return 1; }
@@ -198,7 +198,7 @@ step_slg() {
     local d=$OUT/slg i e
     mkdir -p "$d"
     local cap=()
-    [ "$SLG_CAP" != 0 ] && cap=(SLG_XOFFSET_CAP_MIB="$SLG_CAP")
+    [ "$SLG_CAP" != 0 ] && cap=(SLG_XBUFFER_CAP_MIB="$SLG_CAP")
     env ${cap[@]+"${cap[@]}"} python3 "$HOSTRUN" "$BIN/xo_slg_bench" --mode verify --scale S > "$d/verify.log" 2>&1 \
         || { bad slg "verify failed (slg/verify.log)"; return; }
     for i in $(seq 1 "$SLG_RUNS"); do

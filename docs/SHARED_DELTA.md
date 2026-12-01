@@ -12,11 +12,11 @@ payload offsets, applied to a copy with the sender's layout (one baseline per
 receiver). Use it for a player's own state and between servers that keep a
 replica; use shared deltas for views of a shared world.
 
-Headers: `xoffset_shared_publisher.hpp` (the publisher: per-connection
-state and one message per connection and tick), `xoffset_shared_delta.hpp`
-(the record codec and the low-level writer) and `xoffset_receiver.hpp`
+Headers: `xbuffer_shared_publisher.hpp` (the publisher: per-connection
+state and one message per connection and tick), `xbuffer_shared_delta.hpp`
+(the record codec and the low-level writer) and `xbuffer_receiver.hpp`
 (`XReceiver::apply_sync`). Both schema backends (C++26 reflection, C++20
-`XOFFSET_RECORD` field lists) and builds without exceptions. Example:
+`XBUFFER_RECORD` field lists) and builds without exceptions. Example:
 `examples/shared_delta.cpp`.
 
 ## 1. Use
@@ -30,8 +30,8 @@ The application keeps its world and says, per connection and message, which
 entities leave, stay and enter.
 
 ```cpp
-#include "xoffset_shared_publisher.hpp"
-namespace xs = XOffsetDatastructure::xsync;
+#include "xbuffer_shared_publisher.hpp"
+namespace xs = xbuffer::xsync;
 
 using Conn = xs::XSyncConn<xs::XSyncFreeSlots<kUnit, 48>, xs::XSyncFreeSlots<kMarch, 64>>;
 static_assert(sizeof(Conn) == 128);                    // the hot part: version and free-slot stacks
@@ -82,7 +82,7 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
   passes it to its slow paths by value). Methods per table kind are listed
   in the header.
 
-Four contracts (`XOFFSET_SYNC_CHECKS`, on by default without `NDEBUG`,
+Four contracts (`XBUFFER_SYNC_CHECKS`, on by default without `NDEBUG`,
 checks each of them and every slot; release builds check the first):
 
 1. `publish` for the tick before its first message.
@@ -106,7 +106,7 @@ a change op from the entity's dirty members, and a whole op for clients the
 entity enters. Then one `XSyncWriter` per client copies the ops it needs.
 
 ```cpp
-namespace xs = XOffsetDatastructure::xsync;
+namespace xs = xbuffer::xsync;
 enum : unsigned { kHead = 0, kUnit = 1 };          // table numbers, fixed by the protocol
 using UB = xs::XRecordBody<Unit>;
 
@@ -170,7 +170,7 @@ and a receiver built for the link.
 struct ViewTarget {
     using tables = std::tuple<Head, Unit>;           // table K's record type; table 0 is the root
     template <unsigned K> static constexpr bool keyed = K == kUnit;   // units enter and leave
-    XBuffer* buf;                                    // the client's view
+    XUntypedBuffer* buf;                                    // the client's view
     std::vector<bool> held;                          // slot held
 
     View& v() { return buf->root<View>(); }
@@ -193,7 +193,7 @@ struct ViewTarget {
     }
 };
 
-XReceiver<XLink::from_server> rx(XBuffer::maximum_capacity(1 << 20));
+XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
 xs::XSyncCursor cursor;                              // which stream and version the view holds
 ViewTarget t{&view};
 if (xs::is_key(msg)) empty_units(t);                 // a key message enters every entry
@@ -298,7 +298,7 @@ container:= XString: u32 length, bytes | XVector<E>: u32 count, count * sizeof(E
 trusts (server to server, server to client over TLS or an internal network;
 the trust model of [USER_GUIDE.md](USER_GUIDE.md) section 8). Bodies that are
 not the sender's may be read past their end and may write any byte of a
-record. Under `XOFFSET_FORCE_FULL_CHECK=1` (builds without `NDEBUG`, ASan
+record. Under `XBUFFER_FORCE_FULL_CHECK=1` (builds without `NDEBUG`, ASan
 and TSan builds by default) `admit` runs the full check.
 
 Errors (`XStatus::code()`): `bad_magic`, `truncated` (shorter than its head
@@ -357,5 +357,5 @@ zpp_bits sender of the same cases. CHANGELOG.md has the measured ratios.
 - Compression: messages are small and sent as they are; a transport can
   compress them (the bench counts zstd-3 bytes).
 - A receiver that is not a target: the bench's and the example's targets are
-  slots in an XBuffer view, but any storage that gives a stable reference per
+  slots in an XUntypedBuffer view, but any storage that gives a stable reference per
   entry works.

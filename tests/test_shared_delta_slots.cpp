@@ -4,7 +4,7 @@
 // 32 bits (0, 0x80000000, 0xFFFFFFFF, ids whose hashes collide), growth,
 // clear, and that every slot given out is below size() and held by one id.
 // No exception of its own: also built as test_shared_delta_slots_noexc.
-#include "xoffset_shared_delta.hpp"
+#include "xbuffer_shared_delta.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace {
-namespace xs = XOffsetDatastructure::xsync;
+namespace xs = xbuffer::xsync;
 
 [[noreturn]] void fail(const char* what, long step) {
     std::fprintf(stderr, "test_shared_delta_slots: %s (step %ld)\n", what, step);

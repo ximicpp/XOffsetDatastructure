@@ -7,8 +7,8 @@ and clients together ([DEPLOYMENT.md](DEPLOYMENT.md) section 2). The library has
 write byte-identical wires:
 
 - **C++26** (servers): P2996 reflection describes each record. Needs GCC 16+ or the P2996 Clang.
-- **C++20 / C++23** (clients): each record has one `XOFFSET_RECORD` field list
-  (`-DXOFFSET_CXX_STANDARD=20|23`), so native client compilers build it. In a C++26 build the same list
+- **C++20 / C++23** (clients): each record has one `XBUFFER_RECORD` field list
+  (`-DXBUFFER_CXX_STANDARD=20|23`), so native client compilers build it. In a C++26 build the same list
   is checked against reflection.
 
 NDK Clang, MSVC, clang-cl and Apple clang have no reflection, so Android, Windows and iOS clients use
@@ -36,8 +36,8 @@ for clang-cl.
 | Windows x64 | MSVC 19.44 (VS 2022 17.14), `/MT` | C++20, C++23 | `cmake/toolchains/msvc-wine-x86_64.cmake`, CTest under wine |
 | Windows x64 | clang-cl 19 with the same STL and SDK | C++20 | `cmake/toolchains/clang-cl-x86_64.cmake`, CTest under wine |
 | Windows x64 | MinGW-w64 GCC 13.2, `-static` | C++20 | CTest under wine |
-| macOS arm64 | Apple clang 21, deployment target macOS 12.0+ (`XOFFSET_USE_PMR=0` below 14.0) | C++20, C++23 | Native on a Mac, `tools/native_targets.sh macos` |
-| iOS simulator | Apple clang 21, deployment target iOS 15.0+ (`XOFFSET_USE_PMR=0` below 17.0) | C++20 | `ios-simulator.cmake`, CTest via `simctl spawn` |
+| macOS arm64 | Apple clang 21, deployment target macOS 12.0+ (`XBUFFER_USE_PMR=0` below 14.0) | C++20, C++23 | Native on a Mac, `tools/native_targets.sh macos` |
+| iOS simulator | Apple clang 21, deployment target iOS 15.0+ (`XBUFFER_USE_PMR=0` below 17.0) | C++20 | `ios-simulator.cmake`, CTest via `simctl spawn` |
 | Linux x86-64 | GCC 13 / 16, Clang 18, P2996 Clang | C++20, C++23 | Matrix and ASan columns of `tools/local_validate.sh` |
 
 On every target the full CTest passes (including the no-exception `*_noexc` programs) and the corpus
@@ -47,7 +47,7 @@ and macOS machines, and an iPhone 15 Pro Max passed CTest and the corpus; eviden
 [DEVICE_TESTING.md](DEVICE_TESTING.md).
 
 **Lower Apple minimums (fec8450) and real-device Wire 3.0 checks (2026-11-24).** Builds for macOS 12.0
-and iOS 14.0 automatically set `XOFFSET_USE_PMR=0` (header-only `XMemoryResource`, zero `std::pmr`
+and iOS 14.0 automatically set `XBUFFER_USE_PMR=0` (header-only `XMemoryResource`, zero `std::pmr`
 imports):
 
 - **macOS 12.0 & iOS 14.0 simulator (main `91df69a`)**: `tools/native_targets.sh macos` at deployment
@@ -55,12 +55,12 @@ imports):
   test binary records minimum OS 12.0 / 14.0 and imports no `std::pmr` symbol.
 - **Physical Android 11 arm64-v8a & iPhone 15 Pro Max arm64 (main `c304e1f7`)**:
   - Xiaomi `M2102K1C` (Android 11 / API 30, 4 KB page size, NDK `27.0.12077973` Clang 18.0.1, zero
-    submodules): C++20 (`PMR=1`) full CTest **206/206** passed; C++23 (`XOFFSET_USE_PMR=0`) key suite
+    submodules): C++20 (`PMR=1`) full CTest **206/206** passed; C++23 (`XBUFFER_USE_PMR=0`) key suite
     **9/9** passed; `xo_slg_bench --mode verify --scale S` passed; `xo_mem_probe` (`--single` 2047 MiB,
     `--va 64 256` = 16 GiB VA, `--va 1024 64` = 64 GiB VA) passed; `test_v2_fuzz 10000 20261124` 0
     inconsistencies.
   - iPhone 15 Pro Max (`iPhone16,2`, iOS `26.6.2`, 16 KB page size, AppleClang 21, `ios-device.cmake`,
-    `minos 14.0`, automatic `XOFFSET_USE_PMR=0`, 0 `std::pmr` undefined symbols): resident test host full
+    `minos 14.0`, automatic `XBUFFER_USE_PMR=0`, 0 `std::pmr` undefined symbols): resident test host full
     CTest **207/207** passed; `xo_slg_bench --mode verify --scale S` passed; `test_v2_fuzz 10000 20261124`
     0 inconsistencies; default-entitlement `xo_mem_probe` measured `--single` 2047 MiB, `--va 1024` 3
     buffers (3.0 GiB VA), `--va 64` 56 buffers (3.5 GiB VA, clean refusal beyond budget).
@@ -82,19 +82,19 @@ build failure. The rows above measured at `minos 14.0` are kept as dated history
 ### Notes per target
 
 - **Android**: test builds default to API 28 (failure injection uses `aligned_alloc`); the library does
-  not need it. Without KVM only fully static programs run, so `XOFFSET_ANDROID_QEMU=ON` adds `-static`.
+  not need it. Without KVM only fully static programs run, so `XBUFFER_ANDROID_QEMU=ON` adds `-static`.
   bionic allocates thread destructor nodes with `operator new`, so tests that replace it see one extra
   allocation the first time a thread uses a cache.
-- **MSVC, clang-cl**: `XOFFSET_RECORD` needs `/Zc:preprocessor` (the CMake target adds it). The library
+- **MSVC, clang-cl**: `XBUFFER_RECORD` needs `/Zc:preprocessor` (the CMake target adds it). The library
   defines `WIN32_LEAN_AND_MEAN` and `NOMINMAX` around `<windows.h>` unless you did; `near` and `far`
   are still macros. MSVC ignores `[[no_unique_address]]`, so do not use it in shared types: the layout
   differs from GCC/Clang and a pin fails. Sources build with `/utf-8`.
 - **MinGW GCC**: emulated TLS breaks the per-thread caches at thread exit, so they are off
-  (`XOFFSET_THREAD_CACHES=0`).
+  (`XBUFFER_THREAD_CACHES=0`).
 - **macOS / iOS**: Apple's system libc++ exports `std::pmr` only from macOS 14 / iOS 17. On lower
-  deployment targets (macOS 12+ / iOS 15+), `XOFFSET_USE_PMR` automatically defaults to `0` and uses
+  deployment targets (macOS 12+ / iOS 15+), `XBUFFER_USE_PMR` automatically defaults to `0` and uses
   the header-only `XMemoryResource` backed by global `operator new/delete` with no `<memory_resource>`
-  dependency (setting `-DXOFFSET_USE_PMR=1` on older Apple targets remains a compile error).
+  dependency (setting `-DXBUFFER_USE_PMR=1` on older Apple targets remains a compile error).
 - **Windows checkouts**: set `core.autocrlf false` and `core.eol lf` before checkout, or the dependency
   lock check fails on CRLF files.
 
@@ -125,11 +125,11 @@ big-endian support is deferred with a decided approach ([ROADMAP.md](ROADMAP.md)
 
 ## Running on phones: the test host
 
-`-DXOFFSET_TEST_HOST=ON` builds every test, demo client and measurement program as a shared library
-(`cmake/XOffsetTestHost.cmake`) run by a host: an iOS app (`tools/test_host/host_ios.mm`) or a
+`-DXBUFFER_TEST_HOST=ON` builds every test, demo client and measurement program as a shared library
+(`cmake/XBufferTestHost.cmake`) run by a host: an iOS app (`tools/test_host/host_ios.mm`) or a
 command-line host elsewhere. On devices the host stays resident (`XO_HOST_SERVE=0` runs one program per
 launch) and the computer sends programs in one by one. Program libraries share one owner table
-(`XOFFSET_OWNER_MAP_SHARED`); when less than `XO_HOST_HEADROOM_MIB` (default 2048) MiB of address space
+(`XBUFFER_OWNER_MAP_SHARED`); when less than `XO_HOST_HEADROOM_MIB` (default 2048) MiB of address space
 is left, the host writes its results and exits, and the runner restarts it.
 
 `tools/test_host/xo_host_run.py` installs, launches, transfers files and collects results:

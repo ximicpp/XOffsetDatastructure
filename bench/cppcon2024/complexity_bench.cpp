@@ -1,12 +1,12 @@
 // Iso-byte structural complexity benchmark across all 8 CppCon 2024 libraries:
 //   - Flat-3KB  : Original 2024 Character (~3.0 KB, ~80% flat POD vectors, 14 containers, depth 2)
-//   - Rich-3KB  : Nested game Character (~3.1 KB zpp / ~4.4 KB XOffset, 107 containers, depth 4, L1d-resident)
+//   - Rich-3KB  : Nested game Character (~3.1 KB zpp / ~4.4 KB XBuffer, 107 containers, depth 4, L1d-resident)
 //   - Flat-12KB : 2024 Character scaled k=4 (~11.5 KB, ~82% flat POD vectors, 38 containers, depth 2)
-//   - Rich-12KB : Commercial nested Character (~11.9 KB zpp / ~16.3 KB XOffset, 373 containers, depth 4)
+//   - Rich-12KB : Commercial nested Character (~11.9 KB zpp / ~16.3 KB XBuffer, 373 containers, depth 4)
 // Compares trusted_reuse, varied_reuse (16 shapes, fits in L2), checked_reuse, fresh, send/recv split, and view.
 
-#include "xoffsetdatastructure.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer.hpp"
+#include "xbuffer_receiver.hpp"
 
 #define MSGPACK_NO_BOOST 1
 #include <msgpack.hpp>
@@ -41,7 +41,7 @@
 #include <vector>
 
 using namespace cc24;
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // ======================== Flat Cista models ========================
 #define CC24_CISTA_FLAT(NS) \
@@ -58,7 +58,7 @@ using namespace XOffsetDatastructure;
 CC24_CISTA_FLAT(raw)
 CC24_CISTA_FLAT(offset)
 
-// ======================== Rich models (std / XOffset / cista) ========================
+// ======================== Rich models (std / XBuffer / cista) ========================
 namespace rich_std {
 struct Position { float x, y, z; };
 struct Affix { uint32_t attr_id; float value; };
@@ -88,7 +88,7 @@ struct RichCharacter {
 }  // namespace rich_std
 
 namespace xo_rich {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 struct Position { float x, y, z; };
 struct Affix { uint32_t attr_id; float value; };
 struct Gem { uint32_t id; uint32_t tier; XString name; XVector<Affix> bonuses; };
@@ -116,18 +116,18 @@ struct RichCharacter {
 };
 }  // namespace xo_rich
 
-XOFFSET_RECORD(xo_rich::Position, x, y, z)
-XOFFSET_RECORD(xo_rich::Affix, attr_id, value)
-XOFFSET_RECORD(xo_rich::Gem, id, tier, name, bonuses)
-XOFFSET_RECORD(xo_rich::RichItem, id, number, uuid, timestamp, name, affixes, flags)
-XOFFSET_RECORD(xo_rich::RichEquip, id, number, uuid, timestamp, level, name, creator, attributes, gems)
-XOFFSET_RECORD(xo_rich::SkillEffect, effect_id, magnitude, duration, tag)
-XOFFSET_RECORD(xo_rich::RichSkill, id, level, cooldown_ms, name, effects)
-XOFFSET_RECORD(xo_rich::QuestObjective, target_id, current, required, desc)
-XOFFSET_RECORD(xo_rich::Quest, quest_id, status, accepted_at, title, objectives)
-XOFFSET_RECORD(xo_rich::RichCharacter, id, name, guild_name, title, level, healthpoint, manapoint, speed, pos,
+XBUFFER_RECORD(xo_rich::Position, x, y, z)
+XBUFFER_RECORD(xo_rich::Affix, attr_id, value)
+XBUFFER_RECORD(xo_rich::Gem, id, tier, name, bonuses)
+XBUFFER_RECORD(xo_rich::RichItem, id, number, uuid, timestamp, name, affixes, flags)
+XBUFFER_RECORD(xo_rich::RichEquip, id, number, uuid, timestamp, level, name, creator, attributes, gems)
+XBUFFER_RECORD(xo_rich::SkillEffect, effect_id, magnitude, duration, tag)
+XBUFFER_RECORD(xo_rich::RichSkill, id, level, cooldown_ms, name, effects)
+XBUFFER_RECORD(xo_rich::QuestObjective, target_id, current, required, desc)
+XBUFFER_RECORD(xo_rich::Quest, quest_id, status, accepted_at, title, objectives)
+XBUFFER_RECORD(xo_rich::RichCharacter, id, name, guild_name, title, level, healthpoint, manapoint, speed, pos,
                items, path, attributes, equips, skills, quests)
-XOFFSET_REGISTER_SCHEMA_NAME(xo_rich::RichCharacter, "bench.cppcon2024.RichCharacter")
+XBUFFER_REGISTER_SCHEMA_NAME(xo_rich::RichCharacter, "bench.cppcon2024.RichCharacter")
 
 #define CC24_CISTA_RICH(NS) \
   namespace cista_rich_##NS { \
@@ -1332,34 +1332,34 @@ static uint64_t mutate_rich_rw_tick_pb(protobuf_rich::RichCharacter& m, uint64_t
 static void run_flat_workload(const char* tag, size_t k, std::mt19937_64& rng) {
   const stdm::Character src_std = make_flat_scaled(k);
   const uint64_t want = checksum(src_std);
-  const auto cap = XBuffer::maximum_capacity(1 << 24);
+  const auto cap = XUntypedBuffer::maximum_capacity(1 << 24);
   std::vector<std::function<void()>> tasks;
 
-  // XOffset
+  // XBuffer
   tasks.push_back([&] {
     using C = xo::Character;
-    auto src = TypedXBuffer<C>::create(64 * 1024, cap);
+    auto src = XBuffer<C>::create(64 * 1024, cap);
     src.edit([&](C& r) { xo::fill(r, src_std); });
     std::string w0 = src.save_verified();
     XReceiver<XLink::server_peer> rx(cap);
-    auto held = TypedXBuffer<C>::load(w0, cap);
+    auto held = XBuffer<C>::load(w0, cap);
     expect(tag, checksum(held.plain_root()), want);
     std::string w = w0;
-    put(tag, "wire_raw", "XOffset", double(w0.size()));
-    put(tag, "wire_zstd3", "XOffset", double(zstd3(w0.data(), w0.size())));
-    put(tag, "trusted_reuse", "XOffset", time_op([&](size_t) {
+    put(tag, "wire_raw", "XBuffer", double(w0.size()));
+    put(tag, "wire_zstd3", "XBuffer", double(zstd3(w0.data(), w0.size())));
+    put(tag, "trusted_reuse", "XBuffer", time_op([&](size_t) {
       src.save_verified_into(w); if (!rx.reload(held, w)) throw std::runtime_error("xo");
       return touch_flat(held.plain_root());
     }));
-    put(tag, "checked_reuse", "XOffset", time_op([&](size_t) {
+    put(tag, "checked_reuse", "XBuffer", time_op([&](size_t) {
       src.save_verified_into(w); held.reload_verified(w); if (!held.ok()) throw std::runtime_error("xof");
       return touch_flat(held.plain_root());
     }));
-    put(tag, "fresh_trusted", "XOffset", time_op([&](size_t) {
+    put(tag, "fresh_trusted", "XBuffer", time_op([&](size_t) {
       std::string wf = src.save_verified(); auto r = rx.load<C>(wf); return touch_flat(r->root<C>());
     }));
-    put(tag, "fresh_checked", "XOffset", time_op([&](size_t) {
-      std::string wf = src.save_verified(); auto r = TypedXBuffer<C>::load(wf, cap); return touch_flat(r.plain_root());
+    put(tag, "fresh_checked", "XBuffer", time_op([&](size_t) {
+      std::string wf = src.save_verified(); auto r = XBuffer<C>::load(wf, cap); return touch_flat(r.plain_root());
     }));
   });
 
@@ -1536,19 +1536,19 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
     want_hop0 = checksum_rich(tmp);
   }
 
-  const auto cap = XBuffer::maximum_capacity(1 << 24);
+  const auto cap = XUntypedBuffer::maximum_capacity(1 << 24);
   std::vector<std::function<void()>> tasks;
 
-  // XOffset (reserved = best-practice fill; also reports compacted & unreserved)
+  // XBuffer (reserved = best-practice fill; also reports compacted & unreserved)
   tasks.push_back([&] {
     using C = xo_rich::RichCharacter;
     auto mk = [&](const rich_std::RichCharacter& ch, bool do_reserve, bool do_compact) {
-      auto b = TypedXBuffer<C>::create(128 * 1024, cap);
+      auto b = XBuffer<C>::create(128 * 1024, cap);
       b.edit([&](C& r) { fill_xo_rich(r, ch, do_reserve); });
       if (!b.ok()) throw std::runtime_error("xo rich fill");
       if (do_compact) {
         std::string cw = b.save_compact();
-        return TypedXBuffer<C>::load(cw, cap);
+        return XBuffer<C>::load(cw, cap);
       }
       return b;
     };
@@ -1557,7 +1557,7 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
       std::string w0 = src.save_verified();
       XReceiver<XLink::server_peer> rx(cap);
       XReceiver<XLink::from_client> rxc(cap);
-      auto held = TypedXBuffer<C>::load(w0, cap);
+      auto held = XBuffer<C>::load(w0, cap);
       expect(label, checksum_rich(held.plain_root()), want);
       std::string w = w0;
       put(tag, "wire_raw", label, double(w0.size()));
@@ -1586,7 +1586,7 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
         std::string wf = src.save_verified(); auto r = rx.load<C>(wf); return touch_rich(r->root<C>());
       }));
       put(tag, "fresh_checked", label, time_op([&](size_t) {
-        std::string wf = src.save_verified(); auto r = TypedXBuffer<C>::load(wf, cap); return touch_rich(r.plain_root());
+        std::string wf = src.save_verified(); auto r = XBuffer<C>::load(wf, cap); return touch_rich(r.plain_root());
       }));
       if (full_suite) {
         put(tag, "view_admit", label, time_op([&](size_t) {
@@ -1604,7 +1604,7 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
         }));
         expect("xo_rw_rich", checksum_rich(rw_buf.plain_root()), want);
       }
-      std::vector<TypedXBuffer<C>> vxo; vxo.reserve(kVaried);
+      std::vector<XBuffer<C>> vxo; vxo.reserve(kVaried);
       std::vector<std::string> vwires; vwires.reserve(kVaried);
       for (const auto& ch : varied_std) {
         vxo.push_back(mk(ch, do_reserve, do_compact));
@@ -1622,13 +1622,13 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
       }));
       // Server-to-server hop: receive varied player -> gameplay mutate -> send on
       {
-        auto held_hop = TypedXBuffer<C>(64 * 1024, cap.with_growth(XGrowPolicy::Automatic));
+        auto held_hop = XBuffer<C>(64 * 1024, cap.with_growth(XGrowPolicy::Automatic));
         std::string w_out;
         if (!rx.reload(held_hop, vwires[0])) throw std::runtime_error("xo hop check");
         held_hop.edit([&](C& r) { mutate_rich_hop(r, 0, erase_keys[0]); });
         if (!held_hop.ok()) throw std::runtime_error("xo hop edit");
         held_hop.save_verified_into(w_out);
-        auto check_buf = TypedXBuffer<C>::load(w_out, cap);
+        auto check_buf = XBuffer<C>::load(w_out, cap);
         expect("xo_hop", checksum_rich(check_buf.plain_root()), want_hop0);
 
         put(tag, "hop_trusted", label, time_op([&](size_t i) {
@@ -1652,9 +1652,9 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
         }));
       }
     };
-    run_xo_variant("XOffset", true, false, true);
-    run_xo_variant("XOffset (compacted)", true, true, false);
-    run_xo_variant("XOffset (unreserved)", false, false, false);
+    run_xo_variant("XBuffer", true, false, true);
+    run_xo_variant("XBuffer (compacted)", true, true, false);
+    run_xo_variant("XBuffer (unreserved)", false, false, false);
   });
 
   // zpp::bits (also measures shared std rw_rich)

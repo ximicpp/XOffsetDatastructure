@@ -56,7 +56,7 @@ class DiagnosticEvidenceTests(unittest.TestCase):
             (out / variant / "source").mkdir(parents=True)
             for target in ("diag", "fragment_diag", "trace_diag", "micro", "fragment", "trace"):
                 (out / variant / target).write_text("inert " + variant + " " + target)
-            for name in ("xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp"):
+            for name in ("xbuffer.hpp", "xbuffer_virtual_memory.hpp"):
                 (out / variant / "source" / name).write_text("frozen " + variant + " " + name)
         shutil.copy2(TOOLS / "run_vm_allocator.py", out / "runner.py")
         R.write(out / "prepared.json", {
@@ -353,7 +353,7 @@ class DiagnosticEvidenceTests(unittest.TestCase):
             COLLECTOR.compare_timing(diagnostic, records[:-1])
 
     def test_each_pristine_candidate_header_must_match_timing_source(self) -> None:
-        for name in ("xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp"):
+        for name in ("xbuffer.hpp", "xbuffer_virtual_memory.hpp"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
                 self.root = Path(temp)
                 diagnostic, records = self.comparison_fixture(changed_header=name)

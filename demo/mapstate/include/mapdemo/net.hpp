@@ -3,7 +3,7 @@
 // owned by the common-library thread.
 //
 // Frame = 24-byte FrameHeader (little endian) + payload. State payloads are
-// XOffset wires (save_verified / save_compact output, a ViewSnapshot
+// XBuffer wires (save_verified / save_compact output, a ViewSnapshot
 // optionally zstd-compressed, see codec.hpp); control payloads are raw bytes.
 // Receivers check magic, direction (allowed types) and the per-type length
 // limit BEFORE allocating the payload buffer.

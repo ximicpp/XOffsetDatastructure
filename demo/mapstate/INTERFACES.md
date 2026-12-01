@@ -20,7 +20,7 @@ a fourth `--evil` case and cross-run digest comparison.
 End-to-end iteration (10-27, branch `claude/mapdemo-e2e-20261027` from
 next_cpp26 395108b, one thread): Linux A and B serve clients built for other
 platforms. The schema drops its filler fields for the V2.1 wire and is
-declared with `XOFFSET_RECORD` field lists, so the client builds as C++20
+declared with `XBUFFER_RECORD` field lists, so the client builds as C++20
 (MinGW, MSVC, Android NDK, iOS Simulator) while A and B keep C++26
 reflection; the network layer runs on Winsock too; snapshots travel dense,
 compact or zstd-compressed (`codec.hpp`); the client gains `--self-check`
@@ -60,10 +60,10 @@ into `include/mapdemo/schema_v1.hpp` (namespace `mapdemo_v1`, generated,
 never edited) and `schema.lock`; since 11-25 its `ViewSnapshot` ends in
 `XSpare<8> spare`, the bytes a release reserves for later fields. Version 2
 (`schema.hpp`) takes `scene_units` from those bytes and keeps `XSpare<4>`;
-`XOFFSET_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v1::ViewSnapshot)`
+`XBUFFER_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v1::ViewSnapshot)`
 checks at compile time that it only added a field, so both versions have one
 fingerprint and the same bytes. Both ends use the library's handshake
-(`xoffset_handshake.hpp`): `Hello` and `HelloAck` carry an `XSchemaHello` /
+(`xbuffer_handshake.hpp`): `Hello` and `HelloAck` carry an `XSchemaHello` /
 `XSchemaHelloAck` wire instead of the fixed schema hashes.
 `mapdemo_client_v1` is the same client sources built with `include_v1/`
 first on the include path, so it sees the frozen version-1 types; A answers
@@ -93,7 +93,7 @@ Frozen headers (`schema.hpp`, `std_model.hpp`, `rules.hpp`, `net.hpp`,
 (through the coordinator); additive helpers are fine. A change to a root
 type in `schema.hpp` is a new schema version: freeze the released one first
 (section 2) and only add fields in its `XSpare` bytes, declared with
-`XOFFSET_SCHEMA_FAMILY`, so `mapdemo_schema_freeze check` keeps passing and
+`XBUFFER_SCHEMA_FAMILY`, so `mapdemo_schema_freeze check` keeps passing and
 clients of the released version keep working. Any other change starts a new
 generation, which A refuses to clients of the old one.
 
@@ -104,14 +104,14 @@ needs it to run), then `rules_impl.hpp`, `metrics.cpp`, `checks.cpp`, `selftest.
 
 - Cloud: GCC 16 docker (`mirror.gcr.io/library/gcc:16`, start `dockerd` by hand,
   pinned CMake from `tools/prepare_vm_cmake.py`); configure the repo with
-  `-DXOFFSET_BUILD_DEMOS=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF`.
+  `-DXBUFFER_BUILD_DEMOS=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF`.
   Binaries land in `<build>/bin/<Config>/` and must run inside the container.
 - Mac: clang-p2996 d77eff1, same options, plus `-DCMAKE_PREFIX_PATH=<raylib 5.5 prefix>`
   for the window client (design section 9).
-- Client targets: `-DMAPDEMO_CLIENT_ONLY=ON -DXOFFSET_CXX_STANDARD=20` with a
+- Client targets: `-DMAPDEMO_CLIENT_ONLY=ON -DXBUFFER_CXX_STANDARD=20` with a
   toolchain file from `cmake/toolchains/` (MinGW-w64, Android arm64, iOS
   Simulator) or a native compiler (MSVC, Apple Clang); the schema then comes
-  from the `XOFFSET_RECORD` field lists, which C++26 builds check against
+  from the `XBUFFER_RECORD` field lists, which C++26 builds check against
   reflection. The handshake's schema fingerprints are the same in both builds.
 - `mapdemo_client_v1` (`-DMAPDEMO_V1_CLIENT=ON`, the default): the client
   sources compiled against `include_v1/mapdemo/schema.hpp`, which takes the
@@ -126,7 +126,7 @@ needs it to run), then `rules_impl.hpp`, `metrics.cpp`, `checks.cpp`, `selftest.
 - zstd 1.5.7 is built from its release tarball (SHA-256 pinned;
   `-DMAPDEMO_ZSTD_URL=<local copy>` builds offline; `-DMAPDEMO_WITH_ZSTD=OFF`
   leaves dense and compact only, and the raw event encoding).
-- With zstd, `contrib/zstd_dict/xoffset_zstd_dict.cpp` is compiled into the
+- With zstd, `contrib/zstd_dict/xbuffer_zstd_dict.cpp` is compiled into the
   common library, and configure turns `dict/unit_event_v1.xozd` into a C++
   array (`file(READ ... HEX)`, no host tool, so cross builds need nothing
   extra). Without that file the dictionary encodings are unavailable.
@@ -179,7 +179,7 @@ mapdemo_schema_freeze freeze VERSION NAMESPACE HEADER LOCK | check LOCK
   snapshot encoding asked for in every `ViewReq`; `cycle` takes
   `request_id % 3` (dense, compact, zstd), so one run covers all three.
   `delta` (added 11-05, 3.4): A sends only the bytes that differ from the
-  snapshot this client holds (`xoffset_delta.hpp`, docs/DELTA_SYNC.md), and
+  snapshot this client holds (`xbuffer_delta.hpp`, docs/DELTA_SYNC.md), and
   the client patches its buffer in place through
   `XReceiver<XLink::from_server>` (a trusted link: the delta's framing and
   the root are checked, not every offset). The first delta is a key delta;
@@ -190,7 +190,7 @@ mapdemo_schema_freeze freeze VERSION NAMESPACE HEADER LOCK | check LOCK
   file instead of the built-in dictionary (it must be bound to `UnitEvent`).
   A `--events-dump DIR`: appends every event wire A builds to
   `DIR/events.bin` (u64 little-endian length + wire), the training input of
-  `xoffset_zstd_dict train ... records:DIR/events.bin`.
+  `xbuffer_zstd_dict train ... records:DIR/events.bin`.
 - Client `--events` (default `off`): after the `Catalog` the client sends
   `Subscribe` with this mode and its dictionary id, waits for `SubscribeOk`,
   then takes `Events` frames between snapshots. `cycle` lets A rotate the
@@ -229,7 +229,7 @@ mapdemo_schema_freeze freeze VERSION NAMESPACE HEADER LOCK | check LOCK
   request) goes to the fatal handler: one `error:` line, exit 2.
 
 - `--buffers` (default `reuse`, `include/mapdemo/buffer_mode.hpp`):
-  - `fresh`: every received batch, request and snapshot is a new `XBuffer`
+  - `fresh`: every received batch, request and snapshot is a new `XUntypedBuffer`
     (`load_verified`, or `create` + `save_verified`), destroyed after use.
   - `reuse`: each role keeps its buffers and refills them in place
     (`reload_verified`, `reset`, `save_verified_into`); network payload strings
@@ -342,7 +342,7 @@ reads `scene_units` as part of its reserved bytes. Nothing converts. A logs
 `a: client N '<label>': same` and counts accepted and refused Hellos in its
 `schema_versions` check. The Hello and HelloAck limit is 4 KiB.
 
-Every schema struct is declared with `XOFFSET_RECORD(Type, fields...)` in
+Every schema struct is declared with `XBUFFER_RECORD(Type, fields...)` in
 declaration order: C++20 builds take the layout from these lists, C++26
 builds check them against reflection. The V2.1 wire (12-byte container heads)
 left padding in the old layouts, so the filler fields went: `UnitState` is
@@ -381,7 +381,7 @@ versions), and step wires are unchanged.
   `hp` renamed to `health` (`schema_probes.hpp`), answered by a `HelloAck`
   with `reject_names` and a close; (11) a Hello whose `ViewSnapshot` has
   one more field than version 2, outside its reserved bytes (another
-  generation), answered with `reject_unknown` and a close; (12) a Hello payload that is no XOffset wire, answered by `Error`;
+  generation), answered with `reject_unknown` and a close; (12) a Hello payload that is no XBuffer wire, answered by `Error`;
   on one connection, a snapshot it requested and changed like `--edits`
   does, sent back as (13) a truncated `Edit` wire, (14) an `Edit` whose
   header digest is not its content's, (15) an `Edit` with a unit moved
@@ -396,9 +396,9 @@ Units: `_us` microseconds (process-local steady clock), `_bytes`, `_count`.
 
 | Process | Metric names |
 | --- | --- |
-| A | `a.units_count`, `a.ticks_per_s`, `a.ab_rtt_us` (send start → StepRes complete), `a.step_req_bytes`, `a.step_res_bytes`, `a.save_us`, `a.load_us` (load or reload), `a.destroy_us`, `a.req_load_us`, `a.filter_us`, `a.snap_build_us`, `a.snap_save_us`, `a.snap_destroy_us`, `a.snap_bytes` (XOffset wire), `a.snap_net_bytes` (payload sent), `a.snap_compress_us` (zstd only), `a.visible_count`, `a.check_us`; write-back only: `a.edit_load_us`, `a.edit_bytes`, `a.edit_rebuild_us`, `a.forward_bytes` |
+| A | `a.units_count`, `a.ticks_per_s`, `a.ab_rtt_us` (send start → StepRes complete), `a.step_req_bytes`, `a.step_res_bytes`, `a.save_us`, `a.load_us` (load or reload), `a.destroy_us`, `a.req_load_us`, `a.filter_us`, `a.snap_build_us`, `a.snap_save_us`, `a.snap_destroy_us`, `a.snap_bytes` (XBuffer wire), `a.snap_net_bytes` (payload sent), `a.snap_compress_us` (zstd only), `a.visible_count`, `a.check_us`; write-back only: `a.edit_load_us`, `a.edit_bytes`, `a.edit_rebuild_us`, `a.forward_bytes` |
 | B | `b.load_us`, `b.modify_us`, `b.save_us`, `b.send_us`, `b.destroy_us`, `b.in_bytes`, `b.out_bytes` |
-| Client | `c.view_rtt_us` (ViewReq sent → ViewSnapshot complete), `c.load_us`, `c.read_present_us` (field read + presentation data, MERGED), `c.draw_us`, `c.present_us`, `c.destroy_us`, `c.snap_bytes` (XOffset wire), `c.snap_net_bytes` (payload received), `c.decompress_us` (zstd only), `c.visible_count`, `c.catalog_load_us`; `--edits` only: `c.edit_us` (change in place), `c.edit_save_us`, `c.edit_bytes`, `c.edit_rtt_us` (Edit sent → EditAck), `c.forward_load_us` |
+| Client | `c.view_rtt_us` (ViewReq sent → ViewSnapshot complete), `c.load_us`, `c.read_present_us` (field read + presentation data, MERGED), `c.draw_us`, `c.present_us`, `c.destroy_us`, `c.snap_bytes` (XBuffer wire), `c.snap_net_bytes` (payload received), `c.decompress_us` (zstd only), `c.visible_count`, `c.catalog_load_us`; `--edits` only: `c.edit_us` (change in place), `c.edit_save_us`, `c.edit_bytes`, `c.edit_rtt_us` (Edit sent → EditAck), `c.forward_load_us` |
 
 The four destroy metrics (`a.destroy_us`, `a.snap_destroy_us`, `b.destroy_us`,
 `c.destroy_us`) exist only with `--buffers fresh`; `reuse` destroys nothing per
@@ -446,7 +446,7 @@ A's); `check_ok` is `1` or `0`. `req_digest` and
 `StepReq` / `StepRes` payload bytes (empty without `--check`): equal digests per
 tick across runs mean the same bytes, whatever the buffer mode, compiler or
 platform that produced them. In the snapshot files `wire_bytes` and
-`wire_digest` describe the XOffset wire after any decompression and
+`wire_digest` describe the XBuffer wire after any decompression and
 `net_bytes` the payload on the network; A and the client must agree on all of
 them per request id.
 

@@ -5,7 +5,7 @@
 divided by the difference in N, so setup is excluded. The simulated L1d is the host's: 48 KiB,
 12-way, 64-byte lines. Library v4.1.0, GCC 16.2 `-O3`.
 
-From k = 4 (12 KB of wire) XOffset's counts grow by two per wire byte: 24,788 = 2 × 11,952 + 884,
+From k = 4 (12 KB of wire) XBuffer's counts grow by two per wire byte: 24,788 = 2 × 11,952 + 884,
 95,853 = 2 × 47,296 + 1,261, 1,504,079 = 2 × 745,968 + 12,143. That is the signature of the two
 `memcpy` calls running as `rep movsb`, which valgrind counts byte by byte, so these counts say
 nothing about time. They do show the structure: trusted send + receive is two copies of the wire

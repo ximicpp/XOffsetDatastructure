@@ -36,8 +36,8 @@ class ValidationInputs(unittest.TestCase):
         source = self.root / "project"
         source.mkdir()
         (source / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.15)\n")
-        (source / "xoffset_virtual_memory.hpp").write_text("// fixture\n")
-        (source / "xoffsetdatastructure.hpp").write_text("// fixture\n")
+        (source / "xbuffer_virtual_memory.hpp").write_text("// fixture\n")
+        (source / "xbuffer.hpp").write_text("// fixture\n")
         (source / "tests").mkdir()
         for target in vm.STORAGE:
             (source / "tests" / (target + ".cpp")).write_text("int main() { return 0; }\n")
@@ -54,10 +54,10 @@ class ValidationInputs(unittest.TestCase):
     def test_flat_and_wrapped_archives(self):
         for index, prefix in enumerate(("", "source/")):
             archive = self.archive([(prefix + "CMakeLists.txt", b"project(fixture)\n"),
-                                    (prefix + "xoffset_virtual_memory.hpp", b"header")], f"{index}.tar.gz")
+                                    (prefix + "xbuffer_virtual_memory.hpp", b"header")], f"{index}.tar.gz")
             destination = self.root / f"unpacked{index}"
             vm.extract_archive(archive, destination)
-            self.assertEqual((vm.source_root(destination) / "xoffset_virtual_memory.hpp").read_bytes(), b"header")
+            self.assertEqual((vm.source_root(destination) / "xbuffer_virtual_memory.hpp").read_bytes(), b"header")
 
     def test_traversal_absolute_windows_and_duplicate_members_rejected(self):
         for index, name in enumerate(("../escape", "/absolute", "C:/escape", "dir\\escape")):
@@ -218,7 +218,7 @@ class ValidationInputs(unittest.TestCase):
 
     def test_archive_manifest_mismatch_is_failed(self):
         archive = self.archive([("CMakeLists.txt", b"project(fixture)\n"),
-                                ("xoffset_virtual_memory.hpp", b"header")])
+                                ("xbuffer_virtual_memory.hpp", b"header")])
         expected = self.root / "expected.json"
         expected.write_text("{}")
         run, report = self.invoke("native", "--suite", "storage", "--source-archive", archive,
@@ -268,12 +268,12 @@ class ValidationInputs(unittest.TestCase):
             vm.verify_ctest_results(path, [{"name": "expected"}])
 
     def test_extra_cmake_arguments_cannot_change_validation_claims(self):
-        for argument in ("-DXOFFSET_STORAGE_ONLY=ON", "-DXOFFSET_STORAGE_ONLY:BOOL=ON",
+        for argument in ("-DXBUFFER_STORAGE_ONLY=ON", "-DXBUFFER_STORAGE_ONLY:BOOL=ON",
                          "-DCMAKE_CXX_FLAGS:STRING=", "-DCMAKE_CXX_COMPILER=other",
                          "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_PROJECT_INCLUDE=inject.cmake",
                          "-DCMAKE_TOOLCHAIN_FILE=toolchain.cmake", "-DCTEST_CUSTOM_TESTS_IGNORE=test_vm_pool",
                          "-DVM_SOURCE=other", "-DBUILD_TESTING=OFF", "-UCMAKE_CXX_FLAGS",
-                         "-Cinject.cmake", "--preset=other", "-DXOFFSET_CHECK_COMPILES=ON"):
+                         "-Cinject.cmake", "--preset=other", "-DXBUFFER_CHECK_COMPILES=ON"):
             with self.subTest(argument=argument), self.assertRaises(vm.Unavailable):
                 vm.validate_cmake_args([argument])
         vm.validate_cmake_args(["-DEXTERNAL_OPTION:BOOL=ON", "-DOTHER_DATA=a path with spaces"])

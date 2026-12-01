@@ -1,6 +1,6 @@
 # Premises sweep: 31 processes
 
-## 1. Size sweep, clean sender: XOffset ÷ rival (median [95% CI] verdict)
+## 1. Size sweep, clean sender: XBuffer ÷ rival (median [95% CI] verdict)
 
 ### Tier trusted: xo_admit
 
@@ -59,7 +59,7 @@
 | 64 | 8.74 µs | 13.8 µs | 4.38 µs | 5.09 µs | 11.6 µs | 360.9 µs | 46.2 µs | 96.1 µs | 150.6 µs | 46.5 µs | 39.7 µs | 45.1 µs | 995.7 µs | 20.2 µs | 28.6 µs | 34.0 µs |
 | 256 | 58.3 µs | 86.6 µs | 20.2 µs | 23.3 µs | 82.3 µs | 1.45 ms | 225.0 µs | 428.8 µs | 660.5 µs | 222.0 µs | 198.4 µs | 220.6 µs | 5.20 ms | 104.4 µs | 125.9 µs | 150.0 µs |
 
-### Cost of XOffset's full check: xo_full ÷ xo_admit, and xo_full ÷ zpp_bits
+### Cost of XBuffer's full check: xo_full ÷ xo_admit, and xo_full ÷ zpp_bits
 
 | k | full ÷ admit | full ÷ zpp |
 | --- | --- | --- |
@@ -78,7 +78,7 @@
 | 64 | 1.59 [1.56–1.66] | 0.691 [0.666–0.716] win |
 | 256 | 1.50 [1.41–1.61] | 0.809 [0.727–0.880] win |
 
-### Read-only receive (report only): XOffset view ÷ FlatBuffers view
+### Read-only receive (report only): XBuffer view ÷ FlatBuffers view
 
 | k | view admit ÷ FB view | view bounds ÷ FB view+Verifier | view bounds ÷ zpp |
 | --- | --- | --- | --- |
@@ -235,7 +235,7 @@ Where the median ratio crosses 0.95 (win/tie line) and 1.00, interpolated in log
 | 16 | churn100000 | 52672 | 46720 | 1.13 | 21080 | 21080 | 45233 | 0.591 [0.569–0.608] win | 0.591 [0.569–0.608] win (zpp) | 0.752 [0.712–0.774] win | 0.752 [0.712–0.774] win (zpp) | 1.317 [1.257–1.354] loss | 0.591 [0.572–0.602] win |
 | 16 | churn100000+relayout | 52672 | 46720 | 1.13 | 21080 | 21080 | 45233 | 0.476 [0.465–0.493] win | 0.476 [0.465–0.493] win (zpp) | 0.619 [0.591–0.635] win | 0.619 [0.591–0.635] win (zpp) | 0.679 [0.649–0.717] win | 0.594 [0.577–0.615] win |
 
-## Bytes (report only): zstd-3, XOffset ÷ rival
+## Bytes (report only): zstd-3, XBuffer ÷ rival
 
 | k | XO raw | XO zstd | zpp zstd | cista raw U zstd | FB zstd | pb zstd | cereal zstd | ÷ zpp | ÷ cista raw U | ÷ FB | ÷ pb | ÷ cereal | XO raw ÷ zpp raw |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -319,7 +319,7 @@ Dirty and churned senders (zstd-3):
 | 16 | churn100000 | 52672 | 21080 | 62672 | 21080 | 20721 | 1.02 | 1.02 |
 | 16 | churn100000+relayout | 52672 | 21080 | 47432 | 21080 | 20721 | 1.02 | 1.02 |
 
-## XOffset admit send+receive cost vs wire bytes (every clean and dirty sender)
+## XBuffer admit send+receive cost vs wire bytes (every clean and dirty sender)
 
 | source | wire B | 3 × wire (working set) | admit ns | B per ns | full ns |
 | --- | ---: | ---: | ---: | ---: | ---: |

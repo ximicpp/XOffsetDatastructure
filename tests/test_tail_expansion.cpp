@@ -14,9 +14,9 @@
 #include <memory>
 #include <string>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct TailExpansionRoot {
     std::int32_t id{};
@@ -25,8 +25,8 @@ struct TailExpansionRoot {
     XString label;
     XVector<XString> nested;
 };
-XOFFSET_RECORD_DERIVED(TailExpansionRoot, (), id, values, other, label, nested)
-XOFFSET_REGISTER_SCHEMA_NAME(TailExpansionRoot, "test.TailExpansionRoot")
+XBUFFER_RECORD_DERIVED(TailExpansionRoot, (), id, values, other, label, nested)
+XBUFFER_REGISTER_SCHEMA_NAME(TailExpansionRoot, "test.TailExpansionRoot")
 
 // MSVC-ABI compilers (MSVC, clang-cl) cap alignas at 8192, the COFF section limit.
 #if defined(_MSC_VER)
@@ -37,8 +37,8 @@ struct alignas(65536) TailAlignedValue {
     std::int64_t value{};
 };
 struct TailAlignedRoot { XVector<TailAlignedValue> values; };
-XOFFSET_RECORD_DERIVED(TailAlignedValue, (), value)
-XOFFSET_RECORD_DERIVED(TailAlignedRoot, (), values)
+XBUFFER_RECORD_DERIVED(TailAlignedValue, (), value)
+XBUFFER_RECORD_DERIVED(TailAlignedRoot, (), values)
 
 namespace {
 
@@ -94,7 +94,7 @@ void reject_without_change(XBufferCore& buffer, Operation operation) {
 }
 
 void tail_vector_and_string() {
-    auto buffer = XBuffer::create<TailExpansionRoot>(8192, XBuffer::maximum_capacity(65536));
+    auto buffer = XUntypedBuffer::create<TailExpansionRoot>(8192, XUntypedBuffer::maximum_capacity(65536));
     auto& root = buffer.root<TailExpansionRoot>();
     const auto* base = buffer.get_address();
     const auto logical = buffer.get_size();
@@ -136,7 +136,7 @@ void tail_vector_and_string() {
 }
 
 void interleaved_and_nested_fallback() {
-    auto buffer = XBuffer::create<TailExpansionRoot>(32768);
+    auto buffer = XUntypedBuffer::create<TailExpansionRoot>(32768);
     auto& root = buffer.root<TailExpansionRoot>();
     root.values.reserve(4);
     root.values.push_back(11);
@@ -167,7 +167,7 @@ void interleaved_and_nested_fallback() {
     root.nested.emplace_back() = "second nested object";
     detail::verify_structural_wire_graph(root, buffer);
     const auto wire = buffer.save_verified<TailExpansionRoot>();
-    auto loaded = XBuffer::load_verified<TailExpansionRoot>(wire);
+    auto loaded = XUntypedBuffer::load_verified<TailExpansionRoot>(wire);
     assert(loaded.root<TailExpansionRoot>().nested[1] == "second nested object");
 }
 
@@ -216,7 +216,7 @@ void split_reuse_keeps_exact_extents() {
 // (served by the best-fit residual before the tail grows), the hole table
 // carries cached blocks across save/load, and a tail block grows in place.
 void cached_reuse_and_reload() {
-    auto buffer = XBuffer::create<TailExpansionRoot>(8192);
+    auto buffer = XUntypedBuffer::create<TailExpansionRoot>(8192);
     auto& root = buffer.root<TailExpansionRoot>();
     root.other.reserve(64);
     root.other.push_back(73);
@@ -246,7 +246,7 @@ void cached_reuse_and_reload() {
     detail::verify_structural_wire_graph(root, buffer);
     const auto saved_holes = holes(buffer);
     const auto wire = buffer.save_verified<TailExpansionRoot>();
-    auto loaded = XBuffer::load_verified<TailExpansionRoot>(wire);
+    auto loaded = XUntypedBuffer::load_verified<TailExpansionRoot>(wire);
     assert(loaded.root<TailExpansionRoot>().values[0] == 89);
     assert(holes(loaded) == saved_holes);
 
@@ -270,7 +270,7 @@ void cached_reuse_and_reload() {
     other.push_back(101);
     assert(other[0] == 101);
     detail::verify_structural_wire_graph(loaded.root<TailExpansionRoot>(), loaded);
-    auto again = XBuffer::load_verified<TailExpansionRoot>(loaded.save_verified<TailExpansionRoot>());
+    auto again = XUntypedBuffer::load_verified<TailExpansionRoot>(loaded.save_verified<TailExpansionRoot>());
     assert(again.root<TailExpansionRoot>().other[0] == 101);
 }
 
@@ -302,7 +302,7 @@ void bounds_alignment_and_failure_atomicity() {
                                       static_cast<std::uint32_t>(remaining + 4096)));
     assert(buffer.arena()->used_end == 8192);
 
-    auto limited = XBuffer::create<TailExpansionRoot>(4096, XBuffer::maximum_capacity(4096));
+    auto limited = XUntypedBuffer::create<TailExpansionRoot>(4096, XUntypedBuffer::maximum_capacity(4096));
     auto& values = limited.root<TailExpansionRoot>().values;
     values.reserve(4);
     values.push_back(131);
@@ -314,7 +314,7 @@ void bounds_alignment_and_failure_atomicity() {
     values.push_back(137);
     assert(values[0] == 131 && values[1] == 137);
 
-    auto string_buffer = XBuffer::create<TailExpansionRoot>(4096, XBuffer::maximum_capacity(8192));
+    auto string_buffer = XUntypedBuffer::create<TailExpansionRoot>(4096, XUntypedBuffer::maximum_capacity(8192));
     auto& text = string_buffer.root<TailExpansionRoot>().label;
     // I1: a short value is inline; a failed move to the heap leaves it inline.
     text = "seed";
@@ -341,7 +341,7 @@ void bounds_alignment_and_failure_atomicity() {
 }
 
 void large_alignment_is_preserved() {
-    auto buffer = XBuffer::create<TailAlignedRoot>(1024 * 1024);
+    auto buffer = XUntypedBuffer::create<TailAlignedRoot>(1024 * 1024);
     auto& values = buffer.root<TailAlignedRoot>().values;
     values.reserve(1);
     values.emplace_back().value = 211;
@@ -355,7 +355,7 @@ void large_alignment_is_preserved() {
 }
 
 void transport_and_graph_admission() {
-    auto buffer = XBuffer::create<TailExpansionRoot>(8192);
+    auto buffer = XUntypedBuffer::create<TailExpansionRoot>(8192);
     auto& root = buffer.root<TailExpansionRoot>();
     root.id = 307;
     root.values.reserve(4);
@@ -366,7 +366,7 @@ void transport_and_graph_admission() {
     for (std::int32_t i = 4; i < 128; ++i) root.values.push_back(i * 7);
     std::string wire = buffer.save_verified<TailExpansionRoot>();
     for (std::uint32_t round = 0; round < 3; ++round) {
-        auto loaded = XBuffer::load_verified<TailExpansionRoot>(wire);
+        auto loaded = XUntypedBuffer::load_verified<TailExpansionRoot>(wire);
         // grow() may move a movable slot: take the root after it.
         assert(loaded.root<TailExpansionRoot>().id == 307);
         assert(loaded.grow(8192));
@@ -381,7 +381,7 @@ void transport_and_graph_admission() {
         detail::verify_structural_wire_graph(current, loaded);
         wire = loaded.save_verified<TailExpansionRoot>();
     }
-    auto valid = XBuffer::load_verified<TailExpansionRoot>(wire);
+    auto valid = XUntypedBuffer::load_verified<TailExpansionRoot>(wire);
     // V1 corrupted the block header's user_bytes. V2 derives the extent from
     // the head: shrinking or growing capacity_ must break exact coverage.
     XWireHeader header{};
@@ -400,7 +400,7 @@ void transport_and_graph_admission() {
         std::memcpy(broken.data() + size_at, &forged_size, sizeof(forged_size));
         std::memcpy(broken.data() + capacity_at, &forged, sizeof(forged));
         bool rejected = false;
-        try { (void)XBuffer::load_verified<TailExpansionRoot>(broken); }
+        try { (void)XUntypedBuffer::load_verified<TailExpansionRoot>(broken); }
         catch (const XException&) { rejected = true; }
         assert(rejected);
     }

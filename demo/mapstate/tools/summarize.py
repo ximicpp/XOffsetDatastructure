@@ -736,7 +736,7 @@ def render_tier(lines, t):
     if any(pe[e]["client_count"] for e in shown):
         lines.append("### View snapshots by encoding (per-request rows; mean / p95)")
         lines.append("")
-        lines.append("wire = the XOffset wire the client verified; net = the frame payload (zstd: compressed)." +
+        lines.append("wire = the XBuffer wire the client verified; net = the frame payload (zstd: compressed)." +
                      (" delta: the delta patched into the client's copy (load = apply, XReceiver from_server)."
                       if "delta" in shown else ""))
         lines.append("")
@@ -826,7 +826,7 @@ def render_tier(lines, t):
 def render_overview(lines, tiers):
     lines.append("## All tiers side by side (mean / p95)")
     lines.append("")
-    lines.append("fresh = a new XBuffer per message (load_verified / save_verified, destroyed after use); "
+    lines.append("fresh = a new XUntypedBuffer per message (load_verified / save_verified, destroyed after use); "
                  "reuse = kept buffers refilled in place (reload_verified / reset / save_verified_into). "
                  "Both send byte-identical wires (see the verdicts).")
     lines.append("")

@@ -1,5 +1,5 @@
-#ifndef XOFFSET_CHECK_COMPAT_BASELINES_HPP
-#define XOFFSET_CHECK_COMPAT_BASELINES_HPP
+#ifndef XBUFFER_CHECK_COMPAT_BASELINES_HPP
+#define XBUFFER_CHECK_COMPAT_BASELINES_HPP
 
 #include <boost/typelayout/tools/compat_check.hpp>
 
@@ -7,21 +7,21 @@
 #include <string>
 #include <vector>
 
-@XOFFSET_CHECK_COMPAT_INCLUDES@
+@XBUFFER_CHECK_COMPAT_INCLUDES@
 
-namespace xoffset::signature {
+namespace xbuffer::signature {
 
 inline void add_baseline_platforms(::boost::typelayout::compat::CompatReporter& reporter) {
-@XOFFSET_CHECK_COMPAT_ADD_PLATFORMS@
+@XBUFFER_CHECK_COMPAT_ADD_PLATFORMS@
 }
 
 inline std::vector<std::string> baseline_platform_names() {
     return {
-@XOFFSET_CHECK_COMPAT_PLATFORM_NAMES@    };
+@XBUFFER_CHECK_COMPAT_PLATFORM_NAMES@    };
 }
 
-inline constexpr std::size_t baseline_platform_count = @XOFFSET_CHECK_COMPAT_PLATFORM_COUNT@;
+inline constexpr std::size_t baseline_platform_count = @XBUFFER_CHECK_COMPAT_PLATFORM_COUNT@;
 
-} // namespace xoffset::signature
+} // namespace xbuffer::signature
 
-#endif // XOFFSET_CHECK_COMPAT_BASELINES_HPP
+#endif // XBUFFER_CHECK_COMPAT_BASELINES_HPP

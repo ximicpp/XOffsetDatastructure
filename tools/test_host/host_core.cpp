@@ -1,6 +1,6 @@
 // See host_core.hpp. POSIX only (iOS, macOS, Linux, Android).
 #include "host_core.hpp"
-#include "xoffset_test_host.h"
+#include "xbuffer_test_host.h"
 
 #include <algorithm>
 #include <atomic>
@@ -42,10 +42,10 @@
 #endif
 #endif
 
-// The owner map of every program library (xoffset_slot_storage.hpp, built with
-// XOFFSET_OWNER_MAP_SHARED by cmake/XOffsetTestHost.cmake): one table for the
+// The owner map of every program library (xbuffer_slot_storage.hpp, built with
+// XBUFFER_OWNER_MAP_SHARED by cmake/XBufferTestHost.cmake): one table for the
 // process instead of 64 MiB of address space in each loaded library.
-extern "C" __attribute__((visibility("default"), used)) std::uint8_t* xoffset_owner_map_shared(std::size_t bytes) {
+extern "C" __attribute__((visibility("default"), used)) std::uint8_t* xbuffer_owner_map_shared(std::size_t bytes) {
     static const std::size_t size = bytes;
     static std::uint8_t* const table = [] {
         void* p = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -54,7 +54,7 @@ extern "C" __attribute__((visibility("default"), used)) std::uint8_t* xoffset_ow
     return bytes == size ? table : nullptr;
 }
 
-namespace xoffset_test_host {
+namespace xbuffer_test_host {
 namespace {
 
 // ---------------------------------------------------------------- small helpers
@@ -450,7 +450,7 @@ void end_served_run() {
     std::exit(code);
 }
 
-const xoffset_test_host_api g_api = {XOFFSET_TEST_HOST_API_VERSION, &program_exit, host_new_functions,
+const xbuffer_test_host_api g_api = {XBUFFER_TEST_HOST_API_VERSION, &program_exit, host_new_functions,
                                      &set_new_functions};
 
 void install_signal_handlers() {
@@ -589,7 +589,7 @@ void set_run_paths(const std::string& root, const std::string& id) {
 }
 
 [[noreturn]] void fail_early(const std::string& message, int code) {
-    std::cerr << "xoffset test host: " << message << '\n';
+    std::cerr << "xbuffer test host: " << message << '\n';
     program_exit(code, 0);
 }
 
@@ -669,9 +669,9 @@ void set_run_paths(const std::string& root, const std::string& id) {
         const std::string lib = o.modules_dir + "/libxoh_" + req.program + o.module_suffix;
         void* h = ::dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!h) fail_early(std::string("dlopen ") + lib + ": " + ::dlerror(), 127);
-        auto set_api = reinterpret_cast<xoffset_hosted_set_api_fn>(::dlsym(h, XOFFSET_HOSTED_SET_API));
+        auto set_api = reinterpret_cast<xbuffer_hosted_set_api_fn>(::dlsym(h, XBUFFER_HOSTED_SET_API));
         auto main_fn = reinterpret_cast<int (*)(int, char**)>(::dlsym(h, "main"));
-        if (!set_api || !main_fn) fail_early(lib + " has no hosted entry (main, " XOFFSET_HOSTED_SET_API ")", 127);
+        if (!set_api || !main_fn) fail_early(lib + " has no hosted entry (main, " XBUFFER_HOSTED_SET_API ")", 127);
         set_api(&g_api);
         static std::vector<std::string> argv_store;
         argv_store.clear();
@@ -883,7 +883,7 @@ void serve_one(const std::string& id, const Options& o, ProcessState& saved) {
     g_run_active = true;
     std::vector<std::string> env_keys;
     auto finish = [&](int rc, const char* problem) {
-        if (problem) std::cerr << "xoffset test host: " << problem << '\n';
+        if (problem) std::cerr << "xbuffer test host: " << problem << '\n';
         char status[64];
         std::snprintf(status, sizeof status, "exit %d", rc);
         finalize(status, true);
@@ -948,10 +948,10 @@ void serve_one(const std::string& id, const Options& o, ProcessState& saved) {
         } else if (!(h = ::dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL))) {
             finish(127, (std::string("dlopen ") + lib + ": " + ::dlerror()).c_str());
         } else {
-            auto set_api = reinterpret_cast<xoffset_hosted_set_api_fn>(::dlsym(h, XOFFSET_HOSTED_SET_API));
+            auto set_api = reinterpret_cast<xbuffer_hosted_set_api_fn>(::dlsym(h, XBUFFER_HOSTED_SET_API));
             auto main_fn = reinterpret_cast<int (*)(int, char**)>(::dlsym(h, "main"));
             if (!set_api || !main_fn) {
-                finish(127, (lib + " has no hosted entry (main, " XOFFSET_HOSTED_SET_API ")").c_str());
+                finish(127, (lib + " has no hosted entry (main, " XBUFFER_HOSTED_SET_API ")").c_str());
             } else {
                 reset_new_functions();
                 set_api(&g_api);
@@ -1155,4 +1155,4 @@ void start_command_thread(int argc, char** argv, const Options& options) {
     pthread_detach(t);
 }
 
-}  // namespace xoffset_test_host
+}  // namespace xbuffer_test_host

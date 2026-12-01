@@ -17,10 +17,14 @@
 # Field lists (2026-10-26, remove-C++26 p5): adapters/xoffset/adapter.hpp describes Attr,
 #   Record and Snapshot with XOFFSET_RECORD_DERIVED when the library has it (guarded).
 #   Same machine code under GCC 16 and P2996 (asm_equal).
-acf775534fefd8ef172ffc8b234ba203da28c389b34e8fdddbf3341d97c2c391  CMakeLists.txt
-664b6d46e14deb04993a1e74b0e4d7a6f9197592f33acd1c7f2de4786bee185b  README.md
-b1dda21e057b36c4b295dfb37c40ee329eb163991f67b9a0d9aa69f699f547e7  adapters/xoffset/README.md
-5cb0b8c44ad5872a768d03178da55ec5711682dc82153fb9f964cfdde257f54e  adapters/xoffset/adapter.hpp
+# 2026-11-30 (2.0.0, the library is renamed to XBuffer): every file here went through
+#   tools/rename/rename_to_xbuffer.py (names only: namespace, headers, macros, paths). Accepted
+#   on the same machine code as the parent under GCC 16 and P2996 (asm_equal) and Ir 1.0000;
+#   keys, bytes, wires and results unchanged. The notes above keep the names of their date.
+575265557db741c54020ff66e41141d6592268cb99f06cf8205db4e82aa66786  CMakeLists.txt
+a1a502418844a0f61c96a7d5ba3d7b985a1400038e433c3f578ca9a63e4bbe5f  README.md
+f5f29d6d1466891a65ee290e2d250105685d9371e85d7311799ff54c9b6121ca  adapters/xbuffer/README.md
+aaf1f305fdd9de0745388bcc024b16b7f19c3d106530cb61c928a03d60c4ae40  adapters/xbuffer/adapter.hpp
 95aaf4c38920e99f46e14c5fb9fc005ae687a78eb161219a08efbf3a9fbeb52b  driver.cpp
 186da64c3e58c845b4eab52de803895b442ff8442692fb8c2f55b72a383a2f05  fixtures/golden-S/fixture.json
 d6db0ad22bbe4f69cae69dda27093f2f7952daeb1bb0d8a52c3c787670b2ba47  fixtures/prepared-v1-M/fixture.json
@@ -31,8 +35,8 @@ b0b4feade79ad88b1ae7b867503d4138b053655163c01db83c2f0bac785cd727  include/sha256
 6ac02a13cdc6c509da007c3a9ec6c54506d2a8b978f2ac5ace0722973ad4b2ef  model/SPEC.md
 2ce49fc651773833865588b389ee5352fc9161c8f14b9cfb34c27f5f1376394f  model/reference.py
 ef5f7a89747eb1ba979095209b8a31e50bd11f287dd56671809083b43a174bb4  scripts/make_fixtures.py
-4c45b2f3ece6c507f46fab305384e189bcf0f1c2734973fbd86fcbfdb65749ec  scripts/smoke.py
+5a718ef1a9413b3b561e27f4da10608ba2be134d2873d285467a7f7b540cbd69  scripts/smoke.py
 5a242ea3a56b05dcf139a0e26c4f8fc0c5d6fb58031e0662375e9ae02d18624a  tests/contracts/adapter_contract.cpp
 ed3ed0e125678e8a7af7db2aa3d775b323817709f9b96c8ad9aac6ca286e00a9  tests/contracts/model_contract.cpp
-e7767f440550aad451c1cf7b1f2ad402bec4f771592d4807c7432b1850496908  tests/contracts/resource_failure.cpp
+b4acd1740be084dd9c11606ceedeb20e977db7927470dd543a8aae5450c3f42e  tests/contracts/resource_failure.cpp
 e0b97022dfe9ab2495f45981596d8bad5828471f72b90a37bf7d00c08596493f  tests/view_contract.cpp

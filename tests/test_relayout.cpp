@@ -1,4 +1,4 @@
-// XBuffer::relayout<T>() and relayout_advised<T>(): a sender that edits its
+// XUntypedBuffer::relayout<T>() and relayout_advised<T>(): a sender that edits its
 // content in place across ticks rewrites it as save_compact's image, in place.
 //   - delta streams of every baseline kind from one churned sender (copy
 //     baselines comparing everything or touched_only, touches baselines, a
@@ -12,15 +12,15 @@
 //   - refusals change nothing: a pin scope (edit, read, build), a recorded
 //     failure, no verified root of T, an injected storage failure, a failed
 //     scratch allocation;
-//   - the old image's tail: zero with XOFFSET_SCRUB_RESET (the _hardened
+//   - the old image's tail: zero with XBUFFER_SCRUB_RESET (the _hardened
 //     build), otherwise remembered like a reset's and reused correctly;
 //   - relayout_advised: false fresh, true once the content doubled its
 //     compact size, false after a relayout, measured again for new content
 //     (reload, swap, clone).
-#include "xoffsetdatastructure.hpp"
-#include "xoffset_receiver.hpp"
+#include "xbuffer.hpp"
+#include "xbuffer_receiver.hpp"
 
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
 #include "host_failpoint.hpp"
 #endif
 
@@ -35,7 +35,7 @@
 #include <utility>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace rl {
 struct Skill { std::uint32_t id, level; };
@@ -52,18 +52,18 @@ struct Hero {
 };
 struct Other { std::uint64_t id; xo::XVector<std::uint64_t> values; };
 } // namespace rl
-XOFFSET_RECORD(rl::Skill, id, level)
-XOFFSET_RECORD(rl::Item, id, number, uuid, stamp)
-XOFFSET_RECORD(rl::Position, x, y, z)
-XOFFSET_RECORD(rl::Equip, id, number, uuid, stamp, level, attributes)
-XOFFSET_RECORD(rl::Hero, id, name, level, hp, mp, speed, pos, items, trail, attributes, equips, skills)
-XOFFSET_RECORD(rl::Other, id, values)
-XOFFSET_REGISTER_SCHEMA_NAME(rl::Hero, "test.relayout.Hero")
-XOFFSET_REGISTER_SCHEMA_NAME(rl::Other, "test.relayout.Other")
+XBUFFER_RECORD(rl::Skill, id, level)
+XBUFFER_RECORD(rl::Item, id, number, uuid, stamp)
+XBUFFER_RECORD(rl::Position, x, y, z)
+XBUFFER_RECORD(rl::Equip, id, number, uuid, stamp, level, attributes)
+XBUFFER_RECORD(rl::Hero, id, name, level, hp, mp, speed, pos, items, trail, attributes, equips, skills)
+XBUFFER_RECORD(rl::Other, id, values)
+XBUFFER_REGISTER_SCHEMA_NAME(rl::Hero, "test.relayout.Hero")
+XBUFFER_REGISTER_SCHEMA_NAME(rl::Other, "test.relayout.Other")
 
 namespace {
 using rl::Hero;
-using Buffer = xo::TypedXBuffer<Hero>;
+using Buffer = xo::XBuffer<Hero>;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "test_relayout FAILED: " << message << "\n";
@@ -71,12 +71,12 @@ using Buffer = xo::TypedXBuffer<Hero>;
 }
 void need(bool ok, const std::string& what) { if (!ok) fail(what); }
 
-auto cap() { return xo::XBuffer::maximum_capacity(std::size_t(1) << 26).with_growth(xo::XGrowPolicy::Automatic); }
+auto cap() { return xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 26).with_growth(xo::XGrowPolicy::Automatic); }
 constexpr xo::XCompactOptions kPlain{.slack_div = 0};
 
-std::uint32_t used_of(const xo::XBuffer& b) { return b.arena()->used_end; }
-std::string image_of(const xo::XBuffer& b) { return std::string(b.data(), used_of(b)); }
-bool same_image(const xo::XBuffer& a, const xo::XBuffer& b) {
+std::uint32_t used_of(const xo::XUntypedBuffer& b) { return b.arena()->used_end; }
+std::string image_of(const xo::XUntypedBuffer& b) { return std::string(b.data(), used_of(b)); }
+bool same_image(const xo::XUntypedBuffer& a, const xo::XUntypedBuffer& b) {
     return used_of(a) == used_of(b) && std::memcmp(a.data(), b.data(), used_of(a)) == 0;
 }
 
@@ -115,7 +115,7 @@ struct Churn {
     static std::size_t lo(std::size_t base) { return base / 2; }
     static std::size_t hi(std::size_t base) { return (std::max<std::size_t>)(2, base + base / 2); }
     std::size_t rnd(std::size_t n) { return std::size_t(rng() % (std::max<std::size_t>)(1, n)); }
-    void step(xo::XBuffer& b, bool touch) {
+    void step(xo::XUntypedBuffer& b, bool touch) {
         const unsigned op = unsigned(rng() % 8);
         need(b.edit<Hero>([&](Hero& r) {
             r.level += 1;
@@ -188,7 +188,7 @@ struct Churn {
 // the plain one, or the old image when neither is smaller), used_end never
 // grows, the free state is exact and empty after a change.
 void checked_relayout(Buffer& b, const char* where) {
-    xo::XBuffer& x = b;
+    xo::XUntypedBuffer& x = b;
     const auto values = b.save_compact(kPlain);
     const auto slack = b.save_compact();
     const auto old_image = image_of(x);
@@ -214,7 +214,7 @@ void checked_relayout(Buffer& b, const char* where) {
 // relayouts; every receiver equals the sender after every tick.
 void streams(double k, int ticks, int every) {
     auto s = make_state(k);
-    xo::XBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s;
     struct Stream {
         const char* name;
         xo::XDeltaBaseline base;
@@ -236,7 +236,7 @@ void streams(double k, int ticks, int every) {
     st.push_back({"touches", xo::XDeltaBaseline(xo::XDeltaRecord::touches), xo::XDeltaOptions{}, false});
     st.push_back({"touches_2", xo::XDeltaBaseline(xo::XDeltaRecord::touches), xo::XDeltaOptions{}, true});
     st.push_back({"compare_all_digest", xo::XDeltaBaseline{}, digest, true});
-    xo::XReceiver<xo::XLink::from_server> receiver(xo::XBuffer::maximum_capacity(std::size_t(1) << 26));
+    xo::XReceiver<xo::XLink::from_server> receiver(xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 26));
     auto ref = s.root();
     auto handle = s.handle();
     auto nested = s.root().equips()[2];
@@ -288,7 +288,7 @@ void refusals() {
     auto s = make_state(1);
     Churn churn(1);
     for (int i = 0; i < 3000; ++i) churn.step(s, false);
-    xo::XBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s;
     const auto image = image_of(sx);
     const auto epoch = sx.epoch();
     auto unchanged = [&](const char* what) {
@@ -312,10 +312,10 @@ void refusals() {
     need(sx.relayout<rl::Other>().code() == xo::XErrc::no_root, "relayout<Other> of a Hero buffer");
     unchanged("wrong type");
     {
-        auto u = xo::XBuffer::load_unverified(s.save_verified(), cap());
+        auto u = xo::XUntypedBuffer::load_unverified(s.save_verified(), cap());
         need(u.relayout<Hero>().code() == xo::XErrc::no_root, "relayout of an unverified load");
         need(!u.relayout_advised<Hero>(), "relayout_advised of an unverified load");
-        xo::XBuffer none;
+        xo::XUntypedBuffer none;
         need(none.relayout<Hero>().code() == xo::XErrc::no_root, "relayout without an arena");
         need(!none.relayout_advised<Hero>(), "relayout_advised without an arena");
     }
@@ -326,14 +326,14 @@ void refusals() {
     need(storage == xo::XErrc::out_of_storage, "storage failure not reported as out_of_storage");
     need(s.ok(), "a storage failure was recorded");
     unchanged("storage failure");
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     // The scratch cannot grow: a buffer larger than any relayout so far,
     // and the first host allocation fails.
     {
         auto big = make_state(64, 3);
         Churn bc(64, 5);
         for (int i = 0; i < 2000; ++i) bc.step(big, false);
-        xo::XBuffer& bx = big;
+        xo::XUntypedBuffer& bx = big;
         const auto big_image = image_of(bx);
         const auto big_epoch = bx.epoch();
         xo::XErrc code = xo::XErrc::ok;
@@ -374,20 +374,20 @@ void edits_after() {
     }
 }
 
-// The old image's tail: zeroed with XOFFSET_SCRUB_RESET, otherwise left and
+// The old image's tail: zeroed with XBUFFER_SCRUB_RESET, otherwise left and
 // taken by later blocks without leaking into them.
 void tail() {
     auto s = make_state(4, 21);
     Churn churn(4, 23);
     for (int i = 0; i < 5000; ++i) churn.step(s, false);
-    xo::XBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s;
     const auto old_used = used_of(sx);
     checked_relayout(s, "tail");
     const auto used = used_of(sx);
     need(used < old_used, "tail: nothing shed");
-#if XOFFSET_SCRUB_RESET
+#if XBUFFER_SCRUB_RESET
     for (std::uint32_t i = used; i < old_used; ++i)
-        need(sx.data()[i] == 0, "tail: byte past the new used_end not zero with XOFFSET_SCRUB_RESET");
+        need(sx.data()[i] == 0, "tail: byte past the new used_end not zero with XBUFFER_SCRUB_RESET");
 #endif
     for (std::size_t i = old_used; i < sx.get_size(); ++i)
         need(sx.data()[i] == 0, "tail: byte past the old used_end not zero");
@@ -422,7 +422,7 @@ void shapes() {
         // Fresh: the slack image is larger than used_end; the plain one or
         // nothing, never growth.
         auto s = make_state(1);
-        xo::XBuffer& sx = s;
+        xo::XUntypedBuffer& sx = s;
         const auto used = used_of(sx);
         checked_relayout(s, "fresh");
         need(used_of(sx) <= used, "fresh: relayout grew the image");
@@ -433,19 +433,19 @@ void shapes() {
     }
     {
         // Explicit growth, the logical length just what the edits needed.
-        auto s = Buffer::create(64 * 1024, xo::XBuffer::maximum_capacity(64 * 1024));
+        auto s = Buffer::create(64 * 1024, xo::XUntypedBuffer::maximum_capacity(64 * 1024));
         need(s.edit([&](Hero& r) {
             for (int i = 0; i < 300; ++i) r.trail.push_back(rl::Position{1, 2, 3});
             r.trail.resize(10);
             for (std::uint64_t i = 0; i < 64; ++i) r.items[i] = rl::Item{};
         }), "explicit edits");
-        xo::XBuffer& sx = s;
+        xo::XUntypedBuffer& sx = s;
         const auto used = used_of(sx);
         checked_relayout(s, "explicit");
         need(used_of(sx) < used, "explicit: nothing shed");
     }
     {
-        auto s = Buffer::create(4096, xo::XBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Relocating));
+        auto s = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 24).with_growth(xo::XGrowPolicy::Relocating));
         auto mirror = Buffer::create(4096, cap());
         Churn a(2, 31), b(2, 31);
         for (int round = 0; round < 4; ++round) {
@@ -469,7 +469,7 @@ void hint() {
     static_assert(EpochTagProbe::relayout_epoch_tag(0xffffffffull) != EpochTagProbe::relayout_epoch_tag(0x100000000ull));
 
     auto s = make_state(1);
-    xo::XBuffer& sx = s;
+    xo::XUntypedBuffer& sx = s;
     need(!s.relayout_advised(), "advised on fresh content");
     need(!s.relayout_advised(), "advised on fresh content (second call)");
     need(!sx.relayout_advised<rl::Other>(), "advised for another root type");
@@ -527,7 +527,7 @@ void hint() {
             r.trail.reserve(30000);
             for (int i = 0; i < 30000; ++i) r.trail.push_back(rl::Position{float(i), 1.f, 2.f});
         }), "big fresh build");
-        xo::XBuffer& bx = big;
+        xo::XUntypedBuffer& bx = big;
         const auto used_before = used_of(bx);
         need(used_before > 300 * 1024, "big fresh buffer expected > 300 KiB");
         const auto image_before = image_of(bx);

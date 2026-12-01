@@ -60,8 +60,8 @@ std::string frame(std::uint8_t type, std::string_view body) {
 // The server side of one player: its state and what the client holds.
 struct FakeServer {
     FakeServer() {
-        auto p = TypedXBuffer<game::Player>::try_create(1024, XBuffer::maximum_capacity(kPlayerLimit));
-        auto c = TypedXBuffer<game::City>::try_create(512, XBuffer::maximum_capacity(kCityLimit));
+        auto p = XBuffer<game::Player>::try_create(1024, XUntypedBuffer::maximum_capacity(kPlayerLimit));
+        auto c = XBuffer<game::City>::try_create(512, XUntypedBuffer::maximum_capacity(kCityLimit));
         CHECK(bool(p) && bool(c));
         player.emplace(std::move(*p));
         city.emplace(std::move(*c));
@@ -84,7 +84,7 @@ struct FakeServer {
 
     // g_downlink of one stream: u8 stream, u8 flags, [u32 seq], delta. Empty: no change.
     template <typename T>
-    std::string downlink(TypedXBuffer<T>& b, XDeltaBaseline& base, Stream s, std::uint8_t flags, std::uint32_t seq) {
+    std::string downlink(XBuffer<T>& b, XDeltaBaseline& base, Stream s, std::uint8_t flags, std::uint32_t seq) {
         std::string delta;
         auto made = b.try_save_delta_into(delta, base);
         CHECK(bool(made));
@@ -136,8 +136,8 @@ struct FakeServer {
         CHECK(player->edit([&](game::Player& v) { v.gold += n; }));
     }
 
-    std::optional<TypedXBuffer<game::Player>> player;
-    std::optional<TypedXBuffer<game::City>> city;
+    std::optional<XBuffer<game::Player>> player;
+    std::optional<XBuffer<game::City>> city;
     XDeltaBaseline player_base, city_base;
 };
 
@@ -370,7 +370,7 @@ void test_writer_and_compare() {
     CommandWriter w;
     std::string wire;
     CHECK(bool(w.write(42, game::CommandKind::rename, 0, 0, "a new name", wire)));
-    XReceiver<XLink::from_client> rx(XBuffer::maximum_capacity(kCommandLimit));
+    XReceiver<XLink::from_client> rx(XUntypedBuffer::maximum_capacity(kCommandLimit));
     auto cmd = rx.load_typed<game::Command>(wire);
     CHECK(bool(cmd));
     if (cmd)
@@ -396,7 +396,7 @@ int main() {
     test_previous_release();
     test_bytes_and_limits();
     test_writer_and_compare();
-    std::printf("client core%s: %d of %d checks passed\n", XOFFSET_NO_EXCEPTIONS ? " (no exceptions)" : "",
+    std::printf("client core%s: %d of %d checks passed\n", XBUFFER_NO_EXCEPTIONS ? " (no exceptions)" : "",
                 g_checks - g_failed, g_checks);
     return g_failed ? 1 : 0;
 }

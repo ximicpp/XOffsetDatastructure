@@ -1,11 +1,11 @@
-#ifndef XOFFSET_SIGNATURE_TARGET_MATRIX_HPP
-#define XOFFSET_SIGNATURE_TARGET_MATRIX_HPP
+#ifndef XBUFFER_SIGNATURE_TARGET_MATRIX_HPP
+#define XBUFFER_SIGNATURE_TARGET_MATRIX_HPP
 
 #include <array>
 #include <cstddef>
 #include <string_view>
 
-namespace xoffset::signature {
+namespace xbuffer::signature {
 
 struct SignatureTargetSpec {
     std::string_view platform_name;
@@ -68,6 +68,6 @@ inline constexpr std::array<SignatureTargetSpec, 4> target_matrix = {{
 
 inline constexpr std::size_t target_matrix_count = target_matrix.size();
 
-} // namespace xoffset::signature
+} // namespace xbuffer::signature
 
-#endif // XOFFSET_SIGNATURE_TARGET_MATRIX_HPP
+#endif // XBUFFER_SIGNATURE_TARGET_MATRIX_HPP

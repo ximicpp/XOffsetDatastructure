@@ -6,26 +6,26 @@
 #include <type_traits>
 #include <utility>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // Intentionally unregistered. Local root identity must preserve the historical
 // const view without changing registered schema/hash rules.
 struct LifecycleRoot { std::int64_t value{}; };
 struct DifferentLifecycleRoot { std::int64_t value{}; };
-XOFFSET_RECORD_DERIVED(LifecycleRoot, (), value)
-XOFFSET_RECORD_DERIVED(DifferentLifecycleRoot, (), value)
+XBUFFER_RECORD_DERIVED(LifecycleRoot, (), value)
+XBUFFER_RECORD_DERIVED(DifferentLifecycleRoot, (), value)
 
 namespace {
 
-XBuffer global_first;
-XBuffer global_second;
+XUntypedBuffer global_first;
+XUntypedBuffer global_second;
 
-XBuffer make_buffer(std::int64_t value) {
+XUntypedBuffer make_buffer(std::int64_t value) {
     // VM storage: these checks rely on grow() keeping the address.
-    auto buffer = XBuffer::create<LifecycleRoot>(4096,
-        XBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY).with_storage(XStorage::Pinned));
+    auto buffer = XUntypedBuffer::create<LifecycleRoot>(4096,
+        XUntypedBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY).with_storage(XStorage::Pinned));
     buffer.root<LifecycleRoot>().value = value;
     return buffer;
 }
@@ -41,7 +41,7 @@ struct ShutdownTransfers {
         auto second = global_second.handle<const LifecycleRoot>();
         global_first.swap(global_second);
         assert(first->value == 22 && second->value == 11);
-        XBuffer local(std::move(global_first));
+        XUntypedBuffer local(std::move(global_first));
         assert(!first);
         static_cast<XBufferCore&>(global_first) =
             std::move(static_cast<XBufferCore&>(global_second));
@@ -59,8 +59,8 @@ struct ShutdownTransfers {
     }
 } shutdown_transfers;
 
-XBuffer& function_static_buffer() {
-    static XBuffer buffer;
+XUntypedBuffer& function_static_buffer() {
+    static XUntypedBuffer buffer;
     return buffer;
 }
 
@@ -69,7 +69,7 @@ struct ConstHandles {
     XHandle<const LifecycleRoot> unsafe;
     XHandle<const LifecycleRoot> direct;
 
-    explicit ConstHandles(XBuffer& buffer)
+    explicit ConstHandles(XUntypedBuffer& buffer)
         : checked(buffer.handle<const LifecycleRoot>()),
           unsafe(buffer.unsafe_handle<const LifecycleRoot>()),
           direct(static_cast<XBufferCore&>(buffer)) {}
@@ -123,7 +123,7 @@ void const_handles_follow_replacements(bool through_core) {
         if (through_core) static_cast<XBufferCore&>(first).swap(second);
         else first.swap(second);
     };
-    auto assign_first = [&](XBuffer&& replacement) {
+    auto assign_first = [&](XUntypedBuffer&& replacement) {
         if (through_core)
             static_cast<XBufferCore&>(first) =
                 std::move(static_cast<XBufferCore&>(replacement));
@@ -137,7 +137,7 @@ void const_handles_follow_replacements(bool through_core) {
     assign_first(make_buffer(33));
     first_handles.expect(&first.root<LifecycleRoot>(), 33);
 
-    second = XBuffer::create<DifferentLifecycleRoot>(4096);
+    second = XUntypedBuffer::create<DifferentLifecycleRoot>(4096);
     second.root<DifferentLifecycleRoot>().value = 44;
     auto other_checked = second.handle<const DifferentLifecycleRoot>();
     auto other_unsafe = second.unsafe_handle<const DifferentLifecycleRoot>();
@@ -159,7 +159,7 @@ void const_handles_follow_replacements(bool through_core) {
     assign_first(make_buffer(55));
     first_handles.expect(&first.root<LifecycleRoot>(), 55);
     const auto raw_bytes = first.save();
-    assign_first(XBuffer::load_unverified(raw_bytes));
+    assign_first(XUntypedBuffer::load_unverified(raw_bytes));
     assert(!first_handles.checked);
     // Trusted entry points intentionally remain available for raw payloads.
     assert(first_handles.unsafe->value == 55 && first_handles.direct->value == 55);
@@ -169,21 +169,21 @@ void const_handles_follow_replacements(bool through_core) {
     assert(rejected);
     auto raw_unsafe = first.unsafe_handle<const LifecycleRoot>();
     XHandle<const LifecycleRoot> raw_direct(first);
-    auto different = XBuffer::create<DifferentLifecycleRoot>(4096);
+    auto different = XUntypedBuffer::create<DifferentLifecycleRoot>(4096);
     assign_first(std::move(different));
     first_handles.expect_null();
     assert(!raw_unsafe && !raw_direct);
 
     assign_first(make_buffer(66));
     first_handles.expect(&first.root<LifecycleRoot>(), 66);
-    XBuffer moved(std::move(first));
+    XUntypedBuffer moved(std::move(first));
     first_handles.expect_null();
     ConstHandles moved_handles(moved);
     moved_handles.expect(&moved.root<LifecycleRoot>(), 66);
     assign_first(std::move(moved));
     moved_handles.expect_null();
     first_handles.expect(&first.root<LifecycleRoot>(), 66);
-    assign_first(XBuffer{});
+    assign_first(XUntypedBuffer{});
     first_handles.expect_null();
 }
 

@@ -47,7 +47,7 @@
 | 2 | 16384 | 7392 | 2.22 | 3859 | 3516 | 7073 | 0.583 [0.523–0.618] win | 0.583 [0.523–0.618] win (zpp) | 1.118 [0.906–1.169] loss? | 1.118 [0.906–1.169] loss? (zpp) | 1.041 [0.956–1.103] tie? | 0.596 [0.501–0.633] win |
 | 4 | 25264 | 12416 | 2.03 | 6543 | 5663 | 11899 | 1.176 [1.056–1.278] loss | 1.176 [1.056–1.278] loss (zpp) | 1.746 [1.627–1.796] loss | 1.746 [1.627–1.796] loss (zpp) | 1.398 [1.304–1.436] loss | 0.570 [0.511–0.591] win |
 
-## Bytes (report only): zstd-3, XOffset ÷ rival
+## Bytes (report only): zstd-3, XBuffer ÷ rival
 
 | k | XO raw | XO zstd | zpp zstd | cista raw U zstd | FB zstd | pb zstd | cereal zstd | ÷ zpp | ÷ cista raw U | ÷ FB | ÷ pb | ÷ cereal | XO raw ÷ zpp raw |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -79,7 +79,7 @@ Dirty and churned senders (zstd-3):
 | 4 | g8 | 181560 | 11941 | 99040 | 11545 | 11470 | 1.04 | 1.01 |
 | 4 | churn100000 | 25264 | 6543 | 18280 | 5663 | 5503 | 1.19 | 1.03 |
 
-## XOffset admit send+receive cost vs wire bytes (every clean and dirty sender)
+## XBuffer admit send+receive cost vs wire bytes (every clean and dirty sender)
 
 | source | wire B | 3 × wire (working set) | admit ns | B per ns | full ns |
 | --- | ---: | ---: | ---: | ---: | ---: |

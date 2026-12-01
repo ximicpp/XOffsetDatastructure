@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Summarise reloc_bench JSONL: per comparison the geometric mean of the
-per-round ratios XOffset / baseline and its Bonferroni one-sided 95% upper bound.
+per-round ratios XBuffer / baseline and its Bonferroni one-sided 95% upper bound.
 
 usage: analyze.py raw.jsonl [raw2.jsonl ...] [--bound 1.05] [--alpha 0.05] [--json out.json]
 
 Rounds of several files are pooled (each file one run of the same binary).
-For a comparison with n rounds, r_i = xoffset_i / baseline_i and
+For a comparison with n rounds, r_i = xbuffer_i / baseline_i and
   GM = exp(mean ln r),  UB = exp(mean ln r + t(1 - alpha/k, n - 1) * sd(ln r) / sqrt(n))
 where k is the number of G9 comparisons (cases whose JSONL names a primary
 baseline, against that baseline). Reported comparisons (std::map / std::set,
@@ -108,7 +108,7 @@ def main():
     for case, rs in rounds.items():
         primary = rs[0].get("primary")
         for b in rs[0]["ns"]:
-            if b != "xoffset":
+            if b != "xbuffer":
                 comps.append((case, b, b == primary))
     k = sum(1 for c in comps if c[2])
     q = 1.0 - a.alpha / max(k, 1)
@@ -117,14 +117,14 @@ def main():
     for case, b, g9 in comps:
         rs = rounds[case]
         ops = rs[0]["ops"]
-        lr = [math.log(r["ns"]["xoffset"] / r["ns"][b]) for r in rs if r["ns"][b] > 0 and r["ns"]["xoffset"] > 0]
+        lr = [math.log(r["ns"]["xbuffer"] / r["ns"][b]) for r in rs if r["ns"][b] > 0 and r["ns"]["xbuffer"] > 0]
         n = len(lr)
         m = statistics.fmean(lr)
         sd = statistics.stdev(lr) if n > 1 else float("nan")
         ub = math.exp(m + t_quantile(q, n - 1) * sd / math.sqrt(n)) if n > 1 else float("nan")
         rows.append({
             "case": case, "baseline": b, "g9": g9, "n": n,
-            "xoffset_ns_op": statistics.median(r["ns"]["xoffset"] for r in rs) / ops,
+            "xbuffer_ns_op": statistics.median(r["ns"]["xbuffer"] for r in rs) / ops,
             "baseline_ns_op": statistics.median(r["ns"][b] for r in rs) / ops,
             "gm": math.exp(m), "ub": ub,
             "median_ratio": statistics.median(math.exp(x) for x in lr),
@@ -139,7 +139,7 @@ def main():
     print(f"| {'-' * 28} | {'-' * 14} | {'-' * 6} | {'-' * 3}: | {'-' * 8}: | {'-' * 9}: | {'-' * 5}: | {'-' * 5}: | ------- |")
     for r in rows:
         print(f"| {r['case']:28s} | {r['baseline']:14s} | {'G9' if r['g9'] else 'report':6s} | {r['n']:4d} | "
-              f"{r['xoffset_ns_op']:9.2f} | {r['baseline_ns_op']:10.2f} | {r['gm']:6.3f} | {r['ub']:6.3f} | {r['verdict']:7s} |")
+              f"{r['xbuffer_ns_op']:9.2f} | {r['baseline_ns_op']:10.2f} | {r['gm']:6.3f} | {r['ub']:6.3f} | {r['verdict']:7s} |")
     for case, why in sorted(skipped.items()):
         print(f"| {case:28s} | {'':14s} | {'':6s} | {'':>4s} | {'':>9s} | {'':>10s} | {'':>6s} | {'':>6s} | skipped: {why} |")
     g9 = [r for r in rows if r["g9"]]

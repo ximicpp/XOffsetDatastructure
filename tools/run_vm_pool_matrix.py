@@ -74,11 +74,11 @@ def prepare(args):
         compiler = Path(shutil.which(args.compiler) or args.compiler)
         sources = out / 'source'
         sources.mkdir()
-        for name in ('xoffset_virtual_memory.hpp', 'tools/bench_vm_pool_matrix.cpp', 'tools/run_vm_pool_matrix.py'):
+        for name in ('xbuffer_virtual_memory.hpp', 'tools/bench_vm_pool_matrix.cpp', 'tools/run_vm_pool_matrix.py'):
             shutil.copy2(ROOT / name, sources / Path(name).name)
         diagnostic = out / 'diagnostic'
         diagnostic.mkdir()
-        (diagnostic / 'xoffset_virtual_memory.hpp').write_text(instrument((sources / 'xoffset_virtual_memory.hpp').read_text()))
+        (diagnostic / 'xbuffer_virtual_memory.hpp').write_text(instrument((sources / 'xbuffer_virtual_memory.hpp').read_text()))
         shutil.copy2(sources / 'bench_vm_pool_matrix.cpp', diagnostic / 'bench_vm_pool_matrix.cpp')
         flags = ['-O3', '-DNDEBUG', '-std=c++17', '-pthread']
         inputs = [compiler]
@@ -97,7 +97,7 @@ def prepare(args):
         meta['compiler_version'] = command([compiler, '--version']).stdout
         meta['commands'] = {}
         for kind, source in [('timing', sources), ('diagnostic', diagnostic)]:
-            cmd = [compiler] + flags + (['-DXOFFSET_POOL_DIAGNOSTICS=1'] if kind == 'diagnostic' else [])
+            cmd = [compiler] + flags + (['-DXBUFFER_POOL_DIAGNOSTICS=1'] if kind == 'diagnostic' else [])
             cmd += ['-I', source, source / 'bench_vm_pool_matrix.cpp', '-o', out / (kind + '-bench')]
             meta['commands'][kind] = list(map(str, cmd))
             proc = command(cmd)

@@ -1,7 +1,7 @@
 // The fresh-buffer fast paths of 2.0.0-preview.3 against the general paths
 // they skip:
 //   - load: a dense, slot-sized image of T into a new buffer
-//     (XReceiver::load with admit, XBuffer / TypedXBuffer load_verified and
+//     (XReceiver::load with admit, XUntypedBuffer / XBuffer load_verified and
 //     try_load_verified) takes one slot and one copy. The buffer it builds
 //     matches what the general path builds (storage kind, maximum, growth
 //     policy, image bytes, free table) and behaves the same afterwards
@@ -17,10 +17,10 @@
 //     here; a buffer without typed access is refused by every save. The
 //     invariant itself is asserted inside the library in builds without
 //     NDEBUG (every test program).
-// Built with XOFFSET_FORCE_FULL_CHECK=0 so that admit is the real admit path
+// Built with XBUFFER_FORCE_FULL_CHECK=0 so that admit is the real admit path
 // (test assertions undefine NDEBUG). No exception of its own: also built as
 // test_fresh_fast_paths_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
+#define XBUFFER_FORCE_FULL_CHECK 0
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -29,15 +29,15 @@
 #include <span>
 #include <string>
 #include <vector>
-#include "../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct FpItem {
     std::uint32_t id{};
     XString name;
     XVector<std::uint16_t> marks;
 };
-XOFFSET_RECORD_DERIVED(FpItem, (), id, name, marks)
+XBUFFER_RECORD_DERIVED(FpItem, (), id, name, marks)
 
 struct FpRoot {
     std::uint64_t seq{};
@@ -47,8 +47,8 @@ struct FpRoot {
     XMap<std::uint32_t, XString> names;
     bool flag{};
 };
-XOFFSET_RECORD_DERIVED(FpRoot, (), seq, title, values, items, names, flag)
-XOFFSET_REGISTER_SCHEMA_NAME(FpRoot, "test.FreshFastPathsRoot")
+XBUFFER_RECORD_DERIVED(FpRoot, (), seq, title, values, items, names, flag)
+XBUFFER_REGISTER_SCHEMA_NAME(FpRoot, "test.FreshFastPathsRoot")
 
 namespace {
 int failures = 0;
@@ -72,14 +72,14 @@ struct Rng {
 };
 
 constexpr std::size_t kSourceMax = std::size_t(1) << 24;
-auto source_cap() { return XBuffer::maximum_capacity(kSourceMax).with_growth(XGrowPolicy::Automatic); }
+auto source_cap() { return XUntypedBuffer::maximum_capacity(kSourceMax).with_growth(XGrowPolicy::Automatic); }
 
 // A random root (inline and heap strings, vectors, nested records, a map)
 // with holes in its free table when `holes` (erased elements, retired
 // blocks of up to `retire_max` bytes).
-XBuffer make_source(std::uint64_t seed, std::size_t scale, bool holes, std::uint32_t retire_max = 800) {
+XUntypedBuffer make_source(std::uint64_t seed, std::size_t scale, bool holes, std::uint32_t retire_max = 800) {
     Rng rng{seed};
-    auto b = XBuffer::create<FpRoot>(4096, source_cap());
+    auto b = XUntypedBuffer::create<FpRoot>(4096, source_cap());
     auto& r = b.root<FpRoot>();
     r.seq = rng.next();
     r.title = std::string(rng.below(60), char('a' + rng.below(26))).c_str();
@@ -134,7 +134,7 @@ bool same_free_table(const XBufferCore& a, const XBufferCore& b) {
 
 // The same edits on every buffer: reuse of free blocks, growth at the tail,
 // a heap string, an erase.
-void mutate(XBuffer& b, std::uint64_t seed) {
+void mutate(XUntypedBuffer& b, std::uint64_t seed) {
     Rng rng{seed};
     auto& r = b.root<FpRoot>();
     r.seq += 1;
@@ -148,35 +148,35 @@ void mutate(XBuffer& b, std::uint64_t seed) {
     if (r.items.size() > 3) r.items.erase(r.items.begin());
 }
 
-std::string dense_wire(XBuffer& b) {
+std::string dense_wire(XUntypedBuffer& b) {
     return b.save_verified<FpRoot>(XSaveOptions{.emission = XWireEmission::dense});
 }
 
 // The storage the general path plans for a fresh load of `size` bytes
 // under `cap` (XBufferCore::plan_storage), for caps the fast path takes.
 XStorageKind planned_kind(std::size_t cap) {
-    return cap <= XBuffer::SLOT_MAX ? XStorageKind::PinnedSlot : XStorageKind::MovableSlot;
+    return cap <= XUntypedBuffer::SLOT_MAX ? XStorageKind::PinnedSlot : XStorageKind::MovableSlot;
 }
 
 enum class Entry { receiver, xbuffer_load_verified, xbuffer_try_load_verified, typed_load_verified, typed_try_load_verified };
 constexpr Entry kEntries[] = {Entry::receiver, Entry::xbuffer_load_verified, Entry::xbuffer_try_load_verified,
                               Entry::typed_load_verified, Entry::typed_try_load_verified};
 
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
 // Without exceptions the throwing entries end in the fatal handler on a
 // failure: only the successful loads use them (see load_equivalence).
-bool try_entry_fallback(Entry entry, const std::string& wire, XBuffer::MaximumCapacity cap, XBuffer& out,
+bool try_entry_fallback(Entry entry, const std::string& wire, XUntypedBuffer::MaximumCapacity cap, XUntypedBuffer& out,
                         XErrc& code) {
     (void)code;
-    if (entry == Entry::xbuffer_load_verified) out = XBuffer::load_verified<FpRoot>(wire, cap);
-    else out = TypedXBuffer<FpRoot>::load_verified(wire, cap);
+    if (entry == Entry::xbuffer_load_verified) out = XUntypedBuffer::load_verified<FpRoot>(wire, cap);
+    else out = XBuffer<FpRoot>::load_verified(wire, cap);
     return true;
 }
 #endif
 
 // Loads `wire` through `entry` under `cap`; `out` receives the buffer when
 // the load succeeds. Entries that throw are used only with exceptions on.
-bool load(Entry entry, const std::string& wire, XBuffer::MaximumCapacity cap, XBuffer& out, XErrc& code) {
+bool load(Entry entry, const std::string& wire, XUntypedBuffer::MaximumCapacity cap, XUntypedBuffer& out, XErrc& code) {
     code = XErrc::ok;
     switch (entry) {
     case Entry::receiver: {
@@ -187,21 +187,21 @@ bool load(Entry entry, const std::string& wire, XBuffer::MaximumCapacity cap, XB
         return true;
     }
     case Entry::xbuffer_try_load_verified: {
-        auto loaded = XBuffer::try_load_verified<FpRoot>(wire, cap);
+        auto loaded = XUntypedBuffer::try_load_verified<FpRoot>(wire, cap);
         if (!loaded) { code = loaded.code(); return false; }
         out = std::move(*loaded);
         return true;
     }
     case Entry::typed_try_load_verified: {
-        auto loaded = TypedXBuffer<FpRoot>::try_load_verified(wire, cap);
+        auto loaded = XBuffer<FpRoot>::try_load_verified(wire, cap);
         if (!loaded) { code = loaded.code(); return false; }
         out = std::move(*loaded);
         return true;
     }
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     case Entry::xbuffer_load_verified:
         try {
-            out = XBuffer::load_verified<FpRoot>(wire, cap);
+            out = XUntypedBuffer::load_verified<FpRoot>(wire, cap);
             return true;
         } catch (const XException& e) {
             code = e.code();
@@ -209,7 +209,7 @@ bool load(Entry entry, const std::string& wire, XBuffer::MaximumCapacity cap, XB
         }
     case Entry::typed_load_verified:
         try {
-            out = TypedXBuffer<FpRoot>::load_verified(wire, cap);
+            out = XBuffer<FpRoot>::load_verified(wire, cap);
             return true;
         } catch (const XException& e) {
             code = e.code();
@@ -226,7 +226,7 @@ bool load(Entry entry, const std::string& wire, XBuffer::MaximumCapacity cap, XB
 
 
 bool entry_may_fail(Entry entry) {
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
     return entry != Entry::xbuffer_load_verified && entry != Entry::typed_load_verified;
 #else
     (void)entry;
@@ -236,22 +236,22 @@ bool entry_may_fail(Entry entry) {
 
 // 1. A fresh fast load builds the buffer the general path builds.
 void load_equivalence() {
-    const std::size_t caps[] = {std::size_t(1) << 16, XBuffer::SLOT_MAX, std::size_t(1) << 22};
+    const std::size_t caps[] = {std::size_t(1) << 16, XUntypedBuffer::SLOT_MAX, std::size_t(1) << 22};
     for (std::uint64_t seed = 1; seed <= 24; ++seed) {
         const std::size_t scale = seed % 3 == 0 ? 1200 : 40 * seed;
         auto source = make_source(seed, scale, seed % 2 == 0);
         const std::string wire = dense_wire(source);
-        need(wire.size() <= XBuffer::SLOT_MAX, "source wire fits a slot");
+        need(wire.size() <= XUntypedBuffer::SLOT_MAX, "source wire fits a slot");
         // The general path: Automatic growth (a VM reservation above
         // SLOT_MAX) and Pinned storage never take the fast path.
-        XBuffer general_auto, general_pinned;
+        XUntypedBuffer general_auto, general_pinned;
         XErrc code{};
         need(load(Entry::xbuffer_try_load_verified, wire,
-                  XBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(XGrowPolicy::Automatic), general_auto,
+                  XUntypedBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(XGrowPolicy::Automatic), general_auto,
                   code),
              "general load (Automatic growth)");
         need(load(Entry::xbuffer_try_load_verified, wire,
-                  XBuffer::maximum_capacity(std::size_t(1) << 22).with_storage(XStorage::Pinned), general_pinned, code),
+                  XUntypedBuffer::maximum_capacity(std::size_t(1) << 22).with_storage(XStorage::Pinned), general_pinned, code),
              "general load (Pinned)");
         need(general_auto.storage_kind() == XStorageKind::Vm && general_pinned.storage_kind() == XStorageKind::Vm,
              "general loads are on VM storage");
@@ -259,8 +259,8 @@ void load_equivalence() {
         for (std::size_t cap : caps) {
             if (wire.size() + 8192 > cap) continue; // room for mutate()
             for (Entry entry : kEntries) {
-                XBuffer fast;
-                if (!load(entry, wire, XBuffer::maximum_capacity(cap), fast, code)) {
+                XUntypedBuffer fast;
+                if (!load(entry, wire, XUntypedBuffer::maximum_capacity(cap), fast, code)) {
                     need(false, "fast load succeeds");
                     continue;
                 }
@@ -300,18 +300,18 @@ void load_equivalence() {
 void load_failures() {
     auto source = make_source(77, 300, true);
     const std::string wire = dense_wire(source);
-    const auto cap = XBuffer::maximum_capacity(std::size_t(1) << 16);
+    const auto cap = XUntypedBuffer::maximum_capacity(std::size_t(1) << 16);
 
     // A bool member that is neither 0 nor 1: the header and size admit it,
     // verification rejects it after the slot copy; admit takes it as is.
     std::string bad_bool = wire;
     bad_bool[40 + offsetof(FpRoot, flag)] = char(7);
 
-    const auto carved_before = XBuffer::slot_storage_stats().carved_bytes;
+    const auto carved_before = XUntypedBuffer::slot_storage_stats().carved_bytes;
     for (int round = 0; round < 400; ++round) {
         for (Entry entry : kEntries) {
             if (!entry_may_fail(entry)) continue;
-            XBuffer out;
+            XUntypedBuffer out;
             XErrc code{};
             detail::clear_vm_failures();
             detail::fail_next_vm_operation(detail::VmOperation::Reserve);
@@ -327,20 +327,20 @@ void load_failures() {
                 need(load(entry, bad_bool, cap, out, code), "admit takes the image unchecked");
             }
             // The next load on the same thread succeeds.
-            XBuffer good;
+            XUntypedBuffer good;
             need(load(entry, wire, cap, good, code) && image_is(good, wire), "load after a failure");
         }
     }
     // A leaked slot per failure would carve 400 * 5 * 3 new slots.
-    const auto carved_after = XBuffer::slot_storage_stats().carved_bytes;
+    const auto carved_after = XUntypedBuffer::slot_storage_stats().carved_bytes;
     need(carved_after - carved_before <= (std::size_t(1) << 22), "failed fast loads give their slots back");
 
     for (Entry entry : kEntries) {
         if (!entry_may_fail(entry)) continue;
-        XBuffer out;
+        XUntypedBuffer out;
         XErrc code{};
         // Over the maximum: the general path refuses it.
-        need(!load(entry, wire, XBuffer::maximum_capacity(wire.size() - 8), out, code) &&
+        need(!load(entry, wire, XUntypedBuffer::maximum_capacity(wire.size() - 8), out, code) &&
                  code == XErrc::capacity_exceeded,
              "wire over the maximum refused");
         // Truncated and misaligned wires never pass the image compare.
@@ -357,7 +357,7 @@ void save_equivalence() {
     const XSaveOptions options[] = {XSaveOptions{}, XSaveOptions{.emission = XWireEmission::dense},
                                     XSaveOptions{.emission = XWireEmission::free_runs},
                                     XSaveOptions{.emission = XWireEmission::zero_runs}};
-    std::vector<XBuffer> buffers;
+    std::vector<XUntypedBuffer> buffers;
     for (std::uint64_t seed = 1; seed <= 12; ++seed) {
         buffers.push_back(make_source(seed, 60 * seed, false));        // no free bytes
         buffers.push_back(make_source(seed + 100, 60 * seed, true, 48)); // a few free bytes (< 512)
@@ -373,10 +373,10 @@ void save_equivalence() {
     {
         auto s = make_source(400, 500, true);
         const auto w = dense_wire(s);
-        auto loaded = XBuffer::try_load_verified<FpRoot>(w, XBuffer::maximum_capacity(std::size_t(1) << 16));
+        auto loaded = XUntypedBuffer::try_load_verified<FpRoot>(w, XUntypedBuffer::maximum_capacity(std::size_t(1) << 16));
         need(bool(loaded), "verified load for save");
         if (loaded) buffers.push_back(std::move(*loaded));
-        XReceiver<XLink::server_peer> rx(XBuffer::maximum_capacity(std::size_t(1) << 16));
+        XReceiver<XLink::server_peer> rx(XUntypedBuffer::maximum_capacity(std::size_t(1) << 16));
         auto admitted = rx.load<FpRoot>(w);
         need(bool(admitted), "admit load for save");
         if (admitted) buffers.push_back(std::move(*admitted));
@@ -391,7 +391,7 @@ void save_equivalence() {
             need(direct == into, "save_verified == save_verified_into");
             need(tried && *tried == into, "try_save_verified == save_verified_into");
             // The wire loads back to the same content.
-            auto back = XBuffer::try_load_verified<FpRoot>(direct, source_cap());
+            auto back = XUntypedBuffer::try_load_verified<FpRoot>(direct, source_cap());
             need(back && back->root<FpRoot>().seq == b.root<FpRoot>().seq &&
                      back->root<FpRoot>().values.size() == b.root<FpRoot>().values.size(),
                  "saved wire loads back");
@@ -404,12 +404,12 @@ void save_equivalence() {
 // 4. Typed root access across the state changes that drop or restore it.
 // A buffer without typed access is refused (no_root) by every save; with
 // typed access every save path emits the same bytes.
-bool refused(XBuffer& b) {
+bool refused(XUntypedBuffer& b) {
     auto tried = b.try_save_verified<FpRoot>();
     std::string out;
     auto status = b.try_save_verified_into<FpRoot>(out);
     bool ok = !tried && tried.code() == XErrc::no_root && !status && status.code() == XErrc::no_root;
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     try {
         (void)b.save_verified<FpRoot>();
         ok = false;
@@ -420,7 +420,7 @@ bool refused(XBuffer& b) {
     return ok;
 }
 
-bool saves_agree(XBuffer& b) {
+bool saves_agree(XUntypedBuffer& b) {
     std::string into;
     b.save_verified_into<FpRoot>(into);
     auto tried = b.try_save_verified<FpRoot>();
@@ -433,14 +433,14 @@ void typed_access_states() {
     const auto bytes = std::span<const std::byte>(reinterpret_cast<const std::byte*>(wire.data()), wire.size());
 
     // Unverified loads: no typed access.
-    auto unverified = XBuffer::load_unverified(bytes);
+    auto unverified = XUntypedBuffer::load_unverified(bytes);
     need(refused(unverified), "load_unverified: refused");
-    XBuffer constructed(wire.data(), wire.size());
-    need(refused(constructed), "XBuffer(data, size): refused");
-    XBuffer constructed_cap(wire.data(), wire.size(), XBuffer::maximum_capacity(std::size_t(1) << 16));
-    need(refused(constructed_cap), "XBuffer(data, size, cap): refused");
-    auto typed_unverified = TypedXBuffer<FpRoot>::load_unverified(bytes);
-    need(refused(typed_unverified), "TypedXBuffer::load_unverified: refused");
+    XUntypedBuffer constructed(wire.data(), wire.size());
+    need(refused(constructed), "XUntypedBuffer(data, size): refused");
+    XUntypedBuffer constructed_cap(wire.data(), wire.size(), XUntypedBuffer::maximum_capacity(std::size_t(1) << 16));
+    need(refused(constructed_cap), "XUntypedBuffer(data, size, cap): refused");
+    auto typed_unverified = XBuffer<FpRoot>::load_unverified(bytes);
+    need(refused(typed_unverified), "XBuffer::load_unverified: refused");
 
     // A clone keeps the source's access.
     auto clone_unverified = unverified.clone();
@@ -449,20 +449,20 @@ void typed_access_states() {
     need(saves_agree(clone_typed), "clone of a typed buffer: saves agree");
 
     // Move and swap carry the access with the content.
-    auto moved_into = XBuffer::load_unverified(bytes);
+    auto moved_into = XUntypedBuffer::load_unverified(bytes);
     auto typed = source.clone();
     moved_into = std::move(typed);
     need(saves_agree(moved_into), "typed content moved over an unverified buffer: saves agree");
-    auto left = XBuffer::load_unverified(bytes);
+    auto left = XUntypedBuffer::load_unverified(bytes);
     auto right = source.clone();
     std::swap(left, right);
     need(saves_agree(left) && refused(right), "swap carries typed access with the content");
     auto unverified_moved_over = source.clone();
-    unverified_moved_over = XBuffer::load_unverified(bytes);
+    unverified_moved_over = XUntypedBuffer::load_unverified(bytes);
     need(refused(unverified_moved_over), "unverified content moved over a typed buffer: refused");
 
     // A verified reload restores typed access; a failed one leaves none.
-    auto reloaded = XBuffer::load_unverified(bytes);
+    auto reloaded = XUntypedBuffer::load_unverified(bytes);
     need(bool(reloaded.try_reload_verified<FpRoot>(wire)), "verified reload of an unverified buffer");
     need(saves_agree(reloaded) && image_is(reloaded, wire), "verified reload: saves agree");
     std::string bad_bool = wire;
@@ -490,14 +490,14 @@ void typed_access_states() {
     need(saves_agree(donor), "moved-from buffer given content again: saves agree");
 
     // A fresh typed buffer and the fast loads (section 1) have access.
-    auto fresh = XBuffer::create<FpRoot>(4096, source_cap());
+    auto fresh = XUntypedBuffer::create<FpRoot>(4096, source_cap());
     need(saves_agree(fresh), "fresh buffer: saves agree");
 }
 
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
 // 5. A recorded failure: the fast save path refuses as the general one does.
 void failed_emit() {
-    auto b = XBuffer::create<FpRoot>(256, XBuffer::maximum_capacity(4096));
+    auto b = XUntypedBuffer::create<FpRoot>(256, XUntypedBuffer::maximum_capacity(4096));
     auto values = b.ref<FpRoot>().field<&FpRoot::values>();
     bool failed = false;
     for (int i = 0; i < 4096 && !failed; ++i) failed = !values.push_back(std::uint32_t(i));
@@ -517,7 +517,7 @@ int main() {
     load_failures();
     save_equivalence();
     typed_access_states();
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     failed_emit();
 #endif
     if (failures) {

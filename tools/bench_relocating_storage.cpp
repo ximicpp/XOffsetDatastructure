@@ -16,8 +16,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "xbuffer.hpp"
+using namespace xbuffer;
 
 struct Unit {
     std::int32_t id{0};
@@ -25,21 +25,21 @@ struct Unit {
     XString name;
     XVector<std::int32_t> items;
 };
-XOFFSET_RECORD_DERIVED(Unit, (), id, hp, name, items)
-XOFFSET_REGISTER_SCHEMA_NAME(Unit, "bench.reloc.Unit")
+XBUFFER_RECORD_DERIVED(Unit, (), id, hp, name, items)
+XBUFFER_REGISTER_SCHEMA_NAME(Unit, "bench.reloc.Unit")
 
 namespace {
-XBuffer make(const std::string& mode) {
-    if (mode == "relocating") return XBuffer::create<Unit>(256, XBuffer::relocating());
-    if (mode == "relocating4k") return XBuffer::create<Unit>(256, XBuffer::relocating().with_reserve(4096));
-    if (mode == "explicit") return XBuffer::create<Unit>(4096);
+XUntypedBuffer make(const std::string& mode) {
+    if (mode == "relocating") return XUntypedBuffer::create<Unit>(256, XUntypedBuffer::relocating());
+    if (mode == "relocating4k") return XUntypedBuffer::create<Unit>(256, XUntypedBuffer::relocating().with_reserve(4096));
+    if (mode == "explicit") return XUntypedBuffer::create<Unit>(4096);
     if (mode == "automatic")
-        return XBuffer::create<Unit>(256, XBuffer::maximum_capacity(XBuffer::SLOT_MAX).with_growth(XGrowPolicy::Automatic));
+        return XUntypedBuffer::create<Unit>(256, XUntypedBuffer::maximum_capacity(XUntypedBuffer::SLOT_MAX).with_growth(XGrowPolicy::Automatic));
     std::fprintf(stderr, "unknown mode %s\n", mode.c_str());
     std::exit(2);
 }
 
-void fill(XBuffer& b, int i) {
+void fill(XUntypedBuffer& b, int i) {
     auto& u = b.root<Unit>();
     u.id = i;
     u.hp = 100;
@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
             fill(w, 0);
         }
         const long rss0 = status_kb("VmRSS"), pte0 = status_kb("VmPTE");
-        std::vector<XBuffer> live;
+        std::vector<XUntypedBuffer> live;
         live.reserve(n);
         for (int i = 0; i < n; ++i) {
             live.push_back(make(mode));

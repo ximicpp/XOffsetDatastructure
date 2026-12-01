@@ -3,7 +3,7 @@
 This is a compile-only gate, not a platform runtime or wire interoperability test.
 The built-in catalog pins the repository test fixture pin::Root, not game schemas.
 Each target compiler must satisfy its target macro, TypeLayout byte-copy safety,
-XOffset wire admission, registered root name and an explicit XOFFSET_PIN_SCHEMA.
+XBuffer wire admission, registered root name and an explicit XBUFFER_PIN_SCHEMA.
 The bundled Boost/TypeLayout include trees and licenses are checked against
 the repository content lock before compilation. Do not disable platform
 checks. Missing targets never count as passed.
@@ -21,7 +21,7 @@ selects only some. Exit code 2 means a selected target did not pass.
 A custom catalog must be a header defining XSG_SCHEMA_ROOTS(X), where each
 entry is X(registered_root_type, "reviewed wire signature", "reviewed TypeLayout signature"). Alias types
 containing commas first. The header must also define XSG_RECORD_FIELDS(X), with X(record_type, "field1|field2|...") entries, and include schema definitions and
-XOFFSET_REGISTER_SCHEMA_NAME. Supply --catalog /absolute/path/to/header.
+XBUFFER_REGISTER_SCHEMA_NAME. Supply --catalog /absolute/path/to/header.
 Review baseline signatures independently on all targets before adopting pins.
 A missing pin, empty catalog, or disabled platform check fails compilation.
 The catalog must be in the project tree to be mounted into Docker.

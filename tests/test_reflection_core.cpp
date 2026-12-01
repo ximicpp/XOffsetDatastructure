@@ -8,7 +8,7 @@
 //   - test_splice_operations.cpp     (direct/pointer/type/expression splice)
 // ============================================================================
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include <iostream>
 #if __has_include(<meta>)
 #include <meta>
@@ -18,7 +18,7 @@
 #include <utility>
 #include <cassert>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using namespace std::meta;
 
 // ---------------------------------------------------------------------------
@@ -174,14 +174,14 @@ void test_splice_operations() {
 }
 
 // ---------------------------------------------------------------------------
-// Test 4: Reflection with XBuffer Instances
+// Test 4: Reflection with XUntypedBuffer Instances
 // ---------------------------------------------------------------------------
 
 void test_reflection_with_xbuffer() {
-    std::cout << "[Test 4] Reflection with XBuffer\n";
+    std::cout << "[Test 4] Reflection with XUntypedBuffer\n";
     std::cout << std::string(40, '-') << "\n";
 
-    XBuffer xbuf(2048);
+    XUntypedBuffer xbuf(2048);
     auto* item = xbuf.make<GameItem>();
     item->item_id   = 1001;
     item->item_type = 2;

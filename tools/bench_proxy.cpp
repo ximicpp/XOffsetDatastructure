@@ -1,5 +1,5 @@
 // Growth policy part 2 and 3 gate: proxies (XRef, by field<&T::m>() and by
-// the named accessors of XOFFSET_RECORD) and pin scopes (edit) against
+// the named accessors of XBUFFER_RECORD) and pin scopes (edit) against
 // plain references, on the workloads of the design's fast-proxy prototype
 // (/mnt/project-files/grow-policy-20261110/fastproxy/).
 //
@@ -26,8 +26,8 @@
 #include <random>
 #include <string>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "xbuffer.hpp"
+using namespace xbuffer;
 
 struct Player {
     std::int32_t id{0};
@@ -35,14 +35,14 @@ struct Player {
     XString name;
     XVector<std::int32_t> items;
 };
-XOFFSET_RECORD(Player, id, level, name, items)
+XBUFFER_RECORD(Player, id, level, name, items)
 struct Root {
     XVector<std::int32_t> ints;
     XVector<Player> players;
     XMap<std::int32_t, std::int32_t> map;
 };
-XOFFSET_RECORD(Root, ints, players, map)
-XOFFSET_REGISTER_SCHEMA_NAME(Root, "bench.proxy.Root")
+XBUFFER_RECORD(Root, ints, players, map)
+XBUFFER_REGISTER_SCHEMA_NAME(Root, "bench.proxy.Root")
 
 namespace {
 std::vector<std::string> g_names;
@@ -125,7 +125,7 @@ NOINLINE void players_batch(XRef<Root> r, int n) {
     }, std::size_t(n) * 96u);
 }
 
-// The same through the named accessors XOFFSET_RECORD generates (growth
+// The same through the named accessors XBUFFER_RECORD generates (growth
 // policy part 3): p.id() is p.field<&Player::id>(), so the code must be the
 // same instructions.
 NOINLINE void players_named(XRef<Root> r, int n) {
@@ -162,11 +162,11 @@ XBufferPool& pool() {
     static XBufferPool p({16, 16ull * (64u << 20), 64u << 20});
     return p;
 }
-XBuffer make(Mode mode) {
+XUntypedBuffer make(Mode mode) {
     if (mode == Mode::pooled)
-        return XBuffer::create<Root>(
-            256, XBuffer::maximum_capacity(64u << 20).with_growth(XGrowPolicy::Automatic).with_pool(pool()));
-    return XBuffer::create<Root>(256, XBuffer::relocating());
+        return XUntypedBuffer::create<Root>(
+            256, XUntypedBuffer::maximum_capacity(64u << 20).with_growth(XGrowPolicy::Automatic).with_pool(pool()));
+    return XUntypedBuffer::create<Root>(256, XUntypedBuffer::relocating());
 }
 
 // One timed round: `iters` fresh buffers, nanoseconds per element.
@@ -174,7 +174,7 @@ template <class Op>
 double round_of(Mode mode, int n, int iters, Op&& op) {
     double total = 0;
     for (int k = 0; k < iters; ++k) {
-        XBuffer b = make(mode);
+        XUntypedBuffer b = make(mode);
         auto t0 = std::chrono::steady_clock::now();
         op(b);
         auto t1 = std::chrono::steady_clock::now();
@@ -216,19 +216,19 @@ int main(int argc, char** argv) {
         // raw and one pooled proxy run each, for instruction counts.
         auto three = [&](const char* name, double gate, auto raw_op, auto proxy_op) {
             if (cg) {
-                (void)round_of(Mode::pooled, n, 2, [&](XBuffer& b) { raw_op(b.root<Root>()); });
-                (void)round_of(Mode::pooled, n, 2, [&](XBuffer& b) { proxy_op(b.ref<Root>()); });
+                (void)round_of(Mode::pooled, n, 2, [&](XUntypedBuffer& b) { raw_op(b.root<Root>()); });
+                (void)round_of(Mode::pooled, n, 2, [&](XUntypedBuffer& b) { proxy_op(b.ref<Root>()); });
                 return;
             }
             double t[5] = {1e300, 1e300, 1e300, 1e300, 1e300};
             for (int round = 0; round < rounds; ++round) {
-                t[0] = std::min(t[0], round_of(Mode::pooled, n, iters, [&](XBuffer& b) { raw_op(b.root<Root>()); }));
-                t[1] = std::min(t[1], round_of(Mode::pooled, n, iters, [&](XBuffer& b) { proxy_op(b.ref<Root>()); }));
-                t[2] = std::min(t[2], round_of(Mode::pooled, n, iters, [&](XBuffer& b) {
+                t[0] = std::min(t[0], round_of(Mode::pooled, n, iters, [&](XUntypedBuffer& b) { raw_op(b.root<Root>()); }));
+                t[1] = std::min(t[1], round_of(Mode::pooled, n, iters, [&](XUntypedBuffer& b) { proxy_op(b.ref<Root>()); }));
+                t[2] = std::min(t[2], round_of(Mode::pooled, n, iters, [&](XUntypedBuffer& b) {
                     b.edit<Root>([&](Root& r) { raw_op(r); });
                 }));
-                t[3] = std::min(t[3], round_of(Mode::relocating, n, iters, [&](XBuffer& b) { proxy_op(b.ref<Root>()); }));
-                t[4] = std::min(t[4], round_of(Mode::relocating, n, iters, [&](XBuffer& b) {
+                t[3] = std::min(t[3], round_of(Mode::relocating, n, iters, [&](XUntypedBuffer& b) { proxy_op(b.ref<Root>()); }));
+                t[4] = std::min(t[4], round_of(Mode::relocating, n, iters, [&](XUntypedBuffer& b) {
                     b.edit<Root>([&](Root& r) { raw_op(r); }, XBufferCore::size_type(n) * 96u);
                 }));
             }

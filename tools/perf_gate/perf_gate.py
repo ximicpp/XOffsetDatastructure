@@ -14,7 +14,7 @@ got faster; timing conclusions come from the Mac formal batch (L2).
 
 Subcommands (run in this order, or use `run` for all of them):
   prepare  export the anchor/base/head library trees            (needs git)
-  build    compile slg_bench and sc_xoffset for every tree     (needs the compiler)
+  build    compile slg_bench and sc_xbuffer for every tree     (needs the compiler)
   measure  correctness checks, then Ir of every phase           (needs valgrind)
   compare  thresholds, ledger, job summary and JSON             (python only)
 
@@ -58,7 +58,7 @@ SLG_SKIP_CYCLES = "4"
 # (S.store_recv in the last of SLGD_STEADY_CYCLES cycles, about 27 holes per player by then) and the
 # instructions of a whole run (every stage, timed or not, and the setup): a cost the lazy hole table only
 # moves to a later stage shows up in the second.
-SLGD_FORMAT = "xoffset_trusted"
+SLGD_FORMAT = "xbuffer_trusted"
 SLGD_SCALE = "S"
 SLGD_STEADY_CYCLES = "15"
 SLGD_WHOLE_CYCLES = "21"
@@ -157,7 +157,19 @@ def export_tree(repo: Path, sha: str, dest: Path):
                              check=True, capture_output=True).stdout
     (dest / "external/typelayout").mkdir(parents=True, exist_ok=True)
     subprocess.run(["tar", "-x", "-C", str(dest / "external/typelayout")], input=archive, check=True)
+    rename_old_tree(dest)
     return tl_sha
+
+
+RENAME_TOOL = Path(__file__).resolve().parents[1] / "rename" / "rename_to_xbuffer.py"
+
+
+def rename_old_tree(dest: Path):
+    """A tree from before the 2.0.0 rename (it has xoffsetdatastructure.hpp) gets the same
+    scripted rename (tools/rename/README.md), so that the head's benchmark sources build
+    against it. The rename changes no machine code."""
+    if (dest / "xoffsetdatastructure.hpp").is_file() and not (dest / "xbuffer.hpp").exists():
+        subprocess.run([sys.executable, str(RENAME_TOOL), "--export", str(dest), "--quiet"], check=True)
 
 
 def cmd_prepare(a):
@@ -200,7 +212,7 @@ def cmd_prepare(a):
 # ---------------------------------------------------------------- build
 
 def compiler_profile(name, cxx, std="26"):
-    """Compiler, flags and link line. std 20 or 23 builds without reflection (XOFFSET_RECORD field lists)."""
+    """Compiler, flags and link line. std 20 or 23 builds without reflection (XBUFFER_RECORD field lists)."""
     reflect = std == "26"
     if name == "gcc16":
         return {"cxx": cxx or "g++", "std": [f"-std=c++{std}"] + ["-freflection"] * reflect,
@@ -218,7 +230,7 @@ def compiler_profile(name, cxx, std="26"):
 
 
 def bench_cmds(prof, lib: Path, bench: Path, slg_dir, formal_dir, cereal, outdir: Path, extra):
-    """Compile commands of slg_bench and sc_xoffset of `bench` against library tree `lib`."""
+    """Compile commands of slg_bench and sc_xbuffer of `bench` against library tree `lib`."""
     cxx = shlex.split(prof["cxx"])
     common = ["-O3", "-DNDEBUG", f"-I{lib}", "-isystem", f"{lib}/external/typelayout/include"] + extra
     slg = bench / slg_dir
@@ -226,12 +238,12 @@ def bench_cmds(prof, lib: Path, bench: Path, slg_dir, formal_dir, cereal, outdir
     return {
         "slg_bench": cxx + prof["std"] + common + [
             f"-I{slg}/include", f"-I{slg}/adapters", f"-I{slg}/bench", "-isystem", str(cereal),
-            "-DSLG_WITH_XOFFSET=1", "-DSLG_WITH_CEREAL=1", "-DSLG_IR_COUNT=1",
+            "-DSLG_WITH_XBUFFER=1", "-DSLG_WITH_CEREAL=1", "-DSLG_IR_COUNT=1",
             f"{slg}/bench/slg_bench.cpp", "-o", str(outdir / "slg_bench")] + prof["link"],
-        "sc_xoffset": cxx + prof["formal_std"] + common + [
+        "sc_xbuffer": cxx + prof["formal_std"] + common + [
             f"-I{formal}/include", f"-I{formal}", "-pthread", "-DSC_IR_COUNT=1",
-            '-DSC_ADAPTER_HEADER="adapters/xoffset/adapter.hpp"', "-DSC_ADAPTER_TYPE=sc::XOffsetAdapter",
-            f"{formal}/driver.cpp", "-o", str(outdir / "sc_xoffset")] + prof["link"],
+            '-DSC_ADAPTER_HEADER="adapters/xbuffer/adapter.hpp"', "-DSC_ADAPTER_TYPE=sc::XBufferAdapter",
+            f"{formal}/driver.cpp", "-o", str(outdir / "sc_xbuffer")] + prof["link"],
     }
 
 
@@ -308,7 +320,7 @@ def cmd_build(a):
         if family_cmd:
             cmds["family_ir"] = family_cmd
         setup[sha] = (tprof, extra_flags, tree, outdir, cmds, {})
-    for name in ("slg_bench", "sc_xoffset", "reloc_bench", "family_ir"):
+    for name in ("slg_bench", "sc_xbuffer", "reloc_bench", "family_ir"):
         for sha, (_, _, _, _, cmds, futs) in setup.items():
             if name in cmds:
                 futs[name] = submit(cmds[name])
@@ -316,8 +328,8 @@ def cmd_build(a):
     def finish(sha):
         tprof, extra_flags, tree, outdir, cmds, futs = setup[sha]
         res = {n: f.result() for n, f in futs.items()}
-        ok = all(res[n].returncode == 0 for n in ("slg_bench", "sc_xoffset"))
-        text = "\n".join(compile_log(cmds[n], res[n]) for n in ("slg_bench", "sc_xoffset"))
+        ok = all(res[n].returncode == 0 for n in ("slg_bench", "sc_xbuffer"))
+        text = "\n".join(compile_log(cmds[n], res[n]) for n in ("slg_bench", "sc_xbuffer"))
         status, bench = ("ok", "head") if ok else (None, None)
         if not ok and (tree / plan["slg_dir"]).is_dir() and (tree / plan["formal_dir"]).is_dir() and tree != head_bench:
             own = bench_cmds(tprof, tree, tree, plan["slg_dir"], plan["formal_dir"], a.cereal, outdir, extra_flags)
@@ -344,7 +356,7 @@ def cmd_build(a):
             else:
                 text += "\n--- reloc_bench ---\n"
         # The family rows are optional the same way: a tree without XSpare and
-        # XOFFSET_SCHEMA_FAMILY (older than the add-only evolution) only loses family.*.
+        # XBUFFER_SCHEMA_FAMILY (older than the add-only evolution) only loses family.*.
         family_status = "absent"
         if status != "incomparable":
             fcmd = cmds.get("family_ir") if bench == "head" else family_build_cmd(tprof, tree, tree, outdir, extra_flags)
@@ -496,12 +508,12 @@ def slg_env(**extra):
 
 def slg_bench_cmd(binary, out):
     return [str(binary), "--mode", "bench", "--scale", SLG_SCALE, "--cycles", SLG_CYCLES,
-            "--seed", SLG_SEED, "--formats", "xoffset", "--out", str(out)]
+            "--seed", SLG_SEED, "--formats", "xbuffer", "--out", str(out)]
 
 
 def slgd_env(**extra):
     """The demo case set (SLGD_*): reuse protocol, no native rows, 16 MiB per buffer (fits valgrind)."""
-    env = slg_env(SLG_CASES="demo", SLG_NATIVE_OFF="1", SLG_XOFFSET_CAP_MIB="16")
+    env = slg_env(SLG_CASES="demo", SLG_NATIVE_OFF="1", SLG_XBUFFER_CAP_MIB="16")
     env.update(extra)
     return env
 
@@ -531,9 +543,9 @@ def checks_for(binary_dir: Path, fx: Path, tmp: Path):
     """Correctness before counting: SLG verify (S, both protocols) and formal validate S/M."""
     res = {}
     slg = binary_dir / "slg_bench"
-    sc = binary_dir / "sc_xoffset"
+    sc = binary_dir / "sc_xbuffer"
     for name, env in (("slg_verify_S", slg_env()), ("slg_verify_S_per_message", {k: v for k, v in slg_env().items() if k != "SLG_REUSE"})):
-        r = subprocess.run([str(slg), "--mode", "verify", "--scale", "S", "--formats", "xoffset,cereal"],
+        r = subprocess.run([str(slg), "--mode", "verify", "--scale", "S", "--formats", "xbuffer,cereal"],
                            env=env, text=True, capture_output=True)
         res[name] = {"ok": r.returncode == 0, "tail": (r.stdout + r.stderr)[-1500:] if r.returncode else ""}
     for scale in ("S", "M"):
@@ -682,7 +694,7 @@ def cmd_measure(a):
                 ir, prof = run_cg(a.valgrind, family_cmd(bdir / "family_ir", key), dict(os.environ), tmp)
             else:
                 env = dict(os.environ, SC_IR_PHASE=key)
-                ir, prof = run_cg(a.valgrind, [str(bdir / "sc_xoffset"), "run", "--wire", str(bdir / "M.wire"),
+                ir, prof = run_cg(a.valgrind, [str(bdir / "sc_xbuffer"), "run", "--wire", str(bdir / "M.wire"),
                                             "--trace", str(fx / "M" / "trace.bin"), "--wire-out", str(tmp / "w"),
                                             "--canonical-out", str(tmp / "c"), "--queries-out", str(tmp / "q"),
                                             "--result", str(tmp / "r.json")], env, tmp)
@@ -1115,7 +1127,7 @@ def cmd_compare(a):
         if cur is None or abs(row["head_base"] - 1) > abs(cur["head_base"] - 1):
             biggest[scen] = row
 
-    out = {"schema": "xoffset-perf-gate-v1", "compiler": a.compiler, "compiler_version": ir["compiler_version"],
+    out = {"schema": "xbuffer-perf-gate-v1", "compiler": a.compiler, "compiler_version": ir["compiler_version"],
            "valgrind": ir["valgrind"], "verdict": verdict, "roles": roles, "status": status,
            "slg": {"scale": SLG_SCALE, "cycles": int(SLG_CYCLES), "skip_cycles": int(SLG_SKIP_CYCLES),
                    "seed": int(SLG_SEED), "protocol": "reuse"},
@@ -1307,9 +1319,9 @@ def main():
             sp.add_argument("--extra-flags", default="")
             for role in ("base", "head"):
                 sp.add_argument(f"--{role}-std", default="26", choices=("20", "23", "26"),
-                                help=f"language standard of the {role} build (20/23: XOFFSET_RECORD field lists)")
+                                help=f"language standard of the {role} build (20/23: XBUFFER_RECORD field lists)")
                 sp.add_argument(f"--{role}-extra-flags", default="",
-                                help=f"flags for the {role} build only, e.g. -DXOFFSET_SCHEMA_BACKEND_DESCRIBE=1")
+                                help=f"flags for the {role} build only, e.g. -DXBUFFER_SCHEMA_BACKEND_DESCRIBE=1")
         if name in ("measure", "run"):
             sp.add_argument("--valgrind", default="valgrind")
             sp.add_argument("--cache-sim", action="store_true",

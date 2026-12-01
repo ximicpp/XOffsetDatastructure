@@ -61,9 +61,9 @@ def compare_timing(out,timing_records,prepared_override=None):
         timing_meta=R.prepared(prep,external=False);result=json.loads((window/'result.json').read_text());suite=result['suite']
         if suite not in ['micro','fragment','trace']:continue
         for line in (window/'raw.jsonl').read_text().splitlines():
-            row=json.loads(line);key=(row['variant'],suite,row['case']);header=row['variant']+'/source/xoffsetdatastructure.hpp'
+            row=json.loads(line);key=(row['variant'],suite,row['case']);header=row['variant']+'/source/xbuffer.hpp'
             if key not in expected:raise RuntimeError('formal row has no diagnostic counterpart')
-            for filename in ['xoffsetdatastructure.hpp','xoffset_virtual_memory.hpp']:
+            for filename in ['xbuffer.hpp','xbuffer_virtual_memory.hpp']:
                 source=row['variant']+'/source/'+filename
                 if timing_meta['files'][source]!=meta['files'][source]:raise RuntimeError('diagnostic and timing candidate sources differ')
             if layout(suite,row['sample'])!=expected[key]:raise RuntimeError('diagnostic/timing logical layout differs')

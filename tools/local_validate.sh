@@ -22,12 +22,14 @@
 # LIST may also name the groups "classic" = the steps up to gameserver, "matrix" = the C++20/C++23
 # columns and "clients" = the client columns):
 #   meta      the library's own files (top-level *.hpp, *.cpp) use reflection (std::meta, ^^)
-#             only in xoffset_schema_reflect.hpp; every other walk goes through the schema
-#             interface (xoffset_schema.hpp), so the field-list builds see the same code;
-#             no tracked text file has CJK characters (tools/check_no_cjk.py); and the
+#             only in xbuffer_schema_reflect.hpp; every other walk goes through the schema
+#             interface (xbuffer_schema.hpp), so the field-list builds see the same code;
+#             no tracked text file has CJK characters (tools/check_no_cjk.py); no tracked
+#             file or path spells the old library name outside its allowlist
+#             (tools/check_old_name.py); and the
 #             tracked files pass the release packaging closure (tools/prepare_release.py
 #             check-closure, no submodules needed): every REQUIRED_FILES entry exists,
-#             xoffset_version.hpp agrees with XOFFSET_VERSION, every literal local include and
+#             xbuffer_version.hpp agrees with XBUFFER_VERSION, every literal local include and
 #             CMake input ships, every relative link of a shipped Markdown file resolves inside
 #             the archive
 #   gcc       GCC 16 Release: build + full CTest
@@ -60,7 +62,7 @@
 #             scenarios in demo/gameserver/tools/faults_required.txt must pass, the others
 #             report). Needs redis-server and redis-cli on the host (copied with their
 #             libraries into the cache and run in the image); release and daily only
-# The C++20/C++23 build matrix (XOFFSET_CXX_STANDARD, XOFFSET_RECORD field lists), each
+# The C++20/C++23 build matrix (XBUFFER_CXX_STANDARD, XBUFFER_RECORD field lists), each
 # column a Release build + full CTest unless named -asan:
 #   gcc13-c++20          the host's GCC 13         gcc13-c++20-asan    same, Debug + ASan/UBSan
 #   clang18-c++20        the host's Clang 18       clang18-c++20-asan  same, Debug + ASan/UBSan
@@ -69,7 +71,7 @@
 #   p2996-c++20          P2996 Clang + libc++, C++20 (no reflection)
 #   diff-c++20           GCC 16: tools/validation_differential.sh, the C++26 reflection build
 #                        against the C++20 field-list build of HEAD, 200000 cases, seeds 1 2,
-#                        both with XOFFSET_SCRUB_POPPED/ERASED; the wires must be the same
+#                        both with XBUFFER_SCRUB_POPPED/ERASED; the wires must be the same
 #                        bytes and the outcomes identical
 #   wire-matrix          after the columns: tools/wire_matrix.sh over the C++26 GCC 16
 #                        build (the reference, built if missing), the C++26 P2996 build if
@@ -78,12 +80,12 @@
 # The native client columns (tools/native_targets.sh: full CTest, the no-exceptions
 # programs *_noexc among them, and the wire corpus read and diffed against the corpus the
 # GCC 16 C++26 build of HEAD writes):
-#   msvc-c++20, msvc-c++23  MSVC (cl, link) under wine, $XOFFSET_MSVC_ROOT (default /opt/msvc,
+#   msvc-c++20, msvc-c++23  MSVC (cl, link) under wine, $XBUFFER_MSVC_ROOT (default /opt/msvc,
 #                           made by tools/msvc-wine/fetch_msvc.py)
 #   clang-cl-c++20          clang-cl + lld-link with the same MSVC STL and SDK, under wine
 #                           (also tools/msvc-wine/case_links.py once)
 #   mingw-c++20             MinGW-w64 GCC (g++-mingw-w64-x86-64-posix) under wine
-#   ndk29-c++20, ndk30-c++20  Android NDK r29 / r30 ($XOFFSET_NDK_R29, $XOFFSET_NDK_R30, default
+#   ndk29-c++20, ndk30-c++20  Android NDK r29 / r30 ($XBUFFER_NDK_R29, $XBUFFER_NDK_R30, default
 #                           /opt/android-ndk-r29, -r30), static arm64 programs under qemu-aarch64
 #   client-c++20            the rule that every PR runs at least one C++20 client column: the
 #                           first of msvc-c++20, clang-cl-c++20, ndk29-c++20, ndk30-c++20,
@@ -111,7 +113,7 @@ STEPS=""
 WORK=""
 JOBS=$(nproc)
 FAIL_FAST=0
-IMG=${XOFFSET_GCC_IMAGE:-mirror.gcr.io/library/gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240}
+IMG=${XBUFFER_GCC_IMAGE:-mirror.gcr.io/library/gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240}
 P2996_ROOT=${P2996_ROOT:-/opt/p2996-toolchain}
 P2996_TARBALL=${P2996_TARBALL:-/mnt/project-files/toolchains/p2996-d77eff1-linux-x86_64.tar.xz}
 CACHE=${XO_VALIDATE_CACHE:-$HOME/.cache/xo-validate}
@@ -134,9 +136,9 @@ QUICK_STEPS="meta gcc smoke p2996"
 DAILY_STEPS="tsan demo gameserver $MATRIX_GROUP $CLIENT_STEPS wire-matrix"
 TIER=pr
 CLIENTS=0
-MSVC_ROOT=${XOFFSET_MSVC_ROOT:-/opt/msvc}
-NDK_R29=${XOFFSET_NDK_R29:-/opt/android-ndk-r29}
-NDK_R30=${XOFFSET_NDK_R30:-/opt/android-ndk-r30}
+MSVC_ROOT=${XBUFFER_MSVC_ROOT:-/opt/msvc}
+NDK_R29=${XBUFFER_NDK_R29:-/opt/android-ndk-r29}
+NDK_R30=${XBUFFER_NDK_R30:-/opt/android-ndk-r30}
 COLUMNS=0
 
 while [[ $# -gt 0 ]]; do
@@ -268,7 +270,7 @@ files = subprocess.run(["git", "-C", str(repo), "ls-files", "*.hpp", "*.cpp", "*
 token = re.compile(r"std::meta|\^\^")
 bad = 0
 for name in files:
-    if "/" in name or name == "xoffset_schema_reflect.hpp":
+    if "/" in name or name == "xbuffer_schema_reflect.hpp":
         continue
     text = (repo / name).read_text()
     text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
@@ -282,6 +284,7 @@ print(f"reflection outside the backend: {bad} lines in {checked} library files")
 sys.exit(1 if bad else 0)
 PY
     python3 "$REPO/tools/check_no_cjk.py" "$REPO" || return 1
+    python3 "$REPO/tools/check_old_name.py" --root "$REPO" || return 1
     git -C "$REPO" ls-files -z |
         python3 "$REPO/tools/prepare_release.py" check-closure --source-dir "$REPO" --names-from - |
         python3 -c 'import json, sys
@@ -342,8 +345,8 @@ step_diff() {
     rm -rf "$WORK/base"
     mkdir -p "$WORK/base"
     git archive "$BASE_SHA" | tar -x -C "$WORK/base"
-    in_gcc "XOFFSET_DIFF_OUT='$WORK/diff' tools/validation_differential.sh '$WORK/base' '$REPO' 200000 1 2 &&
-        XOFFSET_DIFF_OUT='$WORK/diff-noexc' tools/no_exceptions_differential.sh '$REPO' 200000 1 2"
+    in_gcc "XBUFFER_DIFF_OUT='$WORK/diff' tools/validation_differential.sh '$WORK/base' '$REPO' 200000 1 2 &&
+        XBUFFER_DIFF_OUT='$WORK/diff-noexc' tools/no_exceptions_differential.sh '$REPO' 200000 1 2"
 }
 
 step_smoke() {
@@ -408,8 +411,8 @@ step_demo() {
     fi
     rm -rf "$WORK/demo-results"
     in_gcc "cmake -S . -B '$WORK/demo' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
-            -DXOFFSET_BUILD_DEMOS=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF \
-            -DXOFFSET_BUILD_EXAMPLES=OFF '-DMAPDEMO_ZSTD_URL=$zstd' &&
+            -DXBUFFER_BUILD_DEMOS=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF \
+            -DXBUFFER_BUILD_EXAMPLES=OFF '-DMAPDEMO_ZSTD_URL=$zstd' &&
         cmake --build '$WORK/demo' --parallel $JOBS &&
         MAPDEMO_CLIENT2='$WORK/demo/bin/Release/mapdemo_client_v1' MAPDEMO_LABEL='local_validate ${HEAD_SHA:0:12}' \
             demo/mapstate/tools/run_all_tiers.sh '$WORK/demo/bin/Release' '$WORK/demo-results'"
@@ -445,8 +448,8 @@ step_gameserver() {
     fi
     rm -rf "$WORK/gameserver/demo/gameserver/faults"
     in_gcc "cmake -S . -B '$WORK/gameserver' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
-            -DXOFFSET_BUILD_GAMESERVER_DEMO=ON -DXOFFSET_BUILD_TESTS=ON -DXOFFSET_BUILD_TOOLS=OFF \
-            -DXOFFSET_BUILD_EXAMPLES=OFF '-DGS_REDIS_SERVER=$rb/bin/redis-server' '-DGS_REDIS_CLI=$rb/bin/redis-cli' &&
+            -DXBUFFER_BUILD_GAMESERVER_DEMO=ON -DXBUFFER_BUILD_TESTS=ON -DXBUFFER_BUILD_TOOLS=OFF \
+            -DXBUFFER_BUILD_EXAMPLES=OFF '-DGS_REDIS_SERVER=$rb/bin/redis-server' '-DGS_REDIS_CLI=$rb/bin/redis-cli' &&
         cmake --build '$WORK/gameserver' --target gs_logic gs_logic_v1 gs_gateway gs_bot gs_unit_tests gs_client gs_client_noexc gs_client_tests gs_client_tests_noexc --parallel $JOBS &&
         PATH='$rb/bin':\$PATH ctest --test-dir '$WORK/gameserver' -L demo --output-on-failure --timeout 1800"
     local rc=$? sum="$WORK/gameserver/demo/gameserver/faults/summary.tsv"
@@ -473,8 +476,8 @@ step_asm() {
 # Why a matrix column cannot run here, or nothing when it can.
 matrix_blocker() {
     local s=$1
-    if ! grep -q XOFFSET_CXX_STANDARD CMakeLists.txt || ! grep -qs '#define XOFFSET_RECORD(' ./*.hpp; then
-        echo "this tree has no C++20 build (XOFFSET_CXX_STANDARD / XOFFSET_RECORD missing)"; return
+    if ! grep -q XBUFFER_CXX_STANDARD CMakeLists.txt || ! grep -qs '#define XBUFFER_RECORD(' ./*.hpp; then
+        echo "this tree has no C++20 build (XBUFFER_CXX_STANDARD / XBUFFER_RECORD missing)"; return
     fi
     case $s in
         gcc13-*|clang18-*)
@@ -524,7 +527,7 @@ client_reference() {
 # A native client column: tools/native_targets.sh <target> --std <std> against the reference.
 client_column() {
     local dir=$1 target=$2 std=$3 ndk=${4:-}
-    env ${ndk:+ANDROID_NDK=$ndk} XOFFSET_MSVC_ROOT="$MSVC_ROOT" WINEDEBUG=-all PATH="$CMAKE_BIN:$PATH" \
+    env ${ndk:+ANDROID_NDK=$ndk} XBUFFER_MSVC_ROOT="$MSVC_ROOT" WINEDEBUG=-all PATH="$CMAKE_BIN:$PATH" \
         tools/native_targets.sh "$target" --std "$std" --build "$dir" --ref "$WORK/client-ref" -j "$COL_JOBS"
 }
 
@@ -534,7 +537,7 @@ host_column() {
     [[ $type == Debug ]] && timeout=1800
     $cxx --version | head -n 1
     PATH="$CMAKE_BIN:$PATH" cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=$type -DCMAKE_CXX_COMPILER=$cxx \
-        -DXOFFSET_CXX_STANDARD=$std "-DCMAKE_CXX_FLAGS=$flags" "-DCMAKE_EXE_LINKER_FLAGS=$ldflags" &&
+        -DXBUFFER_CXX_STANDARD=$std "-DCMAKE_CXX_FLAGS=$flags" "-DCMAKE_EXE_LINKER_FLAGS=$ldflags" &&
     PATH="$CMAKE_BIN:$PATH" cmake --build "$dir" --parallel "$COL_JOBS" &&
     UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
         PATH="$CMAKE_BIN:$PATH" ctest --test-dir "$dir" --output-on-failure --parallel "$COL_JOBS" --timeout $timeout
@@ -543,7 +546,7 @@ host_column() {
 gcc16_column() {
     local dir=$1 std=$2 extra=${3:-}
     in_gcc "g++ --version | head -n 1 &&
-        cmake -S . -B '$dir' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DXOFFSET_CXX_STANDARD=$std $extra &&
+        cmake -S . -B '$dir' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DXBUFFER_CXX_STANDARD=$std $extra &&
         cmake --build '$dir' --parallel $COL_JOBS &&
         ctest --test-dir '$dir' --output-on-failure --parallel $COL_JOBS --timeout 900"
 }
@@ -557,7 +560,7 @@ step_matrix() {
         clang18-c++20-asan) host_column "$dir" clang++-18 20 Debug "$SANITIZE" "-fsanitize=address,undefined" ;;
         gcc16-c++20) gcc16_column "$dir" 20 ;;
         gcc16-c++23) gcc16_column "$dir" 23 ;;
-        gcc16-c++26d) gcc16_column "$dir" 26 -DXOFFSET_SCHEMA_BACKEND=describe ;;
+        gcc16-c++26d) gcc16_column "$dir" 26 -DXBUFFER_SCHEMA_BACKEND=describe ;;
         p2996-c++20) host_column "$dir" "$P2996_ROOT/bin/clang++" 20 Release "-stdlib=libc++" \
                          "-stdlib=libc++ -Wl,-rpath,$lib" ;;
         msvc-c++20) client_column "$WORK/c-$s" msvc-x64 20 ;;
@@ -571,9 +574,9 @@ step_matrix() {
             # scrub) a vacated slot keeps whatever bytes the destructor left,
             # which the optimizer may or may not have written, so the two
             # builds' wires could differ there while the live data is equal.
-            in_gcc "XOFFSET_DIFF_OUT='$dir' \
-                XOFFSET_DIFF_BASE_FLAGS='-std=c++26 -freflection -DXOFFSET_SCRUB_POPPED=1 -DXOFFSET_SCRUB_ERASED=1' \
-                XOFFSET_DIFF_FLAGS='-std=c++20 -DXOFFSET_SCRUB_POPPED=1 -DXOFFSET_SCRUB_ERASED=1' XOFFSET_DIFF_SAME_INPUTS=1 \
+            in_gcc "XBUFFER_DIFF_OUT='$dir' \
+                XBUFFER_DIFF_BASE_FLAGS='-std=c++26 -freflection -DXBUFFER_SCRUB_POPPED=1 -DXBUFFER_SCRUB_ERASED=1' \
+                XBUFFER_DIFF_FLAGS='-std=c++20 -DXBUFFER_SCRUB_POPPED=1 -DXBUFFER_SCRUB_ERASED=1' XBUFFER_DIFF_SAME_INPUTS=1 \
                 tools/validation_differential.sh '$REPO' '$REPO' 200000 1 2" ;;
     esac
 }

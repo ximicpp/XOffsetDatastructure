@@ -1,4 +1,4 @@
-// XBuffer::clone() and clone_into(): same-process whole-buffer copies. The
+// XUntypedBuffer::clone() and clone_into(): same-process whole-buffer copies. The
 // copy must be independent of its source, carry the exact free table (so both
 // allocate identically afterwards), save byte-identically and round-trip;
 // clone_into must reuse the destination like reload_verified, refuse a self
@@ -11,8 +11,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 
 // Counts host allocations, so a test can see whether a bin kept its storage.
 namespace host_new { std::size_t calls = 0; }
@@ -34,22 +34,22 @@ struct CloneRoot {
     XVector<XString> tags;
     XMap<std::uint32_t, XString> attrs;
 };
-XOFFSET_RECORD_DERIVED(CloneRoot, (), id, name, values, tags, attrs)
-XOFFSET_REGISTER_SCHEMA_NAME(CloneRoot, "test.CloneRoot")
+XBUFFER_RECORD_DERIVED(CloneRoot, (), id, name, values, tags, attrs)
+XBUFFER_REGISTER_SCHEMA_NAME(CloneRoot, "test.CloneRoot")
 
 struct CloneOtherRoot { std::uint32_t x{}; };
-XOFFSET_RECORD_DERIVED(CloneOtherRoot, (), x)
-XOFFSET_REGISTER_SCHEMA_NAME(CloneOtherRoot, "test.CloneOtherRoot")
+XBUFFER_RECORD_DERIVED(CloneOtherRoot, (), x)
+XBUFFER_REGISTER_SCHEMA_NAME(CloneOtherRoot, "test.CloneOtherRoot")
 
 namespace {
 void need(bool ok, const char* what) { if (!ok) throw std::runtime_error(what); }
 constexpr std::size_t kMax = 1u << 22;
-auto cap(XGrowPolicy growth = XGrowPolicy::Automatic) { return XBuffer::maximum_capacity(kMax).with_growth(growth); }
+auto cap(XGrowPolicy growth = XGrowPolicy::Automatic) { return XUntypedBuffer::maximum_capacity(kMax).with_growth(growth); }
 
 // A root with strings, vectors and a map, plus holes in the free table:
 // small and large retired blocks and erased elements.
-XBuffer make_source(std::uint64_t id, std::size_t n, XGrowPolicy growth = XGrowPolicy::Automatic) {
-    auto b = XBuffer::create<CloneRoot>(1u << 16, cap(growth));
+XUntypedBuffer make_source(std::uint64_t id, std::size_t n, XGrowPolicy growth = XGrowPolicy::Automatic) {
+    auto b = XUntypedBuffer::create<CloneRoot>(1u << 16, cap(growth));
     auto& r = b.root<CloneRoot>();
     r.id = id;
     r.name = "clone-" + std::to_string(id) + std::string(40, 'x');
@@ -83,13 +83,13 @@ bool same_free_table(const XBufferCore& a, const XBufferCore& b) {
            a.free_block_bytes() == b.free_block_bytes() && free_blocks(a) == free_blocks(b);
 }
 
-bool root_refused(XBuffer& b) {
+bool root_refused(XUntypedBuffer& b) {
     try { (void)b.root<CloneRoot>(); } catch (const XException&) { return true; }
     return false;
 }
 
 // The same edits, applied to two buffers that must stay byte-identical.
-void edit(XBuffer& b, std::uint32_t salt) {
+void edit(XUntypedBuffer& b, std::uint32_t salt) {
     auto& r = b.root<CloneRoot>();
     r.values.push_back(salt);
     r.tags.push_back(std::string(24, char('k' + salt % 8)).c_str());
@@ -122,14 +122,14 @@ void clone_is_independent() {
     // and the reverse holds too.
     src.root<CloneRoot>().values[1] = 1001;
     need(src.save_verified<CloneRoot>() == wire, "source after the clone was destroyed");
-    XBuffer orphan;
+    XUntypedBuffer orphan;
     {
         auto tmp = make_source(2, 10);
         orphan = tmp.clone();
     }
     need(orphan.root<CloneRoot>().id == 2 && orphan.root<CloneRoot>().attrs.size() == 8, "clone outlives its source");
     orphan.root<CloneRoot>().values.push_back(5);
-    need(XBuffer::load_verified<CloneRoot>(copy_wire, cap()).root<CloneRoot>().values[0] == 77, "clone wire");
+    need(XUntypedBuffer::load_verified<CloneRoot>(copy_wire, cap()).root<CloneRoot>().values[0] == 77, "clone wire");
 }
 
 void free_table_and_allocation_match() {
@@ -137,7 +137,7 @@ void free_table_and_allocation_match() {
     need(src.free_block_count() >= 5 && src.free_table_complete(), "fixture has no holes");
     auto c = src.clone();
     need(same_free_table(c, src), "clone free table differs from the source");
-    auto target = XBuffer::create<CloneRoot>(4096, cap());
+    auto target = XUntypedBuffer::create<CloneRoot>(4096, cap());
     src.clone_into(target);
     need(same_free_table(target, src), "clone_into free table differs from the source");
     // Same edits -> same bytes in all three: allocation reuses the same holes.
@@ -154,11 +154,11 @@ void free_table_and_allocation_match() {
         need(a - src.data() == b - c.data(), "raw allocation offset differs after clone");
     }
     // An incomplete table (load_unverified) stays incomplete in the copy.
-    auto raw = XBuffer::load_unverified(src.save(), cap());
+    auto raw = XUntypedBuffer::load_unverified(src.save(), cap());
     need(!raw.free_table_complete(), "load_unverified fixture has a complete table");
     auto rc = raw.clone();
     need(!rc.free_table_complete(), "clone completed an unknown free table");
-    auto rt = XBuffer::create<CloneRoot>(4096, cap());
+    auto rt = XUntypedBuffer::create<CloneRoot>(4096, cap());
     raw.clone_into(rt);
     need(!rt.free_table_complete(), "clone_into completed an unknown free table");
 }
@@ -166,14 +166,14 @@ void free_table_and_allocation_match() {
 // The only small hole sits in a later 64-bin word than the request, so the
 // search reaches it only through the copied table's nonempty-word summary.
 void later_word_hole_is_found_after_clone() {
-    auto src = XBuffer::create<CloneRoot>(1u << 16, cap());
+    auto src = XUntypedBuffer::create<CloneRoot>(1u << 16, cap());
     auto* hole = src.arena()->allocate_aligned(2048, 8);
     auto* keep = src.arena()->allocate_aligned(64, 8);
     std::memset(keep, 0x5a, 64);
     src.arena()->deallocate(hole, 2048);
     need(src.free_block_count() == 1, "fixture should have exactly one hole");
     auto c = src.clone();
-    auto target = XBuffer::create<CloneRoot>(4096, cap());
+    auto target = XUntypedBuffer::create<CloneRoot>(4096, cap());
     src.clone_into(target);
     auto* a = static_cast<char*>(src.arena()->allocate_aligned(16, 8));
     auto* b = static_cast<char*>(c.arena()->allocate_aligned(16, 8));
@@ -188,7 +188,7 @@ void later_word_hole_is_found_after_clone() {
 // host allocations as refilling the source.
 void clone_refills_like_source() {
     constexpr int holes = 100;
-    auto fill = [](XBuffer& b) {
+    auto fill = [](XUntypedBuffer& b) {
         std::vector<void*> p;
         for (int i = 0; i < holes; ++i) {
             p.push_back(b.arena()->allocate_aligned(16, 8)); // bin 1
@@ -197,17 +197,17 @@ void clone_refills_like_source() {
         for (auto* q : p) b.arena()->deallocate(q, 16);
         need(b.free_block_count() == std::size_t(holes), "fixture should have one hole per pair");
     };
-    const auto wire = XBuffer::create<CloneRoot>(1u << 16, cap()).save_verified<CloneRoot>();
-    auto refill_calls = [&](XBuffer& b) {
+    const auto wire = XUntypedBuffer::create<CloneRoot>(1u << 16, cap()).save_verified<CloneRoot>();
+    auto refill_calls = [&](XUntypedBuffer& b) {
         b.reload_verified<CloneRoot>(wire);
         const auto before = host_new::calls;
         fill(b);
         return host_new::calls - before;
     };
-    auto src = XBuffer::create<CloneRoot>(1u << 16, cap());
+    auto src = XUntypedBuffer::create<CloneRoot>(1u << 16, cap());
     fill(src);
     auto c = src.clone();
-    auto target = XBuffer::create<CloneRoot>(4096, cap());
+    auto target = XUntypedBuffer::create<CloneRoot>(4096, cap());
     src.clone_into(target);
     const auto from_src = refill_calls(src);
     need(refill_calls(c) == from_src, "clone: refill after a reload differs from the source");
@@ -219,21 +219,21 @@ void wire_identical_and_round_trip() {
     const auto wire = src.save_verified<CloneRoot>();
     auto c = src.clone();
     need(c.save_verified<CloneRoot>() == wire, "clone save differs from the source save");
-    auto loaded = XBuffer::load_verified<CloneRoot>(wire, cap());
+    auto loaded = XUntypedBuffer::load_verified<CloneRoot>(wire, cap());
     auto lc = loaded.clone();
     need(lc.save_verified<CloneRoot>() == wire, "clone of a loaded buffer is not byte stable");
     need(used_bytes_equal(lc, loaded) && same_free_table(lc, loaded), "clone of a loaded buffer");
     // save -> load of a clone -> clone -> save: still the same bytes.
-    auto again = XBuffer::load_verified<CloneRoot>(c.save_verified<CloneRoot>(), cap()).clone();
+    auto again = XUntypedBuffer::load_verified<CloneRoot>(c.save_verified<CloneRoot>(), cap()).clone();
     need(again.save_verified<CloneRoot>() == wire, "round trip through a clone");
     // Typed access and schema binding come along; untrusted payloads stay untrusted.
     need(c.has_root<CloneRoot>() && !c.has_root<CloneOtherRoot>(), "clone schema binding");
-    auto raw = XBuffer::load_unverified(src.save(), cap());
+    auto raw = XUntypedBuffer::load_unverified(src.save(), cap());
     auto rc = raw.clone();
     need(root_refused(rc), "clone of an unverified payload allowed typed access");
     need(rc.unsafe_root<CloneRoot>().id == 4, "clone of an unverified payload content");
     // An empty arena (no root yet) clones to an empty arena.
-    XBuffer empty(4096, cap());
+    XUntypedBuffer empty(4096, cap());
     auto ec = empty.clone();
     need(ec.arena() && ec.arena()->used_end == XBufferCore::root_at && !ec.has_root<CloneRoot>(), "clone of an empty arena");
     ec.make<CloneRoot>()->id = 6;
@@ -243,7 +243,7 @@ void wire_identical_and_round_trip() {
 void clone_into_reuses_destination() {
     auto big = make_source(5, 60000);
     auto small = make_source(6, 3);
-    auto dst = XBuffer::create<CloneRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<CloneRoot>(4096, cap());
     const auto* address = dst.get_address();
     auto handle = dst.handle<CloneRoot>();
     big.clone_into(dst);
@@ -262,17 +262,17 @@ void clone_into_reuses_destination() {
     for (std::size_t i = size; i < dst.get_size(); ++i) need(dst.data()[i] == 0, "stale byte after clone_into growth");
     for (std::size_t i = used(dst); i < size; ++i) need(dst.data()[i] == 0, "stale tail byte after clone_into");
     // dst keeps its own maximum capacity and growth policy.
-    auto explicit_dst = XBuffer::create<CloneRoot>(4096, cap(XGrowPolicy::Explicit));
+    auto explicit_dst = XUntypedBuffer::create<CloneRoot>(4096, cap(XGrowPolicy::Explicit));
     small.clone_into(explicit_dst);
     need(explicit_dst.growth_policy() == XGrowPolicy::Explicit, "clone_into replaced the growth policy");
-    // TypedXBuffer forms.
-    auto t = TypedXBuffer<CloneRoot>::create(4096, cap());
+    // XBuffer forms.
+    auto t = XBuffer<CloneRoot>::create(4096, cap());
     t.plain_root().id = 11;
     auto tc = t.clone();
-    need(tc.plain_root().id == 11, "TypedXBuffer clone");
-    auto td = TypedXBuffer<CloneRoot>::create(4096, cap());
+    need(tc.plain_root().id == 11, "XBuffer clone");
+    auto td = XBuffer<CloneRoot>::create(4096, cap());
     t.clone_into(td);
-    need(td.plain_root().id == 11 && td.save_verified() == t.save_verified(), "TypedXBuffer clone_into");
+    need(td.plain_root().id == 11 && td.save_verified() == t.save_verified(), "XBuffer clone_into");
 }
 
 void explicit_growth_keeps_room() {
@@ -288,8 +288,8 @@ void explicit_growth_keeps_room() {
     }
     need(used_bytes_equal(c, src), "Explicit clone diverged");
     // A smaller destination maximum caps the size but still holds the content.
-    auto narrow = XBuffer::create<CloneRoot>(
-        4096, XBuffer::maximum_capacity(used(src) + 64).with_growth(XGrowPolicy::Explicit));
+    auto narrow = XUntypedBuffer::create<CloneRoot>(
+        4096, XUntypedBuffer::maximum_capacity(used(src) + 64).with_growth(XGrowPolicy::Explicit));
     src.clone_into(narrow);
     need(narrow.get_size() == used(src) + 64 && used_bytes_equal(narrow, src), "clone_into capped size");
 }
@@ -302,13 +302,13 @@ void self_copy_is_refused() {
     try { b.clone_into(b); } catch (const XException&) { threw = true; }
     need(threw, "clone_into(self) was not refused");
     need(b.epoch() == epoch && b.save_verified<CloneRoot>() == wire, "clone_into(self) changed the buffer");
-    auto t = TypedXBuffer<CloneRoot>::create(4096, cap());
+    auto t = XBuffer<CloneRoot>::create(4096, cap());
     threw = false;
     try { t.clone_into(t); } catch (const XException&) { threw = true; }
-    need(threw && t.has_root(), "TypedXBuffer clone_into(self)");
+    need(threw && t.has_root(), "XBuffer clone_into(self)");
 }
 
-void expect_empty_arena(XBuffer& dst, const char* what) {
+void expect_empty_arena(XUntypedBuffer& dst, const char* what) {
     need(dst.arena() != nullptr && dst.arena()->used_end == XBufferCore::root_at, what);
     need(root_refused(dst) && !dst.has_root<CloneRoot>(), what);
     bool save_refused = false;
@@ -321,7 +321,7 @@ void expect_empty_arena(XBuffer& dst, const char* what) {
 void failure_leaves_empty_arena() {
     auto src = make_source(9, 20000);
     // Over the destination's maximum: XBadAlloc.
-    auto tiny = XBuffer::create<CloneRoot>(4096, XBuffer::maximum_capacity(8192).with_growth(XGrowPolicy::Automatic));
+    auto tiny = XUntypedBuffer::create<CloneRoot>(4096, XUntypedBuffer::maximum_capacity(8192).with_growth(XGrowPolicy::Automatic));
     tiny.root<CloneRoot>().id = 1;
     const auto epoch = tiny.epoch();
     bool too_big = false;
@@ -330,7 +330,7 @@ void failure_leaves_empty_arena() {
     need(tiny.epoch() != epoch, "failed clone_into did not invalidate references");
     expect_empty_arena(tiny, "after an over-capacity clone_into");
     // OS failure while exposing the destination's pages.
-    auto dst = XBuffer::create<CloneRoot>(4096, cap());
+    auto dst = XUntypedBuffer::create<CloneRoot>(4096, cap());
     detail::fail_next_vm_operation(detail::VmOperation::Prepare);
     bool os_failed = false;
     try { src.clone_into(dst); } catch (const XBadAlloc&) { os_failed = true; }
@@ -338,8 +338,8 @@ void failure_leaves_empty_arena() {
     need(os_failed, "clone_into OS failure not reported as XBadAlloc");
     expect_empty_arena(dst, "after an OS failure in clone_into");
     // A source without an arena: XException, destination emptied.
-    XBuffer none;
-    auto d2 = XBuffer::create<CloneRoot>(4096, cap());
+    XUntypedBuffer none;
+    auto d2 = XUntypedBuffer::create<CloneRoot>(4096, cap());
     bool no_arena = false;
     try { none.clone_into(d2); } catch (const XException&) { no_arena = true; }
     need(no_arena, "clone_into from a buffer without an arena");
@@ -362,9 +362,9 @@ void failure_leaves_empty_arena() {
 
 void pooled_source_clones_through_its_pool() {
     XBufferPool pool(XBufferPool::Limits{4, 4 * kMax, 4 * kMax});
-    auto src = XBuffer::create<CloneRoot>(4096, cap().with_pool(pool));
+    auto src = XUntypedBuffer::create<CloneRoot>(4096, cap().with_pool(pool));
     src.root<CloneRoot>().id = 12;
-    { auto warm = XBuffer::create<CloneRoot>(4096, cap().with_pool(pool)); }
+    { auto warm = XUntypedBuffer::create<CloneRoot>(4096, cap().with_pool(pool)); }
     const auto before = pool.stats();
     auto c = src.clone();
     const auto after = pool.stats();
@@ -384,12 +384,12 @@ void clone_keeps_storage_kind() {
     need(mc.get_size() == movable.get_size() && used_bytes_equal(mc, movable) && same_free_table(mc, movable),
          "movable slot clone content");
 
-    auto vm = XBuffer::create<CloneRoot>(4096, cap(XGrowPolicy::Explicit).with_storage(XStorage::Pinned));
+    auto vm = XUntypedBuffer::create<CloneRoot>(4096, cap(XGrowPolicy::Explicit).with_storage(XStorage::Pinned));
     vm.root<CloneRoot>().id = 14;
     auto vc = vm.clone();
     need(vc.storage_kind() == XStorageKind::Vm && vc.address_stable(), "pinned VM clone kind");
 
-    auto pinned = XBuffer::create<CloneRoot>(4096, XBuffer::maximum_capacity(1u << 15));
+    auto pinned = XUntypedBuffer::create<CloneRoot>(4096, XUntypedBuffer::maximum_capacity(1u << 15));
     pinned.root<CloneRoot>().id = 15;
     need(pinned.storage_kind() == XStorageKind::PinnedSlot, "fixture is not a pinned slot");
     auto pc = pinned.clone();
@@ -398,7 +398,7 @@ void clone_keeps_storage_kind() {
     // A small movable destination receives a larger source: it changes
     // storage (epoch advances) and then holds an exact copy.
     auto src = make_source(16, 3000);
-    auto dst = XBuffer::create<CloneRoot>(1024, cap(XGrowPolicy::Explicit));
+    auto dst = XUntypedBuffer::create<CloneRoot>(1024, cap(XGrowPolicy::Explicit));
     need(dst.storage_kind() == XStorageKind::MovableSlot && dst.accessible_bytes() < used(src),
          "destination fixture does not force a relocation");
     const auto epoch = dst.epoch();

@@ -1,4 +1,4 @@
-// Stored data across generations (xoffset_evolution.hpp): a program working in
+// Stored data across generations (xbuffer_evolution.hpp): a program working in
 // generation 3 of a message loads images saved by every version of generations
 // 1 and 2 through evolve_load_verified. Generation 2 is an add-only family of
 // two versions (g2b takes fields from g2a's XSpare bytes), so its lineage entry
@@ -7,12 +7,12 @@
 // the working generation takes the plain load_verified path, an image of no
 // listed generation is rejected as before, capacity limits hold, and a peer of
 // another generation is refused at the handshake (nothing converts messages).
-#include "../xoffset_evolution.hpp"
+#include "../xbuffer_evolution.hpp"
 
 #include <cstdio>
 #include <string>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 int failures = 0;
@@ -67,18 +67,18 @@ using Item = g3::Item;
 struct Player { XString nick; std::int32_t mp; std::int64_t hp; XVector<Item> items; XSpare<20> spare{}; };
 }
 
-XOFFSET_REGISTER_SCHEMA_NAME(g1::Player, "test.lineage.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(g2a::Player, "test.lineage.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(g2b::Player, "test.lineage.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(g3::Player, "test.lineage.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(g0::Player, "test.lineage.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(g3_renamed::Player, "test.lineage.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(g1::Player, "test.lineage.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(g2a::Player, "test.lineage.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(g2b::Player, "test.lineage.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(g3::Player, "test.lineage.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(g0::Player, "test.lineage.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(g3_renamed::Player, "test.lineage.Player")
 
-XOFFSET_SCHEMA_FAMILY(g2b::Player, g2a::Player)
+XBUFFER_SCHEMA_FAMILY(g2b::Player, g2a::Player)
 
 // Generation 1 -> 2 changes the type of hp: a hook. Generation 2 -> 3 needs
 // none: every field keeps its type, and XSpare members are not copied.
-template <> struct XOffsetDatastructure::xevolve<g1::Player, g2b::Player> {
+template <> struct xbuffer::xevolve<g1::Player, g2b::Player> {
     static constexpr std::string_view handles[] = {"hp"};
     static void upgrade(const g1::Player& from, g2b::Player& to, XEvolveContext& ctx) {
         to.hp = ctx.widen<std::int64_t>(from.hp);
@@ -87,7 +87,7 @@ template <> struct XOffsetDatastructure::xevolve<g1::Player, g2b::Player> {
 
 // The program loads stored data of generations 1 and 2; each entry is the last
 // version of its generation.
-XOFFSET_SCHEMA_LINEAGE(g3::Player, g1::Player, g2b::Player)
+XBUFFER_SCHEMA_LINEAGE(g3::Player, g1::Player, g2b::Player)
 
 static_assert(detail::evolve::version_count<g3::Player> == 3);
 static_assert(detail::evolve::working_index<g3::Player> == 2);
@@ -95,10 +95,10 @@ static_assert(wire_schema_hash_v<g2a::Player>() == wire_schema_hash_v<g2b::Playe
               "one family, one fingerprint");
 
 // Two versions of one family are one generation: listing both fails
-// (XOFFSET_SCHEMA_LINEAGE would not compile; checked here without it).
+// (XBUFFER_SCHEMA_LINEAGE would not compile; checked here without it).
 namespace g4 { struct Player { std::int64_t hp; XString name; XSpare<4> spare{}; }; }
-XOFFSET_REGISTER_SCHEMA_NAME(g4::Player, "test.lineage.Player")
-template <> struct XOffsetDatastructure::xschema_lineage<g4::Player> {
+XBUFFER_REGISTER_SCHEMA_NAME(g4::Player, "test.lineage.Player")
+template <> struct xbuffer::xschema_lineage<g4::Player> {
     using versions = detail::evolve::lineage_list<g4::Player, g2a::Player, g2b::Player>;
 };
 static_assert(!detail::evolve::lineage_ok<g4::Player>());
@@ -107,11 +107,11 @@ static_assert(detail::evolve::lineage_same_hash<g4::Player>()[0] == 0 &&
 
 namespace {
 
-auto big_cap() { return XBuffer::maximum_capacity(1 << 22).with_growth(XGrowPolicy::Automatic); }
+auto big_cap() { return XUntypedBuffer::maximum_capacity(1 << 22).with_growth(XGrowPolicy::Automatic); }
 
 template <typename P>
-TypedXBuffer<P> make_player(std::string_view name, std::int32_t hp, int items) {
-    auto b = TypedXBuffer<P>::create(1 << 14, big_cap());
+XBuffer<P> make_player(std::string_view name, std::int32_t hp, int items) {
+    auto b = XBuffer<P>::create(1 << 14, big_cap());
     auto& p = b.plain_root();
     p.name.assign(name);
     p.hp = hp;
@@ -176,7 +176,7 @@ void every_version_loads() {
         cur.plain_root().items[1].weight = 5;
         const std::string w = cur.save_verified();
         auto now = evolve_load_verified<g3::Player>(w);
-        CHECK(now.save_verified() == TypedXBuffer<g3::Player>::load_verified(w).save_verified());
+        CHECK(now.save_verified() == XBuffer<g3::Player>::load_verified(w).save_verified());
         CHECK(now.plain_root().items[1].weight == 5);
     }
 }
@@ -201,14 +201,14 @@ void spare_bytes_are_not_copied() {
 
 void rejections() {
     // An image of no listed generation: the plain load's message.
-    auto other = TypedXBuffer<g0::Player>::create();
+    auto other = XBuffer<g0::Player>::create();
     other.plain_root().hp = 1;
     CHECK(failure_of([&] { (void)evolve_load_verified<g3::Player>(other.save_compact()); })
               .find("schema hash mismatch") != std::string::npos);
     // Same layout under other names: the bytes cannot tell, so an image loads
     // under the working names. The handshake and the freeze check are what
     // stop such a build (tests below and test_schema_freeze).
-    auto renamed = TypedXBuffer<g3_renamed::Player>::create();
+    auto renamed = XBuffer<g3_renamed::Player>::create();
     renamed.plain_root().nick.assign("n");
     CHECK(evolve_load_verified<g3::Player>(renamed.save_compact()).plain_root().name.view() == "n");
 }
@@ -217,9 +217,9 @@ void capacity() {
     auto big = make_player<g1::Player>("big", 1, 2000);
     const std::string w = big.save_compact();
     CHECK(failure_of([&] {
-              (void)evolve_load_verified<g3::Player>(w, XBuffer::maximum_capacity(w.size() + 4096));
+              (void)evolve_load_verified<g3::Player>(w, XUntypedBuffer::maximum_capacity(w.size() + 4096));
           }).find("maximum capacity") != std::string::npos);
-    CHECK(evolve_load_verified<g3::Player>(w, XBuffer::maximum_capacity(1 << 20)).plain_root().items.size() == 2000);
+    CHECK(evolve_load_verified<g3::Player>(w, XUntypedBuffer::maximum_capacity(1 << 20)).plain_root().items.size() == 2000);
 }
 
 template <typename Client, typename Server>

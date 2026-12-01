@@ -1,11 +1,11 @@
 // M6 (threat model T5/P3): has_implicit_padding_v finds bytes no field covers,
 // in the type itself or anywhere a wire can reach from it (every build); and
-// with XOFFSET_SCRUB_PADDING (this program is built again as *_hardened with
-// XOFFSET_HARDENED=1) the library zeroes the padding of every container
+// with XBUFFER_SCRUB_PADDING (this program is built again as *_hardened with
+// XBUFFER_HARDENED=1) the library zeroes the padding of every container
 // element it builds or moves, so a wire carries neither stale arena bytes nor
 // the caller's stack through it. Without the switch the padding is whatever
 // the value held, and the test checks the content only.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -13,7 +13,7 @@
 #include <iostream>
 #include <string>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace pad {
 struct Dense { std::uint32_t a{}; std::uint32_t b{}; };
@@ -40,19 +40,19 @@ struct ArrayOfPadded { Tail items[2]; };
 struct BigArray { std::uint32_t n{}; Interior items[4096]; };         // one element reflected, not 4096
 struct Grid { ArrayOfPadded rows[64][3]; };                            // array of records holding arrays
 } // namespace pad
-XOFFSET_RECORD_DERIVED(pad::Dense, (), a, b)
-XOFFSET_RECORD_DERIVED(pad::Interior, (), tag, value)
-XOFFSET_RECORD_DERIVED(pad::Tail, (), value, tag)
-XOFFSET_RECORD_DERIVED(pad::Explicit, (), tag, reserved, value)
-XOFFSET_RECORD_DERIVED(pad::HoldsInterior, (), id, inner)
-XOFFSET_RECORD_DERIVED(pad::Strings, (), name, ids)
-XOFFSET_RECORD_DERIVED(pad::EnumPair, (), kind, other, n)
-XOFFSET_RECORD_DERIVED(pad::DenseRoot, (), d, e, s, k, arr, by_id, set)
-XOFFSET_RECORD_DERIVED(pad::VectorOfPadded, (), items)
-XOFFSET_RECORD_DERIVED(pad::MapWithPaddedPair, (), m)
-XOFFSET_RECORD_DERIVED(pad::ArrayOfPadded, (), items)
-XOFFSET_RECORD_DERIVED(pad::BigArray, (), n, items)
-XOFFSET_RECORD_DERIVED(pad::Grid, (), rows)
+XBUFFER_RECORD_DERIVED(pad::Dense, (), a, b)
+XBUFFER_RECORD_DERIVED(pad::Interior, (), tag, value)
+XBUFFER_RECORD_DERIVED(pad::Tail, (), value, tag)
+XBUFFER_RECORD_DERIVED(pad::Explicit, (), tag, reserved, value)
+XBUFFER_RECORD_DERIVED(pad::HoldsInterior, (), id, inner)
+XBUFFER_RECORD_DERIVED(pad::Strings, (), name, ids)
+XBUFFER_RECORD_DERIVED(pad::EnumPair, (), kind, other, n)
+XBUFFER_RECORD_DERIVED(pad::DenseRoot, (), d, e, s, k, arr, by_id, set)
+XBUFFER_RECORD_DERIVED(pad::VectorOfPadded, (), items)
+XBUFFER_RECORD_DERIVED(pad::MapWithPaddedPair, (), m)
+XBUFFER_RECORD_DERIVED(pad::ArrayOfPadded, (), items)
+XBUFFER_RECORD_DERIVED(pad::BigArray, (), n, items)
+XBUFFER_RECORD_DERIVED(pad::Grid, (), rows)
 
 // A large array costs one element's ranges, repeated (compile-time bound).
 static_assert(xo::detail::padding_ranges<pad::Interior[4096]>.size() == 1);
@@ -73,8 +73,8 @@ static_assert(xo::has_implicit_padding_v<pad::MapWithPaddedPair>);
 static_assert(xo::has_implicit_padding_v<pad::ArrayOfPadded>);
 static_assert(!xo::has_implicit_padding_v<std::uint64_t[3]>);
 
-XOFFSET_REQUIRE_NO_PADDING(pad::DenseRoot);
-XOFFSET_REQUIRE_NO_PADDING(pad::Explicit);
+XBUFFER_REQUIRE_NO_PADDING(pad::DenseRoot);
+XBUFFER_REQUIRE_NO_PADDING(pad::Explicit);
 
 namespace padrt {
 struct Entry { std::uint8_t tag{}; std::uint64_t value{}; };          // 7 padding bytes
@@ -86,11 +86,11 @@ struct Root {
     xo::XVector<std::uint64_t> scratch;
 };
 } // namespace padrt
-XOFFSET_RECORD_DERIVED(padrt::Entry, (), tag, value)
-XOFFSET_RECORD_DERIVED(padrt::WithString, (), id, name)
-XOFFSET_RECORD_DERIVED(padrt::Root, (), entries, resources, named, scratch)
+XBUFFER_RECORD_DERIVED(padrt::Entry, (), tag, value)
+XBUFFER_RECORD_DERIVED(padrt::WithString, (), id, name)
+XBUFFER_RECORD_DERIVED(padrt::Root, (), entries, resources, named, scratch)
 
-XOFFSET_REGISTER_SCHEMA_NAME(padrt::Root, "test.implicit_padding.root")
+XBUFFER_REGISTER_SCHEMA_NAME(padrt::Root, "test.implicit_padding.root")
 
 namespace {
 [[noreturn]] void fail(const std::string& message) {
@@ -131,8 +131,8 @@ void expect_exact_zeroing(const char* what, std::size_t lead, std::size_t period
 // Builds the same logical content with `garbage` in the caller's
 // temporaries and in freed arena blocks that the elements then reuse.
 std::string build(unsigned char garbage) {
-    auto b = xo::TypedXBuffer<padrt::Root>::create(
-        4096, xo::XBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
+    auto b = xo::XBuffer<padrt::Root>::create(
+        4096, xo::XUntypedBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = b.plain_root();
     r.scratch.assign(512, 0x0101010101010101ull * garbage);
     r.scratch.reserve(8192);                           // the dirty 4 KiB block goes to the free table
@@ -150,7 +150,7 @@ std::string build(unsigned char garbage) {
     }
     r.resources.erase(3);                              // shifts entries (relocation)
     r.entries.erase(r.entries.begin() + 2);
-#if XOFFSET_SCRUB_PADDING
+#if XBUFFER_SCRUB_PADDING
     for (const auto& e : r.entries) expect_zero_padding(e, "vector element");
     for (const auto& kv : r.resources) expect_zero_padding(kv, "map entry");
     for (const auto& n : r.named) expect_zero_padding(n, "element with string");
@@ -160,7 +160,7 @@ std::string build(unsigned char garbage) {
 
 // The content, whatever the padding holds.
 void expect_content(const std::string& wire) {
-    auto b = xo::TypedXBuffer<padrt::Root>::load(wire, xo::XBuffer::maximum_capacity(1u << 22));
+    auto b = xo::XBuffer<padrt::Root>::load(wire, xo::XUntypedBuffer::maximum_capacity(1u << 22));
     const auto& r = b.plain_root();
     if (r.entries.size() != 15 || r.resources.size() != 15 || r.named.size() != 16) fail("content: sizes");
     for (std::size_t k = 0; k < r.entries.size(); ++k) {
@@ -182,7 +182,7 @@ void elements_have_zero_padding_and_wires_are_deterministic() {
     const auto c = build(0xCD);
     expect_content(a);
     expect_content(c);
-#if XOFFSET_SCRUB_PADDING && XOFFSET_SCRUB_ERASED
+#if XBUFFER_SCRUB_PADDING && XBUFFER_SCRUB_ERASED
     if (a != c) fail("the same content with different garbage produced different wires");
     if (a.find(std::string(4, char(0xAB))) != std::string::npos)
         fail("caller or arena garbage reached the wire");
@@ -207,10 +207,10 @@ int main() {
     expect_exact_zeroing<pad::Grid>("Grid", 0, sizeof(pad::Tail), 9, 16);
 
     elements_have_zero_padding_and_wires_are_deterministic();
-#if XOFFSET_SCRUB_PADDING
+#if XBUFFER_SCRUB_PADDING
     std::cout << "implicit padding: 12 compile-time checks, element padding zeroed, wires deterministic\n";
 #else
-    std::cout << "implicit padding: 12 compile-time checks, content checked (XOFFSET_SCRUB_PADDING off)\n";
+    std::cout << "implicit padding: 12 compile-time checks, content checked (XBUFFER_SCRUB_PADDING off)\n";
 #endif
     return 0;
 }

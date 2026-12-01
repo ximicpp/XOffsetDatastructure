@@ -16,7 +16,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 mkdir -p "$OUT"
-BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XOffsetDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
+BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
 "$P2996_ROOT/bin/clang++" -O2 -DNDEBUG -DFIXEDMSG_IR -std=c++26 -freflection -fexpansion-statements -stdlib=libc++ \
   -I. $BOOST bench/fixedmsg/fixedmsg_bench.cpp -o "$OUT/fixedmsg_ir" \
   -L"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib/x86_64-unknown-linux-gnu"

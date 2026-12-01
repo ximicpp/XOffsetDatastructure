@@ -121,7 +121,7 @@ Result<int> run_gui(const Options& opt) {
         std::fprintf(stderr, "error: cannot open a window: %s; use --headless\n", no_window.c_str());
         return 2;
     }
-    InitWindow(kWinW, kWinH, "XOffset map state demo");
+    InitWindow(kWinW, kWinH, "XBuffer map state demo");
     if (!IsWindowReady()) {
         std::fprintf(stderr, "error: cannot open a window: raylib InitWindow failed; use --headless\n");
         return 2;

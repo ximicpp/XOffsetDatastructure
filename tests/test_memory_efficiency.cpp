@@ -1,6 +1,6 @@
 // ============================================================================
 // Test: Memory Efficiency Analysis — Realistic Game Character Data
-// Purpose: Measure XBuffer memory overhead for production-like game data
+// Purpose: Measure XUntypedBuffer memory overhead for production-like game data
 //          structures at various complexity levels, and compare with
 //          equivalent raw C++ memory + manual serialization sizes.
 // ============================================================================
@@ -12,7 +12,7 @@
 #include <vector>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // ============================================================================
 // Helper
@@ -47,7 +47,7 @@ struct Report {
 
 // --- Equipment slot ---
 struct EquipSlot {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     using allocator_type = XAllocator;
     template<typename A> EquipSlot(A a) 
         : item_id(0), enchant_level(0), name(a) {}
@@ -61,7 +61,7 @@ struct EquipSlot {
 
 // --- Skill entry ---
 struct Skill {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     using allocator_type = XAllocator;
     template<typename A> Skill(A a) 
         : skill_id(0), level(0), cooldown(0), name(a) {}
@@ -76,7 +76,7 @@ struct Skill {
 
 // --- Quest progress ---
 struct QuestProgress {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     using allocator_type = XAllocator;
     template<typename A> QuestProgress(A a) 
         : quest_id(0), stage(0), completed(0), title(a), objectives(a) {}
@@ -93,7 +93,7 @@ struct QuestProgress {
 
 // --- Inventory item ---
 struct InventoryItem {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     using allocator_type = XAllocator;
     template<typename A> InventoryItem(A a) 
         : item_id(0), quantity(0), slot(0), name(a) {}
@@ -108,7 +108,7 @@ struct InventoryItem {
 
 // --- Social entry ---
 struct FriendEntry {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     using allocator_type = XAllocator;
     template<typename A> FriendEntry(A a)
         : player_id(0), friendship_level(0), name(a) {}
@@ -122,7 +122,7 @@ struct FriendEntry {
 
 // --- Achievement ---
 struct Achievement {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     using allocator_type = XAllocator;
     template<typename A> Achievement(A a)
         : ach_id(0), progress(0), unlocked(0), name(a) {}
@@ -139,7 +139,7 @@ struct Achievement {
 // Profile 1: Minimal character (new player, just created)
 // ================================================================
 struct CharacterMinimal {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template<typename A> CharacterMinimal(A a) 
         : player_id(0), level(1), experience(0),
           health(100.0f), mana(50.0f), stamina(100.0f),
@@ -164,7 +164,7 @@ struct CharacterMinimal {
 // Profile 2: Mid-game character
 // ================================================================
 struct CharacterMidGame {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template<typename A> CharacterMidGame(A a) 
         : player_id(0), level(0), experience(0),
           health(0), max_health(0), mana(0), max_mana(0),
@@ -212,7 +212,7 @@ struct CharacterMidGame {
 // Profile 3: End-game veteran character (max everything)
 // ================================================================
 struct CharacterEndGame {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template<typename A> CharacterEndGame(A a) 
         : player_id(0), level(0), experience(0),
           health(0), max_health(0), mana(0), max_mana(0),
@@ -264,32 +264,32 @@ struct CharacterEndGame {
     XVector<XString>       settings;        // 30 key=value strings
     XVector<XString>       chat_log;        // 50 recent messages
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(EquipSlot, (), item_id, enchant_level, name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(EquipSlot, (), item_id, enchant_level, name)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(Skill, (), skill_id, level, cooldown, name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(Skill, (), skill_id, level, cooldown, name)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(QuestProgress, (), quest_id, stage, completed, title, objectives)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(QuestProgress, (), quest_id, stage, completed, title, objectives)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(InventoryItem, (), item_id, quantity, slot, name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(InventoryItem, (), item_id, quantity, slot, name)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(FriendEntry, (), player_id, friendship_level, name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(FriendEntry, (), player_id, friendship_level, name)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(Achievement, (), ach_id, progress, unlocked, name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(Achievement, (), ach_id, progress, unlocked, name)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(CharacterMinimal, (), player_id, level, experience, health, mana, stamina, pos_x, pos_y, pos_z, name, guild_name)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(CharacterMinimal, (), player_id, level, experience, health, mana, stamina, pos_x, pos_y, pos_z, name, guild_name)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(CharacterMidGame, (), player_id, level, experience, health, max_health, mana, max_mana, stamina, strength, dexterity, intelligence, pos_x, pos_y, pos_z, rotation, gold, playtime_seconds, name, guild_name, title, inventory, equipment, skills, quests, friends)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(CharacterMidGame, (), player_id, level, experience, health, max_health, mana, max_mana, stamina, strength, dexterity, intelligence, pos_x, pos_y, pos_z, rotation, gold, playtime_seconds, name, guild_name, title, inventory, equipment, skills, quests, friends)
 #endif
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(CharacterEndGame, (), player_id, level, experience, health, max_health, mana, max_mana, stamina, strength, dexterity, intelligence, wisdom, charisma, luck, pos_x, pos_y, pos_z, rotation, gold, premium_currency, playtime_seconds, pvp_rating, arena_wins, arena_losses, name, guild_name, title, bio, inventory, equipment, skills, quests, completed_quests, friends, blocked, achievements, settings, chat_log)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(CharacterEndGame, (), player_id, level, experience, health, max_health, mana, max_mana, stamina, strength, dexterity, intelligence, wisdom, charisma, luck, pos_x, pos_y, pos_z, rotation, gold, premium_currency, playtime_seconds, pvp_rating, arena_wins, arena_losses, name, guild_name, title, bio, inventory, equipment, skills, quests, completed_quests, friends, blocked, achievements, settings, chat_log)
 #endif
 
 // ============================================================================
@@ -503,7 +503,7 @@ bool test_profile_minimal() {
     std::cout << "  Fields: id, level, exp, 3 floats, 3 doubles, 2 strings\n";
     std::cout << "  Collections: none\n\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* c = xbuf.make<CharacterMinimal>();
     populate_minimal(*c);
     xbuf.shrink_to_fit();
@@ -532,7 +532,7 @@ bool test_profile_midgame() {
     std::cout << "  Fields: ~20 scalars, 3 strings\n";
     std::cout << "  Collections: 30 items, 8 equip, 15 skills, 5 quests, 20 friends\n\n";
 
-    XBuffer xbuf(65536);
+    XUntypedBuffer xbuf(65536);
     auto* c = xbuf.make<CharacterMidGame>();
     populate_midgame(*c);
 
@@ -552,7 +552,7 @@ bool test_profile_midgame() {
     r.print();
 
     // Compaction
-    XBuffer compacted = XCompactor::compact<CharacterMidGame>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<CharacterMidGame>(xbuf);
     auto sc = compacted.stats();
     Report rc{"Mid-Game (compacted)", sc.total_size, sc.used_size,
               logical, est_proto(logical)};
@@ -591,7 +591,7 @@ bool test_profile_endgame() {
     std::cout << "               500 completed IDs, 100 friends, 20 blocked,\n";
     std::cout << "               150 achievements, 30 settings, 50 chat msgs\n\n";
 
-    XBuffer xbuf(524288);  // 512KB
+    XUntypedBuffer xbuf(524288);  // 512KB
     auto* c = xbuf.make<CharacterEndGame>();
     populate_endgame(*c);
 
@@ -611,7 +611,7 @@ bool test_profile_endgame() {
     r.print();
 
     // Compaction
-    XBuffer compacted = XCompactor::compact<CharacterEndGame>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<CharacterEndGame>(xbuf);
     auto sc = compacted.stats();
     Report rc{"End-Game (compacted)", sc.total_size, sc.used_size,
               logical, est_proto(logical)};
@@ -626,7 +626,7 @@ bool test_profile_endgame() {
               << (double)serialized.size() / est_proto(logical) << "x\n";
 
     // Verify
-    auto loaded = XBuffer::load_unverified(serialized);
+    auto loaded = XUntypedBuffer::load_unverified(serialized);
     auto& v = loaded.unsafe_root<CharacterEndGame>();
     assert(v.player_id == 7);
     assert(v.level == 100);
@@ -675,7 +675,7 @@ bool test_sizeof_game_types() {
 // ============================================================================
 int main() {
     std::cout << "================================================================\n";
-    std::cout << "  XOffset Memory Efficiency — Realistic Game Character Data\n";
+    std::cout << "  XBuffer Memory Efficiency — Realistic Game Character Data\n";
     std::cout << "================================================================\n";
 
     bool ok = true;

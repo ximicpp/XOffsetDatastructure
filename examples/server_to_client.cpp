@@ -19,8 +19,8 @@
 //             message), XStatus instead of exceptions (the client may be
 //             built with -fno-exceptions or MSVC /EHs-c-), read in place.
 #include "game_protocol.hpp"
-#include "../xoffset_handshake.hpp"
-#include "../xoffset_receiver.hpp"
+#include "../xbuffer_handshake.hpp"
+#include "../xbuffer_receiver.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -34,8 +34,8 @@ constexpr std::size_t kViewLimit = 1 << 20;  // the largest WorldView either end
 // ---- server -----------------------------------------------------------------
 
 struct Server {
-    TypedXBuffer<WorldView> world =
-        TypedXBuffer<WorldView>::create(4096, XBuffer::maximum_capacity(kViewLimit));
+    XBuffer<WorldView> world =
+        XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(kViewLimit));
     std::string wire;  // reused for every send: no host allocation once it has its size
 
     Server() {
@@ -91,8 +91,8 @@ bool unframe(const std::string& in, std::string& wire) {
 // ---- client -------------------------------------------------------------------
 
 struct Client {
-    XReceiver<XLink::from_server> rx{XBuffer::maximum_capacity(kViewLimit)};
-    TypedXBuffer<WorldView> held = TypedXBuffer<WorldView>::create(4096, XBuffer::maximum_capacity(kViewLimit));
+    XReceiver<XLink::from_server> rx{XUntypedBuffer::maximum_capacity(kViewLimit)};
+    XBuffer<WorldView> held = XBuffer<WorldView>::create(4096, XUntypedBuffer::maximum_capacity(kViewLimit));
     std::string wire;
     bool has_view = false;
 

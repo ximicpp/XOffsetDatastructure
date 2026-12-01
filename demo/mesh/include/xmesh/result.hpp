@@ -5,7 +5,7 @@
 // with and without exceptions (xo_peer and xo_peer_noexc; -fno-exceptions,
 // MSVC /EHs-c-), as engine clients do, so everything a device runs returns
 // an Error instead of throwing: types.hpp, hop.hpp, the network calls
-// (try_*) and the XOffset receive path (try_load_verified). The hub keeps
+// (try_*) and the XBuffer receive path (try_load_verified). The hub keeps
 // exceptions.
 #pragma once
 #include <optional>

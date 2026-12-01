@@ -26,15 +26,15 @@ UNIT_JOBS=$(( JOBS / 2 > 0 ? JOBS / 2 : 1 ))
 
 slg() {
   cmake -S bench/slg -B "$OUT/slg" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX" \
-    -DSLG_WITH_XOFFSET=ON -DSLG_BUILD_REGRESSION_TESTS=ON -DCEREAL_INCLUDE="$CEREAL"
+    -DSLG_WITH_XBUFFER=ON -DSLG_BUILD_REGRESSION_TESTS=ON -DCEREAL_INCLUDE="$CEREAL"
   cmake --build "$OUT/slg" --target slg_bench slg_regression_tests --parallel "$UNIT_JOBS"
   ctest --test-dir "$OUT/slg" --output-on-failure --no-tests=error -R '^slg\.'
-  "$OUT/slg/slg_bench" --mode verify --scale S --formats xoffset,cereal
-  SLG_REUSE=1 "$OUT/slg/slg_bench" --mode verify --scale S --formats xoffset,cereal
+  "$OUT/slg/slg_bench" --mode verify --scale S --formats xbuffer,cereal
+  SLG_REUSE=1 "$OUT/slg/slg_bench" --mode verify --scale S --formats xbuffer,cereal
 }
 slg_ir() {
   cmake -S bench/slg -B "$OUT/slg-ir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX" \
-    -DSLG_WITH_XOFFSET=ON -DCEREAL_INCLUDE="$CEREAL" -DSLG_IR_COUNT=ON -DCMAKE_PREFIX_PATH="$VALGRIND_PARENT"
+    -DSLG_WITH_XBUFFER=ON -DCEREAL_INCLUDE="$CEREAL" -DSLG_IR_COUNT=ON -DCMAKE_PREFIX_PATH="$VALGRIND_PARENT"
   cmake --build "$OUT/slg-ir" --target slg_bench --parallel "$UNIT_JOBS"
 }
 reloc() {
@@ -53,12 +53,12 @@ formal() {
   ctest --test-dir "$OUT/formal" --output-on-failure
   rm -rf "$OUT/fixtures"
   python3 -I bench/formal/scripts/make_fixtures.py --out "$OUT/fixtures"
-  python3 -I bench/formal/scripts/smoke.py --driver "$OUT/formal/bin/sc_xoffset" --fixtures "$OUT/fixtures"
+  python3 -I bench/formal/scripts/smoke.py --driver "$OUT/formal/bin/sc_xbuffer" --fixtures "$OUT/fixtures"
 }
 formal_ir() {
   cmake -S bench/formal -B "$OUT/formal-ir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX" \
     -DSC_IR_COUNT=ON -DCMAKE_PREFIX_PATH="$VALGRIND_PARENT"
-  cmake --build "$OUT/formal-ir" --target sc_xoffset --parallel "$UNIT_JOBS"
+  cmake --build "$OUT/formal-ir" --target sc_xbuffer --parallel "$UNIT_JOBS"
 }
 
 UNITS=(slg slg_ir reloc reloc_ir formal formal_ir)

@@ -2,14 +2,14 @@
 # test, TypeLayout signatures, member counts or safety levels, zero-boilerplate
 # records), or whose records all need it (user constructors with custom
 # lifetimes): built only with the C++26 reflection schema backend. The other
-# builds (C++20/C++23, and C++26 with XOFFSET_SCHEMA_BACKEND=describe) list them
+# builds (C++20/C++23, and C++26 with XBUFFER_SCHEMA_BACKEND=describe) list them
 # in test-inventory.json as cxx26_only_not_built.
-if(XOFFSET_CXX_STANDARD STREQUAL "26" AND NOT XOFFSET_SCHEMA_BACKEND STREQUAL "describe")
-    set(XOFFSET_TESTS_REFLECTION ON)
+if(XBUFFER_CXX_STANDARD STREQUAL "26" AND NOT XBUFFER_SCHEMA_BACKEND STREQUAL "describe")
+    set(XBUFFER_TESTS_REFLECTION ON)
 else()
-    set(XOFFSET_TESTS_REFLECTION OFF)
+    set(XBUFFER_TESTS_REFLECTION OFF)
 endif()
-set(XOFFSET_CXX26_ONLY_TESTS
+set(XBUFFER_CXX26_ONLY_TESTS
     test_admission_typelayout
     test_enum_support
     test_field_limit_fix
@@ -24,20 +24,20 @@ set(XOFFSET_CXX26_ONLY_TESTS
     test_zero_boilerplate
 )
 
-function(xoffset_cxx26_only name)
-    set_property(GLOBAL APPEND PROPERTY XOFFSET_CXX26_ONLY_NOT_BUILT ${name})
+function(xbuffer_cxx26_only name)
+    set_property(GLOBAL APPEND PROPERTY XBUFFER_CXX26_ONLY_NOT_BUILT ${name})
 endfunction()
 
 # Tests name their target as COMMAND (not $<TARGET_FILE:...>): only then does CTest
 # prefix CMAKE_CROSSCOMPILING_EMULATOR (qemu-aarch64, wine) in cross builds.
-function(add_xoffset_test test_name test_label)
-    if(NOT XOFFSET_TESTS_REFLECTION AND test_name IN_LIST XOFFSET_CXX26_ONLY_TESTS)
-        xoffset_cxx26_only(${test_name})
+function(add_xbuffer_test test_name test_label)
+    if(NOT XBUFFER_TESTS_REFLECTION AND test_name IN_LIST XBUFFER_CXX26_ONLY_TESTS)
+        xbuffer_cxx26_only(${test_name})
         return()
     endif()
     add_executable(${test_name} ${test_name}.cpp)
-    configure_xoffset_target(${test_name})
-    xoffset_enable_test_assertions(${test_name})
+    configure_xbuffer_target(${test_name})
+    xbuffer_enable_test_assertions(${test_name})
     add_test(NAME ${test_name} COMMAND ${test_name})
     set_tests_properties(${test_name} PROPERTIES LABELS "${test_label}")
 endfunction()
@@ -52,8 +52,8 @@ foreach(test_name ${STORAGE_TESTS})
     set_target_properties(${test_name} PROPERTIES
         CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
         RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
-    target_link_libraries(${test_name} PRIVATE XOffset::storage)
-    xoffset_enable_test_assertions(${test_name})
+    target_link_libraries(${test_name} PRIVATE XBuffer::storage)
+    xbuffer_enable_test_assertions(${test_name})
     add_test(NAME ${test_name} COMMAND ${test_name})
     set_tests_properties(${test_name} PROPERTIES LABELS "storage")
 endforeach()
@@ -63,13 +63,13 @@ add_executable(test_vm_storage_noexc test_vm_storage_noexc.cpp test_vm_storage_n
 set_target_properties(test_vm_storage_noexc PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
     RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
-target_link_libraries(test_vm_storage_noexc PRIVATE XOffset::storage)
-xoffset_enable_test_assertions(test_vm_storage_noexc)
-xoffset_disable_exceptions(test_vm_storage_noexc)
+target_link_libraries(test_vm_storage_noexc PRIVATE XBuffer::storage)
+xbuffer_enable_test_assertions(test_vm_storage_noexc)
+xbuffer_disable_exceptions(test_vm_storage_noexc)
 add_test(NAME test_vm_storage_noexc COMMAND test_vm_storage_noexc)
 set_tests_properties(test_vm_storage_noexc PROPERTIES LABELS "storage;no-exceptions")
 
-# Warning guard for the C++17 OS layer: the headers XOffset::storage ships, as
+# Warning guard for the C++17 OS layer: the headers XBuffer::storage ships, as
 # C++17 with warnings as errors (see test_public_headers_warnings below).
 # -Wpedantic makes Clang report C++20 attributes in C++17
 # (-Wc++20-attribute-extensions, MSVC C5051 at /W3).
@@ -78,8 +78,8 @@ set_target_properties(test_storage_headers_warnings PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
     RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>
     COMPILE_WARNING_AS_ERROR ON)
-target_link_libraries(test_storage_headers_warnings PRIVATE XOffset::storage)
-xoffset_enable_test_assertions(test_storage_headers_warnings)
+target_link_libraries(test_storage_headers_warnings PRIVATE XBuffer::storage)
+xbuffer_enable_test_assertions(test_storage_headers_warnings)
 if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(test_storage_headers_warnings PRIVATE /W3)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
@@ -88,8 +88,8 @@ endif()
 add_test(NAME test_storage_headers_warnings COMMAND test_storage_headers_warnings)
 set_tests_properties(test_storage_headers_warnings PROPERTIES LABELS "storage")
 
-if(XOFFSET_STORAGE_ONLY)
-    xoffset_write_test_inventory()
+if(XBUFFER_STORAGE_ONLY)
+    xbuffer_write_test_inventory()
     return()
 endif()
 
@@ -105,7 +105,7 @@ set(BASIC_TESTS
 )
 
 foreach(test_name ${BASIC_TESTS})
-    add_xoffset_test(${test_name} basic)
+    add_xbuffer_test(${test_name} basic)
 endforeach()
 
 # Reflection tests (require P2996 Clang)
@@ -203,7 +203,7 @@ set(REFLECTION_TESTS
 )
 
 foreach(test_name ${REFLECTION_TESTS})
-    add_xoffset_test(${test_name} reflection)
+    add_xbuffer_test(${test_name} reflection)
 endforeach()
 
 find_package(Threads REQUIRED)
@@ -212,15 +212,15 @@ target_link_libraries(test_owner_identity PRIVATE Threads::Threads)
 # Relocating storage under the phone rule: a 4 MiB first move, then doubling.
 if(TARGET test_relocating_storage)
     add_executable(test_relocating_storage_step test_relocating_storage.cpp)
-    configure_xoffset_target(test_relocating_storage_step)
-    xoffset_enable_test_assertions(test_relocating_storage_step)
-    target_compile_definitions(test_relocating_storage_step PRIVATE XOFFSET_RELOCATE_STEP_BYTES=4194304u)
+    configure_xbuffer_target(test_relocating_storage_step)
+    xbuffer_enable_test_assertions(test_relocating_storage_step)
+    target_compile_definitions(test_relocating_storage_step PRIVATE XBUFFER_RELOCATE_STEP_BYTES=4194304u)
     add_test(NAME test_relocating_storage_step COMMAND test_relocating_storage_step)
     set_tests_properties(test_relocating_storage_step PROPERTIES LABELS "reflection")
 endif()
 
-# Schema handshake (xoffset_handshake.hpp) and schema evolution
-# (xoffset_evolution.hpp, server side).
+# Schema handshake (xbuffer_handshake.hpp) and schema evolution
+# (xbuffer_evolution.hpp, server side).
 set(EVOLUTION_TESTS
     test_xspare            # reserved bytes of later versions (every build)
     test_schema_family     # add-only versions: one family, every pair both ways (every build)
@@ -231,13 +231,13 @@ set(EVOLUTION_TESTS
     test_schema_lineage
 )
 foreach(test_name ${EVOLUTION_TESTS})
-    add_xoffset_test(${test_name} "reflection;evolution")
+    add_xbuffer_test(${test_name} "reflection;evolution")
 endforeach()
 
-# XOFFSET_SCHEMA_FAMILY(New, Prev) where New is not an add-only successor
+# XBUFFER_SCHEMA_FAMILY(New, Prev) where New is not an add-only successor
 # of Prev must fail the build, naming the rule (every build: the relation
 # asks the schema field interface only).
-set(XOFFSET_FAMILY_FAIL_CASES
+set(XBUFFER_FAMILY_FAIL_CASES
     "PADDING|a new field is not inside the previous version's XSpare bytes"
     "REMOVED|a field of the previous version is missing"
     "RENAMED|a field of the previous version is missing"
@@ -252,13 +252,13 @@ set(XOFFSET_FAMILY_FAIL_CASES
     "LIST_PADDING|spare bytes of the previous version became padding"
     "OPTIONAL_CONTAINER|a new field taken from XSpare bytes holds a container"
 )
-foreach(entry ${XOFFSET_FAMILY_FAIL_CASES})
+foreach(entry ${XBUFFER_FAMILY_FAIL_CASES})
     string(REPLACE "|" ";" parts "${entry}")
     list(GET parts 0 variant)
     list(GET parts 1 expected)
     string(TOLOWER "${variant}" lower)
     add_executable(schema_family_${lower}_fail EXCLUDE_FROM_ALL schema_family/family_fail.cpp)
-    configure_xoffset_target(schema_family_${lower}_fail)
+    configure_xbuffer_target(schema_family_${lower}_fail)
     target_compile_definitions(schema_family_${lower}_fail PRIVATE FAMILY_FAIL_${variant}=1)
     add_test(NAME schema_family_${lower}_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target schema_family_${lower}_fail --config $<CONFIG>)
@@ -268,19 +268,19 @@ foreach(entry ${XOFFSET_FAMILY_FAIL_CASES})
 endforeach()
 
 # A type that cannot be a wire type must fail the build with a diagnostic that
-# names the rule it breaks (xoffset_wire.hpp, explain_wire_admission).
-set(XOFFSET_WIRE_FAIL_CASES
+# names the rule it breaks (xbuffer_wire.hpp, explain_wire_admission).
+set(XBUFFER_WIRE_FAIL_CASES
     "ALIGN|alignment above 8"
     "POINTER|a pointer, member pointer or reference is not a wire value"
     "BASE|a wire record has no base classes"
 )
-foreach(entry ${XOFFSET_WIRE_FAIL_CASES})
+foreach(entry ${XBUFFER_WIRE_FAIL_CASES})
     string(REPLACE "|" ";" parts "${entry}")
     list(GET parts 0 variant)
     list(GET parts 1 expected)
     string(TOLOWER "${variant}" lower)
     add_executable(wire_admission_${lower}_fail EXCLUDE_FROM_ALL wire_admission/explain_fail.cpp)
-    configure_xoffset_target(wire_admission_${lower}_fail)
+    configure_xbuffer_target(wire_admission_${lower}_fail)
     target_compile_definitions(wire_admission_${lower}_fail PRIVATE WIRE_FAIL_${variant}=1)
     add_test(NAME wire_admission_${lower}_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target wire_admission_${lower}_fail --config $<CONFIG>)
@@ -289,7 +289,7 @@ foreach(entry ${XOFFSET_WIRE_FAIL_CASES})
         PASS_REGULAR_EXPRESSION "${expected}")
 endforeach()
 
-# XOptional (xoffset_containers.hpp): no user value converts to its state, so
+# XOptional (xbuffer_containers.hpp): no user value converts to its state, so
 # XOptional<T>{x} and brace elision into a record do not compile, and a
 # built-in array value is refused.
 foreach(entry
@@ -301,7 +301,7 @@ foreach(entry
     list(GET parts 1 expected)
     string(TOLOWER "${variant}" lower)
     add_executable(xoptional_${lower}_fail EXCLUDE_FROM_ALL xoptional/init_fail.cpp)
-    configure_xoffset_target(xoptional_${lower}_fail)
+    configure_xbuffer_target(xoptional_${lower}_fail)
     target_compile_definitions(xoptional_${lower}_fail PRIVATE XOPTIONAL_FAIL_${variant}=1)
     add_test(NAME xoptional_${lower}_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xoptional_${lower}_fail --config $<CONFIG>)
@@ -310,7 +310,7 @@ foreach(entry
         PASS_REGULAR_EXPRESSION "${expected}")
 endforeach()
 
-# XVariant (xoffset_containers.hpp, xoffset_wire.hpp): an alternative outside
+# XVariant (xbuffer_containers.hpp, xbuffer_wire.hpp): an alternative outside
 # the scope rule (every byte pattern valid, no block), a duplicate alternative
 # and a value put straight into the bytes do not compile; an XVariant whose
 # alternatives change other than by appending breaks the family.
@@ -325,7 +325,7 @@ foreach(entry
     list(GET parts 1 expected)
     string(TOLOWER "${variant}" lower)
     add_executable(xvariant_${lower}_fail EXCLUDE_FROM_ALL xvariant/scope_fail.cpp)
-    configure_xoffset_target(xvariant_${lower}_fail)
+    configure_xbuffer_target(xvariant_${lower}_fail)
     target_compile_definitions(xvariant_${lower}_fail PRIVATE XVARIANT_FAIL_${variant}=1)
     add_test(NAME xvariant_${lower}_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_${lower}_fail --config $<CONFIG>)
@@ -336,7 +336,7 @@ endforeach()
 foreach(variant REORDER REMOVE REPLACE STORAGE)
     string(TOLOWER "${variant}" lower)
     add_executable(xvariant_family_${lower}_fail EXCLUDE_FROM_ALL xvariant/family_fail.cpp)
-    configure_xoffset_target(xvariant_family_${lower}_fail)
+    configure_xbuffer_target(xvariant_family_${lower}_fail)
     target_compile_definitions(xvariant_family_${lower}_fail PRIVATE XVARIANT_FAMILY_FAIL_${variant}=1)
     add_test(NAME xvariant_family_${lower}_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_family_${lower}_fail --config $<CONFIG>)
@@ -345,20 +345,20 @@ foreach(variant REORDER REMOVE REPLACE STORAGE)
         PASS_REGULAR_EXPRESSION "XVariant alternatives can only be appended")
 endforeach()
 
-# Trust tiers by link type (xoffset_receiver.hpp): XReceiver admit against
+# Trust tiers by link type (xbuffer_receiver.hpp): XReceiver admit against
 # the full check, the forced full check, and the client uplink refusing admit
-# at compile time. A build with XOFFSET_CHECK_UPLINK=0 gives a client link
+# at compile time. A build with XBUFFER_CHECK_UPLINK=0 gives a client link
 # the trusted links' default and lets it admit: test_receiver and
 # test_receiver_view are built a second time that way as
 # <name>_uplink_unchecked (the *_admit_fail programs pin the switch to 1, so
 # they hold in a build that turns it off globally).
-add_xoffset_test(test_receiver reflection)
-add_xoffset_test(test_receiver_forced reflection)
+add_xbuffer_test(test_receiver reflection)
+add_xbuffer_test(test_receiver_forced reflection)
 # 2.0.0-preview.3 fast fresh load / save paths against the general paths.
-add_xoffset_test(test_fresh_fast_paths reflection)
+add_xbuffer_test(test_fresh_fast_paths reflection)
 add_executable(receiver_from_client_admit_fail EXCLUDE_FROM_ALL receiver/from_client_admit_fail.cpp)
-configure_xoffset_target(receiver_from_client_admit_fail)
-target_compile_definitions(receiver_from_client_admit_fail PRIVATE XOFFSET_CHECK_UPLINK=1)
+configure_xbuffer_target(receiver_from_client_admit_fail)
+target_compile_definitions(receiver_from_client_admit_fail PRIVATE XBUFFER_CHECK_UPLINK=1)
 add_test(NAME receiver_from_client_admit_fail
     COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target receiver_from_client_admit_fail --config $<CONFIG>)
 set_tests_properties(receiver_from_client_admit_fail PROPERTIES
@@ -366,7 +366,7 @@ set_tests_properties(receiver_from_client_admit_fail PROPERTIES
     PASS_REGULAR_EXPRESSION "data from a client is never admitted unchecked")
 # Shared deltas (XReceiver::apply_sync) do not compile on a client uplink.
 add_executable(receiver_from_client_sync_fail EXCLUDE_FROM_ALL receiver/from_client_sync_fail.cpp)
-configure_xoffset_target(receiver_from_client_sync_fail)
+configure_xbuffer_target(receiver_from_client_sync_fail)
 add_test(NAME receiver_from_client_sync_fail
     COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target receiver_from_client_sync_fail --config $<CONFIG>)
 set_tests_properties(receiver_from_client_sync_fail PROPERTIES
@@ -375,46 +375,46 @@ set_tests_properties(receiver_from_client_sync_fail PROPERTIES
 # Client uplinks (3.5 W4): the bounds-checked read-only view, and two programs
 # that must not compile: an admit view on a client uplink, and a write
 # through a view.
-add_xoffset_test(test_receiver_view reflection)
+add_xbuffer_test(test_receiver_view reflection)
 foreach(test_name test_receiver test_receiver_view)
-    if(NOT XOFFSET_TESTS_REFLECTION AND test_name IN_LIST XOFFSET_CXX26_ONLY_TESTS)
-        xoffset_cxx26_only(${test_name}_uplink_unchecked)
+    if(NOT XBUFFER_TESTS_REFLECTION AND test_name IN_LIST XBUFFER_CXX26_ONLY_TESTS)
+        xbuffer_cxx26_only(${test_name}_uplink_unchecked)
         continue()
     endif()
     add_executable(${test_name}_uplink_unchecked ${test_name}.cpp)
-    configure_xoffset_target(${test_name}_uplink_unchecked)
-    xoffset_enable_test_assertions(${test_name}_uplink_unchecked)
-    target_compile_definitions(${test_name}_uplink_unchecked PRIVATE XOFFSET_CHECK_UPLINK=0)
+    configure_xbuffer_target(${test_name}_uplink_unchecked)
+    xbuffer_enable_test_assertions(${test_name}_uplink_unchecked)
+    target_compile_definitions(${test_name}_uplink_unchecked PRIVATE XBUFFER_CHECK_UPLINK=0)
     add_test(NAME ${test_name}_uplink_unchecked COMMAND ${test_name}_uplink_unchecked)
     set_tests_properties(${test_name}_uplink_unchecked PROPERTIES LABELS "reflection")
 endforeach()
 add_executable(receiver_from_client_view_admit_fail EXCLUDE_FROM_ALL receiver/from_client_view_admit_fail.cpp)
-configure_xoffset_target(receiver_from_client_view_admit_fail)
-target_compile_definitions(receiver_from_client_view_admit_fail PRIVATE XOFFSET_CHECK_UPLINK=1)
+configure_xbuffer_target(receiver_from_client_view_admit_fail)
+target_compile_definitions(receiver_from_client_view_admit_fail PRIVATE XBUFFER_CHECK_UPLINK=1)
 add_test(NAME receiver_from_client_view_admit_fail
     COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target receiver_from_client_view_admit_fail --config $<CONFIG>)
 set_tests_properties(receiver_from_client_view_admit_fail PROPERTIES
     LABELS reflection
     PASS_REGULAR_EXPRESSION "view it with XCheck::bounds")
 add_executable(receiver_view_write_fail EXCLUDE_FROM_ALL receiver/view_write_fail.cpp)
-configure_xoffset_target(receiver_view_write_fail)
+configure_xbuffer_target(receiver_view_write_fail)
 add_test(NAME receiver_view_write_fail
     COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target receiver_view_write_fail --config $<CONFIG>)
 set_tests_properties(receiver_view_write_fail PROPERTIES
     LABELS reflection
     PASS_REGULAR_EXPRESSION "VIEW_WRITE_MARKER|C2662|C3490|C3892")
 
-# Fixed messages (xoffset_fixed_message.hpp): records with no arena
+# Fixed messages (xbuffer_fixed_message.hpp): records with no arena
 # container, sent as their own bytes and read in place.
-add_xoffset_test(test_fixed_message reflection)
+add_xbuffer_test(test_fixed_message reflection)
 
-# Server side (xoffset_evolution.hpp, xoffset_schema_freeze.hpp): reflection
+# Server side (xbuffer_evolution.hpp, xbuffer_schema_freeze.hpp): reflection
 # backend only.
-if(XOFFSET_TESTS_REFLECTION)
+if(XBUFFER_TESTS_REFLECTION)
     # tools/schema_freeze: snapshots and lock file against the checked-in copies.
     add_executable(test_schema_freeze test_schema_freeze.cpp)
-    configure_xoffset_target(test_schema_freeze)
-    xoffset_enable_test_assertions(test_schema_freeze)
+    configure_xbuffer_target(test_schema_freeze)
+    xbuffer_enable_test_assertions(test_schema_freeze)
     add_test(NAME test_schema_freeze COMMAND test_schema_freeze "${CMAKE_CURRENT_SOURCE_DIR}/schema_freeze")
     set_tests_properties(test_schema_freeze PROPERTIES LABELS "reflection;evolution")
 
@@ -423,7 +423,7 @@ if(XOFFSET_TESTS_REFLECTION)
     # schema_hash must fail the build, naming the field or the versions.
     foreach(variant type_change container_kind unknown_handle lineage_same_hash)
         add_executable(schema_evolution_${variant}_fail EXCLUDE_FROM_ALL schema_evolution/${variant}_fail.cpp)
-        configure_xoffset_target(schema_evolution_${variant}_fail)
+        configure_xbuffer_target(schema_evolution_${variant}_fail)
         add_test(NAME schema_evolution_${variant}_fail
             COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target schema_evolution_${variant}_fail --config $<CONFIG>)
     endforeach()
@@ -442,18 +442,18 @@ if(XOFFSET_TESTS_REFLECTION)
     # XVariant alternatives convert by position: reordered scalar alternatives
     # need a hook, and the message names the field.
     add_executable(xvariant_lineage_reorder_fail EXCLUDE_FROM_ALL xvariant/lineage_fail.cpp)
-    configure_xoffset_target(xvariant_lineage_reorder_fail)
+    configure_xbuffer_target(xvariant_lineage_reorder_fail)
     add_test(NAME xvariant_lineage_reorder_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target xvariant_lineage_reorder_fail --config $<CONFIG>)
     set_tests_properties(xvariant_lineage_reorder_fail PROPERTIES
         LABELS "reflection;evolution"
         PASS_REGULAR_EXPRESSION "field 'ev' changed type from")
 else()
-    xoffset_cxx26_only(test_schema_freeze)
+    xbuffer_cxx26_only(test_schema_freeze)
     foreach(variant type_change container_kind unknown_handle lineage_same_hash)
-        xoffset_cxx26_only(schema_evolution_${variant}_fail)
+        xbuffer_cxx26_only(schema_evolution_${variant}_fail)
     endforeach()
-    xoffset_cxx26_only(xvariant_lineage_reorder_fail)
+    xbuffer_cxx26_only(xvariant_lineage_reorder_fail)
 endif()
 
 # SC-8: the library without exceptions. test_no_exceptions checks the
@@ -462,7 +462,7 @@ endif()
 # exceptions off as <name>_noexc (test_v2_fuzz then runs typed load, reload
 # and direct reload through the non-throwing entries; raw and verified
 # receive have none yet).
-add_xoffset_test(test_no_exceptions reflection)
+add_xbuffer_test(test_no_exceptions reflection)
 set(NO_EXCEPTIONS_TESTS
     test_no_exceptions
     test_automatic_emission
@@ -518,22 +518,22 @@ set(NO_EXCEPTIONS_TESTS
     test_xvariant
 )
 foreach(test_name ${NO_EXCEPTIONS_TESTS})
-    if(NOT XOFFSET_TESTS_REFLECTION AND test_name IN_LIST XOFFSET_CXX26_ONLY_TESTS)
-        xoffset_cxx26_only(${test_name}_noexc)
+    if(NOT XBUFFER_TESTS_REFLECTION AND test_name IN_LIST XBUFFER_CXX26_ONLY_TESTS)
+        xbuffer_cxx26_only(${test_name}_noexc)
         continue()
     endif()
     add_executable(${test_name}_noexc ${test_name}.cpp)
-    configure_xoffset_target(${test_name}_noexc)
-    xoffset_enable_test_assertions(${test_name}_noexc)
-    xoffset_disable_exceptions(${test_name}_noexc)
+    configure_xbuffer_target(${test_name}_noexc)
+    xbuffer_enable_test_assertions(${test_name}_noexc)
+    xbuffer_disable_exceptions(${test_name}_noexc)
     add_test(NAME ${test_name}_noexc COMMAND ${test_name}_noexc)
     set_tests_properties(${test_name}_noexc PROPERTIES LABELS "reflection;no-exceptions")
 endforeach()
 # Hardening switches (docs/V2_THREAT_MODEL.md 4.1) are off by default. The tests
 # of what the switches guarantee (zeroed spare capacity and padding, the pin
 # scope quarantine, a reset that zeroes) and of the paths they change are
-# built a second time as <name>_hardened with XOFFSET_HARDENED=1, so one CTest run
-# covers both settings. A build configured with XOFFSET_HARDENED=ON is that
+# built a second time as <name>_hardened with XBUFFER_HARDENED=1, so one CTest run
+# covers both settings. A build configured with XBUFFER_HARDENED=ON is that
 # build already and adds none.
 set(HARDENED_TESTS
     test_wire_hole_zeroing
@@ -559,41 +559,41 @@ set(HARDENED_TESTS
     test_slot_storage
     test_relayout
 )
-if(NOT XOFFSET_HARDENED)
+if(NOT XBUFFER_HARDENED)
     foreach(test_name ${HARDENED_TESTS})
-        if(NOT XOFFSET_TESTS_REFLECTION AND test_name IN_LIST XOFFSET_CXX26_ONLY_TESTS)
-            xoffset_cxx26_only(${test_name}_hardened)
+        if(NOT XBUFFER_TESTS_REFLECTION AND test_name IN_LIST XBUFFER_CXX26_ONLY_TESTS)
+            xbuffer_cxx26_only(${test_name}_hardened)
             continue()
         endif()
         add_executable(${test_name}_hardened ${test_name}.cpp)
-        configure_xoffset_target(${test_name}_hardened)
-        xoffset_enable_test_assertions(${test_name}_hardened)
-        target_compile_definitions(${test_name}_hardened PRIVATE XOFFSET_HARDENED=1)
+        configure_xbuffer_target(${test_name}_hardened)
+        xbuffer_enable_test_assertions(${test_name}_hardened)
+        target_compile_definitions(${test_name}_hardened PRIVATE XBUFFER_HARDENED=1)
         add_test(NAME ${test_name}_hardened COMMAND ${test_name}_hardened)
         set_tests_properties(${test_name}_hardened PROPERTIES LABELS "reflection;hardened")
     endforeach()
 endif()
 # The try_* entries' refusal inside a pin scope with the pin quarantine and
-# without exceptions (a build configured with XOFFSET_HARDENED=ON has it as
+# without exceptions (a build configured with XBUFFER_HARDENED=ON has it as
 # test_pin_scope_emit_noexc already).
-if(NOT XOFFSET_HARDENED AND TARGET test_pin_scope_emit_hardened)
+if(NOT XBUFFER_HARDENED AND TARGET test_pin_scope_emit_hardened)
     add_executable(test_pin_scope_emit_hardened_noexc test_pin_scope_emit.cpp)
-    configure_xoffset_target(test_pin_scope_emit_hardened_noexc)
-    xoffset_enable_test_assertions(test_pin_scope_emit_hardened_noexc)
-    xoffset_disable_exceptions(test_pin_scope_emit_hardened_noexc)
-    target_compile_definitions(test_pin_scope_emit_hardened_noexc PRIVATE XOFFSET_HARDENED=1)
+    configure_xbuffer_target(test_pin_scope_emit_hardened_noexc)
+    xbuffer_enable_test_assertions(test_pin_scope_emit_hardened_noexc)
+    xbuffer_disable_exceptions(test_pin_scope_emit_hardened_noexc)
+    target_compile_definitions(test_pin_scope_emit_hardened_noexc PRIVATE XBUFFER_HARDENED=1)
     add_test(NAME test_pin_scope_emit_hardened_noexc COMMAND test_pin_scope_emit_hardened_noexc)
     set_tests_properties(test_pin_scope_emit_hardened_noexc PROPERTIES LABELS "reflection;hardened;no-exceptions")
 endif()
-# xoffset_version.hpp against the version CMake read from XOFFSET_VERSION.
-add_xoffset_test(test_version basic)
+# xbuffer_version.hpp against the version CMake read from XBUFFER_VERSION.
+add_xbuffer_test(test_version basic)
 if(TARGET test_version)
     target_compile_definitions(test_version PRIVATE
-        "XOFFSET_TEST_CMAKE_VERSION_FULL=\"${XOFFSET_VERSION_FULL}\""
-        "XOFFSET_TEST_CMAKE_VERSION_MAJOR=${XOFFSET_VERSION_MAJOR}"
-        "XOFFSET_TEST_CMAKE_VERSION_MINOR=${XOFFSET_VERSION_MINOR}"
-        "XOFFSET_TEST_CMAKE_VERSION_PATCH=${XOFFSET_VERSION_PATCH}"
-        "XOFFSET_TEST_CMAKE_VERSION_PRERELEASE=\"${XOFFSET_VERSION_PRERELEASE}\"")
+        "XBUFFER_TEST_CMAKE_VERSION_FULL=\"${XBUFFER_VERSION_FULL}\""
+        "XBUFFER_TEST_CMAKE_VERSION_MAJOR=${XBUFFER_VERSION_MAJOR}"
+        "XBUFFER_TEST_CMAKE_VERSION_MINOR=${XBUFFER_VERSION_MINOR}"
+        "XBUFFER_TEST_CMAKE_VERSION_PATCH=${XBUFFER_VERSION_PATCH}"
+        "XBUFFER_TEST_CMAKE_VERSION_PRERELEASE=\"${XBUFFER_VERSION_PRERELEASE}\"")
 endif()
 # Warning guard: one translation unit with every public header, a field list,
 # a schema pin and a family, built with -Wall -Wextra on GCC and Clang (Apple
@@ -604,7 +604,7 @@ endif()
 # `cmake --compile-no-warning-as-error` turns it off. Older CMake ignores the
 # property and the test only shows the warnings. clang-cl builds it at its
 # default warning level.
-add_xoffset_test(test_public_headers_warnings basic)
+add_xbuffer_test(test_public_headers_warnings basic)
 if(TARGET test_public_headers_warnings)
     if(MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         target_compile_options(test_public_headers_warnings PRIVATE /W3)
@@ -634,28 +634,28 @@ set_tests_properties(test_no_exceptions_fatal_save test_no_exceptions_noexc_fata
 add_test(NAME test_no_exceptions_noexc_fatal_default COMMAND test_no_exceptions_noexc --fatal-default)
 set_tests_properties(test_no_exceptions_noexc_fatal_default PROPERTIES
     LABELS "reflection;no-exceptions"
-    PASS_REGULAR_EXPRESSION "XOffset fatal error \\(out_of_storage\\): default handler message")
+    PASS_REGULAR_EXPRESSION "XBuffer fatal error \\(out_of_storage\\): default handler message")
 
 # G5/F4: the libFuzzer harnesses linked with fuzz/replay_main.cpp instead of
-# libFuzzer, so every compiler builds them (independent of XOFFSET_BUILD_FUZZERS).
+# libFuzzer, so every compiler builds them (independent of XBUFFER_BUILD_FUZZERS).
 #   fuzz_<target>_replay          replays fuzz/regressions/<target>/: crash
 #                                 inputs kept by fix PRs (see its README.md)
 #   fuzz_<target>_replay_corpus   replays the harness's own seed corpus, written
 #                                 by fuzz_<target>_replay_seeds
 # Names start with the target name so tools/validate_vm.py --targets selects all three.
-set(XOFFSET_REPLAY_TARGETS v2_wire wire_schemas delta_sync shared_delta schema_family)
-if(XOFFSET_TESTS_REFLECTION)
-    list(APPEND XOFFSET_REPLAY_TARGETS schema_evolution)  # server side, reflection only
+set(XBUFFER_REPLAY_TARGETS v2_wire wire_schemas delta_sync shared_delta schema_family)
+if(XBUFFER_TESTS_REFLECTION)
+    list(APPEND XBUFFER_REPLAY_TARGETS schema_evolution)  # server side, reflection only
 else()
-    xoffset_cxx26_only(fuzz_schema_evolution_replay)
+    xbuffer_cxx26_only(fuzz_schema_evolution_replay)
 endif()
-foreach(fuzz_target ${XOFFSET_REPLAY_TARGETS})
+foreach(fuzz_target ${XBUFFER_REPLAY_TARGETS})
     set(replay fuzz_${fuzz_target}_replay)
     add_executable(${replay} fuzz/fuzz_${fuzz_target}.cpp fuzz/replay_main.cpp)
-    configure_xoffset_target(${replay})
-    xoffset_enable_test_assertions(${replay})
-    if(XOFFSET_FUZZ_INJECT_CRASH)
-        target_compile_definitions(${replay} PRIVATE XOFFSET_FUZZ_INJECT_CRASH)
+    configure_xbuffer_target(${replay})
+    xbuffer_enable_test_assertions(${replay})
+    if(XBUFFER_FUZZ_INJECT_CRASH)
+        target_compile_definitions(${replay} PRIVATE XBUFFER_FUZZ_INJECT_CRASH)
     endif()
     add_test(NAME ${replay}
         COMMAND ${replay} "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/regressions/${fuzz_target}")
@@ -672,9 +672,9 @@ endforeach()
 foreach(fuzz_target v2_wire wire_schemas)
     set(replay fuzz_${fuzz_target}_replay_noexc)
     add_executable(${replay} fuzz/fuzz_${fuzz_target}.cpp fuzz/replay_main.cpp)
-    configure_xoffset_target(${replay})
-    xoffset_enable_test_assertions(${replay})
-    xoffset_disable_exceptions(${replay})
+    configure_xbuffer_target(${replay})
+    xbuffer_enable_test_assertions(${replay})
+    xbuffer_disable_exceptions(${replay})
     add_test(NAME ${replay}
         COMMAND ${replay} "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/regressions/${fuzz_target}")
     add_test(NAME ${replay}_corpus COMMAND ${replay} "${CMAKE_CURRENT_BINARY_DIR}/replay-seeds/${fuzz_target}")
@@ -729,33 +729,33 @@ endforeach()
 
 # K7: a schema pin that disagrees with the compiled layout must fail the build.
 add_executable(schema_pin_mismatch EXCLUDE_FROM_ALL schema_pin/pin_mismatch.cpp)
-configure_xoffset_target(schema_pin_mismatch)
+configure_xbuffer_target(schema_pin_mismatch)
 add_test(NAME schema_pin_mismatch
     COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target schema_pin_mismatch --config $<CONFIG>)
 set_tests_properties(schema_pin_mismatch PROPERTIES
     LABELS "reflection"
-    PASS_REGULAR_EXPRESSION "XOffset schema pin mismatch \\(K7\\)")
+    PASS_REGULAR_EXPRESSION "XBuffer schema pin mismatch \\(K7\\)")
 
 # G5: coverage-guided fuzzers, in their own directory (not test programs).
-if(XOFFSET_BUILD_FUZZERS)
+if(XBUFFER_BUILD_FUZZERS)
     add_subdirectory(fuzz)
 endif()
-# M6: XOFFSET_REQUIRE_NO_PADDING on a padded type must fail the build.
+# M6: XBUFFER_REQUIRE_NO_PADDING on a padded type must fail the build.
 add_executable(require_no_padding_fail EXCLUDE_FROM_ALL padding/require_no_padding_fail.cpp)
-configure_xoffset_target(require_no_padding_fail)
+configure_xbuffer_target(require_no_padding_fail)
 add_test(NAME require_no_padding_fail
     COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target require_no_padding_fail --config $<CONFIG>)
 set_tests_properties(require_no_padding_fail PROPERTIES
     LABELS "reflection"
     PASS_REGULAR_EXPRESSION "has implicit padding bytes")
 
-# XOFFSET_ORDINARY_RECORDS on a record that is not ordinary must fail the build.
-# The macro is the C++26 zero-boilerplate declaration; XOFFSET_RECORD carries
+# XBUFFER_ORDINARY_RECORDS on a record that is not ordinary must fail the build.
+# The macro is the C++26 zero-boilerplate declaration; XBUFFER_RECORD carries
 # the same promises in the C++20/C++23 builds.
-if(XOFFSET_TESTS_REFLECTION)
+if(XBUFFER_TESTS_REFLECTION)
     foreach(variant overlap base bit_field)
         add_executable(ordinary_records_${variant}_fail EXCLUDE_FROM_ALL ordinary_records/${variant}_fail.cpp)
-        configure_xoffset_target(ordinary_records_${variant}_fail)
+        configure_xbuffer_target(ordinary_records_${variant}_fail)
         add_test(NAME ordinary_records_${variant}_fail
             COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target ordinary_records_${variant}_fail --config $<CONFIG>)
     endforeach()
@@ -767,34 +767,34 @@ if(XOFFSET_TESTS_REFLECTION)
         LABELS "reflection" PASS_REGULAR_EXPRESSION "must not have bit-fields")
 else()
     foreach(variant overlap base bit_field)
-        xoffset_cxx26_only(ordinary_records_${variant}_fail)
+        xbuffer_cxx26_only(ordinary_records_${variant}_fail)
     endforeach()
 endif()
 
-# XOFFSET_RECORD lists that are wrong, and uses the field-list backend cannot
+# XBUFFER_RECORD lists that are wrong, and uses the field-list backend cannot
 # serve, must fail the build with these diagnostics. promise_fail needs
 # reflection to see the destructor, so a forced field-list build skips it.
-set(XOFFSET_SCHEMA_DESCRIBE_FAIL_TESTS
+set(XBUFFER_SCHEMA_DESCRIBE_FAIL_TESTS
     "omitted|the list does not name every non-static data member"
     "order|list every member once, in declaration order"
     "duplicate|list every member once, in declaration order"
     "array|the list does not name every non-static data member"
     "padding|the list does not name every non-static data member"
     "undescribed|this record has no field list"
-    "namespace|XOFFSET_RECORD must be used at global namespace scope"
+    "namespace|XBUFFER_RECORD must be used at global namespace scope"
     "std_string|is a std::string or std::string_view: use XString"
     "pointer|holds a pointer or smart pointer"
-    "proxy_undescribed|but no field list: add XOFFSET_RECORD")
-if(NOT XOFFSET_SCHEMA_BACKEND STREQUAL "describe" AND
-   (NOT DEFINED XOFFSET_CXX_STANDARD OR XOFFSET_CXX_STANDARD STREQUAL "26"))
-    list(APPEND XOFFSET_SCHEMA_DESCRIBE_FAIL_TESTS
+    "proxy_undescribed|but no field list: add XBUFFER_RECORD")
+if(NOT XBUFFER_SCHEMA_BACKEND STREQUAL "describe" AND
+   (NOT DEFINED XBUFFER_CXX_STANDARD OR XBUFFER_CXX_STANDARD STREQUAL "26"))
+    list(APPEND XBUFFER_SCHEMA_DESCRIBE_FAIL_TESTS
         "promise|declares a destructor, copy/move constructor or assignment")
 endif()
-foreach(entry IN LISTS XOFFSET_SCHEMA_DESCRIBE_FAIL_TESTS)
+foreach(entry IN LISTS XBUFFER_SCHEMA_DESCRIBE_FAIL_TESTS)
     string(REGEX REPLACE "\\|.*$" "" variant "${entry}")
     string(REGEX REPLACE "^[^|]*\\|" "" diagnostic "${entry}")
     add_executable(schema_describe_${variant}_fail EXCLUDE_FROM_ALL schema_describe/${variant}_fail.cpp)
-    configure_xoffset_target(schema_describe_${variant}_fail)
+    configure_xbuffer_target(schema_describe_${variant}_fail)
     add_test(NAME schema_describe_${variant}_fail
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target schema_describe_${variant}_fail --config $<CONFIG>)
     set_tests_properties(schema_describe_${variant}_fail PROPERTIES
@@ -834,8 +834,8 @@ foreach(entry
         set(name portable_schema_portable_build)
     endif()
     add_executable(${name} EXCLUDE_FROM_ALL portable_schema/key_fail.cpp)
-    configure_xoffset_target(${name})
-    target_compile_definitions(${name} PRIVATE XOFFSET_TEST_CASE_${case})
+    configure_xbuffer_target(${name})
+    target_compile_definitions(${name} PRIVATE XBUFFER_TEST_CASE_${case})
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target ${name} --config $<CONFIG>)
     if(diagnostic)
@@ -846,64 +846,64 @@ foreach(entry
 endforeach()
 
 # Explicit new common programs; no source glob or handwritten total.
-include("${PROJECT_SOURCE_DIR}/cmake/XOffsetFourPathTests.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/XBufferFourPathTests.cmake")
 # These are mandatory configure-time checks, not runtime test programs.
-xoffset_check_polymorphic_rejection()
-xoffset_test_host_modules()
-xoffset_write_test_inventory()
+xbuffer_check_polymorphic_rejection()
+xbuffer_test_host_modules()
+xbuffer_write_test_inventory()
 
 
-# Configuration check (xoffset_config.hpp): two translation units that set a
+# Configuration check (xbuffer_config.hpp): two translation units that set a
 # hardening switch, the client uplink check or a storage size differently, or
-# that see different XOffset versions (config_check_version_fail), are refused, at link time (ELF, MSVC: the build of the program fails;
+# that see different XBuffer versions (config_check_version_fail), are refused, at link time (ELF, MSVC: the build of the program fails;
 # lld-link says /failifmismatch instead of LNK2038) or,
 # on Apple, at startup (the program aborts before main). config_check_same
 # links the same two units configured alike, one of them spelling a size
 # differently (MSVC compares the macro text, so there both spell it the same
 # way).
-function(xoffset_config_check name save_definitions load_definitions)
+function(xbuffer_config_check name save_definitions load_definitions)
     set(save_source config_check/save.cpp)
     if(ARGC GREATER 3)
         set(save_source ${ARGV3})
     endif()
     add_library(${name}_save OBJECT EXCLUDE_FROM_ALL ${save_source})
-    configure_xoffset_target(${name}_save)
+    configure_xbuffer_target(${name}_save)
     target_compile_definitions(${name}_save PRIVATE ${save_definitions})
     add_executable(${name} EXCLUDE_FROM_ALL config_check/load.cpp $<TARGET_OBJECTS:${name}_save>)
-    configure_xoffset_target(${name})
+    configure_xbuffer_target(${name})
     target_compile_definitions(${name} PRIVATE ${load_definitions})
 endfunction()
 if(MSVC)
-    xoffset_config_check(config_check_same "XOFFSET_SLOT_MAX_BYTES=262144u" "XOFFSET_SLOT_MAX_BYTES=262144u")
+    xbuffer_config_check(config_check_same "XBUFFER_SLOT_MAX_BYTES=262144u" "XBUFFER_SLOT_MAX_BYTES=262144u")
 else()
-    xoffset_config_check(config_check_same "XOFFSET_SLOT_MAX_BYTES=262144u" "XOFFSET_SLOT_MAX_BYTES=(256u*1024u)")
+    xbuffer_config_check(config_check_same "XBUFFER_SLOT_MAX_BYTES=262144u" "XBUFFER_SLOT_MAX_BYTES=(256u*1024u)")
 endif()
 set_target_properties(config_check_same PROPERTIES EXCLUDE_FROM_ALL OFF)
 set_target_properties(config_check_same_save PROPERTIES EXCLUDE_FROM_ALL OFF)
 add_test(NAME config_check_same COMMAND config_check_same)
 set_tests_properties(config_check_same PROPERTIES LABELS "config_check" PASS_REGULAR_EXPRESSION "^OK")
-# MinGW and Cygwin builds have no check (XOFFSET_NO_CONFIG_CHECK).
-set(xoffset_config_check_variants scrub uplink slot version)
+# MinGW and Cygwin builds have no check (XBUFFER_NO_CONFIG_CHECK).
+set(xbuffer_config_check_variants scrub uplink slot version)
 if(MINGW OR CYGWIN)
-    set(xoffset_config_check_variants "")
+    set(xbuffer_config_check_variants "")
 endif()
-foreach(variant IN LISTS xoffset_config_check_variants)
+foreach(variant IN LISTS xbuffer_config_check_variants)
     if(variant STREQUAL "scrub")
-        set(save_definitions XOFFSET_SCRUB_POPPED=1)
-        set(load_definitions XOFFSET_SCRUB_POPPED=0)
+        set(save_definitions XBUFFER_SCRUB_POPPED=1)
+        set(load_definitions XBUFFER_SCRUB_POPPED=0)
     elseif(variant STREQUAL "uplink")
-        set(save_definitions XOFFSET_CHECK_UPLINK=0)
-        set(load_definitions XOFFSET_CHECK_UPLINK=1)
+        set(save_definitions XBUFFER_CHECK_UPLINK=0)
+        set(load_definitions XBUFFER_CHECK_UPLINK=1)
     elseif(variant STREQUAL "slot")
-        set(save_definitions XOFFSET_SLOT_MAX_BYTES=65536u)
-        set(load_definitions XOFFSET_SLOT_MAX_BYTES=262144u)
+        set(save_definitions XBUFFER_SLOT_MAX_BYTES=65536u)
+        set(load_definitions XBUFFER_SLOT_MAX_BYTES=262144u)
     endif()
     if(variant STREQUAL "version")
-        # Two XOffset versions in one program: the save unit sees another
+        # Two XBuffer versions in one program: the save unit sees another
         # prerelease of the same MAJOR.MINOR.PATCH (save_other_version.cpp).
-        xoffset_config_check(config_check_version_fail "" "" config_check/save_other_version.cpp)
+        xbuffer_config_check(config_check_version_fail "" "" config_check/save_other_version.cpp)
     else()
-        xoffset_config_check(config_check_${variant}_fail "${save_definitions}" "${load_definitions}")
+        xbuffer_config_check(config_check_${variant}_fail "${save_definitions}" "${load_definitions}")
     endif()
     if(APPLE)
         set_target_properties(config_check_${variant}_fail config_check_${variant}_fail_save
@@ -918,22 +918,39 @@ foreach(variant IN LISTS xoffset_config_check_variants)
             add_test(NAME config_check_${variant}_fail
                 COMMAND ${CMAKE_COMMAND} -E env $<TARGET_FILE:config_check_${variant}_fail>)
         endif()
-        set(expected "XOffset configuration mismatch")
+        set(expected "XBuffer configuration mismatch")
     else()
         add_test(NAME config_check_${variant}_fail
             COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target config_check_${variant}_fail --config $<CONFIG>)
         # The names the check uses across releases are frozen from 2.0.0
-        # (xoffset_config.hpp): the ELF symbol in full, and on MSVC the
+        # (xbuffer_config.hpp): the ELF symbol in full, and on MSVC the
         # version's detect_mismatch key.
         if(MSVC AND variant STREQUAL "version")
-            set(expected "(LNK2038|failifmismatch): mismatch detected for 'XOFFSET_VERSION'")
+            set(expected "(LNK2038|failifmismatch): mismatch detected for 'XBUFFER_VERSION'")
         elseif(MSVC)
             set(expected "LNK2038|failifmismatch")
         else()
-            set(expected "XOFFSET_CONFIG_MISMATCH__same_XOffset_version_and_XOFFSET_switches_in_every_translation_unit")
+            set(expected "XBUFFER_CONFIG_MISMATCH__same_XBuffer_version_and_XBUFFER_switches_in_every_translation_unit")
         endif()
     endif()
     set_tests_properties(config_check_${variant}_fail PROPERTIES
         LABELS "config_check"
         PASS_REGULAR_EXPRESSION "${expected}")
 endforeach()
+# A documented switch defined under its name from before 2.0.0 (XOFFSET_*) stops the
+# build (xbuffer_config.hpp) instead of being ignored.
+add_executable(config_check_old_name_fail EXCLUDE_FROM_ALL config_check/old_switch_name.cpp)
+configure_xbuffer_target(config_check_old_name_fail)
+add_test(NAME config_check_old_name_fail
+    COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target config_check_old_name_fail --config $<CONFIG>)
+set_tests_properties(config_check_old_name_fail PROPERTIES
+    LABELS "config_check"
+    PASS_REGULAR_EXPRESSION "a switch is defined under its old name")
+# The same on the CMake side: a configure that sets an option under its old name stops
+# (CMakeLists.txt, before project()).
+add_test(NAME config_check_old_cmake_option_fail
+    COMMAND ${CMAKE_COMMAND} -S ${PROJECT_SOURCE_DIR} -B ${CMAKE_CURRENT_BINARY_DIR}/config_check_old_cmake_option
+            -DXOFFSET_HARDENED=ON)
+set_tests_properties(config_check_old_cmake_option_fail PROPERTIES
+    LABELS "config_check"
+    PASS_REGULAR_EXPRESSION "XOFFSET_HARDENED is the old name of XBUFFER_HARDENED")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs one program on the test host (host_core.hpp) and returns like the program did.
 
-CTest uses it as the emulator of the iOS builds with -DXOFFSET_TEST_HOST=ON
+CTest uses it as the emulator of the iOS builds with -DXBUFFER_TEST_HOST=ON
 (cmake/toolchains/ios-device.cmake, ios-simulator.cmake), and the phone scripts call it
 directly:
 
@@ -15,7 +15,7 @@ into the app's data directory: an existing file or directory is sent first (agai
 only when its content changed), a path that does not exist yet is taken as an output
 and copied back afterwards. The path after an output option (--output-flags:
 --csv-dir, --write, --out) is always an output; when it is an existing directory
-the run's files are added to it. XOFFSET_*, MAPDEMO_* and SLG_* environment variables are
+the run's files are added to it. XBUFFER_*, MAPDEMO_* and SLG_* environment variables are
 passed on. The program's stdout and stderr come back as this script's stdout.
 
 Backends (the app's data directory is <container>/Documents/xo):
@@ -54,7 +54,7 @@ import tempfile
 import time
 import uuid
 
-FORWARD_PREFIXES = ("XOFFSET_", "MAPDEMO_", "SLG_")
+FORWARD_PREFIXES = ("XBUFFER_", "MAPDEMO_", "SLG_")
 APP_ROOT = "Documents/xo"
 
 
@@ -367,11 +367,11 @@ def run(a):
     if name.endswith(".exe"):
         name = name[:-4]
     if not a.app:
-        guess = os.path.join(os.path.dirname(os.path.abspath(prog)), "xoffset_test_host")
+        guess = os.path.join(os.path.dirname(os.path.abspath(prog)), "xbuffer_test_host")
         a.app = guess + ".app" if a.backend != "local" else guess
     a.app = os.path.abspath(a.app)
     if not os.path.exists(a.app):
-        log("no test host at %s (build the target xoffset_test_host_bundle)" % a.app)
+        log("no test host at %s (build the target xbuffer_test_host_bundle)" % a.app)
         return 124
     a.bundle_digest = bundle_digest(a.app)
     backend = {"local": LocalBackend, "sim": SimBackend, "device": DeviceBackend}[a.backend](a)

@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure standalone storage
-        run: cmake -S . -B build-storage -DXOFFSET_STORAGE_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build-storage -DXBUFFER_STORAGE_ONLY=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build-storage --config Release --parallel 2
       - name: Test
@@ -71,7 +71,7 @@ jobs:
         run: |
           IMAGE=$(python3 -c 'import json; print(json.load(open("toolchains/vm-validation.json"))["profiles"]["linux-p2996"]["image"])')
           docker pull --platform linux/amd64 "$IMAGE"
-          echo "XOFFSET_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "XBUFFER_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
           mkdir -p build
           docker image inspect "$IMAGE" > build/ci-image.json
 
@@ -79,7 +79,7 @@ jobs:
         run: |
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "$XOFFSET_CI_IMAGE" python3 tools/check_vm_toolchain.py \
+            "$XBUFFER_CI_IMAGE" python3 tools/check_vm_toolchain.py \
             --profile linux-p2996 --compiler /opt/p2996-toolchain/bin/clang++ \
             --deps external --output build/ci-toolchain.json
 
@@ -95,7 +95,7 @@ jobs:
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/opt/p2996-toolchain/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            "$XOFFSET_CI_IMAGE" \
+            "$XBUFFER_CI_IMAGE" \
             bash ./build.sh 2>&1 | tee build/ci-build.log
 
       - name: Signature contract verification
@@ -127,7 +127,7 @@ jobs:
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/opt/p2996-toolchain/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            "$XOFFSET_CI_IMAGE" python3 tools/validate_vm_package.py \
+            "$XBUFFER_CI_IMAGE" python3 tools/validate_vm_package.py \
             --source-dir . --out build/package-validation --suite full \
             --compiler /opt/p2996-toolchain/bin/clang++ \
             --library-dir /opt/p2996-toolchain/lib/x86_64-unknown-linux-gnu
@@ -181,7 +181,7 @@ jobs:
     timeout-minutes: 30
     env:
       # Official gcc:16 image (GCC 16.2.0, libstdc++), pinned by digest.
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
 
     steps:
       - name: Checkout
@@ -190,7 +190,7 @@ jobs:
           submodules: recursive
 
       - name: Pull GCC 16 image
-        run: docker pull --platform linux/amd64 "$XOFFSET_GCC_IMAGE"
+        run: docker pull --platform linux/amd64 "$XBUFFER_GCC_IMAGE"
 
       - name: Prepare pinned CMake
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -202,7 +202,7 @@ jobs:
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               g++ --version | head -n 1 &&
               cmake -S . -B build/gcc16 -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ &&
               cmake --build build/gcc16 --parallel 4 &&
@@ -225,7 +225,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
 
     steps:
       - name: Checkout
@@ -237,8 +237,8 @@ jobs:
         run: |
           IMAGE=$(python3 -c 'import json; print(json.load(open("toolchains/vm-validation.json"))["profiles"]["linux-p2996"]["image"])')
           docker pull --platform linux/amd64 "$IMAGE"
-          docker pull --platform linux/amd64 "$XOFFSET_GCC_IMAGE"
-          echo "XOFFSET_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker pull --platform linux/amd64 "$XBUFFER_GCC_IMAGE"
+          echo "XBUFFER_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       - name: Prepare pinned CMake
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -250,14 +250,14 @@ jobs:
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/opt/p2996-toolchain/bin:/usr/local/bin:/usr/bin:/bin \
-            "$XOFFSET_CI_IMAGE" bash -c '
+            "$XBUFFER_CI_IMAGE" bash -c '
               cmake -S . -B build/xw-clang -DCMAKE_BUILD_TYPE=Release \
                 -DCMAKE_CXX_COMPILER=/opt/p2996-toolchain/bin/clang++ &&
               cmake --build build/xw-clang --target test_cross_compiler_wire --parallel 4'
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               cmake -S . -B build/xw-gcc -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ &&
               cmake --build build/xw-gcc --target test_cross_compiler_wire --parallel 4'
 
@@ -269,9 +269,9 @@ jobs:
           set -euo pipefail
           CLANG_RUN="docker run --rm --platform linux/amd64 -v ${{ github.workspace }}:/workspace -w /workspace \
             -e LD_LIBRARY_PATH=/opt/p2996-toolchain/lib/x86_64-unknown-linux-gnu:/opt/p2996-toolchain/lib \
-            $XOFFSET_CI_IMAGE build/xw-clang/bin/Release/test_cross_compiler_wire"
+            $XBUFFER_CI_IMAGE build/xw-clang/bin/Release/test_cross_compiler_wire"
           GCC_RUN="docker run --rm --platform linux/amd64 -v ${{ github.workspace }}:/workspace -w /workspace \
-            $XOFFSET_GCC_IMAGE build/xw-gcc/bin/Release/test_cross_compiler_wire"
+            $XBUFFER_GCC_IMAGE build/xw-gcc/bin/Release/test_cross_compiler_wire"
           $CLANG_RUN --write build/corpus-clang
           $GCC_RUN --write build/corpus-gcc
           $GCC_RUN --read build/corpus-clang
@@ -295,7 +295,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
 
     steps:
       - name: Checkout
@@ -308,7 +308,7 @@ jobs:
         run: git worktree add --detach build/pr-base "${{ github.event.pull_request.base.sha }}"
 
       - name: Pull GCC 16 image
-        run: docker pull --platform linux/amd64 "$XOFFSET_GCC_IMAGE"
+        run: docker pull --platform linux/amd64 "$XBUFFER_GCC_IMAGE"
 
       # Same mutated wires through typed load, reload, raw validation and
       # verified receive of both libraries: K4's accept/reject set and first
@@ -319,7 +319,7 @@ jobs:
           set -o pipefail
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "$XOFFSET_GCC_IMAGE" \
+            "$XBUFFER_GCC_IMAGE" \
             tools/validation_differential.sh /workspace/build/pr-base /workspace 200000 1 2 \
             2>&1 | tee build/validation-differential.log
 
@@ -349,7 +349,7 @@ jobs:
         with:
           submodules: recursive
       - name: Configure SLG field-list tests
-        run: cmake -S bench/slg -B build/slg-native -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=23 -DSLG_WITH_XOFFSET=ON -DSLG_BUILD_REGRESSION_TESTS=ON
+        run: cmake -S bench/slg -B build/slg-native -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=23 -DSLG_WITH_XBUFFER=ON -DSLG_BUILD_REGRESSION_TESTS=ON
       - name: Build and run SLG regressions
         run: |
           cmake --build build/slg-native --config Release --target slg_regression_tests --parallel 2
@@ -364,7 +364,7 @@ jobs:
       matrix:
         compiler: [gcc16, p2996]
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
       CEREAL_COMMIT: ebef1e929807629befafbb2918ea1a08c7194554
 
     steps:
@@ -376,7 +376,7 @@ jobs:
       - name: Select image
         run: |
           if [ "${{ matrix.compiler }}" = gcc16 ]; then
-            echo "BENCH_IMAGE=$XOFFSET_GCC_IMAGE" >> "$GITHUB_ENV"
+            echo "BENCH_IMAGE=$XBUFFER_GCC_IMAGE" >> "$GITHUB_ENV"
             echo "BENCH_CXX=g++" >> "$GITHUB_ENV"
             echo "BENCH_PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin" >> "$GITHUB_ENV"
           else
@@ -421,11 +421,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
       # Every UBSan check is on and aborts the test (TypeLayout fe29592 made
       # the consteval signature code constant under null / nonnull-attribute /
       # returns-nonnull-attribute, which earlier needed to be excluded).
-      XOFFSET_GCC_SANITIZE: >-
+      XBUFFER_GCC_SANITIZE: >-
         -fsanitize=address,undefined
         -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 
@@ -436,7 +436,7 @@ jobs:
           submodules: recursive
 
       - name: Pull GCC 16 image
-        run: docker pull --platform linux/amd64 "$XOFFSET_GCC_IMAGE"
+        run: docker pull --platform linux/amd64 "$XBUFFER_GCC_IMAGE"
 
       - name: Prepare pinned CMake
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -448,12 +448,12 @@ jobs:
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
-            -e XOFFSET_GCC_SANITIZE \
+            -e XBUFFER_GCC_SANITIZE \
             -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               g++ --version | head -n 1 &&
               cmake -S . -B build/gcc16-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++ \
-                "-DCMAKE_CXX_FLAGS=$XOFFSET_GCC_SANITIZE" \
+                "-DCMAKE_CXX_FLAGS=$XBUFFER_GCC_SANITIZE" \
                 -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined &&
               cmake --build build/gcc16-asan --parallel 4 &&
               ctest --test-dir build/gcc16-asan --output-on-failure --parallel 2 --timeout 1800' \
@@ -471,14 +471,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      XOFFSET_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
+      XBUFFER_GCC_IMAGE: gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240
       # Same flags as gcc16-sanitizer.
-      XOFFSET_GCC_SANITIZE: >-
+      XBUFFER_GCC_SANITIZE: >-
         -fsanitize=address,undefined
         -fno-sanitize-recover=undefined -fno-omit-frame-pointer
       MAPDEMO_CONFIGURE: >-
-        -DCMAKE_CXX_COMPILER=g++ -DXOFFSET_BUILD_DEMOS=ON -DXOFFSET_BUILD_TESTS=OFF
-        -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF
+        -DCMAKE_CXX_COMPILER=g++ -DXBUFFER_BUILD_DEMOS=ON -DXBUFFER_BUILD_TESTS=OFF
+        -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF
 
     steps:
       - name: Checkout
@@ -487,7 +487,7 @@ jobs:
           submodules: recursive
 
       - name: Pull GCC 16 image
-        run: docker pull --platform linux/amd64 "$XOFFSET_GCC_IMAGE"
+        run: docker pull --platform linux/amd64 "$XBUFFER_GCC_IMAGE"
 
       - name: Prepare pinned CMake
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -503,7 +503,7 @@ jobs:
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
             -e MAPDEMO_CONFIGURE -e MAPDEMO_LABEL="CI GCC 16 Release (smoke)" \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               g++ --version | head -n 1 &&
               cmake -S . -B build/mapdemo -DCMAKE_BUILD_TYPE=Release $MAPDEMO_CONFIGURE &&
               cmake --build build/mapdemo --parallel 4 &&
@@ -527,8 +527,8 @@ jobs:
             "$IMAGE" bash -c '
               clang++ --version | head -n 1 &&
               cmake -S . -B build/mapdemo-clang -DCMAKE_BUILD_TYPE=Release \
-                -DCMAKE_CXX_COMPILER=/opt/p2996-toolchain/bin/clang++ -DXOFFSET_BUILD_DEMOS=ON \
-                -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF &&
+                -DCMAKE_CXX_COMPILER=/opt/p2996-toolchain/bin/clang++ -DXBUFFER_BUILD_DEMOS=ON \
+                -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF &&
               cmake --build build/mapdemo-clang --parallel 4 &&
               demo/mapstate/tools/run_all_tiers.sh build/mapdemo-clang/bin/Release build/mapdemo-clang-results' \
             2>&1 | tee build/mapdemo-clang.log
@@ -542,12 +542,12 @@ jobs:
           docker run --rm --platform linux/amd64 \
             -v "${{ github.workspace }}:/workspace" -w /workspace \
             -e PATH=/workspace/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
-            -e MAPDEMO_CONFIGURE -e XOFFSET_GCC_SANITIZE \
+            -e MAPDEMO_CONFIGURE -e XBUFFER_GCC_SANITIZE \
             -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
             -e MAPDEMO_TIERS=100 -e MAPDEMO_LABEL="CI GCC 16 Debug ASan+UBSan" \
-            "$XOFFSET_GCC_IMAGE" bash -c '
+            "$XBUFFER_GCC_IMAGE" bash -c '
               cmake -S . -B build/mapdemo-asan -DCMAKE_BUILD_TYPE=Debug $MAPDEMO_CONFIGURE \
-                "-DCMAKE_CXX_FLAGS=$XOFFSET_GCC_SANITIZE" \
+                "-DCMAKE_CXX_FLAGS=$XBUFFER_GCC_SANITIZE" \
                 -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined &&
               cmake --build build/mapdemo-asan --parallel 4 &&
               demo/mapstate/tools/run_all_tiers.sh build/mapdemo-asan/bin/Debug build/mapdemo-asan-results' \
@@ -590,7 +590,7 @@ jobs:
         run: |
           IMAGE=$(python3 -c 'import json; print(json.load(open("toolchains/vm-validation.json"))["profiles"]["linux-p2996"]["image"])')
           docker pull --platform linux/amd64 "$IMAGE"
-          echo "XOFFSET_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "XBUFFER_CI_IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       - name: Prepare pinned CMake for C++26 consumer targets
         run: python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
@@ -611,8 +611,8 @@ jobs:
           RT_LIB=$(find build/rt-pkg/x -type d -path '*/lib/clang/*/lib' | head -n 1)
           test -n "$RT_LIB"
           cp -rL "$RT_LIB" build/asan-resource/lib
-          RES=$(docker run --rm --platform linux/amd64 "$XOFFSET_CI_IMAGE" /opt/p2996-toolchain/bin/clang++ -print-resource-dir)
-          CID=$(docker create --platform linux/amd64 "$XOFFSET_CI_IMAGE")
+          RES=$(docker run --rm --platform linux/amd64 "$XBUFFER_CI_IMAGE" /opt/p2996-toolchain/bin/clang++ -print-resource-dir)
+          CID=$(docker create --platform linux/amd64 "$XBUFFER_CI_IMAGE")
           docker cp -L "$CID:$RES/include" build/asan-resource/include
           docker rm "$CID"
           # pipefail: head closing the pipe would fail find with SIGPIPE.
@@ -622,7 +622,7 @@ jobs:
       - name: Run ASan+UBSan suite
         run: |
           python3 tools/validate_vm.py linux --suite full --source-dir . \
-            --deps external --image "$XOFFSET_CI_IMAGE" \
+            --deps external --image "$XBUFFER_CI_IMAGE" \
             --compiler /opt/p2996-toolchain/bin/clang++ --platform linux/amd64 \
             --cmake-root build/cmake-tool/root \
             --sanitizer address-undefined --runtime-dir build/asan-resource \

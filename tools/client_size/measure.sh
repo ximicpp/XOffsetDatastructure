@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SC-14: binary size XOffset adds to a client, per extra schema, and single-TU compile
+# SC-14: binary size XBuffer adds to a client, per extra schema, and single-TU compile
 # time, for one client target. Release -Os (MinSizeRel), unused sections dropped,
 # stripped like a shipped app.
 #
@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
 done
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 TC=$REPO/cmake/toolchains
-ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DXOFFSET_CXX_STANDARD="$STD" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
+ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DXBUFFER_CXX_STANDARD="$STD" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
 case "$TARGET" in
     android-arm64) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/android-arm64.cmake") ;;
     ios-device) ARGS+=(-DCMAKE_TOOLCHAIN_FILE="$TC/ios-device.cmake") ;;
@@ -108,7 +108,7 @@ def get(prog, n, v):
             return int(r["stripped_bytes"])
 out = ["# Client size, %s, C++%s" % (target, std), "",
        "- compiler: %s; commit %s; MinSizeRel (-Os), -ffunction-sections -fdata-sections, unused sections dropped, stripped" % (cxx, rev),
-       "- size_client: receive (try_load_verified), read, change one field, save_compact; N root schemas; baseline N=0 has no XOffset", ""]
+       "- size_client: receive (try_load_verified), read, change one field, save_compact; N root schemas; baseline N=0 has no XBuffer", ""]
 out += ["| exceptions | baseline | 1 schema | +lib (1 schema) | 2 | 4 | 8 | per extra schema |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
 for v in ("exc", "noexc"):
     s = {n: get("size_client", n, v) for n in ("0", "1", "2", "4", "8")}
@@ -121,7 +121,7 @@ out += ["", "| demo client | stripped bytes |", "| --- | ---: |"]
 for r in rows:
     if r["program"].startswith("mapdemo"):
         out.append("| %s, exceptions %s | %s |" % (r["program"], "on" if r["exceptions"] == "exc" else "off", r["stripped_bytes"]))
-out += ["", "Single-TU compile time (median of 3, -Os, this machine): size_client without XOffset %s s, "
+out += ["", "Single-TU compile time (median of 3, -Os, this machine): size_client without XBuffer %s s, "
         "1 schema %s s, 8 schemas %s s; demo client_core.cpp %s s." % (t0, t1, t8, td), ""]
 open(md, "w").write("\n".join(out))
 print("\n".join(out))

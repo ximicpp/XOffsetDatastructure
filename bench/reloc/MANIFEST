@@ -14,7 +14,11 @@
 # 2026-10-27: reported str.assign_short.view / .copy (like-for-like short assignment).
 # 2026-10-27: G9 judges str.assign_short.view; str.assign_short and .copy reported (g9-assign-protocol).
 # 2026-11-17: README.md, one thread name translated to English (repository English only).
-74551b16f3b99e39ff191e957a29b7c5d55408258a1bb34cc95c0a71a4be0759  CMakeLists.txt
-b33a1890a35811fef9f0c6154bbb6119d57eaab77443d990341589c583672fe6  README.md
-0d6173d5456ac04d707e4ff6b4697ad021b70c4667db7c172bba70c108479e01  reloc_bench.cpp
-a3b0540ba0e85e8a3183fbc4edf1b7314d6ff451de1c86b6c1c85582173bb634  tools/analyze.py
+# 2026-11-30 (2.0.0, the library is renamed to XBuffer): every file here went through
+#   tools/rename/rename_to_xbuffer.py (names only: namespace, headers, macros, paths). Accepted
+#   on the same machine code as the parent under GCC 16 and P2996 (asm_equal) and Ir 1.0000;
+#   keys, bytes, wires and results unchanged. The notes above keep the names of their date.
+30614d5966b6d9b15ccb04bc2c7775d6f779e9f1c5ab7367ae4633349d7f63b7  CMakeLists.txt
+617d843e679f704c424f155e5617bfbf151cc801fcf55c40097e48aea322f283  README.md
+bbb60cfd1d31ed64a67f761505a3b578f443b2b37983ddd7eb1194520b4ad2e0  reloc_bench.cpp
+c1851b537dbb208dd347270c2c0a3b6c81e83ad5a4550f0bee41b39623be5537  tools/analyze.py

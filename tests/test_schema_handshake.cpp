@@ -1,14 +1,14 @@
-// Schema handshake (xoffset_handshake.hpp): header peek without throwing,
+// Schema handshake (xbuffer_handshake.hpp): header peek without throwing,
 // hello and ack round trips, every outcome of read_schema_ack, the limits of
 // a handshake message, and the field-name digest telling apart two versions
 // whose schema_hash is the same.
-#include "../xoffset_handshake.hpp"
+#include "../xbuffer_handshake.hpp"
 
 #include <cstdio>
 #include <cstring>
 #include <string>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 int failures = 0;
@@ -28,12 +28,12 @@ struct Chat { XString text; std::int64_t at; };
 namespace game_swapped {
 struct Player { XString name; std::int32_t mp; std::int32_t hp; XVector<std::int32_t> bag; };
 } // namespace game_swapped
-XOFFSET_RECORD_DERIVED(game::Player, (), name, hp, mp, bag)
-XOFFSET_RECORD_DERIVED(game::Chat, (), text, at)
-XOFFSET_RECORD_DERIVED(game_swapped::Player, (), name, mp, hp, bag)
-XOFFSET_REGISTER_SCHEMA_NAME(game::Player, "test.handshake.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(game::Chat, "test.handshake.Chat")
-XOFFSET_REGISTER_SCHEMA_NAME(game_swapped::Player, "test.handshake.Player")
+XBUFFER_RECORD_DERIVED(game::Player, (), name, hp, mp, bag)
+XBUFFER_RECORD_DERIVED(game::Chat, (), text, at)
+XBUFFER_RECORD_DERIVED(game_swapped::Player, (), name, mp, hp, bag)
+XBUFFER_REGISTER_SCHEMA_NAME(game::Player, "test.handshake.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(game::Chat, "test.handshake.Chat")
+XBUFFER_REGISTER_SCHEMA_NAME(game_swapped::Player, "test.handshake.Player")
 
 // The hazard the digest closes: same layout, so the same wire fingerprint.
 static_assert(wire_fingerprint_v<game::Player> == wire_fingerprint_v<game_swapped::Player>);
@@ -43,7 +43,7 @@ static_assert(sizeof(XSchemaEntry) == 32 && sizeof(XSchemaAckEntry) == 24);
 namespace {
 
 void peek() {
-    auto b = TypedXBuffer<game::Player>::create();
+    auto b = XBuffer<game::Player>::create();
     b.plain_root().hp = 7;
     const std::string wire = b.save_verified();
     auto p = peek_wire_fingerprint(wire);
@@ -66,7 +66,7 @@ void peek() {
 void hello_round_trip() {
     const std::string hello = make_schema_hello<game::Player, game::Chat>("ios-1.12.0");
     CHECK(peek_wire_fingerprint(hello).fingerprint == wire_fingerprint_v<XSchemaHello>);
-    auto h = TypedXBuffer<XSchemaHello>::load_verified(hello, XBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
+    auto h = XBuffer<XSchemaHello>::load_verified(hello, XUntypedBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
     const auto& m = h.plain_root();
     CHECK(m.wire_format == 0x0300 && m.role == 0 && m.label.view() == "ios-1.12.0");
     CHECK(m.entries.size() == 2);
@@ -77,7 +77,7 @@ void hello_round_trip() {
     CHECK(m.entries[1].schema_hash == wire_schema_hash_v<game::Chat>());
     // The label is clipped to the limit, so the hello always passes it.
     const std::string long_hello = make_schema_hello<game::Player>(std::string(1000, 'L'));
-    auto lh = TypedXBuffer<XSchemaHello>::load_verified(long_hello);
+    auto lh = XBuffer<XSchemaHello>::load_verified(long_hello);
     CHECK(lh.plain_root().label.size() == XSCHEMA_HELLO_MAX_LABEL);
 }
 
@@ -85,8 +85,8 @@ struct AckLine { XWireFingerprint fp; XSchemaVerdict verdict; };
 
 std::string make_ack(std::initializer_list<AckLine> lines, std::uint32_t format = XSCHEMA_HELLO_WIRE_FORMAT,
                      std::size_t padding_entries = 0) {
-    auto b = TypedXBuffer<XSchemaHelloAck>::create(
-        4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    auto b = XBuffer<XSchemaHelloAck>::create(
+        4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
     auto& a = b.plain_root();
     a.wire_format = format;
     a.role = 1;
@@ -128,7 +128,7 @@ void ack_outcomes() {
 
     // A verdict value the client does not know is a rejection.
     {
-        auto b = TypedXBuffer<XSchemaHelloAck>::create();
+        auto b = XBuffer<XSchemaHelloAck>::create();
         b.plain_root().wire_format = XSCHEMA_HELLO_WIRE_FORMAT;
         b.plain_root().entries.push_back({player.root_type_id, player.schema_hash, 77, 0});
         r = read_schema_ack<game::Player>(b.save_compact());
@@ -176,7 +176,7 @@ void accept_exact() {
     CHECK(res.entries.size() == 2 && res.find(wire_root_type_id_v<game::Chat>())->verdict == XSchemaVerdict::same);
     CHECK((read_schema_ack<game::Player, game::Chat>(ack)));
     {
-        auto a = TypedXBuffer<XSchemaHelloAck>::load_verified(ack);
+        auto a = XBuffer<XSchemaHelloAck>::load_verified(ack);
         CHECK(a.plain_root().label.view() == "server-1" && a.plain_root().role == 1);
     }
 

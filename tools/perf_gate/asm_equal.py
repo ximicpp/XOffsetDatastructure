@@ -2,7 +2,7 @@
 """Class-0 evidence: are two builds of the benchmark programs the same machine code?
 
 MERGE_RULES_V2 class 0 (2026-10-26): under cloud GCC 16 and P2996 d77eff1, every function of
-the formal harness (sc_xoffset), bench/slg (slg_bench) and bench/reloc (reloc_bench) must have
+the formal harness (sc_xbuffer), bench/slg (slg_bench) and bench/reloc (reloc_bench) must have
 the same instructions before and after the change, ignoring addresses and symbol names. If the
 order and sizes of the functions in .text are also the same, the binaries are laid out the same;
 if only the placement changed it is still class 0, but the PR says so and the change becomes a
@@ -46,8 +46,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROGRAMS = ("sc_xoffset", "slg_bench", "reloc_bench")
-LABELS = {"sc_xoffset": "formal harness", "slg_bench": "bench/slg", "reloc_bench": "bench/reloc"}
+PROGRAMS = ("sc_xbuffer", "slg_bench", "reloc_bench")
+LABELS = {"sc_xbuffer": "formal harness", "slg_bench": "bench/slg", "reloc_bench": "bench/reloc"}
 ROUNDS = 4
 
 SYM_LINE = re.compile(r"^\s*\d+:\s+([0-9a-f]+)\s+(\d+|0x[0-9a-f]+)\s+(\w+)\s+(\w+)\s+\w+\s+(\S+)\s+(.+)$")

@@ -1,9 +1,9 @@
 #ifndef PLAYER_HPP_
 #define PLAYER_HPP_
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // Plain aggregate used by examples, tests, and signature export.
 struct Player {
@@ -12,6 +12,6 @@ struct Player {
 	XString name;
 	XVector<int32_t> items;
 };
-XOFFSET_RECORD(Player, id, level, name, items)
+XBUFFER_RECORD(Player, id, level, name, items)
 
 #endif // PLAYER_HPP_

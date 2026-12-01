@@ -12,21 +12,21 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
-namespace xo = XOffsetDatastructure;
+#include "xbuffer.hpp"
+namespace xo = xbuffer;
 struct CompatAttr { xo::XString key; xo::XVector<std::uint8_t> value; };
 struct MutationCompat {
     xo::XVector<std::uint32_t> numbers;
     xo::XVector<std::uint8_t> payload;
     xo::XVector<CompatAttr> attrs;
 };
-XOFFSET_REGISTER_SCHEMA_NAME(MutationCompat, "test.v4.mutation-compatibility.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(MutationCompat, "test.v4.mutation-compatibility.v1")
 namespace {
 template<class V, class T> void replace(V& v, std::span<const T> input) {
     if constexpr (requires { v.assign_range(input); }) v.assign_range(input);
     else { v.resize(input.size()); if (!input.empty()) std::memmove(v.data(), input.data(), input.size_bytes()); }
 }
-auto policy() { return xo::XBuffer::maximum_capacity(16u<<20).with_growth(xo::XGrowPolicy::Automatic); }
+auto policy() { return xo::XUntypedBuffer::maximum_capacity(16u<<20).with_growth(xo::XGrowPolicy::Automatic); }
 void fill(MutationCompat& root) {
     root.numbers.resize(3, 7u); root.numbers.resize(53);
     for(unsigned i=3;i!=53;++i) if(root.numbers[i]!=0) throw std::runtime_error("default suffix");
@@ -50,7 +50,7 @@ std::string canonical(const MutationCompat& root) {
 int main(int argc,char** argv) {
     try {
         if(argc!=3) throw std::runtime_error("--write-wire/--read-wire/--expect-v1-rejection PATH");
-        auto b=xo::XBuffer::create<MutationCompat>(1u<<20,policy()); fill(b.root<MutationCompat>());
+        auto b=xo::XUntypedBuffer::create<MutationCompat>(1u<<20,policy()); fill(b.root<MutationCompat>());
         const auto expected=canonical(b.root<MutationCompat>());
         if(std::string(argv[1])=="--write-wire") {
             const auto wire=b.save_verified<MutationCompat>();std::ofstream out(argv[2],std::ios::binary);
@@ -58,7 +58,7 @@ int main(int argc,char** argv) {
         } else if(std::string(argv[1])=="--read-wire") {
             std::ifstream in(argv[2],std::ios::binary);if(!in)throw std::runtime_error("read failed");
             const std::string wire((std::istreambuf_iterator<char>(in)),{});
-            auto loaded=xo::XBuffer::load_verified<MutationCompat>(wire,policy());
+            auto loaded=xo::XUntypedBuffer::load_verified<MutationCompat>(wire,policy());
             if(canonical(loaded.root<MutationCompat>())!=expected)throw std::runtime_error("old/new logical contents");
             fill(loaded.root<MutationCompat>());
             if(canonical(loaded.root<MutationCompat>())!=expected)throw std::runtime_error("loaded mutation");
@@ -69,7 +69,7 @@ int main(int argc,char** argv) {
             // Relabel the stored wire as format 1 (the V1 magic).
             std::memcpy(wire.data(),"XOFFV1\0\0",8);
             bool rejected=false;
-            try{(void)xo::XBuffer::load_verified<MutationCompat>(wire,policy());}
+            try{(void)xo::XUntypedBuffer::load_verified<MutationCompat>(wire,policy());}
             catch(const xo::XException& e){rejected=std::string(e.what()).find("wire format 1 is not supported")!=std::string::npos;}
             if(!rejected)throw std::runtime_error("V1 wire was not rejected as format version 1");
         } else throw std::runtime_error("unknown command");

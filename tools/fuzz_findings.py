@@ -175,7 +175,7 @@ def cmd_findings(args):
     doc = {
         'schema': 1,
         'target': args.target,
-        'mode': os.environ.get('XOFFSET_FUZZ_MODE', ''),
+        'mode': os.environ.get('XBUFFER_FUZZ_MODE', ''),
         'sha': os.environ.get('GITHUB_SHA', ''),
         'ref': os.environ.get('GITHUB_REF_NAME', ''),
         'run_id': os.environ.get('GITHUB_RUN_ID', ''),

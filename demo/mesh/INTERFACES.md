@@ -9,7 +9,7 @@ later and keep this frame format).
 
 What the demo shows: a set of everyday data types (not a game). Any device
 (Linux, Windows, Android, iOS, macOS) joins the mesh, and an object of any
-type travels device to device as its XOffset wire: no serialization on the
+type travels device to device as its XBuffer wire: no serialization on the
 sender, no parsing on the receiver. Each receiver verifies it, checks it
 against a reference model, changes it in place and sends it on. The hub
 replays every job and checks that each device sent byte-identical data.
@@ -29,7 +29,7 @@ stubs, do not delete them). Merge class 0 (demo and docs only); no GitHub CI.
 
 T1 may add source files to the `xmesh_core` list in `CMakeLists.txt`; T2
 owns everything else in it. Root `CMakeLists.txt`: option
-`XOFFSET_BUILD_MESH_DEMO` (already added) and nothing else.
+`XBUFFER_BUILD_MESH_DEMO` (already added) and nothing else.
 
 Every device target is 64-bit little-endian. Device columns: Linux x86-64
 and arm64 (GCC, Clang), Windows (MSVC, clang-cl, MinGW-w64), Android arm64
@@ -38,18 +38,18 @@ without exceptions.
 
 ## 2. Build
 
-- `-DXOFFSET_BUILD_MESH_DEMO=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF`.
+- `-DXBUFFER_BUILD_MESH_DEMO=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF`.
   Binaries land in `<build>/bin/<Config>/`.
-- Device targets: add `-DXMESH_PEER_ONLY=ON -DXOFFSET_CXX_STANDARD=20` and a
+- Device targets: add `-DXMESH_PEER_ONLY=ON -DXBUFFER_CXX_STANDARD=20` and a
   toolchain file from `cmake/toolchains/` (or a native compiler): builds
   `xo_peer`, `xo_peer_noexc` and `xmesh_selftest` with the
-  `XOFFSET_RECORD` field lists.
+  `XBUFFER_RECORD` field lists.
 - Hub: Linux, either backend (C++26 reflection with clang-p2996 or GCC 16,
   or C++20 field lists). Both backends give the same fingerprints (section 3).
 - Everything is built with `-ffp-contract=off` (set on `xmesh_core` for
   GCC-style front ends).
-- `xoffset_test_host_modules()` at the end of `CMakeLists.txt`: with
-  `-DXOFFSET_TEST_HOST=ON`, `xo_peer` and `xmesh_selftest` also build as
+- `xbuffer_test_host_modules()` at the end of `CMakeLists.txt`: with
+  `-DXBUFFER_TEST_HOST=ON`, `xo_peer` and `xmesh_selftest` also build as
   `libxoh_<program>` for the iOS test host app (tools/test_host), the way
   the map demo's client runs on the iOS Simulator.
 - The skeleton (stubs) builds with g++-13 and clang++-18 at C++20, with and
@@ -58,7 +58,7 @@ without exceptions.
 ## 3. Schema (schema.hpp)
 
 Six data roots and five control roots. Portable scalars only
-(USER_GUIDE 2.2), no implicit padding (`XOFFSET_REQUIRE_NO_PADDING` on each
+(USER_GUIDE 2.2), no implicit padding (`XBUFFER_REQUIRE_NO_PADDING` on each
 root), optional = `XVector` of length 0 or 1, variant = tag plus one field
 per kind (`KvConfig::Value`, 4-aligned so `XMap<XString, Value>` has no
 padding between key and value). Every data root keeps a `trail` of

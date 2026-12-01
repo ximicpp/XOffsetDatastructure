@@ -2,8 +2,8 @@
 #include <cassert>
 #include <iostream>
 #include <string>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 
 struct RetryRecord { XString first, second; };
 struct RetryRoot {
@@ -13,9 +13,9 @@ struct RetryRoot {
     XMap<int32_t, RetryRecord> map;
     XSet<XString> set;
 };
-XOFFSET_RECORD_DERIVED(RetryRecord, (), first, second)
-XOFFSET_RECORD_DERIVED(RetryRoot, (), source, rows, other_rows, map, set)
-XOFFSET_REGISTER_SCHEMA_NAME(RetryRoot, "test.RetryRoot")
+XBUFFER_RECORD_DERIVED(RetryRecord, (), first, second)
+XBUFFER_RECORD_DERIVED(RetryRoot, (), source, rows, other_rows, map, set)
+XBUFFER_REGISTER_SCHEMA_NAME(RetryRoot, "test.RetryRoot")
 
 std::string snapshot(const RetryRoot& r) {
     std::string out;
@@ -47,7 +47,7 @@ int main() {
     int failed = 0, succeeded = 0;
     for (int operation = 0; operation < 11; ++operation) {
         for (std::size_t slack = 0; slack <= 4096; slack += 64) {
-            auto buf = XBuffer::create<RetryRoot>(16384);
+            auto buf = XUntypedBuffer::create<RetryRoot>(16384);
             auto& r = buf.root<RetryRoot>();
             r.source.first = std::string(180, 'm');
             r.source.second = std::string(220, 'n');
@@ -81,20 +81,20 @@ int main() {
                 mutate(r, operation);
                 release_filler();
                 auto expected = snapshot(r);
-                auto loaded = TypedXBuffer<RetryRoot>::load(buf.save_verified<RetryRoot>());
+                auto loaded = XBuffer<RetryRoot>::load(buf.save_verified<RetryRoot>());
                 assert(snapshot(loaded.plain_root()) == expected);
                 ++succeeded;
             } catch (const XBadAlloc&) {
                 ++failed;
                 release_filler();
                 assert(snapshot(r) == before);
-                auto loaded = TypedXBuffer<RetryRoot>::load(buf.save_verified<RetryRoot>());
+                auto loaded = XBuffer<RetryRoot>::load(buf.save_verified<RetryRoot>());
                 assert(snapshot(loaded.plain_root()) == before);
                 bool grew = loaded.grow(65536);
                 assert(grew);
                 mutate(loaded.plain_root(), operation);
                 auto expected = snapshot(loaded.plain_root());
-                auto again = TypedXBuffer<RetryRoot>::load(loaded.save_verified());
+                auto again = XBuffer<RetryRoot>::load(loaded.save_verified());
                 assert(snapshot(again.plain_root()) == expected);
             }
         }

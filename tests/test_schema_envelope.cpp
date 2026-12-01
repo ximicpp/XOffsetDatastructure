@@ -9,9 +9,9 @@
 #include <iostream>
 #include <string>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct EnvelopeData {
     int32_t id{0};
@@ -24,11 +24,11 @@ struct EnvelopeDataAlias {
     XString name;
     XVector<int32_t> items;
 };
-XOFFSET_RECORD_DERIVED(EnvelopeData, (), id, name, items)
-XOFFSET_RECORD_DERIVED(EnvelopeDataAlias, (), id, name, items)
+XBUFFER_RECORD_DERIVED(EnvelopeData, (), id, name, items)
+XBUFFER_RECORD_DERIVED(EnvelopeDataAlias, (), id, name, items)
 
-XOFFSET_REGISTER_SCHEMA_NAME(EnvelopeData, "test.EnvelopeData")
-XOFFSET_REGISTER_SCHEMA_NAME(EnvelopeDataAlias, "test.EnvelopeDataAlias")
+XBUFFER_REGISTER_SCHEMA_NAME(EnvelopeData, "test.EnvelopeData")
+XBUFFER_REGISTER_SCHEMA_NAME(EnvelopeDataAlias, "test.EnvelopeDataAlias")
 
 static_assert(wire_root_type_id_v<EnvelopeData>() != wire_root_type_id_v<EnvelopeDataAlias>());
 static_assert(wire_schema_hash_v<EnvelopeData>() != wire_schema_hash_v<EnvelopeDataAlias>());
@@ -36,7 +36,7 @@ static_assert(wire_schema_hash_v<EnvelopeData>() != wire_schema_hash_v<EnvelopeD
 bool test_verified_round_trip() {
     std::cout << "\n[TEST] verified round-trip\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<EnvelopeData>();
     obj->id = 7;
     obj->name = "Envelope";
@@ -44,7 +44,7 @@ bool test_verified_round_trip() {
     obj->items.push_back(20);
 
     std::string data = xbuf.save_verified<EnvelopeData>();
-    XBuffer loaded = XBuffer::load_verified<EnvelopeData>(data);
+    XUntypedBuffer loaded = XUntypedBuffer::load_verified<EnvelopeData>(data);
     auto& root = loaded.root<EnvelopeData>();
 
     assert(root.id == 7);
@@ -59,7 +59,7 @@ bool test_verified_round_trip() {
 bool test_magic_rejection() {
     std::cout << "\n[TEST] invalid magic rejected\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<EnvelopeData>();
     obj->id = 1;
 
@@ -68,7 +68,7 @@ bool test_magic_rejection() {
 
     bool threw = false;
     try {
-        (void)XBuffer::load_verified<EnvelopeData>(data);
+        (void)XUntypedBuffer::load_verified<EnvelopeData>(data);
     } catch (const XException&) {
         threw = true;
     }
@@ -81,7 +81,7 @@ bool test_magic_rejection() {
 bool test_schema_rejection() {
     std::cout << "\n[TEST] schema mismatch rejected\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<EnvelopeData>();
     obj->id = 99;
     obj->name = "SchemaMismatch";
@@ -90,7 +90,7 @@ bool test_schema_rejection() {
 
     bool threw = false;
     try {
-        (void)XBuffer::load_verified<EnvelopeDataAlias>(data);
+        (void)XUntypedBuffer::load_verified<EnvelopeDataAlias>(data);
     } catch (const XException&) {
         threw = true;
     }
@@ -105,7 +105,7 @@ bool test_schema_rejection() {
 bool test_flags_rejection() {
     std::cout << "\n[TEST] unsupported header size rejected\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<EnvelopeData>();
     obj->id = 5;
 
@@ -117,7 +117,7 @@ bool test_flags_rejection() {
 
     bool threw = false;
     try {
-        (void)XBuffer::load_verified<EnvelopeData>(data);
+        (void)XUntypedBuffer::load_verified<EnvelopeData>(data);
     } catch (const XException& e) {
         threw = std::string(e.what()).find("unsupported header size 0x00000030") != std::string::npos;
     }
@@ -130,7 +130,7 @@ bool test_flags_rejection() {
 namespace {
 bool rejects_with(const std::string& data, const char* expected) {
     try {
-        (void)XBuffer::load_verified<EnvelopeData>(data);
+        (void)XUntypedBuffer::load_verified<EnvelopeData>(data);
     } catch (const XException& e) {
         return expected == nullptr || std::string(e.what()).find(expected) != std::string::npos;
     }
@@ -138,7 +138,7 @@ bool rejects_with(const std::string& data, const char* expected) {
 }
 
 std::string envelope_with_hole() {
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<EnvelopeData>();
     obj->id = 8;
     obj->name = "envelope-with-a-heap-name";
@@ -159,7 +159,7 @@ bool test_hole_envelope_rejection() {
     XWireHeader header{};
     std::memcpy(&header, data.data(), sizeof(header));
     // One free block (the free directory is a block of its own).
-    const auto loaded = XBuffer::load_verified<EnvelopeData>(data);
+    const auto loaded = XUntypedBuffer::load_verified<EnvelopeData>(data);
     assert(loaded.free_block_count() == 1 && header.free_dir != 0 && header.free_bytes == loaded.free_block_bytes());
     assert(data.size() == header.used_bytes);
 
@@ -188,7 +188,7 @@ bool test_hole_envelope_rejection() {
 bool test_v1_wire_rejected() {
     std::cout << "\n[TEST] V1 wire format rejected\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<EnvelopeData>();
     obj->id = 11;
     std::string data = xbuf.save_verified<EnvelopeData>();
@@ -211,16 +211,16 @@ bool test_v1_wire_rejected() {
 }
 
 bool test_typed_buffer_verified_api() {
-    std::cout << "\n[TEST] TypedXBuffer verified API\n";
+    std::cout << "\n[TEST] XBuffer verified API\n";
 
-    TypedXBuffer<EnvelopeData> xbuf(4096);
+    XBuffer<EnvelopeData> xbuf(4096);
     auto* obj = xbuf.make();
     obj->id = 123;
     obj->name = "Typed";
     obj->items.push_back(5);
 
     std::string data = xbuf.save_verified();
-    auto loaded = TypedXBuffer<EnvelopeData>::load_verified(data);
+    auto loaded = XBuffer<EnvelopeData>::load_verified(data);
     auto& root = loaded.plain_root();
 
     assert(root.id == 123);
@@ -234,7 +234,7 @@ bool test_typed_buffer_verified_api() {
 bool test_verified_span_api() {
     std::cout << "\n[TEST] verified span API\n";
 
-    TypedXBuffer<EnvelopeData> xbuf(4096);
+    XBuffer<EnvelopeData> xbuf(4096);
     auto* obj = xbuf.make();
     obj->id = 321;
     obj->name = "Span";
@@ -243,7 +243,7 @@ bool test_verified_span_api() {
     std::string data = xbuf.save_verified();
     auto bytes = std::span<const std::byte>(
         reinterpret_cast<const std::byte*>(data.data()), data.size());
-    auto loaded = TypedXBuffer<EnvelopeData>::load_verified(bytes);
+    auto loaded = XBuffer<EnvelopeData>::load_verified(bytes);
     auto& root = loaded.plain_root();
 
     assert(root.id == 321);
@@ -255,16 +255,16 @@ bool test_verified_span_api() {
 }
 
 bool test_typed_load_defaults_to_verified() {
-    std::cout << "\n[TEST] TypedXBuffer load() defaults to verified\n";
+    std::cout << "\n[TEST] XBuffer load() defaults to verified\n";
 
-    TypedXBuffer<EnvelopeData> xbuf(4096);
+    XBuffer<EnvelopeData> xbuf(4096);
     auto* obj = xbuf.make();
     obj->id = 456;
     obj->name = "DefaultLoad";
     obj->items.push_back(42);
 
     std::string data = xbuf.save_verified();
-    auto loaded = TypedXBuffer<EnvelopeData>::load(data);
+    auto loaded = XBuffer<EnvelopeData>::load(data);
     auto& root = loaded.plain_root();
 
     assert(root.id == 456);
@@ -274,7 +274,7 @@ bool test_typed_load_defaults_to_verified() {
 
     bool threw = false;
     try {
-        (void)TypedXBuffer<EnvelopeDataAlias>::load(data);
+        (void)XBuffer<EnvelopeDataAlias>::load(data);
     } catch (const XException&) {
         threw = true;
     }
@@ -287,7 +287,7 @@ bool test_typed_load_defaults_to_verified() {
 bool test_verified_save_is_normalized_transport() {
     std::cout << "\n[TEST] verified save normalizes buffer slack but preserves mutation\n";
 
-    TypedXBuffer<EnvelopeData> xbuf(4096);
+    XBuffer<EnvelopeData> xbuf(4096);
     auto* obj = xbuf.make();
     obj->id = 777;
     obj->name = "Normalized";
@@ -304,7 +304,7 @@ bool test_verified_save_is_normalized_transport() {
     XWireHeader header{};
     std::memcpy(&header, data.data(), sizeof(header));
 
-    auto loaded = TypedXBuffer<EnvelopeData>::load_verified(data);
+    auto loaded = XBuffer<EnvelopeData>::load_verified(data);
     auto after = loaded.stats();
     auto& root = loaded.plain_root();
 

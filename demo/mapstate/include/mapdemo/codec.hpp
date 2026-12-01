@@ -4,7 +4,7 @@
 //
 // The client names an encoding in its ViewReq flags; A writes the snapshot
 // that way and echoes the flags. Every whole-wire encoding ends in the same
-// check on the client: the XOffset wire goes through load_verified /
+// check on the client: the XBuffer wire goes through load_verified /
 // reload_verified in full. zstd only carries the bytes; it never replaces
 // validation. Delta patches the client's copy in place through
 // XReceiver<XLink::from_server> (a trusted link: the delta's framing is
@@ -28,7 +28,7 @@ enum class Encoding : std::uint8_t {
     Compact = 1,   // save_compact, slack_div 0: live bytes only, capacity == size
     Zstd = 2,      // the Compact wire as one zstd frame, level 3
     // 3 is reserved for lz4 (M2)
-    Delta = 4,     // a delta (xoffset_delta.hpp, format 1.0) against what this
+    Delta = 4,     // a delta (xbuffer_delta.hpp, format 1.0) against what this
                    // connection's client holds; the first one is a key delta
 };
 // The whole-wire encodings, 0 to 2: what --encoding cycle goes through.
@@ -77,7 +77,7 @@ private:
 // Receiver side of Encoding::Zstd. Before anything is allocated: the payload
 // is exactly one zstd frame (zstd magic, no skippable frame, no trailing
 // bytes) and declares a content size of at most `cap`. Afterwards the
-// produced length equals that size. `out` then holds the XOffset wire, still
+// produced length equals that size. `out` then holds the XBuffer wire, still
 // unverified. An error otherwise (also when built without zstd).
 class Decompressor {
 public:

@@ -37,8 +37,8 @@
 #if SLG_WITH_CISTA
 #include "cista_runner.hpp"
 #endif
-#if SLG_WITH_XOFFSET
-#include "xoffset_runner.hpp"
+#if SLG_WITH_XBUFFER
+#include "xbuffer_runner.hpp"
 #endif
 #if SLG_WITH_COMPRESSION
 #include <lz4.h>
@@ -50,13 +50,13 @@ using namespace slg;
 namespace {
 
 std::unique_ptr<Runner> make_runner(const std::string& n) {
-#if SLG_WITH_XOFFSET
-    if (n == "xoffset") return std::make_unique<XOffsetRunner>();
+#if SLG_WITH_XBUFFER
+    if (n == "xbuffer") return std::make_unique<XBufferRunner>();
     // Trust tier (3.4 P1): whole-wire receives through XReceiver admit; scoring main column.
-    if (n == "xoffset_trusted") return std::make_unique<XOffsetTrustedRunner>();
+    if (n == "xbuffer_trusted") return std::make_unique<XBufferTrustedRunner>();
     // Diagnostic format (not in the default list): the model with wire_record_layout
     // declared, received with reload_verified.
-    if (n == "xoffset_optin") return std::make_unique<XOffsetRunnerT<XoOptinModel>>();
+    if (n == "xbuffer_optin") return std::make_unique<XBufferRunnerT<XoOptinModel>>();
 #endif
 #if SLG_WITH_CEREAL
     if (n == "cereal") return std::make_unique<StdRunner<CerealFormat>>();
@@ -83,7 +83,7 @@ std::unique_ptr<Runner> make_runner(const std::string& n) {
 
 std::string all_formats() {
     std::string s;
-    for (const char* n : {"xoffset", "cereal", "protobuf", "flatbuffers", "zpp_bits", "cista"})
+    for (const char* n : {"xbuffer", "cereal", "protobuf", "flatbuffers", "zpp_bits", "cista"})
         if (make_runner(n)) s += (s.empty() ? "" : ",") + std::string(n);
     return s;
 }
@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
         jsonl << "{\"meta\":{\"scale\":\"" << sc->name << "\",\"seed\":" << seed << ",\"cycles\":" << cycles
               << ",\"formats\":\"" << formats << "\",\"cases\":\"" << (demo_cases() ? "demo" : "abcd")
               << "\",\"protocol\":\"" << (reuse_mode() ? "reuse" : "per_message")
-              << "\",\"xoffset_pool\":" << (std::getenv("SLG_XOFFSET_POOL") || reuse_mode() ? "true" : "false") << "}}\n";
+              << "\",\"xbuffer_pool\":" << (std::getenv("SLG_XBUFFER_POOL") || reuse_mode() ? "true" : "false") << "}}\n";
     } else if (mode == "mem") {
         if (out.empty()) { std::cerr << "--out is required in mem mode\n"; return 2; }
         if (mem_live() < 0) { std::cerr << "--mode mem needs a -DSLG_MEMCOUNT=1 build\n"; return 2; }

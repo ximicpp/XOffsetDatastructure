@@ -131,7 +131,7 @@ Result<Options> parse_options(int argc, char** argv) {
 
 // ---- SnapshotHolder ------------------------------------------------------------
 
-double SnapshotHolder::replace(XBuffer&& next) {
+double SnapshotHolder::replace(XUntypedBuffer&& next) {
     double destroy_us = clear();
     buf_.emplace(std::move(next));
     root_ = &buf_->root<ViewSnapshot>();
@@ -142,10 +142,10 @@ Status SnapshotHolder::reload(const std::string& wire) {
     root_ = nullptr;
     if (buf_) {
         XStatus reloaded = buf_->try_reload_verified<ViewSnapshot>(wire);
-        if (!reloaded) return xoffset_error(reloaded.error());
+        if (!reloaded) return xbuffer_error(reloaded.error());
     } else {
-        XResult<XBuffer> loaded = XBuffer::try_load_verified<ViewSnapshot>(wire, cap_snapshot());
-        if (!loaded) return xoffset_error(loaded.error());
+        XResult<XUntypedBuffer> loaded = XUntypedBuffer::try_load_verified<ViewSnapshot>(wire, cap_snapshot());
+        if (!loaded) return xbuffer_error(loaded.error());
         buf_.emplace(std::move(*loaded));
     }
     root_ = &buf_->root<ViewSnapshot>();
@@ -158,8 +158,8 @@ Result<double> SnapshotHolder::install(const std::string& wire, BufferMode mode,
         MAPDEMO_TRY(reload(wire));
         return sw.us();
     }
-    XResult<XBuffer> next = XBuffer::try_load_verified<ViewSnapshot>(wire, cap_snapshot());
-    if (!next) return xoffset_error(next.error());
+    XResult<XUntypedBuffer> next = XUntypedBuffer::try_load_verified<ViewSnapshot>(wire, cap_snapshot());
+    if (!next) return xbuffer_error(next.error());
     const double load_us = sw.us();
     const double d = replace(std::move(*next));
     if (destroy_us != nullptr) *destroy_us = d;
@@ -174,7 +174,7 @@ Result<double> SnapshotHolder::apply_delta(const std::string& delta, XDeltaCurso
     if (!applied) {
         buf_.reset();
         cursor.clear();
-        return xoffset_error(applied.error());
+        return xbuffer_error(applied.error());
     }
     root_ = &buf_->root<ViewSnapshot>();
     return sw.us();
@@ -373,8 +373,8 @@ Status Session::connect() {
     if (!cat) return std::move(cat).error();
     if (cat->type == net::MsgType::Error) return Error{"A sent Error instead of Catalog: " + cat->payload};
     metrics::Stopwatch sw;
-    XResult<XBuffer> buf = XBuffer::try_load_verified<MapCatalog>(cat->payload, cap_catalog());
-    if (!buf) return xoffset_error(buf.error());
+    XResult<XUntypedBuffer> buf = XUntypedBuffer::try_load_verified<MapCatalog>(cat->payload, cap_catalog());
+    if (!buf) return xbuffer_error(buf.error());
     rec_.add("c.catalog_load_us", sw.us());
     catalog_.emplace(std::move(*buf));
     catalog_root_ = &catalog_->root<MapCatalog>();
@@ -468,8 +468,8 @@ Status Session::on_events(net::Frame& frame) {
             XStatus r = event_buf_->try_reload_verified<UnitEvent>(std::as_bytes(std::span<const char>(w.data(), w.size())));
             if (!r) return Error{"events: " + r.error().message};
         } else {
-            XResult<XBuffer> b =
-                XBuffer::try_load_verified<UnitEvent>(std::as_bytes(std::span<const char>(w.data(), w.size())), cap_event());
+            XResult<XUntypedBuffer> b =
+                XUntypedBuffer::try_load_verified<UnitEvent>(std::as_bytes(std::span<const char>(w.data(), w.size())), cap_event());
             if (!b) return Error{"events: " + b.error().message};
             event_buf_.emplace(std::move(*b));
         }
@@ -513,10 +513,10 @@ Status Session::on_events(net::Frame& frame) {
 
 Status Session::send_view(const Rect& rect, net::ViewCategory category) {
     const bool reuse = opt_.buffers == BufferMode::Reuse;
-    std::optional<XBuffer> fresh;
-    std::optional<XBuffer>& req = reuse ? req_buf_ : fresh;
+    std::optional<XUntypedBuffer> fresh;
+    std::optional<XUntypedBuffer>& req = reuse ? req_buf_ : fresh;
     if (req) req->reset<ViewRequest>();
-    else req.emplace(XBuffer::create<ViewRequest>(256, cap_view_request()));
+    else req.emplace(XUntypedBuffer::create<ViewRequest>(256, cap_view_request()));
     ViewRequest& r = req->root<ViewRequest>();
     r.request_id = next_request_id_++;
     r.scene_id = kSceneId;
@@ -599,7 +599,7 @@ Result<bool> Session::install_pending() {
 
     const bool reuse = opt_.buffers == BufferMode::Reuse;
     // zstd: the declared size is checked against the snapshot cap before
-    // anything is allocated; the result is an unverified XOffset wire.
+    // anything is allocated; the result is an unverified XBuffer wire.
     double decompress_us = -1;
     const std::string* wire = &p.frame.payload;
     if (p.encoding == codec::Encoding::Zstd) {
@@ -785,7 +785,7 @@ Status Session::on_forward(net::Frame& frame) {
         XStatus r = fwd_buf_->try_reload_verified<ViewSnapshot>(frame.payload);
         if (!r) return Error{"forward: " + r.error().message};
     } else {
-        XResult<XBuffer> b = XBuffer::try_load_verified<ViewSnapshot>(frame.payload, XBuffer::maximum_capacity(net::kEditLimit));
+        XResult<XUntypedBuffer> b = XUntypedBuffer::try_load_verified<ViewSnapshot>(frame.payload, XUntypedBuffer::maximum_capacity(net::kEditLimit));
         if (!b) return Error{"forward: " + b.error().message};
         fwd_buf_.emplace(std::move(*b));
     }
@@ -821,7 +821,7 @@ void Session::note_read_present(double us) {
 
 void Session::verify_direct_read() {
     if (holder_.empty()) return;
-    const XBuffer& buf = holder_.buffer();
+    const XUntypedBuffer& buf = holder_.buffer();
     const ViewSnapshot& s = holder_.view();
     std::uint64_t units = 0, names = 0;
     if (!checks::in_buffer(buf, &s, sizeof(ViewSnapshot))) {
@@ -1077,7 +1077,7 @@ Status handshake(net::Conn& c, const Options& opt) {
 }
 
 std::string view_request_wire(std::uint64_t id, const Rect& r) {
-    XBuffer req = XBuffer::create<ViewRequest>(256, cap_view_request());
+    XUntypedBuffer req = XUntypedBuffer::create<ViewRequest>(256, cap_view_request());
     ViewRequest& v = req.root<ViewRequest>();
     v.request_id = id;
     v.scene_id = kSceneId;
@@ -1186,7 +1186,7 @@ Result<int> run_evil(const Options& opt) {
     {   // (2) wrong schema: a ViewSnapshot wire sent as ViewReq
         net::Conn c;
         MAPDEMO_TRY(handshake(c, opt));
-        XBuffer snap = XBuffer::create<ViewSnapshot>(512, cap_snapshot());
+        XUntypedBuffer snap = XUntypedBuffer::create<ViewSnapshot>(512, cap_snapshot());
         ViewSnapshot& v = snap.root<ViewSnapshot>();
         v.request_id = 2;
         v.scene_id = kSceneId;
@@ -1270,11 +1270,11 @@ Result<int> run_evil(const Options& opt) {
                                static_cast<std::uint16_t>(net::ViewCategory::Normal)));
         Awaited a = await_frame(c, 5000);
         std::string why;
-        std::optional<XBuffer> snap;
+        std::optional<XUntypedBuffer> snap;
         if (a.outcome != Outcome::Frame) why = a.outcome == Outcome::Closed ? "closed: " + a.detail : "no snapshot within 5 s";
         else if (a.frame.type != net::MsgType::ViewSnapshot) why = std::string("got ") + net::type_name(a.frame.type);
         else {
-            XResult<XBuffer> b = XBuffer::try_load_verified<ViewSnapshot>(a.frame.payload, cap_snapshot());
+            XResult<XUntypedBuffer> b = XUntypedBuffer::try_load_verified<ViewSnapshot>(a.frame.payload, cap_snapshot());
             if (!b) why = "load_verified: " + b.error().message;
             else snap.emplace(std::move(*b));
         }
@@ -1291,7 +1291,7 @@ Result<int> run_evil(const Options& opt) {
             MAPDEMO_TRY(c.try_send(net::MsgType::Edit, digest ^ 1u, good, 0));
             expect_rejected(log, "evil_edit_digest", "Edit: header digest is not its content's", c, {digest, digest ^ 1u});
             // A sound wire with its own digest, but a unit outside the rect.
-            XResult<XBuffer> moved = XBuffer::try_load_verified<ViewSnapshot>(good, cap_snapshot());
+            XResult<XUntypedBuffer> moved = XUntypedBuffer::try_load_verified<ViewSnapshot>(good, cap_snapshot());
             if (!moved) return Error{"evil: reload of the edit: " + moved.error().message};
             ViewSnapshot& m = moved->root<ViewSnapshot>();
             m.units[0].pos = Point{m.rect.max.x + 1.0f, m.rect.min.y};
@@ -1326,7 +1326,7 @@ Result<int> run_evil(const Options& opt) {
                 return std::string(a.outcome == Outcome::Closed ? "closed: " + a.detail : "no answer within 5 s");
             if (a.frame.type != net::MsgType::ViewSnapshot) return std::string("got ") + net::type_name(a.frame.type) + " " + a.frame.payload;
             if (a.frame.correlation != id) return "correlation " + std::to_string(a.frame.correlation);
-            XResult<XBuffer> b = XBuffer::try_load_verified<ViewSnapshot>(a.frame.payload, cap_snapshot());
+            XResult<XUntypedBuffer> b = XUntypedBuffer::try_load_verified<ViewSnapshot>(a.frame.payload, cap_snapshot());
             if (!b) return "load_verified: " + b.error().message;
             checks::Result r = checks::snapshot_sanity(b->root<ViewSnapshot>(), id, normal);
             return r.ok ? std::string() : r.detail;
@@ -1367,7 +1367,7 @@ Result<int> run_evil(const Options& opt) {
         else if (a.frame.correlation != 4) why = "correlation " + std::to_string(a.frame.correlation);
         else {
             metrics::Stopwatch sw;
-            XResult<XBuffer> b = XBuffer::try_load_verified<ViewSnapshot>(a.frame.payload, cap_snapshot());
+            XResult<XUntypedBuffer> b = XUntypedBuffer::try_load_verified<ViewSnapshot>(a.frame.payload, cap_snapshot());
             const double load_us = sw.us();
             if (!b) {
                 why = "load_verified: " + b.error().message;

@@ -11,9 +11,9 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 namespace {
 using H = XBufferCore::AllocationHeader;
 enum class Variant { F, A, B };

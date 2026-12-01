@@ -1,6 +1,6 @@
-// Relocation tax (PERF_GOAL G9): single container operations on XOffset
+// Relocation tax (PERF_GOAL G9): single container operations on XBuffer
 // containers against the same operations on std containers, in one process,
-// with no transport at all. Ratio = XOffset / std, per round.
+// with no transport at all. Ratio = XBuffer / std, per round.
 //
 // Origin: experiments/mutable_relocatable/reloc_tax.cpp (X1 micro part) on
 // claude/mutable-relocatable-positioning, rewritten for G9:
@@ -43,7 +43,7 @@
 #include <valgrind/callgrind.h>
 #endif
 
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 // ---- record types ----------------------------------------------------------
 
@@ -67,8 +67,8 @@ struct Army {
 };
 } // namespace sm
 
-namespace xm {  // XOffset model; HeroOrd/HeroPlain and ArmyOrd/ArmyPlain differ only in the declaration below
-using namespace XOffsetDatastructure;
+namespace xm {  // XBuffer model; HeroOrd/HeroPlain and ArmyOrd/ArmyPlain differ only in the declaration below
+using namespace xbuffer;
 struct alignas(8) HeroOrd {
     int32_t id{}; int32_t level{}; int32_t star{};
     XString name;
@@ -98,30 +98,30 @@ struct alignas(8) IntSet { XSet<int32_t> s; };
 // with the records they hold as container elements, as the user guide says
 // (section 3.1); without Skill, Buff and Troop the .ord heroes took the
 // per-element path of the .plain ones. The other records get field lists
-// only (XOFFSET_RECORD_DERIVED without bases), for builds without reflection.
-#if defined(XOFFSET_RECORD)
-XOFFSET_RECORD(rb::Skill, id, level)
-XOFFSET_RECORD(rb::Buff, id, stacks, expire_ms)
-XOFFSET_RECORD(rb::Troop, type, count)
-XOFFSET_RECORD(rb::xm::HeroOrd, id, level, star, name, skills, buffs)
-XOFFSET_RECORD_DERIVED(rb::xm::HeroPlain, (), id, level, star, name, skills, buffs)
-XOFFSET_RECORD(rb::xm::ArmyOrd, id, name, heroes, troops)
-XOFFSET_RECORD_DERIVED(rb::xm::ArmyPlain, (), id, name, heroes, troops)
-XOFFSET_RECORD_DERIVED(rb::xm::HeroVecOrd, (), v, proto)
-XOFFSET_RECORD_DERIVED(rb::xm::HeroVecPlain, (), v, proto)
-XOFFSET_RECORD_DERIVED(rb::xm::IntVec, (), v)
-XOFFSET_RECORD_DERIVED(rb::xm::StrVec, (), s)
-XOFFSET_RECORD_DERIVED(rb::xm::IntMap, (), m)
-XOFFSET_RECORD_DERIVED(rb::xm::IntSet, (), s)
-#elif defined(XOFFSET_ORDINARY_RECORDS)
-XOFFSET_ORDINARY_RECORDS(rb::Skill, rb::Buff, rb::Troop, rb::xm::HeroOrd, rb::xm::ArmyOrd)
+// only (XBUFFER_RECORD_DERIVED without bases), for builds without reflection.
+#if defined(XBUFFER_RECORD)
+XBUFFER_RECORD(rb::Skill, id, level)
+XBUFFER_RECORD(rb::Buff, id, stacks, expire_ms)
+XBUFFER_RECORD(rb::Troop, type, count)
+XBUFFER_RECORD(rb::xm::HeroOrd, id, level, star, name, skills, buffs)
+XBUFFER_RECORD_DERIVED(rb::xm::HeroPlain, (), id, level, star, name, skills, buffs)
+XBUFFER_RECORD(rb::xm::ArmyOrd, id, name, heroes, troops)
+XBUFFER_RECORD_DERIVED(rb::xm::ArmyPlain, (), id, name, heroes, troops)
+XBUFFER_RECORD_DERIVED(rb::xm::HeroVecOrd, (), v, proto)
+XBUFFER_RECORD_DERIVED(rb::xm::HeroVecPlain, (), v, proto)
+XBUFFER_RECORD_DERIVED(rb::xm::IntVec, (), v)
+XBUFFER_RECORD_DERIVED(rb::xm::StrVec, (), s)
+XBUFFER_RECORD_DERIVED(rb::xm::IntMap, (), m)
+XBUFFER_RECORD_DERIVED(rb::xm::IntSet, (), s)
+#elif defined(XBUFFER_ORDINARY_RECORDS)
+XBUFFER_ORDINARY_RECORDS(rb::Skill, rb::Buff, rb::Troop, rb::xm::HeroOrd, rb::xm::ArmyOrd)
 #else
 // Libraries without the macro: its two specializations, written out.
 #define RELOC_ORDINARY_RECORD(T)                                                       \
-    template<> struct XOffsetDatastructure::wire_record_layout<T> {                    \
+    template<> struct xbuffer::wire_record_layout<T> {                    \
         static constexpr bool ordinary_members = true;                                 \
     };                                                                                 \
-    template<> struct XOffsetDatastructure::StableEraseOrdinaryMembers<T> : std::true_type {};
+    template<> struct xbuffer::StableEraseOrdinaryMembers<T> : std::true_type {};
 RELOC_ORDINARY_RECORD(rb::Skill)
 RELOC_ORDINARY_RECORD(rb::Buff)
 RELOC_ORDINARY_RECORD(rb::Troop)
@@ -129,18 +129,18 @@ RELOC_ORDINARY_RECORD(rb::xm::HeroOrd)
 RELOC_ORDINARY_RECORD(rb::xm::ArmyOrd)
 #undef RELOC_ORDINARY_RECORD
 #endif
-static_assert(XOffsetDatastructure::StableEraseOrdinaryMembers<rb::xm::HeroOrd>::value &&
-              XOffsetDatastructure::wire_record_layout<rb::xm::HeroOrd>::ordinary_members);
-static_assert(!XOffsetDatastructure::StableEraseOrdinaryMembers<rb::xm::HeroPlain>::value);
-#ifdef XOFFSET_ORDINARY_RECORDS
+static_assert(xbuffer::StableEraseOrdinaryMembers<rb::xm::HeroOrd>::value &&
+              xbuffer::wire_record_layout<rb::xm::HeroOrd>::ordinary_members);
+static_assert(!xbuffer::StableEraseOrdinaryMembers<rb::xm::HeroPlain>::value);
+#ifdef XBUFFER_ORDINARY_RECORDS
 // The .ord heroes move by SHIFT (one memmove, inline heads restarted); the
 // .plain ones relocate element by element.
-static_assert(XOffsetDatastructure::detail::shift_relocate_supported<rb::xm::HeroOrd>() &&
-              !XOffsetDatastructure::detail::shift_relocate_supported<rb::xm::HeroPlain>());
+static_assert(xbuffer::detail::shift_relocate_supported<rb::xm::HeroOrd>() &&
+              !xbuffer::detail::shift_relocate_supported<rb::xm::HeroPlain>());
 #endif
 
 namespace rb {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using Clock = std::chrono::steady_clock;
 
 template <class T> inline void keep(T const& v) { asm volatile("" : : "r,m"(v) : "memory"); }
@@ -166,16 +166,16 @@ inline uint64_t hash_name(std::string_view s) {
 
 constexpr uint64_t kSeed = 20261022;
 
-// XOffset buffers: Automatic growth, VM storage, as in the SLG runner; the
+// XBuffer buffers: Automatic growth, VM storage, as in the SLG runner; the
 // limit is small so that many buffers fit valgrind's address space.
-XBuffer::MaximumCapacity cap(std::size_t bytes = std::size_t(16) << 20) {
-    return XBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+XUntypedBuffer::MaximumCapacity cap(std::size_t bytes = std::size_t(16) << 20) {
+    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
 // ---- instruction counts (CI performance gate) ------------------------------
 #if RELOC_IR_COUNT
 // Under valgrind --tool=callgrind --collect-atstart=no, callgrind collects only
-// inside the XOffset side's timed region of the cases named by RELOC_IR_KEYS
+// inside the XBuffer side's timed region of the cases named by RELOC_IR_KEYS
 // (comma-separated; an entry matches a case exactly, or as a prefix when it
 // ends with '*'), and not in rounds below RELOC_IR_SKIP_ROUNDS (default 0).
 // Warm-up rounds are never collected.
@@ -201,7 +201,7 @@ inline bool ir_selected(const char* key) {
 }
 #endif
 
-// ir_key is the case name on the XOffset side and nullptr on a baseline.
+// ir_key is the case name on the XBuffer side and nullptr on a baseline.
 template <class F> double timed(const char* ir_key, F&& f) {
 #if RELOC_IR_COUNT
     const bool ir_on = ir_key && ir_selected(ir_key);
@@ -225,7 +225,7 @@ template <class F> double timed(const char* ir_key, F&& f) {
 // One side of a case: untimed setup for the round, one timed region, then a
 // digest of the result (untimed). All sides of a case must agree on the digest.
 struct Side {
-    const char* name;   // "xoffset", "std::vector", "std::flat_map", ...
+    const char* name;   // "xbuffer", "std::vector", "std::flat_map", ...
     std::function<double(int round, uint64_t& digest)> rep;
 };
 
@@ -252,7 +252,7 @@ double median(std::vector<double> v) {
     return v[v.size() / 2];
 }
 
-// sides[0] is XOffset. primary names the baseline G9 judges (nullptr: the case
+// sides[0] is XBuffer. primary names the baseline G9 judges (nullptr: the case
 // is reported only). prepare(round) runs once per round before the sides.
 void run_case(const std::string& name, double ops, const char* primary, std::vector<Side> sides,
               const std::function<void(int)>& prepare = {}) {
@@ -270,7 +270,7 @@ void run_case(const std::string& name, double ops, const char* primary, std::vec
         }
         for (std::size_t s = 1; s < n; ++s)
             if (dig[s] != dig[0]) {
-                std::printf("CHECK FAILED: %s round %d: %s digest %016llx, xoffset %016llx\n", name.c_str(), round,
+                std::printf("CHECK FAILED: %s round %d: %s digest %016llx, xbuffer %016llx\n", name.c_str(), round,
                             sides[s].name, (unsigned long long)dig[s], (unsigned long long)dig[0]);
                 ++g_fail;
             }
@@ -314,7 +314,7 @@ void skipped(const std::string& name, const char* why) {
     if (g_opt.out) std::fprintf(g_opt.out, "{\"case\":\"%s\",\"skipped\":\"%s\"}\n", name.c_str(), why);
 }
 
-// ---- shared fill code (runs unchanged on the std and the XOffset model) ------
+// ---- shared fill code (runs unchanged on the std and the XBuffer model) ------
 
 constexpr std::string_view kNames[] = {"Ayla", "Brennos", "Caius Varro", "Dagny", "Eirik the Tall", "Fenna",
                                        "Gaius Marius Major", "Hild", "Ingrid Stormborn", "Jorun"};
@@ -358,10 +358,10 @@ void vector_cases() {
     {   // push_back into a cleared vector, capacity kept: B batches of clear + N push_backs
         constexpr int B = 8;
         std::vector<int32_t> sv;
-        XBuffer xb = XBuffer::create<xm::IntVec>(64 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<xm::IntVec>(64 * 1024, cap());
         auto& xv = xb.root<xm::IntVec>().v;
         run_case("vec.push_back", double(B) * N, "std::vector", {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 const double t = timed("vec.push_back", [&] {
                     for (int b = 0; b < B; ++b) { xv.clear(); for (int i = 0; i < N; ++i) xv.push_back(i ^ b); keep(xv.data()); }
                 });
@@ -376,10 +376,10 @@ void vector_cases() {
     {   // push_back from empty, with growth: R empty vectors (fresh buffers, reset untimed), N each
         constexpr int R = 8;
         std::vector<std::optional<std::vector<int32_t>>> sv(R);
-        std::vector<XBuffer> xb;
-        for (int i = 0; i < R; ++i) xb.push_back(XBuffer::create<xm::IntVec>(4096, cap()));
+        std::vector<XUntypedBuffer> xb;
+        for (int i = 0; i < R; ++i) xb.push_back(XUntypedBuffer::create<xm::IntVec>(4096, cap()));
         run_case("vec.push_back_grow", double(R) * N, "std::vector", {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 std::vector<XVector<int32_t>*> v;
                 for (auto& b : xb) v.push_back(&b.reset<xm::IntVec>().v);
                 const double t = timed("vec.push_back_grow", [&] {
@@ -397,11 +397,11 @@ void vector_cases() {
     {   // iterate and sum, P passes over N elements
         constexpr int P = 32;
         std::vector<int32_t> sv;
-        XBuffer xb = XBuffer::create<xm::IntVec>(64 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<xm::IntVec>(64 * 1024, cap());
         auto& xv = xb.root<xm::IntVec>().v;
         for (int i = 0; i < N; ++i) { sv.push_back(i * 3); xv.push_back(i * 3); }
         run_case("vec.iterate", double(P) * N, "std::vector", {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 int64_t s = 0;
                 const double t = timed("vec.iterate", [&] { for (int p = 0; p < P; ++p) { for (auto x : xv) s += x; keep(s); } });
                 d = uint64_t(s); return t; }},
@@ -414,11 +414,11 @@ void vector_cases() {
     constexpr int M = 2048, K = 512;
     {   // middle insert: K inserts at the middle of an M-element vector (refilled untimed)
         std::vector<int32_t> sv;
-        XBuffer xb = XBuffer::create<xm::IntVec>(64 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<xm::IntVec>(64 * 1024, cap());
         auto& xv = xb.root<xm::IntVec>().v;
         auto refill = [](auto& v) { v.clear(); for (int i = 0; i < M; ++i) v.push_back(i); };
         run_case("vec.mid_insert", K, "std::vector", {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 refill(xv);
                 const double t = timed("vec.mid_insert", [&] {
                     for (int k = 0; k < K; ++k) xv.insert(xv.begin() + xv.size() / 2, k);
@@ -436,11 +436,11 @@ void vector_cases() {
     }
     {   // middle erase: K erases at the middle of an (M + K)-element vector (refilled untimed)
         std::vector<int32_t> sv;
-        XBuffer xb = XBuffer::create<xm::IntVec>(64 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<xm::IntVec>(64 * 1024, cap());
         auto& xv = xb.root<xm::IntVec>().v;
         auto refill = [](auto& v) { v.clear(); for (int i = 0; i < M + K; ++i) v.push_back(i); };
         run_case("vec.mid_erase", K, "std::vector", {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 refill(xv);
                 const double t = timed("vec.mid_erase", [&] {
                     for (int k = 0; k < K; ++k) xv.erase(xv.begin() + xv.size() / 2);
@@ -467,10 +467,10 @@ void hero_cases(const char* variant, bool primary) {
     auto name = [&](const char* op) { return std::string("hero.") + op + "." + variant; };
     {   // middle erase: K erases at the middle of M heroes (rebuilt untimed)
         std::vector<sm::Hero> sv;
-        XBuffer xb = XBuffer::create<XVec>(256 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<XVec>(256 * 1024, cap());
         const std::string n = name("mid_erase");
         run_case(n, K, base, {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 auto& xv = xb.template reset<XVec>().v;
                 for (int i = 0; i < M; ++i) fill_hero(xv.emplace_back(), i);
                 const double t = timed(n.c_str(), [&] {
@@ -492,10 +492,10 @@ void hero_cases(const char* variant, bool primary) {
         std::vector<sm::Hero> sv;
         sm::Hero sproto;
         fill_hero(sproto, 9999);
-        XBuffer xb = XBuffer::create<XVec>(256 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<XVec>(256 * 1024, cap());
         const std::string n = name("mid_insert");
         run_case(n, K, base, {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 auto& root = xb.template reset<XVec>();
                 fill_hero(root.proto, 9999);
                 auto& xv = root.v;
@@ -520,11 +520,11 @@ void hero_cases(const char* variant, bool primary) {
     {   // emplace_back from empty, with growth (each growth relocates the heroes): R vectors of M heroes
         constexpr int R = 4;
         std::vector<std::optional<std::vector<sm::Hero>>> sv(R);
-        std::vector<XBuffer> xb;
-        for (int i = 0; i < R; ++i) xb.push_back(XBuffer::create<XVec>(4096, cap()));
+        std::vector<XUntypedBuffer> xb;
+        for (int i = 0; i < R; ++i) xb.push_back(XUntypedBuffer::create<XVec>(4096, cap()));
         const std::string n = name("push_back_grow");
         run_case(n, double(R) * M, base, {
-            {"xoffset", [&](int, uint64_t& d) {
+            {"xbuffer", [&](int, uint64_t& d) {
                 std::vector<decltype(XVec::v)*> v;
                 for (auto& b : xb) v.push_back(&b.template reset<XVec>().v);
                 const double t = timed(n.c_str(), [&] {
@@ -551,7 +551,7 @@ void append_case(XVec& xs, std::vector<std::string>& ss, int S, int P) {
     auto dig = [](const auto& v) { uint64_t g = 0; for (const auto& s : v) g = mix(g, hash_name(std::string_view(s))); return g; };
     constexpr std::string_view pieces[] = {"alpha::", "beta_::", "gamma::", "delta::", "eps__::", "zeta_::"};
     run_case("str.append", double(P) * S * 6, "std::string", {
-        {"xoffset", [&](int r, uint64_t& d) {
+        {"xbuffer", [&](int r, uint64_t& d) {
             const double t = timed("str.append", [&] {
                 for (int p = 0; p < P; ++p) {
                     for (int i = 0; i < S; ++i) {
@@ -584,7 +584,7 @@ void string_cases() {
         longs.push_back("long_name_" + std::to_string(1000 + i) + std::string(26, 'x'));  // 40 chars
     }
     std::vector<std::string> ss(S);
-    XBuffer xb = XBuffer::create<xm::StrVec>(256 * 1024, cap());
+    XUntypedBuffer xb = XUntypedBuffer::create<xm::StrVec>(256 * 1024, cap());
     auto& xs = xb.root<xm::StrVec>().s;
     for (int i = 0; i < S; ++i) xs.emplace_back();
     auto dig = [](const auto& v) { uint64_t g = 0; for (const auto& s : v) g = mix(g, hash_name(std::string_view(s))); return g; };
@@ -592,7 +592,7 @@ void string_cases() {
     // primary is nullptr for a reported case.
     auto assign_case = [&](const char* n, const std::vector<std::string>& src, const char* primary) {
         run_case(n, double(P) * S, primary, {
-            {"xoffset", [&](int r, uint64_t& d) {
+            {"xbuffer", [&](int r, uint64_t& d) {
                 const double t = timed(n, [&] {
                     for (int p = 0; p < P; ++p) {
                         const int off = (r & 0xffff) * P + p;
@@ -612,7 +612,7 @@ void string_cases() {
                 d = dig(ss); return t; }},
         });
     };
-    // str.assign_short is reported: the XOffset side assigns a std::string_view,
+    // str.assign_short is reported: the XBuffer side assigns a std::string_view,
     // the std side copies a std::string (libc++ copies its 24-byte short form).
     assign_case("str.assign_short", shorts, nullptr);
     assign_case("str.assign_long", longs, "std::string");
@@ -622,13 +622,13 @@ void string_cases() {
     // of their own type (std::string, or an XString in the same buffer).
     {
         std::vector<std::string> ss2(S);
-        XBuffer xb2 = XBuffer::create<xm::StrVec2>(256 * 1024, cap());
+        XUntypedBuffer xb2 = XUntypedBuffer::create<xm::StrVec2>(256 * 1024, cap());
         auto& xr = xb2.root<xm::StrVec2>();
         for (int i = 0; i < S; ++i) { xr.s.emplace_back(); xr.src.emplace_back(); }
         for (int i = 0; i < S; ++i) xr.src[i] = std::string_view(shorts[std::size_t(i)]);
         auto like_case = [&](const char* n, bool view) {
             run_case(n, double(P) * S, view ? "std::string" : nullptr, {
-                {"xoffset", [&, n, view](int r, uint64_t& d) {
+                {"xbuffer", [&, n, view](int r, uint64_t& d) {
                     const double t = timed(n, [&] {
                         for (int p = 0; p < P; ++p) {
                             const int off = (r & 0xffff) * P + p;
@@ -731,7 +731,7 @@ void keyed_cases(bool fresh) {
     auto primary = [&](const char* flat) -> const char* { return fresh ? flat : nullptr; };
 
     {   // maps
-        XBuffer xb = XBuffer::create<xm::IntMap>(64 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<xm::IntMap>(64 * 1024, cap());
         auto& xmap = xb.root<xm::IntMap>().m;
         std::map<int32_t, int32_t> smap;
 #if RELOC_FLAT_MAP
@@ -739,7 +739,7 @@ void keyed_cases(bool fresh) {
 #endif
         auto sides_insert = [&](const std::string& n) {
             std::vector<Side> s;
-            s.push_back({"xoffset", [&, n](int, uint64_t& d) {
+            s.push_back({"xbuffer", [&, n](int, uint64_t& d) {
                 xmap.clear();
                 const double t = timed(n.c_str(), [&] { for (auto k : plan.keys) xmap[k] = k ^ 0x5a5a; keep(xmap.size()); });
                 d = map_dig(xmap); return t; }});
@@ -757,7 +757,7 @@ void keyed_cases(bool fresh) {
         };
         auto sides_find = [&](const std::string& n) {
             std::vector<Side> s;
-            s.push_back({"xoffset", [&, n](int, uint64_t& d) {
+            s.push_back({"xbuffer", [&, n](int, uint64_t& d) {
                 map_fill(xmap, plan.keys);
                 int64_t sum = 0;
                 const double t = timed(n.c_str(), [&] { for (auto k : plan.lookups) sum += xmap.find(k)->second; keep(sum); });
@@ -778,7 +778,7 @@ void keyed_cases(bool fresh) {
         };
         auto sides_erase = [&](const std::string& n) {
             std::vector<Side> s;
-            s.push_back({"xoffset", [&, n](int, uint64_t& d) {
+            s.push_back({"xbuffer", [&, n](int, uint64_t& d) {
                 map_fill(xmap, plan.keys);
                 const double t = timed(n.c_str(), [&] { for (auto k : plan.erase_order) xmap.erase(k); keep(xmap.size()); });
                 d = map_dig(xmap); return t; }});
@@ -807,7 +807,7 @@ void keyed_cases(bool fresh) {
         }
     }
     {   // sets
-        XBuffer xb = XBuffer::create<xm::IntSet>(64 * 1024, cap());
+        XUntypedBuffer xb = XUntypedBuffer::create<xm::IntSet>(64 * 1024, cap());
         auto& xset = xb.root<xm::IntSet>().s;
         std::set<int32_t> sset;
 #if RELOC_FLAT_SET
@@ -815,7 +815,7 @@ void keyed_cases(bool fresh) {
 #endif
         auto sides_insert = [&](const std::string& n) {
             std::vector<Side> s;
-            s.push_back({"xoffset", [&, n](int, uint64_t& d) {
+            s.push_back({"xbuffer", [&, n](int, uint64_t& d) {
                 xset.clear();
                 const double t = timed(n.c_str(), [&] { for (auto k : plan.keys) xset.insert(k); keep(xset.size()); });
                 d = set_dig(xset); return t; }});
@@ -833,7 +833,7 @@ void keyed_cases(bool fresh) {
         };
         auto sides_find = [&](const std::string& n) {
             std::vector<Side> s;
-            s.push_back({"xoffset", [&, n](int, uint64_t& d) {
+            s.push_back({"xbuffer", [&, n](int, uint64_t& d) {
                 set_fill(xset, plan.keys);
                 int64_t sum = 0;
                 const double t = timed(n.c_str(), [&] { for (auto k : plan.lookups) sum += *xset.find(k); keep(sum); });
@@ -854,7 +854,7 @@ void keyed_cases(bool fresh) {
         };
         auto sides_erase = [&](const std::string& n) {
             std::vector<Side> s;
-            s.push_back({"xoffset", [&, n](int, uint64_t& d) {
+            s.push_back({"xbuffer", [&, n](int, uint64_t& d) {
                 set_fill(xset, plan.keys);
                 const double t = timed(n.c_str(), [&] { for (auto k : plan.erase_order) xset.erase(k); keep(xset.size()); });
                 d = set_dig(xset); return t; }});
@@ -891,11 +891,11 @@ void nested_cases(const char* variant, bool primary) {
     {   // build R armies (8 heroes, 6 troops) from scratch into empty roots (reset / destroyed untimed)
         constexpr int R = 32;
         std::vector<std::optional<sm::Army>> sa(R);
-        std::vector<XBuffer> xb;
-        for (int i = 0; i < R; ++i) xb.push_back(XBuffer::create<XArmy>(4096, cap()));
+        std::vector<XUntypedBuffer> xb;
+        for (int i = 0; i < R; ++i) xb.push_back(XUntypedBuffer::create<XArmy>(4096, cap()));
         const std::string n = std::string("nested.build.") + variant;
         run_case(n, R, primary ? "std" : nullptr, {
-            {"xoffset", [&](int r, uint64_t& d) {
+            {"xbuffer", [&](int r, uint64_t& d) {
                 std::vector<XArmy*> a;
                 for (auto& b : xb) a.push_back(&b.template reset<XArmy>());
                 const double t = timed(n.c_str(), [&] {
@@ -918,10 +918,10 @@ void nested_cases(const char* variant, bool primary) {
         // operation, so it is not a baseline.
         constexpr int R = 64;
         std::vector<sm::Army> sa(R);
-        std::vector<XBuffer> xb;
-        for (int i = 0; i < R; ++i) xb.push_back(XBuffer::create<XArmy>(16 * 1024, cap(std::size_t(1) << 20)));
+        std::vector<XUntypedBuffer> xb;
+        for (int i = 0; i < R; ++i) xb.push_back(XUntypedBuffer::create<XArmy>(16 * 1024, cap(std::size_t(1) << 20)));
         run_case("reset", R, "std", {
-            {"xoffset", [&](int r, uint64_t& d) {
+            {"xbuffer", [&](int r, uint64_t& d) {
                 for (int i = 0; i < R; ++i) fill_army(xb[std::size_t(i)].reset<XArmy>(), (r & 0xffff) + i);
                 const double t = timed("reset", [&] { for (auto& b : xb) keep(&b.template reset<XArmy>()); });
                 d = 0; for (auto& b : xb) d = dig_army(d, b.template root<XArmy>()); return t; }},
@@ -974,7 +974,7 @@ int main(int argc, char** argv) {
         std::fprintf(g_opt.out, "{\"meta\":{\"bench\":\"reloc\",\"version\":1,\"rounds\":%d,\"warmup\":%d,\"compiler\":\"%s\"}}\n",
                      g_opt.rounds, g_opt.warmup, compiler);
     }
-    std::printf("reloc_bench: mode=%s rounds=%d warmup=%d (console: median ns/op, median per-round ratio xoffset/baseline)\n",
+    std::printf("reloc_bench: mode=%s rounds=%d warmup=%d (console: median ns/op, median per-round ratio xbuffer/baseline)\n",
                 mode.c_str(), g_opt.rounds, g_opt.warmup);
     vector_cases();
     hero_cases<xm::HeroVecOrd>("ord", true);

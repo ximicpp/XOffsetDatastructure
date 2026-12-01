@@ -1,4 +1,4 @@
-// Configure-time probe (cmake/XOffsetDefaultStandard.cmake): does this
+// Configure-time probe (cmake/XBufferDefaultStandard.cmake): does this
 // toolchain have C++26 reflection? Standard headers only, so it answers
 // before the dependencies are checked.
 #include <meta>

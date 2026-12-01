@@ -7,7 +7,7 @@
 // the elements written into it (test_free_table_policy holds allocate_block
 // to its placement oracle). Retired blocks read as zero, and lists that grow
 // past their block keep every element.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace fb {
 struct Pos {
@@ -30,8 +30,8 @@ struct Root {
     xo::XVector<xo::XVector<std::uint8_t>> bytes;
 };
 } // namespace fb
-XOFFSET_RECORD(fb::Pos, x, y, z)
-XOFFSET_RECORD_DERIVED(fb::Root, (), words, points, bytes)
+XBUFFER_RECORD(fb::Pos, x, y, z)
+XBUFFER_RECORD_DERIVED(fb::Root, (), words, points, bytes)
 
 namespace {
 using Hole = xo::XBufferCore::WireHole;
@@ -47,7 +47,7 @@ void check(bool condition, const std::string& message) {
 // Where allocate_block places `bytes` (block size) in a copy of `buffer`
 // with the same hole table (its wire holes: with the in-band allocator, the
 // free directory too), as an offset.
-std::size_t predicted_offset(const xo::XBuffer& buffer, std::uint32_t bytes) {
+std::size_t predicted_offset(const xo::XUntypedBuffer& buffer, std::uint32_t bytes) {
     std::vector<Hole> holes;
     buffer.for_each_free_region([&](Hole h) { holes.push_back(h); });
     const auto wire = buffer.copy_bytes();
@@ -72,7 +72,7 @@ struct Counts { std::size_t assign = 0, reserve = 0, push = 0, reused = 0, bumpe
 
 // One first block for the empty list v: checks its placement and contents.
 template <typename T>
-void first_block(xo::XBuffer& buffer, xo::XVector<T>& v, std::mt19937_64& rng, Counts& counts) {
+void first_block(xo::XUntypedBuffer& buffer, xo::XVector<T>& v, std::mt19937_64& rng, Counts& counts) {
     const std::size_t n = 1 + rng() % (rng() % 4 == 0 ? 1100 : 40);
     const auto src = values<T>(rng, n);
     const auto kind = rng() % 3;
@@ -105,7 +105,7 @@ void first_block(xo::XBuffer& buffer, xo::XVector<T>& v, std::mt19937_64& rng, C
 // The retired block reads as zero past its header (the allocator's), but
 // for a free directory placed in it.
 template <typename T>
-void release_one(const xo::XBuffer& buffer, xo::XVector<xo::XVector<T>>& lists, std::mt19937_64& rng) {
+void release_one(const xo::XUntypedBuffer& buffer, xo::XVector<xo::XVector<T>>& lists, std::mt19937_64& rng) {
     const auto at = rng() % lists.size();
     const auto& v = lists[std::uint32_t(at)];
     if (v.capacity() == 0) return;
@@ -139,7 +139,7 @@ void grow_one(xo::XVector<xo::XVector<T>>& lists, std::mt19937_64& rng, std::siz
 } // namespace
 
 int main() {
-    xo::XBuffer buffer(1 << 22);
+    xo::XUntypedBuffer buffer(1 << 22);
     auto* root = buffer.make<fb::Root>();
     root->words.resize(48);
     root->points.resize(48);
@@ -168,7 +168,7 @@ int main() {
         }
         // Now and then a reset: first blocks of a message built anew bump.
         if (step % 997 == 996) {
-            check(buffer.XBuffer::build<fb::Root>([](fb::Root& r) {
+            check(buffer.XUntypedBuffer::build<fb::Root>([](fb::Root& r) {
                 r.words.resize(48);
                 r.points.resize(48);
                 r.bytes.resize(48);

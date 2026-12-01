@@ -63,7 +63,7 @@ NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_s
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     UILabel* title = [self label:17 weight:UIFontWeightSemibold];
-    title.text = @"XOffset test host";
+    title.text = @"XBuffer test host";
     title.textColor = UIColor.secondaryLabelColor;
     _state = [self label:17 weight:UIFontWeightRegular];
     UILabel* receivedTitle = [self label:15 weight:UIFontWeightRegular];
@@ -100,8 +100,8 @@ NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_s
 
 - (void)refresh {
     // a timed run: draw the paused state once, then leave the screen alone
-    if (xoffset_test_host::timed_run() && _showingPaused) return;
-    const xoffset_test_host::Dashboard d = xoffset_test_host::dashboard();
+    if (xbuffer_test_host::timed_run() && _showingPaused) return;
+    const xbuffer_test_host::Dashboard d = xbuffer_test_host::dashboard();
     _showingPaused = d.quiet;
     if (d.quiet) {
         _state.text = ns("Timing: " + d.current + "\nScreen updates paused until the run ends");
@@ -162,7 +162,7 @@ NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_s
         label.numberOfLines = 0;
         label.textAlignment = NSTextAlignmentCenter;
         label.textColor = UIColor.labelColor;
-        std::string text = "XOffset test host\n\n" + g_args[0] + (g_args.size() >= 2 ? " " + g_args[1] : std::string()) +
+        std::string text = "XBuffer test host\n\n" + g_args[0] + (g_args.size() >= 2 ? " " + g_args[1] : std::string()) +
                            "\n\nrunning; the app closes by itself when done";
         label.text = [NSString stringWithUTF8String:text.c_str()];
         [vc.view addSubview:label];
@@ -172,7 +172,7 @@ NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_s
     // keep the screen on while a run lasts: a locked phone suspends the app
     UIApplication.sharedApplication.idleTimerDisabled = YES;
 
-    xoffset_test_host::Options o;
+    xbuffer_test_host::Options o;
     NSString* docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     o.root = std::string(docs.UTF8String) + "/xo";
     o.modules_dir = NSBundle.mainBundle.privateFrameworksPath.UTF8String;
@@ -188,10 +188,10 @@ NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_s
     argv.push_back(nullptr);
     // start once the launch has settled (the first frames, the system's own work on its
     // queues): a program that counts allocations sees a quiet process
-    static xoffset_test_host::Options host_options;
+    static xbuffer_test_host::Options host_options;
     host_options = o;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        xoffset_test_host::start_command_thread((int)g_args.size(), argv.data(), host_options);
+        xbuffer_test_host::start_command_thread((int)g_args.size(), argv.data(), host_options);
     });
 }
 @end
@@ -210,7 +210,7 @@ NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_s
 @end
 
 int main(int argc, char* argv[]) {
-    xoffset_test_host::keep_host_allocations_on_this_thread();  // UIKit's thread
+    xbuffer_test_host::keep_host_allocations_on_this_thread();  // UIKit's thread
     // devicectl and simctl pass the launch arguments after the program name; the
     // system may add its own (e.g. -NSDocumentRevisionsDebugMode YES) before them
     for (int i = 1; i < argc; ++i) {

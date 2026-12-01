@@ -6,7 +6,7 @@ and per stage: median time per format, and for a chosen subject format the paire
 per-cycle ratio subject/baseline (geometric mean, and a one-sided upper bound that is
 Bonferroni-corrected over all scenario x baseline comparisons). Cycle 0 is warm-up.
 
-Usage: analyze.py raw.jsonl [--subject xoffset] [--baselines a,b,...] [--alpha 0.05] [--md out.md]
+Usage: analyze.py raw.jsonl [--subject xbuffer] [--baselines a,b,...] [--alpha 0.05] [--md out.md]
 
 --baselines picks the comparison family (and so the Bonferroni k); the median table
 still lists every format in the file. Default: every other format in the file.
@@ -64,7 +64,7 @@ def t_ppf(q, df):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("raw")
-    ap.add_argument("--subject", default="xoffset")
+    ap.add_argument("--subject", default="xbuffer")
     ap.add_argument("--alpha", type=float, default=0.05)
     ap.add_argument("--baselines")
     ap.add_argument("--md")
@@ -92,14 +92,14 @@ def main():
             scen["UL"] = "client uplink (march orders, server receive: bounds tier / each rival's own checks)"
         for r, name in (("P", "peace"), ("C", "combat"), ("S", "stress")):
             scen["U" + r] = f"static viewport delta ({name})"
-        # XOffset's own delta sync (xoffset_delta.hpp): N* deltas per static
+        # XBuffer's own delta sync (xbuffer_delta.hpp): N* deltas per static
         # client, compared with each baseline's U*.
         if any(m.startswith("N") and m[2:3] == "." for f in formats for m in ns[f]):
             for r, name in (("P", "peace"), ("C", "combat"), ("S", "stress")):
-                scen["N" + r] = f"static viewport delta, XOffset native ÷ rival U{r} ({name})"
-            scen["LK"] = "login full state, XOffset native key ÷ rival L"
-            scen["LN"] = "own delta, XOffset native ÷ rival LD"
-            scen["SN"] = "save, XOffset native delta ÷ rival SD"
+                scen["N" + r] = f"static viewport delta, XBuffer native ÷ rival U{r} ({name})"
+            scen["LK"] = "login full state, XBuffer native key ÷ rival L"
+            scen["LN"] = "own delta, XBuffer native ÷ rival LD"
+            scen["SN"] = "save, XBuffer native delta ÷ rival SD"
     # Scenario totals per cycle.
     for fmt in formats:
         for s in scen:

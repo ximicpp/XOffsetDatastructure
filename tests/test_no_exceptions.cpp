@@ -1,6 +1,6 @@
 // SC-8: the non-throwing receive entries (try_load_verified,
 // try_reload_verified, try_begin_verified_reload / try_finish and their
-// TypedXBuffer forms). Built twice: as test_no_exceptions with exceptions on,
+// XBuffer forms). Built twice: as test_no_exceptions with exceptions on,
 // where every rejection must equal what the throwing entry throws (code and
 // message), and as test_no_exceptions_noexc with -fno-exceptions (MSVC
 // /EHs-c-), where the same rejections must come back with the same codes and
@@ -24,8 +24,8 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 
 struct NoExcRoot {
     std::uint64_t id{};
@@ -33,8 +33,8 @@ struct NoExcRoot {
     XVector<std::uint32_t> values;
     XMap<std::uint32_t, XString> labels;
 };
-XOFFSET_RECORD_DERIVED(NoExcRoot, (), id, name, values, labels)
-XOFFSET_REGISTER_SCHEMA_NAME(NoExcRoot, "test.NoExcRoot")
+XBUFFER_RECORD_DERIVED(NoExcRoot, (), id, name, values, labels)
+XBUFFER_REGISTER_SCHEMA_NAME(NoExcRoot, "test.NoExcRoot")
 
 // Floating-point keys and a vector for the limit checks (limit_entries).
 struct LimitRoot {
@@ -42,11 +42,11 @@ struct LimitRoot {
     XMap<float, std::int32_t> table;
     XVector<std::int64_t> values;
 };
-XOFFSET_RECORD_DERIVED(LimitRoot, (), keys, table, values)
+XBUFFER_RECORD_DERIVED(LimitRoot, (), keys, table, values)
 
 struct NoExcOther { std::uint32_t x{}; };
-XOFFSET_RECORD_DERIVED(NoExcOther, (), x)
-XOFFSET_REGISTER_SCHEMA_NAME(NoExcOther, "test.NoExcOther")
+XBUFFER_RECORD_DERIVED(NoExcOther, (), x)
+XBUFFER_REGISTER_SCHEMA_NAME(NoExcOther, "test.NoExcOther")
 
 namespace {
 int failures = 0;
@@ -58,10 +58,10 @@ void need(bool ok, const std::string& what) {
 }
 
 constexpr std::size_t kMax = 1u << 22;
-auto cap() { return XBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
+auto cap() { return XUntypedBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
 
 std::string make_wire(std::uint64_t id, std::size_t n) {
-    auto b = XBuffer::create<NoExcRoot>(4096, cap());
+    auto b = XUntypedBuffer::create<NoExcRoot>(4096, cap());
     auto& r = b.root<NoExcRoot>();
     r.id = id;
     r.name = "no-exceptions-" + std::to_string(id) + std::string(40, 'x');
@@ -80,7 +80,7 @@ std::string with_header(std::string w, const XWireHeader& h) {
     return w;
 }
 
-bool holds(XBuffer& b, std::uint64_t id, std::size_t n) {
+bool holds(XUntypedBuffer& b, std::uint64_t id, std::size_t n) {
     if (!b.has_root<NoExcRoot>()) return false;
     const auto& r = b.root<NoExcRoot>();
     return r.id == id && r.values.size() == n && r.labels.size() == 4 &&
@@ -102,7 +102,7 @@ void check_error(const char* where, const Rejection& r, const XError& e) {
     need(!e.message.empty(), std::string(where) + " " + r.name + ": empty message");
 }
 
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
 // The throwing entry's code and message for the same input.
 template <class F>
 XError thrown_by(F&& f) {
@@ -117,23 +117,23 @@ XError thrown_by(F&& f) {
 
 void load_rejections(const std::vector<Rejection>& cases) {
     for (const auto& r : cases) {
-        auto loaded = XBuffer::try_load_verified<NoExcRoot>(r.wire, cap());
+        auto loaded = XUntypedBuffer::try_load_verified<NoExcRoot>(r.wire, cap());
         need(!loaded, std::string("try_load_verified accepted ") + r.name);
         if (loaded) continue;
         check_error("try_load_verified", r, loaded.error());
-#if !XOFFSET_NO_EXCEPTIONS
-        const auto thrown = thrown_by([&] { (void)XBuffer::load_verified<NoExcRoot>(r.wire, cap()); });
+#if !XBUFFER_NO_EXCEPTIONS
+        const auto thrown = thrown_by([&] { (void)XUntypedBuffer::load_verified<NoExcRoot>(r.wire, cap()); });
         need(thrown.code == loaded.code() && thrown.message == loaded.error().message,
              std::string("load_verified threw ") + describe(thrown) + " for " + r.name);
 #endif
-        auto typed = TypedXBuffer<NoExcRoot>::try_load_verified(r.wire, cap());
+        auto typed = XBuffer<NoExcRoot>::try_load_verified(r.wire, cap());
         need(!typed && typed.code() == loaded.code() && typed.error().message == loaded.error().message,
-             std::string("TypedXBuffer::try_load_verified differs for ") + r.name);
+             std::string("XBuffer::try_load_verified differs for ") + r.name);
     }
 }
 
 void reload_rejections(const std::vector<Rejection>& cases, const std::string& good) {
-    auto target = XBuffer::create<NoExcRoot>(4096, cap());
+    auto target = XUntypedBuffer::create<NoExcRoot>(4096, cap());
     for (const auto& r : cases) {
         need(bool(target.try_reload_verified<NoExcRoot>(good)) && holds(target, 7, 300),
              std::string("reload of the good wire before ") + r.name);
@@ -144,8 +144,8 @@ void reload_rejections(const std::vector<Rejection>& cases, const std::string& g
         // after any refusal the buffer is empty and has no root.
         check_error("try_reload_verified", r, status.error());
         need(!target.has_root<NoExcRoot>(), std::string("root after a refused reload of ") + r.name);
-#if !XOFFSET_NO_EXCEPTIONS
-        auto other = XBuffer::create<NoExcRoot>(4096, cap());
+#if !XBUFFER_NO_EXCEPTIONS
+        auto other = XUntypedBuffer::create<NoExcRoot>(4096, cap());
         const auto thrown = thrown_by([&] { other.reload_verified<NoExcRoot>(r.wire); });
         need(thrown.code == status.code() && thrown.message == status.error().message,
              std::string("reload_verified threw ") + describe(thrown) + " for " + r.name);
@@ -153,15 +153,15 @@ void reload_rejections(const std::vector<Rejection>& cases, const std::string& g
     }
     // The same buffer accepts again after every refusal.
     need(bool(target.try_reload_verified<NoExcRoot>(good)) && holds(target, 7, 300), "reload after refusals");
-    TypedXBuffer<NoExcRoot> typed(XBuffer::create<NoExcRoot>(4096, cap()));
-    need(bool(typed.try_reload_verified(good)) && holds(typed, 7, 300), "TypedXBuffer::try_reload_verified");
+    XBuffer<NoExcRoot> typed(XUntypedBuffer::create<NoExcRoot>(4096, cap()));
+    need(bool(typed.try_reload_verified(good)) && holds(typed, 7, 300), "XBuffer::try_reload_verified");
     need(!typed.try_reload_verified(cases.front().wire) && !typed.has_root(),
-         "TypedXBuffer::try_reload_verified refusal");
+         "XBuffer::try_reload_verified refusal");
 }
 
 // Direct reload delivered from a whole wire (dense: the image, no extent
 // table).
-XStatus direct(XBuffer& target, const std::string& w, bool complete_all = true) {
+XStatus direct(XUntypedBuffer& target, const std::string& w, bool complete_all = true) {
     const auto h = header_of(w);
     auto begun = target.try_begin_verified_reload<NoExcRoot>(h.used_bytes, h.extent_count);
     if (!begun) return begun.error();
@@ -174,7 +174,7 @@ XStatus direct(XBuffer& target, const std::string& w, bool complete_all = true) 
 }
 
 void direct_reload(const std::string& good, const std::string& corrupt) {
-    auto target = XBuffer::create<NoExcRoot>(4096, cap());
+    auto target = XUntypedBuffer::create<NoExcRoot>(4096, cap());
     need(bool(direct(target, good)) && holds(target, 7, 300), "direct reload of the good wire");
     const auto refused = direct(target, corrupt);
     need(!refused && refused.code() == XErrc::invalid_payload, "direct reload of a corrupt payload: " +
@@ -202,10 +202,10 @@ void direct_reload(const std::string& good, const std::string& corrupt) {
 void create_and_clone_entries(const std::string& good) {
     // try_create happy paths (default capacity, explicit capacity, Relocating).
     {
-        auto b = XBuffer::try_create<NoExcRoot>(4096);
-        need(bool(b) && b->has_root<NoExcRoot>(), "XBuffer::try_create default");
-        auto tb = TypedXBuffer<NoExcRoot>::try_create(4096, cap());
-        need(bool(tb) && tb->has_root(), "TypedXBuffer::try_create explicit cap");
+        auto b = XUntypedBuffer::try_create<NoExcRoot>(4096);
+        need(bool(b) && b->has_root<NoExcRoot>(), "XUntypedBuffer::try_create default");
+        auto tb = XBuffer<NoExcRoot>::try_create(4096, cap());
+        need(bool(tb) && tb->has_root(), "XBuffer::try_create explicit cap");
         if (tb) {
             const bool edited = tb->edit([](NoExcRoot& r) {
                 r.id = 42;
@@ -213,63 +213,63 @@ void create_and_clone_entries(const std::string& good) {
                 r.values.push_back(11);
                 r.values.push_back(22);
             });
-            need(edited && tb->ok(), "TypedXBuffer::try_create edit");
+            need(edited && tb->ok(), "XBuffer::try_create edit");
             need(tb->plain_root().id == 42 && tb->plain_root().values.size() == 2,
-                 "TypedXBuffer::try_create edited content");
+                 "XBuffer::try_create edited content");
         }
-        auto rel = TypedXBuffer<NoExcRoot>::try_create(4096, XBuffer::relocating(1u << 20));
-        need(bool(rel) && rel->has_root(), "TypedXBuffer::try_create relocating");
+        auto rel = XBuffer<NoExcRoot>::try_create(4096, XUntypedBuffer::relocating(1u << 20));
+        need(bool(rel) && rel->has_root(), "XBuffer::try_create relocating");
     }
 
     // try_create failure modes: payload ceiling, max < initial, invalid storage request, root too large for cap.
     {
-        auto over = XBuffer::try_create<NoExcRoot>(std::size_t(XBuffer::MAX_PAYLOAD) + 8);
+        auto over = XUntypedBuffer::try_create<NoExcRoot>(std::size_t(XUntypedBuffer::MAX_PAYLOAD) + 8);
         need(!over && over.code() == XErrc::capacity_exceeded,
              "try_create above MAX_PAYLOAD: " + describe(over.error()));
 
-        auto small_max = XBuffer::try_create<NoExcRoot>(4096, XBuffer::maximum_capacity(1024));
+        auto small_max = XUntypedBuffer::try_create<NoExcRoot>(4096, XUntypedBuffer::maximum_capacity(1024));
         need(!small_max && small_max.code() == XErrc::capacity_exceeded,
              "try_create max < initial: " + describe(small_max.error()));
 
-        auto root_overflow = TypedXBuffer<NoExcRoot>::try_create(
-            40, XBuffer::maximum_capacity(48).with_growth(XGrowPolicy::Automatic));
+        auto root_overflow = XBuffer<NoExcRoot>::try_create(
+            40, XUntypedBuffer::maximum_capacity(48).with_growth(XGrowPolicy::Automatic));
         need(!root_overflow && root_overflow.code() == XErrc::capacity_exceeded,
              "try_create root exceeds max: " + describe(root_overflow.error()));
 
-        auto root_explicit = TypedXBuffer<NoExcRoot>::try_create(
-            40, XBuffer::maximum_capacity(4096).with_growth(XGrowPolicy::Explicit));
+        auto root_explicit = XBuffer<NoExcRoot>::try_create(
+            40, XUntypedBuffer::maximum_capacity(4096).with_growth(XGrowPolicy::Explicit));
         need(!root_explicit && root_explicit.code() == XErrc::out_of_storage,
              "try_create root exceeds explicit initial size: " + describe(root_explicit.error()));
 
-        auto bad_storage = XBuffer::try_create<NoExcRoot>(
-            4096, XBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic).with_storage(XStorage::Movable));
+        auto bad_storage = XUntypedBuffer::try_create<NoExcRoot>(
+            4096, XUntypedBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic).with_storage(XStorage::Movable));
         need(!bad_storage && bad_storage.code() == XErrc::invalid_argument,
              "try_create invalid Movable storage request: " + describe(bad_storage.error()));
     }
 
     // try_clone and try_clone_into happy paths + failure modes.
     {
-        auto src = TypedXBuffer<NoExcRoot>::try_load_verified(good, cap());
+        auto src = XBuffer<NoExcRoot>::try_load_verified(good, cap());
         need(bool(src), "try_load_verified for clone source");
         if (!src) return;
 
         auto copy = src->try_clone();
-        need(bool(copy) && holds(*copy, 7, 300), "TypedXBuffer::try_clone content");
+        need(bool(copy) && holds(*copy, 7, 300), "XBuffer::try_clone content");
         if (copy) {
-            need(copy->save_verified() == good, "TypedXBuffer::try_clone wire equality");
+            need(copy->save_verified() == good, "XBuffer::try_clone wire equality");
             // Mutate clone independently; source stays unchanged.
             need(copy->edit([](NoExcRoot& r) { r.id = 99; }), "edit cloned buffer");
             need(src->plain_root().id == 7 && copy->plain_root().id == 99, "clone independence");
         }
 
-        auto dst_same = TypedXBuffer<NoExcRoot>::try_create(4096, cap());
+        auto dst_same = XBuffer<NoExcRoot>::try_create(4096, cap());
         need(bool(dst_same), "dst_same try_create");
         if (dst_same) {
             const XStatus st = src->try_clone_into(*dst_same);
-            need(bool(st) && holds(*dst_same, 7, 300), "TypedXBuffer::try_clone_into general");
+            need(bool(st) && holds(*dst_same, 7, 300), "XBuffer::try_clone_into general");
             // Second clone hits in-place fast path (same logical size).
             const XStatus st2 = src->try_clone_into(*dst_same);
-            need(bool(st2) && holds(*dst_same, 7, 300), "TypedXBuffer::try_clone_into in-place");
+            need(bool(st2) && holds(*dst_same, 7, 300), "XBuffer::try_clone_into in-place");
             need(dst_same->save_verified() == good, "try_clone_into wire equality");
         }
 
@@ -277,14 +277,14 @@ void create_and_clone_entries(const std::string& good) {
         const XStatus self = src->try_clone_into(*src);
         need(!self && self.code() == XErrc::invalid_state && holds(*src, 7, 300),
              "try_clone_into self: " + describe(self.error()));
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
         const auto thrown_self = thrown_by([&] { src->clone_into(*src); });
         need(thrown_self.code == self.code() && thrown_self.message == self.error().message,
              "clone_into self parity: " + describe(thrown_self));
 #endif
 
         // Cloning an empty (no-arena) buffer fails cleanly.
-        XBuffer empty;
+        XUntypedBuffer empty;
         auto empty_clone = empty.try_clone();
         need(!empty_clone && empty_clone.code() == XErrc::invalid_state,
              "try_clone empty: " + describe(empty_clone.error()));
@@ -295,7 +295,7 @@ void create_and_clone_entries(const std::string& good) {
         }
 
         // Destination capacity smaller than source used_end fails and resets dst.
-        auto small_dst = TypedXBuffer<NoExcRoot>::try_create(256, XBuffer::maximum_capacity(512));
+        auto small_dst = XBuffer<NoExcRoot>::try_create(256, XUntypedBuffer::maximum_capacity(512));
         need(bool(small_dst), "small_dst try_create");
         if (small_dst) {
             const XStatus too_big = src->try_clone_into(*small_dst);
@@ -308,7 +308,7 @@ void create_and_clone_entries(const std::string& good) {
 void save_delta_and_compact_entries(const std::string& good) {
     // ref<T>() and edit<T>() on empty/unverified/wrong-type buffers must not abort.
     {
-        auto empty = XBuffer::try_create<NoExcRoot>(4096, cap());
+        auto empty = XUntypedBuffer::try_create<NoExcRoot>(4096, cap());
         need(bool(empty), "empty setup");
         if (empty) {
             (void)empty->try_reload_verified<NoExcRoot>(std::string("bad"));
@@ -317,38 +317,38 @@ void save_delta_and_compact_entries(const std::string& good) {
             const bool edited = empty->edit<NoExcRoot>([](NoExcRoot& x) { x.id = 1; });
             need(!edited && empty->error() == XErrc::no_root, "edit<T>() without root records no_root");
         }
-        auto other = TypedXBuffer<NoExcOther>::try_create(4096, cap());
+        auto other = XBuffer<NoExcOther>::try_create(4096, cap());
         need(bool(other), "other setup");
         if (other) {
-            auto wrong_ref = other->XBuffer::ref<NoExcRoot>();
+            auto wrong_ref = other->XUntypedBuffer::ref<NoExcRoot>();
             need(!wrong_ref, "ref<WrongT>() returns empty proxy");
-            const bool wrong_edit = other->XBuffer::edit<NoExcRoot>([](NoExcRoot& x) { x.id = 2; });
+            const bool wrong_edit = other->XUntypedBuffer::edit<NoExcRoot>([](NoExcRoot& x) { x.id = 2; });
             need(!wrong_edit && other->error() == XErrc::no_root, "edit<WrongT>() records no_root");
         }
     }
 
     // try_save_verified / try_save_compact / try_save_delta happy paths and rejections.
     {
-        auto buf = TypedXBuffer<NoExcRoot>::try_load_verified(good, cap());
+        auto buf = XBuffer<NoExcRoot>::try_load_verified(good, cap());
         need(bool(buf), "save/delta setup load");
         if (buf) {
             auto w1 = buf->try_save_verified();
-            need(bool(w1) && *w1 == good, "TypedXBuffer::try_save_verified roundtrip");
+            need(bool(w1) && *w1 == good, "XBuffer::try_save_verified roundtrip");
 
             std::string w2;
             const XStatus s2 = buf->try_save_verified_into(w2);
-            need(bool(s2) && w2 == good, "TypedXBuffer::try_save_verified_into roundtrip");
+            need(bool(s2) && w2 == good, "XBuffer::try_save_verified_into roundtrip");
 
             auto c1 = buf->try_save_compact();
-            need(bool(c1), "TypedXBuffer::try_save_compact ok");
+            need(bool(c1), "XBuffer::try_save_compact ok");
             if (c1) {
-                auto reloaded = TypedXBuffer<NoExcRoot>::try_load_verified(*c1, cap());
+                auto reloaded = XBuffer<NoExcRoot>::try_load_verified(*c1, cap());
                 need(bool(reloaded) && holds(*reloaded, 7, 300), "compact wire reloads identically");
             }
 
             std::string c2;
             const XStatus sc2 = buf->try_save_compact_into(c2);
-            need(bool(sc2) && c1 && c2 == *c1, "TypedXBuffer::try_save_compact_into matches");
+            need(bool(sc2) && c1 && c2 == *c1, "XBuffer::try_save_compact_into matches");
 
             // Composed try_save_compact_into: valid assignment and invalid out-of-root target.
             std::uint64_t override_id = 99;
@@ -357,7 +357,7 @@ void save_delta_and_compact_entries(const std::string& good) {
                 composed, XCompactOptions{}, xassign(buf->plain_root().id, override_id));
             need(bool(sc_ok), "composed try_save_compact_into ok");
             if (sc_ok) {
-                auto reloaded = TypedXBuffer<NoExcRoot>::try_load_verified(composed, cap());
+                auto reloaded = XBuffer<NoExcRoot>::try_load_verified(composed, cap());
                 need(bool(reloaded) && holds(*reloaded, 99, 300), "composed wire carries override");
             }
             std::uint64_t foreign_target = 0;
@@ -368,10 +368,10 @@ void save_delta_and_compact_entries(const std::string& good) {
                  "composed bad target rejected cleanly: " + describe(sc_bad.error()));
 
             // Wrong schema type rejection on try_save_verified / try_save_compact / try_save_delta.
-            auto wrong_save = buf->XBuffer::try_save_verified<NoExcOther>();
+            auto wrong_save = buf->XUntypedBuffer::try_save_verified<NoExcOther>();
             need(!wrong_save && wrong_save.code() == XErrc::schema_mismatch,
                  "try_save_verified wrong type: " + describe(wrong_save.error()));
-            auto wrong_compact = buf->XBuffer::try_save_compact<NoExcOther>();
+            auto wrong_compact = buf->XUntypedBuffer::try_save_compact<NoExcOther>();
             need(!wrong_compact && wrong_compact.code() == XErrc::schema_mismatch,
                  "try_save_compact wrong type: " + describe(wrong_compact.error()));
 
@@ -381,7 +381,7 @@ void save_delta_and_compact_entries(const std::string& good) {
             need(!empty_key && empty_key.code() == XErrc::invalid_state,
                  "empty baseline try_key_delta: " + describe(empty_key.error()));
 
-            auto wrong_delta = buf->XBuffer::try_save_delta<NoExcOther>(base);
+            auto wrong_delta = buf->XUntypedBuffer::try_save_delta<NoExcOther>(base);
             need(!wrong_delta && wrong_delta.code() == XErrc::schema_mismatch,
                  "try_save_delta wrong type: " + describe(wrong_delta.error()));
 
@@ -392,7 +392,7 @@ void save_delta_and_compact_entries(const std::string& good) {
             auto late_key = base.try_key_delta();
             need(bool(late_key) && !late_key->empty(), "baseline try_key_delta after first delta");
 
-            auto rx = TypedXBuffer<NoExcRoot>::try_create(4096, cap());
+            auto rx = XBuffer<NoExcRoot>::try_create(4096, cap());
             need(bool(rx), "delta rx create");
             XDeltaCursor cursor;
             if (rx && ds1) {
@@ -423,13 +423,13 @@ void save_delta_and_compact_entries(const std::string& good) {
             need(bool(compacted), "XCompactor::try_compact ok");
             if (compacted) {
                 auto cw = compacted->save_verified<NoExcRoot>();
-                auto loaded_c = TypedXBuffer<NoExcRoot>::try_load_verified(cw, cap());
+                auto loaded_c = XBuffer<NoExcRoot>::try_load_verified(cw, cap());
                 need(bool(loaded_c) && loaded_c->plain_root().id == 123 &&
                      loaded_c->plain_root().values.size() == 306,
                      "compacted buffer preserves content");
             }
             // Empty buffer (no root) compacts to empty buffer without aborting.
-            auto no_root_buf = XBuffer::try_create<NoExcRoot>(4096, cap());
+            auto no_root_buf = XUntypedBuffer::try_create<NoExcRoot>(4096, cap());
             if (no_root_buf) {
                 (void)no_root_buf->try_reload_verified<NoExcRoot>(std::string("bad"));
                 auto empty_compacted = XCompactor::try_compact<NoExcRoot>(*no_root_buf);
@@ -441,7 +441,7 @@ void save_delta_and_compact_entries(const std::string& good) {
 
     // Unverified buffer and sticky-error buffer must be rejected cleanly by try_save_* / try_save_delta_*.
     {
-        auto unverified = XBuffer::load_unverified(good, cap());
+        auto unverified = XUntypedBuffer::load_unverified(good, cap());
         auto s1 = unverified.try_save_verified<NoExcRoot>();
         need(!s1 && s1.code() == XErrc::no_root, "unverified try_save_verified: " + describe(s1.error()));
         auto s2 = unverified.try_save_compact<NoExcRoot>();
@@ -450,7 +450,7 @@ void save_delta_and_compact_entries(const std::string& good) {
         auto s3 = unverified.try_save_delta<NoExcRoot>(b);
         need(!s3 && s3.code() == XErrc::no_root, "unverified try_save_delta: " + describe(s3.error()));
 
-        auto tight = TypedXBuffer<NoExcRoot>::try_create(256, XBuffer::maximum_capacity(512));
+        auto tight = XBuffer<NoExcRoot>::try_create(256, XUntypedBuffer::maximum_capacity(512));
         need(bool(tight), "tight try_create");
         if (tight) {
             const bool ok = tight->edit([](NoExcRoot& r) { r.values.resize(400); });
@@ -479,9 +479,9 @@ void save_delta_and_compact_entries(const std::string& good) {
 
 int fatal_mode() {
     set_fatal_handler(&print_fatal);
-    auto b = XBuffer::create<NoExcRoot>(4096, cap());
+    auto b = XUntypedBuffer::create<NoExcRoot>(4096, cap());
     (void)b.try_reload_verified<NoExcRoot>(std::string("not a wire"));
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
     (void)b.root<NoExcRoot>(); // the handler ends the process
     std::puts("root<T>() returned without a root");
     return 1;
@@ -506,8 +506,8 @@ int fatal_mode() {
 static void limit_entries() {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const float fnan = std::numeric_limits<float>::quiet_NaN();
-    auto tb = TypedXBuffer<LimitRoot>::create(
-        4096, XBuffer::maximum_capacity(1u << 16).with_growth(XGrowPolicy::Automatic));
+    auto tb = XBuffer<LimitRoot>::create(
+        4096, XUntypedBuffer::maximum_capacity(1u << 16).with_growth(XGrowPolicy::Automatic));
     auto p = tb.root();
 
     need(!p.keys().insert(nan) && tb.error() == XErrc::invalid_argument && p.keys().size() == 0,
@@ -556,13 +556,13 @@ static void limit_entries() {
          "edit push_back past maximum_capacity: " + std::string(to_string(tb.error())));
     tb.clear_error();
 
-    auto ex = TypedXBuffer<LimitRoot>::create(
-        4096, XBuffer::maximum_capacity(1u << 16).with_growth(XGrowPolicy::Explicit));
+    auto ex = XBuffer<LimitRoot>::create(
+        4096, XUntypedBuffer::maximum_capacity(1u << 16).with_growth(XGrowPolicy::Explicit));
     need(!ex.edit([](LimitRoot& r) { r.values.reserve(4096); }) && ex.error() == XErrc::out_of_storage,
          "Explicit buffer full below maximum_capacity: " + std::string(to_string(ex.error())));
     ex.clear_error();
 
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
     auto& r = tb.plain_root();
     const auto set_nan = thrown_by([&] { r.keys.insert(nan); });
     need(set_nan.code == XErrc::invalid_argument, "plain set insert NaN threw " + describe(set_nan));
@@ -585,10 +585,10 @@ static void limit_entries() {
 // on, it throws; off, the fatal handler runs (no silent empty wire).
 int fatal_save_mode() {
     set_fatal_handler(&print_fatal);
-    auto tight = TypedXBuffer<NoExcRoot>::create(256, XBuffer::maximum_capacity(512));
+    auto tight = XBuffer<NoExcRoot>::create(256, XUntypedBuffer::maximum_capacity(512));
     (void)tight.edit([](NoExcRoot& r) { r.values.resize(400); });
     std::string out = "keep";
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
     tight.save_verified_into(out); // the handler ends the process
     std::puts("save_verified_into returned on a failed buffer");
     return 1;
@@ -615,23 +615,23 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "--fatal") return fatal_mode();
     if (argc > 1 && std::string_view(argv[1]) == "--fatal-save") return fatal_save_mode();
     if (argc > 1 && std::string_view(argv[1]) == "--fatal-default") return fatal_default_mode();
-    std::cout << "test_no_exceptions: exceptions " << (XOFFSET_NO_EXCEPTIONS ? "off" : "on") << "\n";
+    std::cout << "test_no_exceptions: exceptions " << (XBUFFER_NO_EXCEPTIONS ? "off" : "on") << "\n";
 
     const auto good = make_wire(7, 300);
     {
-        auto loaded = XBuffer::try_load_verified<NoExcRoot>(good, cap());
+        auto loaded = XUntypedBuffer::try_load_verified<NoExcRoot>(good, cap());
         need(bool(loaded) && loaded.code() == XErrc::ok, "try_load_verified of a good wire");
         need(loaded.error().code == XErrc::ok && loaded.error().message.empty(),
              "error() of a result with a value is the empty error");
         need(std::move(loaded).error().code == XErrc::ok, "error() && of a result with a value");
-        loaded = XBuffer::try_load_verified<NoExcRoot>(good, cap());
+        loaded = XUntypedBuffer::try_load_verified<NoExcRoot>(good, cap());
         if (loaded) {
             need(holds(*loaded, 7, 300), "loaded content");
             need(loaded->save_verified<NoExcRoot>() == good, "loaded re-save");
         }
-        auto typed = TypedXBuffer<NoExcRoot>::try_load_verified(good, cap());
-        need(bool(typed) && holds(*typed, 7, 300), "TypedXBuffer::try_load_verified of a good wire");
-        auto view = XBuffer::try_load_verified<NoExcRoot>(
+        auto typed = XBuffer<NoExcRoot>::try_load_verified(good, cap());
+        need(bool(typed) && holds(*typed, 7, 300), "XBuffer::try_load_verified of a good wire");
+        auto view = XUntypedBuffer::try_load_verified<NoExcRoot>(
             std::span<const std::byte>(reinterpret_cast<const std::byte*>(good.data()), good.size()));
         need(bool(view), "try_load_verified(span) of a good wire");
     }
@@ -654,7 +654,7 @@ int main(int argc, char** argv) {
 
     const std::vector<Rejection> cases = {
         {"truncated", good.substr(0, 20), XErrc::truncated, "load_verified<T>(): truncated wire header"},
-        {"bad magic", magic, XErrc::bad_magic, "load_verified<T>(): not an XOffset wire (bad magic)"},
+        {"bad magic", magic, XErrc::bad_magic, "load_verified<T>(): not an XBuffer wire (bad magic)"},
         {"format 1", v1, XErrc::unsupported_version,
          "load_verified<T>(): wire format 1 is not supported; this build reads 3.0"},
         {"header size", with_header(good, size), XErrc::unsupported_flags,
@@ -683,29 +683,29 @@ int main(int argc, char** argv) {
 
     // A loaded result of another root type is refused like load_verified.
     {
-        auto other = XBuffer::create<NoExcOther>(4096, cap());
+        auto other = XUntypedBuffer::create<NoExcOther>(4096, cap());
         other.root<NoExcOther>().x = 5;
         const auto wire = other.save_verified<NoExcOther>();
-        auto loaded = XBuffer::try_load_verified<NoExcRoot>(wire, cap());
+        auto loaded = XUntypedBuffer::try_load_verified<NoExcRoot>(wire, cap());
         need(!loaded && loaded.code() == XErrc::root_type_mismatch, "another root type: " + describe(loaded.error()));
-        need(bool(XBuffer::try_load_verified<NoExcOther>(wire, cap())), "the other root type loads as itself");
+        need(bool(XUntypedBuffer::try_load_verified<NoExcOther>(wire, cap())), "the other root type loads as itself");
     }
     // More than the receiver's maximum capacity.
     {
-        auto loaded = XBuffer::try_load_verified<NoExcRoot>(good, XBuffer::maximum_capacity(512));
+        auto loaded = XUntypedBuffer::try_load_verified<NoExcRoot>(good, XUntypedBuffer::maximum_capacity(512));
         need(!loaded && loaded.code() == XErrc::capacity_exceeded &&
                  loaded.error().message == "load_verified<T>(): wire used_bytes " + std::to_string(h.used_bytes) +
                                                " exceeds maximum_capacity 512",
              "capacity: " + describe(loaded.error()));
-#if !XOFFSET_NO_EXCEPTIONS
-        const auto thrown = thrown_by([&] { (void)XBuffer::load_verified<NoExcRoot>(good, XBuffer::maximum_capacity(512)); });
+#if !XBUFFER_NO_EXCEPTIONS
+        const auto thrown = thrown_by([&] { (void)XUntypedBuffer::load_verified<NoExcRoot>(good, XUntypedBuffer::maximum_capacity(512)); });
         need(thrown.code == loaded.code() && thrown.message == loaded.error().message, "capacity: load_verified threw " +
                                                                                            describe(thrown));
 #endif
     }
     // A null upstream is an argument error, not a payload error.
     {
-        auto loaded = XBuffer::try_load_verified<NoExcRoot>(
+        auto loaded = XUntypedBuffer::try_load_verified<NoExcRoot>(
             std::span<const std::byte>(reinterpret_cast<const std::byte*>(good.data()), good.size()), cap(),
             nullptr);
         need(!loaded && loaded.code() == XErrc::invalid_argument &&

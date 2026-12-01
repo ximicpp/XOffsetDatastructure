@@ -20,8 +20,8 @@
 // a dense wire (view() needs one; wires below 4 KiB always are), small
 // per-link limits on the server.
 #include "game_protocol.hpp"
-#include "../xoffset_handshake.hpp"
-#include "../xoffset_receiver.hpp"
+#include "../xbuffer_handshake.hpp"
+#include "../xbuffer_receiver.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -36,7 +36,7 @@ constexpr std::size_t kOrderLimit = 4096;  // an order is small: refuse anything
 
 struct Client {
     std::uint64_t player_id;
-    TypedXBuffer<MoveOrder> out = TypedXBuffer<MoveOrder>::create(512, XBuffer::maximum_capacity(kOrderLimit));
+    XBuffer<MoveOrder> out = XBuffer<MoveOrder>::create(512, XUntypedBuffer::maximum_capacity(kOrderLimit));
     std::string wire{};
 
     const std::string& order(std::uint32_t unit, std::int32_t x, std::int32_t y, int hops) {
@@ -69,9 +69,9 @@ struct UnitState {
 };
 
 struct Server {
-    XReceiver<XLink::from_client> up{XBuffer::maximum_capacity(kOrderLimit)};
+    XReceiver<XLink::from_client> up{XUntypedBuffer::maximum_capacity(kOrderLimit)};
     UnitState units[4] = {{1001, 0, 0}, {1001, 5, 5}, {1002, 9, 9}, {1002, 3, 3}};
-    XBuffer kept{512, XBuffer::maximum_capacity(kOrderLimit)};  // for orders the server keeps
+    XUntypedBuffer kept{512, XUntypedBuffer::maximum_capacity(kOrderLimit)};  // for orders the server keeps
 
     // Read in place; check the content against the server's own state.
     bool on_order(std::uint64_t conn_player, const std::string& wire) {
@@ -137,7 +137,7 @@ int main() {
     // Forward a kept order to a battle server, which trusts its peer.
     std::string next_hop;
     failures += !server.forward(alice.order(0, 20, 30, 4), next_hop);
-    XReceiver<XLink::server_peer> peer(XBuffer::maximum_capacity(kOrderLimit));
+    XReceiver<XLink::server_peer> peer(XUntypedBuffer::maximum_capacity(kOrderLimit));
     auto got = peer.load<MoveOrder>(next_hop);
     failures += !got;
     if (got) {

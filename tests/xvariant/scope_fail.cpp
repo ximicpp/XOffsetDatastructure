@@ -3,16 +3,16 @@
 // alternative, and a value put straight into the bytes. One case per build,
 // chosen by XVARIANT_FAIL_<CASE>; tests/CMakeLists.txt checks each
 // diagnostic. The forms that compile are in tests/test_xvariant.cpp.
-#include "../../xoffsetdatastructure.hpp"
+#include "../../xbuffer.hpp"
 
 #include <cstdint>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Damage { std::int32_t amount{}; std::int32_t source{}; };
 struct Flagged { std::int32_t id{}; bool on{}; };   // a bool inside
-XOFFSET_RECORD(Damage, amount, source)
-XOFFSET_RECORD(Flagged, id, on)
+XBUFFER_RECORD(Damage, amount, source)
+XBUFFER_RECORD(Flagged, id, on)
 
 #if defined(XVARIANT_FAIL_BOOL)            // a bool alternative: two of its byte patterns are valid
 struct Msg { std::int32_t id{}; XVariant<bool, std::int32_t> v; };
@@ -28,10 +28,10 @@ XVariant<std::int32_t, Damage> v{7};
 #else
 #error "define one XVARIANT_FAIL_<CASE>"
 #endif
-XOFFSET_RECORD(Msg, id, v)
-XOFFSET_REGISTER_SCHEMA_NAME(Msg, "test.xvariant.ScopeFail")
+XBUFFER_RECORD(Msg, id, v)
+XBUFFER_REGISTER_SCHEMA_NAME(Msg, "test.xvariant.ScopeFail")
 
 int main() {
-    auto buffer = TypedXBuffer<Msg>::create(4096);
+    auto buffer = XBuffer<Msg>::create(4096);
     return static_cast<int>(buffer.save_verified().size());
 }

@@ -11,7 +11,7 @@
 #include <string_view>
 #include <thread>
 #include <vector>
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
 namespace {
 std::atomic<std::size_t> host_allocations{0};
@@ -34,23 +34,23 @@ void operator delete[](void* ptr) noexcept { std::free(ptr); }
 void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
 void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 struct RegistryRoot { std::int64_t value{}; };
-XOFFSET_RECORD_DERIVED(RegistryRoot, (), value)
-XOFFSET_REGISTER_SCHEMA_NAME(RegistryRoot, "test.RegistryRoot")
+XBUFFER_RECORD_DERIVED(RegistryRoot, (), value)
+XBUFFER_REGISTER_SCHEMA_NAME(RegistryRoot, "test.RegistryRoot")
 
 namespace {
-XBuffer make_buffer(std::int64_t value) {
-    auto buffer = XBuffer::create<RegistryRoot>(4096, XBuffer::maximum_capacity(65536));
+XUntypedBuffer make_buffer(std::int64_t value) {
+    auto buffer = XUntypedBuffer::create<RegistryRoot>(4096, XUntypedBuffer::maximum_capacity(65536));
     buffer.root<RegistryRoot>().value = value;
     return buffer;
 }
 
 // The owner record (identity used by save_verified_into) follows the owner.
-void check_registry_identity(XBuffer& owner, std::int64_t value) {
+void check_registry_identity(XUntypedBuffer& owner, std::int64_t value) {
     std::string out;
     owner.save_verified_into<RegistryRoot>(out);
-    auto loaded = XBuffer::load_verified<RegistryRoot>(out);
+    auto loaded = XUntypedBuffer::load_verified<RegistryRoot>(out);
     assert(loaded.root<RegistryRoot>().value == value);
 }
 
@@ -71,12 +71,12 @@ void registration_failure_preserves_owners() {
     // Creation and loads make no record: an armed failure waits for the
     // first identity request.
     detail::fail_next_registry_registration();
-    { auto made = make_buffer(7); auto loaded = XBuffer::load_verified<RegistryRoot>(frame); }
+    { auto made = make_buffer(7); auto loaded = XUntypedBuffer::load_verified<RegistryRoot>(frame); }
     assert(detail::pending_registry_failure);
     detail::clear_registry_failures();
     reject_registration([&] { auto made = make_buffer(7); (void)made.owner_identity(); });
     reject_registration([&] {
-        auto loaded = XBuffer::load_verified<RegistryRoot>(frame);
+        auto loaded = XUntypedBuffer::load_verified<RegistryRoot>(frame);
         (void)loaded.owner_identity();
         existing = std::move(loaded);
     });
@@ -88,13 +88,13 @@ void registration_failure_preserves_owners() {
     *p = 101;
     assert(*p == 101);
     alloc.deallocate(p, 1);
-    auto loaded = XBuffer::load_verified<RegistryRoot>(frame);
+    auto loaded = XUntypedBuffer::load_verified<RegistryRoot>(frame);
     assert(loaded.root<RegistryRoot>().value == 42);
 }
 
 void actual_heap_failure_preserves_owners() {
     // A live seed means the failure must preserve already-registered owners.
-    std::vector<XBuffer> owners;
+    std::vector<XUntypedBuffer> owners;
     owners.reserve(128);
     owners.push_back(make_buffer(0));
     // The record is made on the first identity request, from malloc (no
@@ -124,7 +124,7 @@ void ordinary_registration_allocates_only_its_record() {
     // Owners are not indexed and make no record until asked for their
     // identity: creating one is no host allocation at all, however many
     // owners are live, and its record is not an operator new allocation.
-    std::vector<XBuffer> owners;
+    std::vector<XUntypedBuffer> owners;
     owners.reserve(128);
     // The thread's first owner registers its thread_local caches; bionic's
     // __cxa_thread_atexit_impl allocates that node with operator new.
@@ -148,11 +148,11 @@ void ordinary_registration_allocates_only_its_record() {
     // A movable slot that outgrows its slot moves (replace_storage): its old
     // record reads as released and no new one is made until it is asked
     // for: no host allocation, no index node (#59 with #82's slot storage).
-    auto moving = XBuffer::create<RegistryRoot>(1024);
+    auto moving = XUntypedBuffer::create<RegistryRoot>(1024);
     moving.root<RegistryRoot>().value = 512;
     assert(moving.storage_kind() == XStorageKind::MovableSlot);
     const auto* before = moving.get_address();
-    { XBuffer warm(moving.accessible_bytes() * 2); } // the larger class's chunk exists
+    { XUntypedBuffer warm(moving.accessible_bytes() * 2); } // the larger class's chunk exists
     const auto old_record = moving.owner_identity();
     fail_host_allocation_after = 0;
     assert(moving.grow(moving.accessible_bytes()));
@@ -178,7 +178,7 @@ void transfer_matrix() {
     detail::fail_next_registry_registration();
     const auto before = host_allocations.load(std::memory_order_relaxed);
     {
-        XBuffer moved(std::move(first));
+        XUntypedBuffer moved(std::move(first));
         assert(!handle && moved.get_address() == original_base);
         first.swap(second);
         static_cast<XBufferCore&>(second) = std::move(static_cast<XBufferCore&>(moved));
@@ -208,8 +208,8 @@ void transfer_matrix() {
 void std_swap_matches_member_swap() {
     auto load = [](std::int64_t value) {
         auto source = make_buffer(value);
-        return XBuffer::load_verified<RegistryRoot>(source.save_verified<RegistryRoot>(),
-            XBuffer::maximum_capacity(65536).with_growth(XGrowPolicy::Automatic));
+        return XUntypedBuffer::load_verified<RegistryRoot>(source.save_verified<RegistryRoot>(),
+            XUntypedBuffer::maximum_capacity(65536).with_growth(XGrowPolicy::Automatic));
     };
     auto a = load(31), b = load(32), c = load(31), d = load(32);
     auto* base_a = a.get_address();
@@ -242,7 +242,7 @@ void std_swap_matches_member_swap() {
     check_registry_identity(b, 31);
 
     // A moved-from owner is empty, has the default state, and takes a new buffer.
-    XBuffer taken(std::move(a));
+    XUntypedBuffer taken(std::move(a));
     assert(taken.root<RegistryRoot>().value == 32);
     assert(a.get_address() == nullptr && a.get_size() == 0);
     assert(a.growth_policy() == XGrowPolicy::Explicit);
@@ -252,7 +252,7 @@ void std_swap_matches_member_swap() {
     check_registry_identity(taken, 32);
 
     // The moved-from source never inherits the empty target's own state.
-    XBuffer target;
+    XUntypedBuffer target;
     target.set_growth_policy(XGrowPolicy::Automatic);
     auto source = load(51);
     source.set_growth_policy(XGrowPolicy::Explicit);
@@ -261,15 +261,15 @@ void std_swap_matches_member_swap() {
     source.set_growth_policy(XGrowPolicy::Explicit);
     source = std::move(target);
     assert(target.growth_policy() == XGrowPolicy::Explicit && target.get_address() == nullptr);
-    XBuffer automatic;
+    XUntypedBuffer automatic;
     automatic.set_growth_policy(XGrowPolicy::Automatic);
-    XBuffer plain(std::move(automatic));
+    XUntypedBuffer plain(std::move(automatic));
     assert(plain.growth_policy() == XGrowPolicy::Automatic);
     assert(automatic.growth_policy() == XGrowPolicy::Explicit);
 }
 
 void many_owners_and_reused_addresses() {
-    std::vector<XBuffer> buffers;
+    std::vector<XUntypedBuffer> buffers;
     buffers.reserve(1000);
     for (unsigned i = 0; i < 1000; ++i) buffers.push_back(make_buffer(i));
     for (unsigned i = 0; i < 1000; ++i) {
@@ -288,7 +288,7 @@ void many_owners_and_reused_addresses() {
         auto alloc = owner.allocator<std::int64_t>();
         auto* p = alloc.allocate(1);
         *p = i + 5;
-        XBuffer moved(std::move(owner));
+        XUntypedBuffer moved(std::move(owner));
         assert(*p == i + 5 && moved.root<RegistryRoot>().value == i);
         assert(XBufferCore::owner_from_arena_noexcept(alloc.arena()) == &moved);
         alloc.deallocate(p, 1);

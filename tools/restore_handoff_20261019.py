@@ -27,7 +27,7 @@ def main():
     parser.add_argument('--out', type=Path, help='Fresh directory, or an already complete restored directory')
     options = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    archive = root / 'handoff/XOffset-continuation-20261019-v1.zip'
+    archive = root / 'handoff/XBuffer-continuation-20261019-v1.zip'
     if digest(archive)['sha256'] != EXPECTED:
         raise ValueError('Frozen handoff ZIP checksum differs')
     output = (options.out or root / 'handoff/continuation-20261019-v1').resolve()

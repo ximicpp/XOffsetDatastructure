@@ -12,7 +12,7 @@
 // and every skipped byte is a free block's body. (A run at the image tail is
 // covered by test_wire_hole_zeroing's declared-size claim, which is
 // re-emitted with its tail skipped.)
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 // The smallest free block whose body free-run emission skips.
 constexpr std::uint32_t kMinBlock = xo::detail::wire_free_run_min_block;
@@ -36,17 +36,17 @@ struct Root {
     xo::XVector<Blob> blobs;
 };
 } // namespace fr
-XOFFSET_RECORD_DERIVED(fr::Blob, (), data)
-XOFFSET_RECORD_DERIVED(fr::Root, (), blobs)
+XBUFFER_RECORD_DERIVED(fr::Blob, (), data)
+XBUFFER_RECORD_DERIVED(fr::Root, (), blobs)
 
-XOFFSET_REGISTER_SCHEMA_NAME(fr::Root, "test.free_run_emission.root")
-namespace XOffsetDatastructure {
+XBUFFER_REGISTER_SCHEMA_NAME(fr::Root, "test.free_run_emission.root")
+namespace xbuffer {
 template<> struct wire_record_layout<fr::Blob> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<fr::Root> { static constexpr bool ordinary_members = true; };
 }
 
 namespace {
-using Buffer = xo::TypedXBuffer<fr::Root>;
+using Buffer = xo::XBuffer<fr::Root>;
 struct Hole { std::uint32_t offset, bytes; };
 
 [[noreturn]] void fail(const std::string& message) {
@@ -68,7 +68,7 @@ void release(Buffer& b, std::vector<std::size_t> indices) {
 // Blocks of `sizes` bytes, allocated back to back after the outer vector,
 // then a live barrier block; frees the blocks whose index is in `freed`.
 Buffer make(const std::vector<std::size_t>& sizes, const std::vector<std::size_t>& freed) {
-    auto b = Buffer::create(1u << 16, xo::XBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
+    auto b = Buffer::create(1u << 16, xo::XUntypedBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = b.plain_root();
     r.blobs.reserve(sizes.size() + 1);
     for (auto bytes : sizes) {

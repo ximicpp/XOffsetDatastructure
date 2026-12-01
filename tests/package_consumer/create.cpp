@@ -1,8 +1,8 @@
 #include "consumer.hpp"
 namespace { std::unique_ptr<Owner> static_owner; }
 Owner make_owner(const Pool& pool) {
-#ifdef XOFFSET_CONSUMER_FULL
-    auto owner = Owner::create(4096, XBuffer::maximum_capacity(capacity)
+#ifdef XBUFFER_CONSUMER_FULL
+    auto owner = Owner::create(4096, XUntypedBuffer::maximum_capacity(capacity)
         .with_growth(XGrowPolicy::Automatic).with_pool(pool));
     owner.plain_root().marker = 0x12345678;
 #else

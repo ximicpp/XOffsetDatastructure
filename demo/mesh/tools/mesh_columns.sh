@@ -27,8 +27,8 @@ available() {
     esac
 }
 
-COMMON="-G Ninja -DCMAKE_BUILD_TYPE=Release -DXOFFSET_BUILD_MESH_DEMO=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF"
-PEER="-DXMESH_PEER_ONLY=ON -DXOFFSET_CXX_STANDARD=20"
+COMMON="-G Ninja -DCMAKE_BUILD_TYPE=Release -DXBUFFER_BUILD_MESH_DEMO=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF"
+PEER="-DXMESH_PEER_ONLY=ON -DXBUFFER_CXX_STANDARD=20"
 TC=$REPO/cmake/toolchains
 
 # cmake_args COLUMN: configure arguments of a device column.
@@ -40,7 +40,7 @@ cmake_args() {
         windows-mingw) echo "-DCMAKE_TOOLCHAIN_FILE=$TC/mingw-w64-x86_64.cmake" ;;
         windows-msvc) echo "-DCMAKE_TOOLCHAIN_FILE=$TC/msvc-wine-x86_64.cmake" ;;
         windows-clang-cl) echo "-DCMAKE_TOOLCHAIN_FILE=$TC/clang-cl-x86_64.cmake" ;;
-        android-arm64) echo "-DCMAKE_TOOLCHAIN_FILE=$TC/android-arm64.cmake -DANDROID_NDK=$NDK -DXOFFSET_ANDROID_QEMU=ON" ;;
+        android-arm64) echo "-DCMAKE_TOOLCHAIN_FILE=$TC/android-arm64.cmake -DANDROID_NDK=$NDK -DXBUFFER_ANDROID_QEMU=ON" ;;
         android-x64) echo "-DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_EXE_LINKER_FLAGS=-static" ;;
     esac
 }

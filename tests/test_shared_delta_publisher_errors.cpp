@@ -1,12 +1,12 @@
-// The shared-delta publisher's checks (xoffset_shared_publisher.hpp): the
+// The shared-delta publisher's checks (xbuffer_shared_publisher.hpp): the
 // two every build has (a tick that does not grow, publish after the tick's
-// first message) and those of XOFFSET_SYNC_CHECKS builds (a slot the
+// first message) and those of XBUFFER_SYNC_CHECKS builds (a slot the
 // connection does not hold or that another entity holds, a slot twice in a
 // message, a slot left twice, a message used across ticks, a leave or release
 // of a unit nobody holds, a holder that missed a change body: contract 2).
 // Each throws XException(invalid_state) and the next case starts afresh.
-#define XOFFSET_SYNC_CHECKS 1
-#include "xoffset_shared_publisher.hpp"
+#define XBUFFER_SYNC_CHECKS 1
+#include "xbuffer_shared_publisher.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -18,13 +18,13 @@ namespace pe {
 struct Root { std::int64_t tick{}; };
 struct Unit { std::int32_t hp{}; std::int32_t x{}; };
 } // namespace pe
-XOFFSET_RECORD(pe::Root, tick)
-XOFFSET_RECORD(pe::Unit, hp, x)
+XBUFFER_RECORD(pe::Root, tick)
+XBUFFER_RECORD(pe::Unit, hp, x)
 
 namespace {
 using namespace pe;
-namespace xs = XOffsetDatastructure::xsync;
-using XErrc = XOffsetDatastructure::XErrc;
+namespace xs = xbuffer::xsync;
+using XErrc = xbuffer::XErrc;
 using Conn = xs::XSyncConn<xs::XSyncFreeSlots<1, 8>>;
 using Msg = xs::XSyncMessage<Conn>;
 using Table = xs::XSyncDirtyTable<1, Unit, 64, 64>;
@@ -63,7 +63,7 @@ void expect_throw(const char* what, const std::function<void(Setup&)>& f) {
     Setup s;
     try {
         f(s);
-    } catch (const XOffsetDatastructure::XException& e) {
+    } catch (const xbuffer::XException& e) {
         if (e.code() != XErrc::invalid_state) { std::fprintf(stderr, "FAIL %s: wrong code (%s)\n", what, e.what()); ++failures; }
         return;
     } catch (const std::exception& e) {

@@ -55,7 +55,7 @@ REPO=$(cd "$HERE/../.." && pwd)
 CMD=${1:-all}
 export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
 XO_WORK=${XO_WORK:-$HOME/xo-device}
-VERSION=$(tr -d ' \r\n' < "$REPO/XOFFSET_VERSION")
+VERSION=$(tr -d ' \r\n' < "$REPO/XBUFFER_VERSION")
 SHA=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)
 SHA7=$(printf '%s' "$SHA" | cut -c1-7)
 W=$XO_WORK/$VERSION-$SHA7
@@ -227,11 +227,11 @@ cmd_build() {
     [ "${XO_STATIC:-0}" = 1 ] && st="-DCMAKE_EXE_LINKER_FLAGS=-static"
     rm -rf "$B"
     # shellcheck disable=SC2086
-    cmake -S "$W/src" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 \
+    cmake -S "$W/src" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=20 \
         -DCMAKE_TOOLCHAIN_FILE="$W/src/cmake/toolchains/android-arm64.cmake" -DANDROID_NDK="$ANDROID_NDK" \
         -DCMAKE_CROSSCOMPILING_EMULATOR="$W/src/tools/device/adb_run.sh" -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
-        -DXOFFSET_BUILD_DEMOS=ON -DMAPDEMO_CLIENT_ONLY=ON -DMAPDEMO_ZSTD_URL="$W/zstd-1.5.7.tar.gz" $st \
-        -DXOFFSET_PHONE_PROGRAMS=ON $fb \
+        -DXBUFFER_BUILD_DEMOS=ON -DMAPDEMO_CLIENT_ONLY=ON -DMAPDEMO_ZSTD_URL="$W/zstd-1.5.7.tar.gz" $st \
+        -DXBUFFER_PHONE_PROGRAMS=ON $fb \
         > "$L/android_configure.log" 2>&1 || die "Android configure failed ($L/android_configure.log)"
     cmake --build "$B" --parallel "$JOBS" > "$L/android_build.log" 2>&1 || die "Android build failed ($L/android_build.log)"
     # tests whose command is cmake (compile-fail tests) need the NDK: they run here, not on the phone
@@ -242,7 +242,7 @@ cmd_build() {
     srv_start; srv_cmake
     vm "export PATH=$W/cmake-tool/root/bin:\$PATH; rm -rf $W/srv $W/ref-corpus;
         cmake -S $W/src -B $W/srv -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DMAPDEMO_ZSTD_URL=$W/zstd-1.5.7.tar.gz \
-            -DXOFFSET_BUILD_DEMOS=ON -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF \
+            -DXBUFFER_BUILD_DEMOS=ON -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF \
         && cmake --build $W/srv -j $JOBS --target mapdemo_a mapdemo_b mapdemo_selftest test_cross_compiler_wire \
         && $W/srv/bin/Release/test_cross_compiler_wire --write $W/ref-corpus" > "$L/srv_build.log" 2>&1 \
         || die "server build failed ($L/srv_build.log)"

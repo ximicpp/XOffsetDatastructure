@@ -1,4 +1,4 @@
-// Add-only type evolution (xoffset_schema_family.hpp, docs/SCHEMA_EVOLUTION.md
+// Add-only type evolution (xbuffer_schema_family.hpp, docs/SCHEMA_EVOLUTION.md
 // section 9) over three versions of one type tree
 // (schema_family/player_versions.hpp): v2 adds fields from v1's spare bytes
 // and gives v1's kept list its record type, v3 adds more from v2's.
@@ -21,13 +21,13 @@
 //     accepts the family too.
 // Field lists, so every build runs it; no try/catch: also built without
 // exceptions (then without the server side, which needs them).
-#define XOFFSET_FORCE_FULL_CHECK 0
+#define XBUFFER_FORCE_FULL_CHECK 0
 #include "schema_family/player_versions.hpp"
-#include "../xoffset_handshake.hpp"
-#include "../xoffset_receiver.hpp"
-#define TEST_SERVER_SIDE (XOFFSET_SCHEMA_REFLECTION && !XOFFSET_NO_EXCEPTIONS)
+#include "../xbuffer_handshake.hpp"
+#include "../xbuffer_receiver.hpp"
+#define TEST_SERVER_SIDE (XBUFFER_SCHEMA_REFLECTION && !XBUFFER_NO_EXCEPTIONS)
 #if TEST_SERVER_SIDE
-#include "../xoffset_schema_freeze.hpp"
+#include "../xbuffer_schema_freeze.hpp"
 #endif
 
 #include <array>
@@ -38,7 +38,7 @@
 #include <string_view>
 #include <vector>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 int failures = 0;
@@ -55,8 +55,8 @@ int failures = 0;
 namespace other {
 struct Player { std::uint64_t uid{}; std::int32_t gold{}; std::int32_t gems{}; XString nick; };
 } // namespace other
-XOFFSET_RECORD(other::Player, uid, gold, gems, nick)
-XOFFSET_REGISTER_SCHEMA_NAME(other::Player, "test.family.Player")
+XBUFFER_RECORD(other::Player, uid, gold, gems, nick)
+XBUFFER_REGISTER_SCHEMA_NAME(other::Player, "test.family.Player")
 
 // Nested / array / container-element padding inside XSpare bytes.
 namespace spare_pad {
@@ -77,19 +77,19 @@ struct BaseList { std::uint32_t id{}; XVector<XSpare<8>> items; };
 struct BadList { std::uint32_t id{}; XVector<InternalPad> items; };
 struct GoodList { std::uint32_t id{}; XVector<CleanSub> items; };
 } // namespace spare_pad
-XOFFSET_RECORD(spare_pad::InternalPad, tag, val)
-XOFFSET_RECORD(spare_pad::TailPad, val, tag)
-XOFFSET_RECORD(spare_pad::CleanSub, tag, pad, val)
-XOFFSET_RECORD(spare_pad::Base8, id, spare)
-XOFFSET_RECORD(spare_pad::BadInternal, id, sub)
-XOFFSET_RECORD(spare_pad::BadTail, id, sub)
-XOFFSET_RECORD(spare_pad::GoodClean, id, sub)
-XOFFSET_RECORD(spare_pad::Base16, id, spare)
-XOFFSET_RECORD(spare_pad::BadArray, id, subs)
-XOFFSET_RECORD(spare_pad::GoodArray, id, subs)
-XOFFSET_RECORD(spare_pad::BaseList, id, items)
-XOFFSET_RECORD(spare_pad::BadList, id, items)
-XOFFSET_RECORD(spare_pad::GoodList, id, items)
+XBUFFER_RECORD(spare_pad::InternalPad, tag, val)
+XBUFFER_RECORD(spare_pad::TailPad, val, tag)
+XBUFFER_RECORD(spare_pad::CleanSub, tag, pad, val)
+XBUFFER_RECORD(spare_pad::Base8, id, spare)
+XBUFFER_RECORD(spare_pad::BadInternal, id, sub)
+XBUFFER_RECORD(spare_pad::BadTail, id, sub)
+XBUFFER_RECORD(spare_pad::GoodClean, id, sub)
+XBUFFER_RECORD(spare_pad::Base16, id, spare)
+XBUFFER_RECORD(spare_pad::BadArray, id, subs)
+XBUFFER_RECORD(spare_pad::GoodArray, id, subs)
+XBUFFER_RECORD(spare_pad::BaseList, id, items)
+XBUFFER_RECORD(spare_pad::BadList, id, items)
+XBUFFER_RECORD(spare_pad::GoodList, id, items)
 
 static_assert(!schema_family_successor_v<spare_pad::BadInternal, spare_pad::Base8>);
 static_assert(detail::family::error_v<spare_pad::Base8, spare_pad::BadInternal> == detail::family::Error::spare_to_padding);
@@ -152,7 +152,7 @@ template <> constexpr int version_of<V1> = 1;
 template <> constexpr int version_of<V2> = 2;
 template <> constexpr int version_of<V3> = 3;
 
-XBuffer::MaximumCapacity cap() { return XBuffer::maximum_capacity(1u << 22).with_growth(XGrowPolicy::Automatic); }
+XUntypedBuffer::MaximumCapacity cap() { return XUntypedBuffer::maximum_capacity(1u << 22).with_growth(XGrowPolicy::Automatic); }
 
 std::string nick_of(std::uint32_t seed) {
     return seed % 2 ? "nick-" + std::to_string(seed) : "a nickname long enough for the heap #" + std::to_string(seed);
@@ -234,8 +234,8 @@ bool check(const P& p, std::uint32_t seed, int writer) {
 }
 
 template <class P>
-TypedXBuffer<P> make(std::uint32_t seed) {
-    auto b = TypedXBuffer<P>::create(4096, cap());
+XBuffer<P> make(std::uint32_t seed) {
+    auto b = XBuffer<P>::create(4096, cap());
     fill(b.plain_root(), seed);
     return b;
 }
@@ -252,13 +252,13 @@ void whole_wires_pair() {
             wires.push_back(src.save_verified(XSaveOptions{e}));
         wires.push_back(src.save_compact());
         for (const auto& wire : wires) {
-            auto full = TypedXBuffer<R>::try_load_verified(wire, cap());
+            auto full = XBuffer<R>::try_load_verified(wire, cap());
             CHECK(full.has_value());
             if (full) CHECK(check(full->plain_root(), seed, version_of<W>));
             auto admitted = peer.load<R>(wire);
             CHECK(admitted.has_value());
             if (admitted) CHECK(check(admitted->template root<R>(), seed, version_of<W>));
-            auto typed = TypedXBuffer<R>::create(4096, cap());
+            auto typed = XBuffer<R>::create(4096, cap());
             CHECK(peer.reload(typed, wire));
             CHECK(check(typed.plain_root(), seed, version_of<W>));
         }
@@ -324,7 +324,7 @@ template <class Old, class New>
 void older_edits_and_resends() {
     const std::uint32_t seed = 5;
     auto src = make<New>(seed);
-    auto old = TypedXBuffer<Old>::load_verified(src.save_verified(), cap());
+    auto old = XBuffer<Old>::load_verified(src.save_verified(), cap());
     for (std::uint32_t round = 1; round <= 3; ++round) {
         edit_common(old.plain_root(), round);
         std::vector<std::string> sends = {old.save_verified(), old.save_compact()};
@@ -333,7 +333,7 @@ void older_edits_and_resends() {
             sends.push_back(old.save_verified());
         }
         for (const auto& wire : sends) {
-            auto back = TypedXBuffer<New>::try_load_verified(wire, cap());
+            auto back = XBuffer<New>::try_load_verified(wire, cap());
             CHECK(back.has_value());
             if (!back) continue;
             CHECK(edited_keeps_newer(back->plain_root(), seed, round));
@@ -349,11 +349,11 @@ template <class A, class B>
 void deltas_pair() {
     const std::uint32_t seed = 9;
     const std::string wire = make<V3>(seed).save_verified();
-    auto a = TypedXBuffer<A>::load_verified(wire, cap());
-    auto b = TypedXBuffer<B>::load_verified(wire, cap());
+    auto a = XBuffer<A>::load_verified(wire, cap());
+    auto b = XBuffer<B>::load_verified(wire, cap());
     XDeltaBaseline ba(77), bb(77);   // one stream id: the same delta bytes
-    TypedXBuffer<B> rx_b(4096, cap());   // receives A's deltas
-    TypedXBuffer<A> rx_a(4096, cap());   // receives B's deltas
+    XBuffer<B> rx_b(4096, cap());   // receives A's deltas
+    XBuffer<A> rx_a(4096, cap());   // receives B's deltas
     XDeltaCursor ca, cb;
     std::string da, db;
     for (std::uint32_t round = 0; round <= 4; ++round) {
@@ -378,20 +378,20 @@ template <class Old, class New>
 void saved_images() {
     // An older save, loaded by the newer version: its fields read 0.
     const std::string old_save = make<Old>(11).save_compact();
-    auto loaded = TypedXBuffer<New>::try_load_verified(old_save, cap());
+    auto loaded = XBuffer<New>::try_load_verified(old_save, cap());
     CHECK(loaded.has_value());
     if (loaded) CHECK(check(loaded->plain_root(), 11, version_of<Old>));
 
     // A newer save, edited and saved again by the older version, then
     // loaded by the newer one: its fields are there.
     const std::string new_save = make<New>(12).save_compact();
-    auto by_old = TypedXBuffer<Old>::try_load_verified(new_save, cap());
+    auto by_old = XBuffer<Old>::try_load_verified(new_save, cap());
     CHECK(by_old.has_value());
     if (!by_old) return;
     CHECK(check(by_old->plain_root(), 12, version_of<Old>));
     edit_common(by_old->plain_root(), 1);
     const std::string again = by_old->save_compact();
-    auto back = TypedXBuffer<New>::try_load_verified(again, cap());
+    auto back = XBuffer<New>::try_load_verified(again, cap());
     CHECK(back.has_value());
     if (back) CHECK(edited_keeps_newer(back->plain_root(), 12, 1));
 }
@@ -413,7 +413,7 @@ XSchemaVerdict verdict() {
 void handshake() {
     // The hello lists the earlier versions of the family as known entries.
     const std::string hello = make_schema_hello<V3>("v3");
-    auto h = TypedXBuffer<XSchemaHello>::load_verified(hello, XBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
+    auto h = XBuffer<XSchemaHello>::load_verified(hello, XUntypedBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
     const auto& m = h.plain_root();
     CHECK(m.entries.size() == 3);
     if (m.entries.size() == 3) {
@@ -423,7 +423,7 @@ void handshake() {
         for (const auto& e : m.entries)
             CHECK(e.root_type_id == wire_root_type_id_v<V1>() && e.schema_hash == wire_schema_hash_v<V1>());
     }
-    CHECK(TypedXBuffer<XSchemaHello>::load_verified(make_schema_hello<V1>("v1")).plain_root().entries.size() == 1);
+    CHECK(XBuffer<XSchemaHello>::load_verified(make_schema_hello<V1>("v1")).plain_root().entries.size() == 1);
 
     // Earlier and later versions accept each other.
     CHECK((verdict<V1, V3>() == XSchemaVerdict::same));

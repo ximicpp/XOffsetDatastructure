@@ -16,15 +16,15 @@ SPEC.loader.exec_module(MODULE)
 
 
 def write_version(source, full):
-    """XOFFSET_VERSION and the xoffset_version.hpp that agrees with it (CMake configure checks both)."""
-    (source / "XOFFSET_VERSION").write_text(full + "\n", encoding="utf-8", newline="\n")
+    """XBUFFER_VERSION and the xbuffer_version.hpp that agrees with it (CMake configure checks both)."""
+    (source / "XBUFFER_VERSION").write_text(full + "\n", encoding="utf-8", newline="\n")
     major, minor, patch, kind, number = MODULE.VERSION_PATTERN.fullmatch(full).groups()
     code = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4}[kind] * 1000000 + int(number) if kind else 9000000
-    (source / "xoffset_version.hpp").write_text(
-        "#define XOFFSET_VERSION_MAJOR " + major + "\n#define XOFFSET_VERSION_MINOR " + minor +
-        "\n#define XOFFSET_VERSION_PATCH " + patch + '\n#define XOFFSET_VERSION_PRERELEASE "' +
-        (kind + "." + number if kind else "") + '"\n#define XOFFSET_VERSION_STRING "' + full +
-        '"\n#define XOFFSET_DETAIL_VERSION_PRERELEASE_CODE ' + str(code) + "\n", encoding="utf-8", newline="\n")
+    (source / "xbuffer_version.hpp").write_text(
+        "#define XBUFFER_VERSION_MAJOR " + major + "\n#define XBUFFER_VERSION_MINOR " + minor +
+        "\n#define XBUFFER_VERSION_PATCH " + patch + '\n#define XBUFFER_VERSION_PRERELEASE "' +
+        (kind + "." + number if kind else "") + '"\n#define XBUFFER_VERSION_STRING "' + full +
+        '"\n#define XBUFFER_DETAIL_VERSION_PRERELEASE_CODE ' + str(code) + "\n", encoding="utf-8", newline="\n")
 
 
 class PackageAuditTests(unittest.TestCase):
@@ -41,35 +41,35 @@ class PackageAuditTests(unittest.TestCase):
         (self.source / "CHANGELOG.md").write_text("alpha release notes\n", encoding="utf-8", newline="\n")
         (self.source / "docs/ALPHA_COMPATIBILITY.md").write_text("no cross-release compatibility promise\n", encoding="utf-8", newline="\n")
         self.project = Path(__file__).resolve().parents[2]
-        for name in ("XOffsetVersion.cmake", "XOffsetDatastructureConfigVersion.cmake.in",
-                     "XOffsetDatastructureConfig.cmake.in"):
+        for name in ("XBufferVersion.cmake", "XBufferConfigVersion.cmake.in",
+                     "XBufferConfig.cmake.in"):
             shutil.copy2(self.project / "cmake" / name, self.source / "cmake" / name)
         (self.source / "LICENSE").write_text("test license")
-        (self.source / "xoffset_virtual_memory.hpp").write_text("test header")
-        (self.source / "xoffset_slot_storage.hpp").write_text("test slot header")
-        (self.source / "xoffset_error.hpp").write_text("test error header")
-        (self.source / "xoffset_config.hpp").write_text("test config header")
+        (self.source / "xbuffer_virtual_memory.hpp").write_text("test header")
+        (self.source / "xbuffer_slot_storage.hpp").write_text("test slot header")
+        (self.source / "xbuffer_error.hpp").write_text("test error header")
+        (self.source / "xbuffer_config.hpp").write_text("test config header")
         self.version = MODULE.read_version(self.source)
         config = "\n".join("set(" + name + " " + value + ")" for name, value in
                            MODULE.version_config_assertions(self.version).items()) + "\n"
         producer = self.source.parent / "producer-build"
         producer.mkdir()
-        (producer / "XOffsetDatastructureConfig.cmake").write_text(config, encoding="utf-8", newline="\n")
-        files = {"include/xoffset_virtual_memory.hpp": "test header",
-                 "include/xoffset_slot_storage.hpp": "test slot header",
-                 "include/xoffset_error.hpp": "test error header",
-                 "include/xoffset_config.hpp": "test config header",
-                 "include/xoffset_version.hpp": (self.source / "xoffset_version.hpp").read_text(encoding="utf-8"),
-                 "share/XOffsetDatastructure/licenses/LICENSE": "test license",
-                 "share/XOffsetDatastructure/VERSION": (self.source / "XOFFSET_VERSION").read_text(encoding="utf-8"),
-                 "share/XOffsetDatastructure/CHANGELOG.md": (self.source / "CHANGELOG.md").read_text(encoding="utf-8"),
-                 "share/XOffsetDatastructure/ALPHA_COMPATIBILITY.md": (self.source / "docs/ALPHA_COMPATIBILITY.md").read_text(encoding="utf-8"),
-                 "lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake": config,
-                 "lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfigVersion.cmake":
+        (producer / "XBufferConfig.cmake").write_text(config, encoding="utf-8", newline="\n")
+        files = {"include/xbuffer_virtual_memory.hpp": "test header",
+                 "include/xbuffer_slot_storage.hpp": "test slot header",
+                 "include/xbuffer_error.hpp": "test error header",
+                 "include/xbuffer_config.hpp": "test config header",
+                 "include/xbuffer_version.hpp": (self.source / "xbuffer_version.hpp").read_text(encoding="utf-8"),
+                 "share/XBuffer/licenses/LICENSE": "test license",
+                 "share/XBuffer/VERSION": (self.source / "XBUFFER_VERSION").read_text(encoding="utf-8"),
+                 "share/XBuffer/CHANGELOG.md": (self.source / "CHANGELOG.md").read_text(encoding="utf-8"),
+                 "share/XBuffer/ALPHA_COMPATIBILITY.md": (self.source / "docs/ALPHA_COMPATIBILITY.md").read_text(encoding="utf-8"),
+                 "lib/cmake/XBuffer/XBufferConfig.cmake": config,
+                 "lib/cmake/XBuffer/XBufferConfigVersion.cmake":
                      MODULE.render_version_config(
-                         (self.source / "cmake/XOffsetDatastructureConfigVersion.cmake.in").read_text(encoding="utf-8"),
+                         (self.source / "cmake/XBufferConfigVersion.cmake.in").read_text(encoding="utf-8"),
                          self.version),
-                 "lib/cmake/XOffsetDatastructure/XOffsetTargets.cmake": 'INTERFACE_INCLUDE_DIRECTORIES "${_IMPORT_PREFIX}/include"'}
+                 "lib/cmake/XBuffer/XBufferTargets.cmake": 'INTERFACE_INCLUDE_DIRECTORIES "${_IMPORT_PREFIX}/include"'}
         for name, content in files.items():
             path = self.prefix / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,7 +86,7 @@ class PackageAuditTests(unittest.TestCase):
     def test_required_release_metadata_is_exact(self):
         for name in ("VERSION", "CHANGELOG.md", "ALPHA_COMPATIBILITY.md"):
             with self.subTest(name=name):
-                path = self.prefix / "share/XOffsetDatastructure" / name
+                path = self.prefix / "share/XBuffer" / name
                 original = path.read_bytes()
                 path.write_text("changed", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Missing or changed"):
@@ -97,9 +97,9 @@ class PackageAuditTests(unittest.TestCase):
                 path.write_bytes(original)
 
     def test_config_and_configversion_tampering_rejected(self):
-        directory = self.prefix / "lib/cmake/XOffsetDatastructure"
-        for name, before, after in (("XOffsetDatastructureConfig.cmake", "alpha.1", "alpha.2"),
-                                    ("XOffsetDatastructureConfigVersion.cmake", "PACKAGE_VERSION_COMPATIBLE FALSE", "PACKAGE_VERSION_COMPATIBLE TRUE")):
+        directory = self.prefix / "lib/cmake/XBuffer"
+        for name, before, after in (("XBufferConfig.cmake", "alpha.1", "alpha.2"),
+                                    ("XBufferConfigVersion.cmake", "PACKAGE_VERSION_COMPATIBLE FALSE", "PACKAGE_VERSION_COMPATIBLE TRUE")):
             with self.subTest(name=name):
                 path = directory / name
                 original = path.read_bytes()
@@ -109,8 +109,8 @@ class PackageAuditTests(unittest.TestCase):
                 path.write_bytes(original)
 
     def test_version_metadata_mismatch_in_configured_and_installed_copy_rejected(self):
-        for path in (self.prefix / "lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake",
-                     self.source.parent / "producer-build/XOffsetDatastructureConfig.cmake"):
+        for path in (self.prefix / "lib/cmake/XBuffer/XBufferConfig.cmake",
+                     self.source.parent / "producer-build/XBufferConfig.cmake"):
             path.write_text(path.read_text(encoding="utf-8").replace("alpha.1", "alpha.2"), encoding="utf-8", newline="\n")
         with self.assertRaisesRegex(ValueError, "metadata differs from VERSION"):
             self.audit()
@@ -123,25 +123,25 @@ class PackageAuditTests(unittest.TestCase):
         package.mkdir()
         generation = self.root / "generate.cmake"
         generation.write_text('include(CMakePackageConfigHelpers)\n'
-            'include("' + (self.source / "cmake/XOffsetVersion.cmake").as_posix() + '")\n'
-            'set(XOFFSET_HAS_FULL OFF)\n'
-            'configure_package_config_file("' + (self.source / "cmake/XOffsetDatastructureConfig.cmake.in").as_posix() + '" "' + (package / "XOffsetDatastructureConfig.cmake").as_posix() + '" INSTALL_DESTINATION lib/cmake/XOffsetDatastructure)\n'
-            'configure_file("' + (self.source / "cmake/XOffsetDatastructureConfigVersion.cmake.in").as_posix() + '" "' + (package / "XOffsetDatastructureConfigVersion.cmake").as_posix() + '" @ONLY NEWLINE_STYLE LF)\n', encoding="utf-8")
+            'include("' + (self.source / "cmake/XBufferVersion.cmake").as_posix() + '")\n'
+            'set(XBUFFER_HAS_FULL OFF)\n'
+            'configure_package_config_file("' + (self.source / "cmake/XBufferConfig.cmake.in").as_posix() + '" "' + (package / "XBufferConfig.cmake").as_posix() + '" INSTALL_DESTINATION lib/cmake/XBuffer)\n'
+            'configure_file("' + (self.source / "cmake/XBufferConfigVersion.cmake.in").as_posix() + '" "' + (package / "XBufferConfigVersion.cmake").as_posix() + '" @ONLY NEWLINE_STYLE LF)\n', encoding="utf-8")
         generated = subprocess.run(["cmake", "-P", str(generation)], capture_output=True, text=True)
         self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
-        (package / "XOffsetTargets.cmake").write_text("# No targets required for metadata lookup\n", encoding="utf-8")
+        (package / "XBufferTargets.cmake").write_text("# No targets required for metadata lookup\n", encoding="utf-8")
         consumer = self.root / "version-consumer"
         consumer.mkdir()
         (consumer / "FindThreads.cmake").write_text("set(Threads_FOUND TRUE)\n", encoding="utf-8")
         content = MODULE.version_probe_source(self.version).replace("LANGUAGES CXX", "LANGUAGES NONE")
-        content = content.replace("find_package(XOffset", 'list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")\nfind_package(XOffset')
+        content = content.replace("find_package(XBuffer", 'list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")\nfind_package(XBuffer')
         (consumer / "CMakeLists.txt").write_text(content, encoding="utf-8")
         requests = ("", "0.1.0", "999.0.0", "0.1.0;EXACT", "0.1.0...<999.0.0")
         for index, request in enumerate(requests):
             with self.subTest(request=request):
                 run = subprocess.run(["cmake", "-S", str(consumer), "-B", str(self.root / ("request-" + str(index))),
-                    "-DXOFFSET_COMPONENT=storage", "-DXOffsetDatastructure_DIR=" + str(package),
-                    "-DXOFFSET_VERSION_REQUEST=" + request], capture_output=True, text=True)
+                    "-DXBUFFER_COMPONENT=storage", "-DXBuffer_DIR=" + str(package),
+                    "-DXBUFFER_VERSION_REQUEST=" + request], capture_output=True, text=True)
                 output = run.stdout + run.stderr
                 if request:
                     self.assertNotEqual(run.returncode, 0, output)
@@ -149,7 +149,7 @@ class PackageAuditTests(unittest.TestCase):
                     self.assertIn(self.version["full"], output)
                 else:
                     self.assertEqual(run.returncode, 0, output)
-                    self.assertIn("XOFFSET_FULL_VERSION=" + self.version["full"], output)
+                    self.assertIn("XBUFFER_FULL_VERSION=" + self.version["full"], output)
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake required for real package discovery semantics")
     def test_cmake_stable_release_same_major_version_semantics(self):
@@ -168,33 +168,33 @@ class PackageAuditTests(unittest.TestCase):
                 package.mkdir()
                 generation = self.root / ("generate-" + installed + ".cmake")
                 generation.write_text('include(CMakePackageConfigHelpers)\n'
-                    'include("' + (self.source / "cmake/XOffsetVersion.cmake").as_posix() + '")\n'
-                    'set(XOFFSET_HAS_FULL OFF)\n'
-                    'configure_package_config_file("' + (self.source / "cmake/XOffsetDatastructureConfig.cmake.in").as_posix() + '" "' + (package / "XOffsetDatastructureConfig.cmake").as_posix() + '" INSTALL_DESTINATION lib/cmake/XOffsetDatastructure)\n'
-                    'configure_file("' + (self.source / "cmake/XOffsetDatastructureConfigVersion.cmake.in").as_posix() + '" "' + (package / "XOffsetDatastructureConfigVersion.cmake").as_posix() + '" @ONLY NEWLINE_STYLE LF)\n', encoding="utf-8")
+                    'include("' + (self.source / "cmake/XBufferVersion.cmake").as_posix() + '")\n'
+                    'set(XBUFFER_HAS_FULL OFF)\n'
+                    'configure_package_config_file("' + (self.source / "cmake/XBufferConfig.cmake.in").as_posix() + '" "' + (package / "XBufferConfig.cmake").as_posix() + '" INSTALL_DESTINATION lib/cmake/XBuffer)\n'
+                    'configure_file("' + (self.source / "cmake/XBufferConfigVersion.cmake.in").as_posix() + '" "' + (package / "XBufferConfigVersion.cmake").as_posix() + '" @ONLY NEWLINE_STYLE LF)\n', encoding="utf-8")
                 generated = subprocess.run(["cmake", "-P", str(generation)], capture_output=True, text=True)
                 self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
                 rendered = MODULE.render_version_config(
-                    (self.source / "cmake/XOffsetDatastructureConfigVersion.cmake.in").read_text(encoding="utf-8"), ver)
-                self.assertEqual((package / "XOffsetDatastructureConfigVersion.cmake").read_text(encoding="utf-8"), rendered)
-                (package / "XOffsetTargets.cmake").write_text("# No targets required for metadata lookup\n", encoding="utf-8")
+                    (self.source / "cmake/XBufferConfigVersion.cmake.in").read_text(encoding="utf-8"), ver)
+                self.assertEqual((package / "XBufferConfigVersion.cmake").read_text(encoding="utf-8"), rendered)
+                (package / "XBufferTargets.cmake").write_text("# No targets required for metadata lookup\n", encoding="utf-8")
                 consumer = self.root / ("stable-consumer-" + installed)
                 consumer.mkdir()
                 (consumer / "FindThreads.cmake").write_text("set(Threads_FOUND TRUE)\n", encoding="utf-8")
                 content = MODULE.version_probe_source(ver).replace("LANGUAGES CXX", "LANGUAGES NONE")
-                content = content.replace("find_package(XOffset", 'list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")\nfind_package(XOffset')
+                content = content.replace("find_package(XBuffer", 'list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")\nfind_package(XBuffer')
                 (consumer / "CMakeLists.txt").write_text(content, encoding="utf-8")
                 for idx, req in enumerate(accepted):
                     run = subprocess.run(["cmake", "-S", str(consumer), "-B", str(self.root / f"s-acc-{installed}-{idx}"),
-                        "-DXOFFSET_COMPONENT=storage", "-DXOffsetDatastructure_DIR=" + str(package),
-                        "-DXOFFSET_VERSION_REQUEST=" + req], capture_output=True, text=True)
+                        "-DXBUFFER_COMPONENT=storage", "-DXBuffer_DIR=" + str(package),
+                        "-DXBUFFER_VERSION_REQUEST=" + req], capture_output=True, text=True)
                     output = run.stdout + run.stderr
                     self.assertEqual(run.returncode, 0, f"expected accept {installed} <- {req!r}:\n{output}")
-                    self.assertIn("XOFFSET_FULL_VERSION=" + installed, output)
+                    self.assertIn("XBUFFER_FULL_VERSION=" + installed, output)
                 for idx, req in enumerate(rejected):
                     run = subprocess.run(["cmake", "-S", str(consumer), "-B", str(self.root / f"s-rej-{installed}-{idx}"),
-                        "-DXOFFSET_COMPONENT=storage", "-DXOffsetDatastructure_DIR=" + str(package),
-                        "-DXOFFSET_VERSION_REQUEST=" + req], capture_output=True, text=True)
+                        "-DXBUFFER_COMPONENT=storage", "-DXBuffer_DIR=" + str(package),
+                        "-DXBUFFER_VERSION_REQUEST=" + req], capture_output=True, text=True)
                     output = run.stdout + run.stderr
                     self.assertNotEqual(run.returncode, 0, f"expected reject {installed} <- {req!r}:\n{output}")
                     self.assertIn("not accepted", output)
@@ -202,8 +202,8 @@ class PackageAuditTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cmake"), "CMake required for shared VERSION parser checks")
     def test_python_and_cmake_version_parsers_agree_and_reject_malformed_identifiers(self):
         script = self.root / "version.cmake"
-        script.write_text('include("' + (self.source / "cmake/XOffsetVersion.cmake").as_posix() + '")\n'
-                          'message(STATUS "${XOFFSET_VERSION_FULL}|${XOFFSET_VERSION_NUMERIC}|${XOFFSET_VERSION_PRERELEASE}")\n', encoding="utf-8")
+        script.write_text('include("' + (self.source / "cmake/XBufferVersion.cmake").as_posix() + '")\n'
+                          'message(STATUS "${XBUFFER_VERSION_FULL}|${XBUFFER_VERSION_NUMERIC}|${XBUFFER_VERSION_PRERELEASE}")\n', encoding="utf-8")
         valid = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
         self.assertIn("0.1.0-alpha.1|0.1.0|alpha.1", valid.stdout)
@@ -221,7 +221,7 @@ class PackageAuditTests(unittest.TestCase):
         for version in ("1.0", "1.0.0-", "1.0.0-gamma.1", "0.1.0-alpha", "00.1.0-alpha.1", "0.1.0-alpha.01",
                         "0.1.0-alpha.1\n0.1.0-alpha.2"):
             with self.subTest(version=version):
-                (self.source / "XOFFSET_VERSION").write_text(version, encoding="utf-8")
+                (self.source / "XBUFFER_VERSION").write_text(version, encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "at most one prerelease identifier"):
                     MODULE.read_version(self.source)
                 invalid = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True)
@@ -229,12 +229,12 @@ class PackageAuditTests(unittest.TestCase):
                 self.assertIn("VERSION must be", invalid.stdout + invalid.stderr)
 
     def test_missing_license_rejected(self):
-        (self.prefix / "share/XOffsetDatastructure/licenses/LICENSE").unlink()
+        (self.prefix / "share/XBuffer/licenses/LICENSE").unlink()
         with self.assertRaisesRegex(ValueError, "Missing or changed"):
             self.audit()
 
     def test_changed_header_rejected(self):
-        (self.prefix / "include/xoffset_virtual_memory.hpp").write_text("different")
+        (self.prefix / "include/xbuffer_virtual_memory.hpp").write_text("different")
         with self.assertRaisesRegex(ValueError, "Missing or changed"):
             self.audit()
 
@@ -244,7 +244,7 @@ class PackageAuditTests(unittest.TestCase):
             self.audit()
 
     def test_source_and_absolute_interface_leaks_rejected(self):
-        target = self.prefix / "lib/cmake/XOffsetDatastructure/XOffsetTargets.cmake"
+        target = self.prefix / "lib/cmake/XBuffer/XBufferTargets.cmake"
         for path in (str(self.source), "/opt/toolchain/lib", "C:/toolchain/include"):
             with self.subTest(path=path):
                 target.write_text('INTERFACE_INCLUDE_DIRECTORIES "' + path + '"')
@@ -284,7 +284,7 @@ class PackageAuditTests(unittest.TestCase):
     def test_changed_package_cannot_be_marked_complete(self):
         expected = MODULE.manifest(self.prefix)
         MODULE.require_unchanged(self.prefix, expected, "Relocated package")
-        (self.prefix / "include/xoffset_virtual_memory.hpp").write_text("changed after build")
+        (self.prefix / "include/xbuffer_virtual_memory.hpp").write_text("changed after build")
         with self.assertRaisesRegex(ValueError, "Relocated package changed"):
             MODULE.require_unchanged(self.prefix, expected, "Relocated package")
 

@@ -12,10 +12,10 @@
 #include <string>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct MapSetTest {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     MapSetTest(Allocator allocator) 
         : intSet(allocator),
@@ -29,8 +29,8 @@ struct MapSetTest {
     XMap<int, XString> intMap;
     XMap<XString, int> stringMap;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(MapSetTest, (), intSet, stringSet, intMap, stringMap)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(MapSetTest, (), intSet, stringSet, intMap, stringMap)
 #endif
 
 bool test_map_set_operations() {
@@ -39,7 +39,7 @@ bool test_map_set_operations() {
     
     // Fixed-schema buffers now carry allocator state plus frozen container
     // metadata, so this legacy map/set scenario needs a slightly larger arena.
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* obj = xbuf.make<MapSetTest>();
     
     // Test 1: Set insertion
@@ -113,7 +113,7 @@ bool test_map_set_operations() {
     // Test 8: Persistence
     std::cout << "Test 8: Persistence test... ";
     auto buffer = xbuf.get_buffer();
-    XBuffer loaded_buf(buffer.data(), buffer.size());
+    XUntypedBuffer loaded_buf(buffer.data(), buffer.size());
     auto& loaded_obj = loaded_buf.unsafe_root<MapSetTest>();
     assert(loaded_obj.intSet.size() == 50);
     assert(loaded_obj.intMap.size() == 20);
@@ -125,7 +125,7 @@ bool test_map_set_operations() {
     // a key equal to the last, below it, or in between takes the search.
     std::cout << "Test 9: Insert order model... ";
     {
-        XBuffer order_buf(1 << 20);
+        XUntypedBuffer order_buf(1 << 20);
         auto* o = order_buf.make<MapSetTest>();
         std::set<int> model_set;
         std::map<int, std::string> model_map;

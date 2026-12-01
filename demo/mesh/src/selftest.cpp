@@ -418,8 +418,8 @@ void test_no_room() {
     Expect ex;
     Result<Object> obj = make_object(TypeId::ChatRoom, 5, Scale::Small, "maker");
     Result<std::string> wire = save(*obj, SaveMode::Compact);
-    const auto cap = XBuffer::maximum_capacity(std::uint32_t(wire->size() + 512)).with_growth(XGrowPolicy::Automatic);
-    XResult<XBuffer> tight = XBuffer::try_load_verified<ChatRoom>(
+    const auto cap = XUntypedBuffer::maximum_capacity(std::uint32_t(wire->size() + 512)).with_growth(XGrowPolicy::Automatic);
+    XResult<XUntypedBuffer> tight = XUntypedBuffer::try_load_verified<ChatRoom>(
         std::span<const std::byte>(reinterpret_cast<const std::byte*>(wire->data()), wire->size()), cap);
     ex(bool(tight), "tight load failed");
     if (tight) {

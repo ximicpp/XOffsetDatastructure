@@ -3,7 +3,7 @@
 // accepted wire must survive read -> mutate -> save -> load byte-stably. Any
 // disagreement aborts (fuzz/v2_fuzz_core.hpp), so libFuzzer keeps the input.
 //
-// Build: -DXOFFSET_BUILD_FUZZERS=ON with a clang that has -fsanitize=fuzzer.
+// Build: -DXBUFFER_BUILD_FUZZERS=ON with a clang that has -fsanitize=fuzzer.
 // Seed corpus: test_v2_fuzz --write-corpus <dir>, or fuzz_v2_wire_replay
 // --write-seeds <dir>. The same file built without libFuzzer and linked with
 // replay_main.cpp is fuzz_v2_wire_replay (any compiler).
@@ -22,7 +22,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     return 0;
 }
 
-extern "C" int XOffsetFuzzWriteSeeds(const char* dir) {
+extern "C" int XBufferFuzzWriteSeeds(const char* dir) {
     std::cout << "fuzz_v2_wire: wrote " << write_v2_seed_corpus(dir) << " seed wires to " << dir << "\n";
     return 0;
 }

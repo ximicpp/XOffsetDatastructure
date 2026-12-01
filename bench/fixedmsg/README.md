@@ -11,10 +11,10 @@ and receiving and reading it (read) are counted. Not a gate.
 | Path | What a packet is |
 | --- | --- |
 | raw | a hand-written struct: header {seq_first, count} + records; the reader casts in place |
-| fixed | `xoffset_fixed_message.hpp`: `write_fixed_batch` / `view_fixed_batch` (8-byte header {count, tag}) |
+| fixed | `xbuffer_fixed_message.hpp`: `write_fixed_batch` / `view_fixed_batch` (8-byte header {count, tag}) |
 | copy_floor | raw, but each reader first copies the packet into its own buffer: the floor of any copy-in receive |
-| xo | an XOffset root {seq_first, XVector of records}: `reset`, `assign_range`, `save_verified_into`; each reader `reload_verified` into its own buffer |
-| xo_root | k = 0 only: the record itself is the XOffset root |
+| xo | an XBuffer root {seq_first, XVector of records}: `reset`, `assign_range`, `save_verified_into`; each reader `reload_verified` into its own buffer |
+| xo_root | k = 0 only: the record itself is the XBuffer root |
 
 k = 0 sends single records with no batch header (the type is bound by the
 connection's handshake).
@@ -42,7 +42,7 @@ connection's handshake).
 
 Ir per packet. A fixed message costs what the hand-written struct costs, within
 8 instructions to encode and 5 to 8 to read (the tag and size checks); the
-records have no bool, so there is no value check. Against an XOffset root
+records have no bool, so there is no value check. Against an XBuffer root
 carrying the same records, encode is 6 to 12 times fewer instructions and read
 1.7 to 6 times fewer; read includes the fold over the fields, which every path
 pays, so the ratio shrinks as k grows. copy_floor shows what copying in alone

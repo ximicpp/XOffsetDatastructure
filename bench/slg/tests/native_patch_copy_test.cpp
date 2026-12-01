@@ -1,4 +1,4 @@
-#include "xoffset_runner.hpp"
+#include "xbuffer_runner.hpp"
 #include <stdexcept>
 #include <cstdio>
 
@@ -16,15 +16,15 @@ uint64_t patch_digest(const Patch& patch) {
 }
 
 int main() {
-    namespace xo = XOffsetDatastructure;
+    namespace xo = xbuffer;
     namespace xm = slg::xm;
-    using xo::XBuffer;
+    using xo::XUntypedBuffer;
     try {
-        const auto cap = XBuffer::maximum_capacity(1024 * 1024).with_growth(xo::XGrowPolicy::Automatic);
-        auto source = XBuffer::create<xm::PlayerState>(16 * 1024, cap);
-        auto output = XBuffer::create<xm::PlayerPatch>(4096, cap);
+        const auto cap = XUntypedBuffer::maximum_capacity(1024 * 1024).with_growth(xo::XGrowPolicy::Automatic);
+        auto source = XUntypedBuffer::create<xm::PlayerState>(16 * 1024, cap);
+        auto output = XUntypedBuffer::create<xm::PlayerPatch>(4096, cap);
         std::string wire;
-        slg::XOffsetRunnerT<slg::XoTrustedModel>::StoreOps store;
+        slg::XBufferRunnerT<slg::XoTrustedModel>::StoreOps store;
         for (int seq = 0; seq < 256; ++seq) {
             auto original = slg::make_player(20261116 + seq, 17 + seq);
             auto& player = source.reset<xm::PlayerState>();
@@ -42,7 +42,7 @@ int main() {
             if (patch_digest(expected) != patch_digest(patch))
                 throw std::runtime_error("native copy changed a patch field");
             output.save_verified_into<xm::PlayerPatch>(wire);
-            auto checked = XBuffer::try_load_verified<xm::PlayerPatch>(wire, cap);
+            auto checked = XUntypedBuffer::try_load_verified<xm::PlayerPatch>(wire, cap);
             if (!checked || patch_digest(expected) != patch_digest(checked->root<xm::PlayerPatch>()))
                 throw std::runtime_error("full receive changed a patch field");
 
@@ -67,7 +67,7 @@ int main() {
             if (patch_digest(store.pr->template root<xm::PlayerPatch>()) != expected_modules)
                 throw std::runtime_error("dirty-module receive changed a field");
 
-            auto fully_checked = XBuffer::try_load_verified<xm::PlayerPatch>(store.w, cap);
+            auto fully_checked = XUntypedBuffer::try_load_verified<xm::PlayerPatch>(store.w, cap);
             if (!fully_checked || patch_digest(fully_checked->root<xm::PlayerPatch>()) != expected_modules)
                 throw std::runtime_error("dirty-module output disagrees with full receive");
         }

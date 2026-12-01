@@ -3,18 +3,18 @@
 // receive-path step reports its failure as false plus the pending error,
 // with the code and message the exceptions build throws, and leaves the
 // owner as it was.
-#include "../xoffset_virtual_memory.hpp"
+#include "../xbuffer_virtual_memory.hpp"
 
 #include <cstdio>
 #include <cstring>
 #include <string>
 
-#if !XOFFSET_NO_EXCEPTIONS
+#if !XBUFFER_NO_EXCEPTIONS
 #error "test_vm_storage_noexc is built with exceptions disabled"
 #endif
 
-using namespace XOffsetDatastructure;
-using namespace XOffsetDatastructure::detail;
+using namespace xbuffer;
+using namespace xbuffer::detail;
 
 namespace {
 int failures = 0;

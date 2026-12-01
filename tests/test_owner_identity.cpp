@@ -1,6 +1,6 @@
 // Stable host owner identity (V2: the host page before the payload names the
 // owner) and callback-safe allocator bookkeeping. No timer.
-#define XOFFSET_OWNER_LOOKUP_DIAGNOSTICS 1
+#define XBUFFER_OWNER_LOOKUP_DIAGNOSTICS 1
 #include <array>
 #include <atomic>
 #include <cstdlib>
@@ -13,7 +13,7 @@
 #if defined(_WIN32)
 #include <malloc.h>
 #endif
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 namespace host {
 std::atomic<std::size_t> allocations{0}, live{0};
@@ -99,21 +99,21 @@ void operator delete(void* p, std::size_t, std::align_val_t) noexcept { host::re
 void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { host::release_aligned(p); }
 
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace fd = xo::fixed_detail;
 namespace dt = xo::detail;
 struct OwnerRoot { xo::XVector<std::uint32_t> numbers; xo::XString name; };
-XOFFSET_RECORD_DERIVED(OwnerRoot, (), numbers, name)
-XOFFSET_REGISTER_SCHEMA_NAME(OwnerRoot, "test.v5.OwnerIdentity.v1")
+XBUFFER_RECORD_DERIVED(OwnerRoot, (), numbers, name)
+XBUFFER_REGISTER_SCHEMA_NAME(OwnerRoot, "test.v5.OwnerIdentity.v1")
 struct OtherOwnerRoot { xo::XString other; };
-XOFFSET_RECORD_DERIVED(OtherOwnerRoot, (), other)
-XOFFSET_REGISTER_SCHEMA_NAME(OtherOwnerRoot, "test.v5.OtherOwnerIdentity.v1")
+XBUFFER_RECORD_DERIVED(OtherOwnerRoot, (), other)
+XBUFFER_REGISTER_SCHEMA_NAME(OtherOwnerRoot, "test.v5.OtherOwnerIdentity.v1")
 
 namespace {
 void need(bool value, const char* why) { if (!value) throw std::runtime_error(why); }
-auto policy() { return xo::XBuffer::maximum_capacity(4u << 20).with_growth(xo::XGrowPolicy::Automatic); }
-auto make_buffer(std::size_t initial = 4096) { return xo::XBuffer::create<OwnerRoot>(initial, policy()); }
-auto binding(xo::XBuffer& buffer) { return buffer.root<OwnerRoot>().numbers.binding(); }
+auto policy() { return xo::XUntypedBuffer::maximum_capacity(4u << 20).with_growth(xo::XGrowPolicy::Automatic); }
+auto make_buffer(std::size_t initial = 4096) { return xo::XUntypedBuffer::create<OwnerRoot>(initial, policy()); }
+auto binding(xo::XUntypedBuffer& buffer) { return buffer.root<OwnerRoot>().numbers.binding(); }
 // V2 owner lookup: one read of the host page preceding the payload base.
 xo::XBufferCore* owner_of(const fd::allocator_ref& ref) {
     return xo::XBufferCore::owner_from_arena_noexcept(ref.segment);
@@ -129,9 +129,9 @@ bool registry_and_tls_untouched() {
     return s.entries == 0 && s.cache_hits == 0 && s.cold_lookups == 0 && s.dead_records == 0 &&
            s.slow_revalidations == 0;
 }
-xo::XBuffer* source = nullptr;
-xo::XBuffer* target = nullptr;
-xo::XBuffer* auxiliary = nullptr;
+xo::XUntypedBuffer* source = nullptr;
+xo::XUntypedBuffer* target = nullptr;
+xo::XUntypedBuffer* auxiliary = nullptr;
 fd::allocator_ref active{};
 std::array<void*, 2> reentrant_freed{};
 enum class Action { move, swap, release, reenter, reclaim_reenter, register_reenter };
@@ -140,7 +140,7 @@ void callback() {
     switch (action) {
     case Action::move: *target = std::move(*source); break;
     case Action::swap: source->swap(*target); break;
-    case Action::release: *source = xo::XBuffer{}; break;
+    case Action::release: *source = xo::XUntypedBuffer{}; break;
     case Action::reenter: {
         auto* p = fd::allocate_dynamic_bytes(active, 24, 8);
         std::memset(p, 0x31, 24); fd::retire_dynamic_bytes(active, p, 24); break;
@@ -168,7 +168,7 @@ struct HandlerScope {
 };
 
 fd::allocator_ref delete_binding{};
-xo::XBuffer* delete_expected_owner = nullptr;
+xo::XUntypedBuffer* delete_expected_owner = nullptr;
 bool delete_ok = false;
 std::uint32_t delete_expected_word = 0;
 void check_delete_owner() noexcept {
@@ -219,7 +219,7 @@ void hot_lookup_is_nonallocating_and_does_not_change_payload() {
 
 void lookup_ignores_other_owners_and_registration_failures() {
     auto seed = make_buffer(); auto ref = binding(seed);
-    std::array<xo::XBuffer, 6> others;
+    std::array<xo::XUntypedBuffer, 6> others;
     for (auto& item : others) item = make_buffer(); // (V1: evicted seed from its bounded TLS cache)
     // V2 retirement records the block in the host-side free table; warm the
     // 32-byte bin so the measured allocate/retire pair needs no host memory.
@@ -250,7 +250,7 @@ void transfers_and_deterministic_reused_payload_base() {
     auto first = make_buffer(), second = make_buffer(); auto ref = binding(first);
     first.root<OwnerRoot>().numbers.resize(3, 91u);
     auto* payload = first.data(); const auto before = host::allocations.load();
-    xo::XBuffer moved(std::move(first));
+    xo::XUntypedBuffer moved(std::move(first));
     need(owner_of(ref) == &moved, "move construction did not publish the new owner");
     moved.swap(second);
     need(owner_of(ref) == &second && owner_of(binding(moved)) == &moved, "swap did not publish both owners");
@@ -264,11 +264,11 @@ void transfers_and_deterministic_reused_payload_base() {
     // host header's page.
     xo::XBufferPool pool({1, 8u << 20, 8u << 20});
     const auto cap = policy().with_pool(pool);
-    auto reused = xo::XBuffer::create<OwnerRoot>(4096, cap);
+    auto reused = xo::XUntypedBuffer::create<OwnerRoot>(4096, cap);
     const auto address = reused.data(); need(owner_of(binding(reused)) == &reused, "pooled owner not published");
-    reused = xo::XBuffer{};
+    reused = xo::XUntypedBuffer{};
     need(xo::XBufferCore::owner_from_arena_noexcept(address) == nullptr, "pooled reservation retained a dead owner");
-    reused = xo::XBuffer::create<OwnerRoot>(4096, cap);
+    reused = xo::XUntypedBuffer::create<OwnerRoot>(4096, cap);
     need(reused.data() == address, "pool did not exercise exact base reuse");
     auto again = binding(reused);
     need(owner_of(again) == &reused, "reused base resolved to a stale owner");
@@ -316,13 +316,13 @@ void delete_callbacks_observe_complete_move() {
     // handle. Destruction must wait until the incoming Core is fully published.
     {
         auto from = make_buffer(); from.root<OwnerRoot>().numbers.resize(3, 419u);
-        xo::XBuffer to;
+        xo::XUntypedBuffer to;
         begin_capture(sizeof(dt::VirtualMemoryStorage));
         {
             // Budgets above 4 MiB: a 4 MiB maximum reserves 4 MiB plus the rest of the
     // host header's page.
     xo::XBufferPool pool({1, 8u << 20, 8u << 20});
-            to = xo::XBuffer::create<OtherOwnerRoot>(4096, policy().with_pool(pool));
+            to = xo::XUntypedBuffer::create<OtherOwnerRoot>(4096, policy().with_pool(pool));
         }
         need(!host::capture_next, "pool's reserved owner-vector not captured");
         auto* pool_vector = host::captured;
@@ -339,7 +339,7 @@ void alias_roundtrip_and_thread_exit() {
     root.numbers.assign_range({root.numbers.data()+1, 3}); root.numbers.resize(23, root.numbers[0]);
     b.root<OwnerRoot>().numbers.assign_range({root.numbers.data(), root.numbers.size()});
     root.name.assign("cross-arena source"); b.root<OwnerRoot>().name.assign(root.name.view());
-    auto wire = b.save_verified<OwnerRoot>(); auto loaded = xo::XBuffer::load_verified<OwnerRoot>(wire, policy());
+    auto wire = b.save_verified<OwnerRoot>(); auto loaded = xo::XUntypedBuffer::load_verified<OwnerRoot>(wire, policy());
     need(loaded.root<OwnerRoot>().numbers.size() == 23 && loaded.root<OwnerRoot>().numbers[22] == 9 &&
          loaded.root<OwnerRoot>().name == "cross-arena source", "alias/cross-arena reload contents");
     std::array<std::thread, 8> workers;
@@ -364,7 +364,7 @@ void alias_roundtrip_and_thread_exit() {
     static_assert(sizeof(xo::XBufferCore::arena_header)==40);
 }
 
-xo::XBuffer late_owner;
+xo::XUntypedBuffer late_owner;
 bool late_armed = false;
 struct LateCheck {
     ~LateCheck() {
@@ -375,7 +375,7 @@ struct LateCheck {
             auto ref=binding(late_owner);
             need(owner_of(ref) == &late_owner, "late global destructor resolved another owner");
             auto* p=fd::allocate_dynamic_bytes(ref,24,8);std::memset(p,0x17,24);fd::retire_dynamic_bytes(ref,p,24);
-            auto loaded=xo::XBuffer::load_verified<OwnerRoot>(late_owner.save_verified<OwnerRoot>(), policy());
+            auto loaded=xo::XUntypedBuffer::load_verified<OwnerRoot>(late_owner.save_verified<OwnerRoot>(), policy());
             need(loaded.root<OwnerRoot>().numbers[2]==617, "late global round trip differs");
         } catch (...) { std::abort(); }
     }

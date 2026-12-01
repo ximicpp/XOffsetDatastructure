@@ -1,6 +1,6 @@
 // Growth policy parts 2 and 3: proxies (XRef), pin scopes (read / edit) and
-// the named field accessors XOFFSET_RECORD generates.
-// Proxies stay valid across payload moves and XBuffer moves, detect a
+// the named field accessors XBUFFER_RECORD generates.
+// Proxies stay valid across payload moves and XUntypedBuffer moves, detect a
 // destroyed or replaced buffer, and fail soft; pin scopes give plain
 // references, refuse to move while open and defer block reuse.
 #include <cassert>
@@ -9,21 +9,21 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "xbuffer.hpp"
+using namespace xbuffer;
 
 struct Item {
     std::int32_t a{0};
     std::int32_t b{0};
 };
-XOFFSET_RECORD(Item, a, b)
+XBUFFER_RECORD(Item, a, b)
 struct Player {
     std::int32_t id{0};
     std::int32_t level{0};
     XString name;
     XVector<std::int32_t> items;
 };
-XOFFSET_RECORD(Player, id, level, name, items)
+XBUFFER_RECORD(Player, id, level, name, items)
 struct Root {
     XVector<std::int32_t> ints;
     XVector<Player> players;
@@ -33,21 +33,21 @@ struct Root {
     XMap<XString, Item> named;
     std::int64_t counter{0};
 };
-XOFFSET_RECORD(Root, ints, players, map, set, title, named, counter)
-XOFFSET_REGISTER_SCHEMA_NAME(Root, "test.proxy.Root")
+XBUFFER_RECORD(Root, ints, players, map, set, title, named, counter)
+XBUFFER_REGISTER_SCHEMA_NAME(Root, "test.proxy.Root")
 
 struct PartA {
     std::int32_t a{0};
 };
-XOFFSET_RECORD(PartA, a)
+XBUFFER_RECORD(PartA, a)
 struct PartB {
     std::int64_t b{0};
 };
-XOFFSET_RECORD(PartB, b)
+XBUFFER_RECORD(PartB, b)
 struct Both : PartA, PartB {
     std::int32_t c{0};
 };
-XOFFSET_RECORD_DERIVED(Both, (PartA, PartB), c)
+XBUFFER_RECORD_DERIVED(Both, (PartA, PartB), c)
 
 // Part 3: named accessors. Field names that are also names of the proxy's
 // state (a, path) or functions (get, error), bases at a nonzero offset, and
@@ -58,22 +58,22 @@ struct Odd {
     std::int32_t path{0};
     std::int32_t a{0};
 };
-XOFFSET_RECORD(Odd, get, error, path, a)
+XBUFFER_RECORD(Odd, get, error, path, a)
 struct BaseA {
     std::int64_t x{0};
 };
-XOFFSET_RECORD(BaseA, x)
+XBUFFER_RECORD(BaseA, x)
 struct BaseB {
     std::int32_t y{0};
     XString tag;
 };
-XOFFSET_RECORD(BaseB, y, tag)
+XBUFFER_RECORD(BaseB, y, tag)
 struct Derived : BaseA, BaseB {
     std::int32_t z{0};
     std::int32_t grid[2][3]{};
     XVector<Odd> odds;
 };
-XOFFSET_RECORD_DERIVED(Derived, (BaseA, BaseB), z, grid, odds)
+XBUFFER_RECORD_DERIVED(Derived, (BaseA, BaseB), z, grid, odds)
 
 #define CHECK(c)                                                                     \
     do {                                                                             \
@@ -97,10 +97,10 @@ namespace {
 // Image sizes: the automatic default would send a churned image compact.
 constexpr XSaveOptions kImage{.emission = XWireEmission::free_runs};
 
-XBuffer make_relocating(std::size_t reserve = 0) {
-    auto cap = XBuffer::relocating();
+XUntypedBuffer make_relocating(std::size_t reserve = 0) {
+    auto cap = XUntypedBuffer::relocating();
     if (reserve) cap = cap.with_reserve(reserve);
-    return XBuffer::create<Root>(256, cap);
+    return XUntypedBuffer::create<Root>(256, cap);
 }
 
 bool test_proxy_survives_moves() {
@@ -170,7 +170,7 @@ bool test_records_and_elements() {
 
 // A member of a base at a nonzero offset is found at that offset.
 bool test_base_members() {
-    auto b = XBuffer::create<Both>(256, XBuffer::relocating());
+    auto b = XUntypedBuffer::create<Both>(256, XUntypedBuffer::relocating());
     auto r = b.ref<Both>();
     r.field<&PartA::a>() = 1;
     r.field<&PartB::b>() = 2;
@@ -228,7 +228,7 @@ bool test_xbuffer_moves_and_lifetime() {
     auto b = make_relocating();
     auto ints = b.ref<Root>().field<&Root::ints>();
     CHECK(ints.push_back(1));
-    XBuffer b2 = std::move(b);              // proxies follow the content
+    XUntypedBuffer b2 = std::move(b);              // proxies follow the content
     CHECK(ints.size() == 1u && ints.push_back(2));
     CHECK(b2.root<Root>().ints.size() == 2u);
     auto other = make_relocating();
@@ -243,12 +243,12 @@ bool test_xbuffer_moves_and_lifetime() {
     CHECK(other.ref<Root>().field<&Root::ints>().push_back(3) && other.root<Root>().ints.size() == 3u);
     CHECK(b2.root<Root>().ints.size() == 1u);
     {
-        XBuffer gone = std::move(other);
+        XUntypedBuffer gone = std::move(other);
     }
     CHECK(ints.size() == 0u && !ints.push_back(3) && !ints.valid());
     CHECK(ints.error() == XErrc::stale);
     // Replaced content (reset, reload): proxies of the old content are stale.
-    auto t = TypedXBuffer<Root>::create(256, XBuffer::relocating());
+    auto t = XBuffer<Root>::create(256, XUntypedBuffer::relocating());
     auto old = t.root().field<&Root::counter>();
     old = 5;
     const std::string wire = t.save_verified();
@@ -297,7 +297,7 @@ bool test_pin_scopes() {
             if (!ints.push_back(i)) break;
     });
     CHECK(!ok && small.error() == XErrc::borrowed);
-#if !defined(XOFFSET_STRESS_RELOCATE)   // stress mode moves the payload at every scope exit
+#if !defined(XBUFFER_STRESS_RELOCATE)   // stress mode moves the payload at every scope exit
     CHECK(small.data() == where);
 #endif
     const auto kept = small.root<Root>().ints.size();
@@ -307,7 +307,7 @@ bool test_pin_scopes() {
     for (int i = 0; i < 100000; ++i) CHECK(ints.push_back(i));   // outside: moves
     CHECK(small.data() != where && small.ok());
 
-    // With XOFFSET_PIN_QUARANTINE, blocks retired inside a scope are not
+    // With XBUFFER_PIN_QUARANTINE, blocks retired inside a scope are not
     // reused before it closes; without it they are reusable at once.
     auto q = make_relocating();
     ok = q.edit<Root>([&](Root& root) {
@@ -318,12 +318,12 @@ bool test_pin_scopes() {
         root.ints.push_back(4);             // regrows: the old block is retired
         CHECK_SCOPE(old_block != root.ints.data());
         for (int i = 0; i < 64; ++i) root.players.emplace_back().items.push_back(i);
-#if XOFFSET_PIN_QUARANTINE
+#if XBUFFER_PIN_QUARANTINE
         for (auto& p : root.players) CHECK_SCOPE(p.items.data() != old_block);
 #endif
-#if defined(XOFFSET_STRESS_RELOCATE) && XOFFSET_PIN_QUARANTINE
+#if defined(XBUFFER_STRESS_RELOCATE) && XBUFFER_PIN_QUARANTINE
         CHECK_SCOPE(old_block[0] == std::int32_t(0xDBDBDBDB));  // stress mode: poisoned
-#elif XOFFSET_PIN_QUARANTINE
+#elif XBUFFER_PIN_QUARANTINE
         CHECK_SCOPE(old_block[0] == 0 && old_block[3] == 3);   // still readable, not reused
 #endif
     });
@@ -348,7 +348,7 @@ bool test_pin_scopes() {
     CHECK(churn.save_verified<Root>(kImage).size() == small_wire);
     CHECK(churn_scope(5000));
     const auto large_wire = churn.save_verified<Root>(kImage).size();
-#if XOFFSET_PIN_QUARANTINE
+#if XBUFFER_PIN_QUARANTINE
     CHECK(large_wire > small_wire);    // the scope held every block it retired
 #else
     CHECK(large_wire == small_wire);   // blocks are reused inside the scope
@@ -384,11 +384,11 @@ bool test_scope_overflow_fails_soft() {
         reached = 1;
     });
     CHECK(!ok && !b.ok());
-#if !defined(XOFFSET_STRESS_RELOCATE)
+#if !defined(XBUFFER_STRESS_RELOCATE)
     CHECK(b.data() == where);
 #endif
     CHECK(b.root<Root>().ints.size() < 100000u);
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
     CHECK(reached == 1);                    // every failing operation returned
     CHECK(b.error() == XErrc::borrowed);
 #endif
@@ -401,9 +401,9 @@ bool test_scope_overflow_fails_soft() {
 }
 
 bool test_named_accessors() {
-    // TypedXBuffer::root() is a proxy; each listed field has an accessor
+    // XBuffer::root() is a proxy; each listed field has an accessor
     // that is field<&T::m>().
-    auto t = TypedXBuffer<Root>::create(256, XBuffer::relocating().with_reserve(16384));
+    auto t = XBuffer<Root>::create(256, XUntypedBuffer::relocating().with_reserve(16384));
     auto r = t.root();
     static_assert(std::is_same_v<decltype(r), XRef<Root>>);
     // The accessor chain is empty: a record proxy is its state only.
@@ -438,7 +438,7 @@ bool test_named_accessors() {
     CHECK(fresh.counter().get() == 0 && fresh.players().size() == 0u);
     CHECK(t.ok());
 
-    auto d = TypedXBuffer<Derived>::create(256, XBuffer::relocating());
+    auto d = XBuffer<Derived>::create(256, XUntypedBuffer::relocating());
     auto v = d.root();
     v.x() = 11;                               // BaseA, at offset 0
     v.y() = 22;                               // BaseB, at a nonzero offset
@@ -466,7 +466,7 @@ bool test_named_accessors() {
     CHECK(dr.x == 11 && dr.y == 22 && dr.tag.view() == "tagged" && dr.z == 33);
     CHECK(dr.grid[1][2] == 5 && dr.grid[0][0] == 1 && dr.odds[0].path == 2);
     // A loaded buffer: the same accessors.
-    auto back = TypedXBuffer<Root>::load(TypedXBuffer<Root>::create().save_verified());
+    auto back = XBuffer<Root>::load(XBuffer<Root>::create().save_verified());
     CHECK(back.root().players().emplace_back().name().assign("loaded"));
     CHECK(back.root().players()[0].name() == "loaded" && back.ok());
     return true;
@@ -480,7 +480,7 @@ bool test_failed_buffer_refuses_to_emit() {
     CHECK(!b.ok());
     // Allocating operations fail once a failure is recorded.
     CHECK(!r.field<&Root::ints>().push_back(1) || r.field<&Root::ints>().capacity() > 0);
-#if XOFFSET_NO_EXCEPTIONS
+#if XBUFFER_NO_EXCEPTIONS
     // save_verified would call the fatal handler (test_no_exceptions
     // --fatal-save); the XStatus entry reports the failure.
     auto refused = b.try_save_verified<Root>();
@@ -598,7 +598,7 @@ bool test_build() {
     }));
     CHECK(runs == 1 && b.ok());
     // At its maximum a buffer cannot start over larger: fails softly.
-    auto capped = XBuffer::create<Root>(256, XBuffer::relocating(65536).with_reserve(16384));
+    auto capped = XUntypedBuffer::create<Root>(256, XUntypedBuffer::relocating(65536).with_reserve(16384));
     CHECK(!capped.build<Root>([](Root& m) {
         for (int i = 0; i < 100000; ++i) m.ints.push_back(i);
     }));
@@ -637,7 +637,7 @@ bool test_build() {
     }));
     CHECK(d.error() == XErrc::out_of_range && !d.pinned());
     CHECK(d.build<Root>([](Root& m) { m.counter = 3; }) && d.ok());
-    XBuffer moved;
+    XUntypedBuffer moved;
     CHECK(d.build<Root>([&](Root& m) {               // the buffer moves away inside its scope
         m.counter = 4;
         moved = std::move(d);
@@ -661,8 +661,8 @@ bool test_build() {
 // Relocating. Nested scopes, a failure recorded inside, the buffer moved or
 // swapped inside it, and the blocks it retires reused by the scopes after it.
 bool test_bare_edit_scopes() {
-    const auto cap = XBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
-    auto d = XBuffer::create<Root>(16384, cap);
+    const auto cap = XUntypedBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
+    auto d = XUntypedBuffer::create<Root>(16384, cap);
     CHECK(d.edit<Root>([&](Root& m) {
         m.counter = 1;
         CHECK_SCOPE(d.pinned());
@@ -676,7 +676,7 @@ bool test_bare_edit_scopes() {
     CHECK(d.error() == XErrc::out_of_storage && !d.pinned());
     d.clear_error();
     CHECK(d.edit<Root>([](Root& m) { m.counter = 4; }) && d.ok() && !d.pinned());
-    XBuffer moved;
+    XUntypedBuffer moved;
     CHECK(d.edit<Root>([&](Root& m) {                 // the buffer moves away inside its scope
         m.counter = 5;
         moved = std::move(d);
@@ -684,8 +684,8 @@ bool test_bare_edit_scopes() {
     }));
     CHECK(!moved.pinned() && moved.root<Root>().counter == 5);
     CHECK(moved.edit<Root>([](Root& m) { m.counter = 6; }) && !moved.pinned());
-    auto e = XBuffer::create<Root>(16384, cap);
-    auto f = XBuffer::create<Root>(16384, cap);
+    auto e = XUntypedBuffer::create<Root>(16384, cap);
+    auto f = XUntypedBuffer::create<Root>(16384, cap);
     CHECK(e.edit<Root>([&](Root& m) {                 // and swaps with another
         m.counter = 7;
         e.swap(f);
@@ -695,8 +695,8 @@ bool test_bare_edit_scopes() {
     CHECK(e.edit<Root>([](Root& m) { m.counter = 8; }) && f.edit<Root>([](Root& m) { m.counter = 9; }));
     CHECK(e.root<Root>().counter == 8 && f.root<Root>().counter == 9 && !e.pinned() && !f.pinned());
     // Blocks retired inside bare scopes (quarantined with
-    // XOFFSET_PIN_QUARANTINE) are reused by the scopes after them.
-    auto churn = XBuffer::create<Root>(16384, cap);
+    // XBUFFER_PIN_QUARANTINE) are reused by the scopes after them.
+    auto churn = XUntypedBuffer::create<Root>(16384, cap);
     auto churn_scope = [&] {
         return churn.edit<Root>([](Root& root) {
             for (int i = 0; i < 4; ++i) {

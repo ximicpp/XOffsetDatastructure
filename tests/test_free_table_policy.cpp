@@ -10,7 +10,7 @@
 //    when full, compacted or moved to a block twice its size);
 //  - the free state follows the storage on move/swap and reloads (identical
 //    subsequent allocation decisions).
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace fd = xo::fixed_detail;
 namespace {
 using Hole = xo::XBufferCore::WireHole;

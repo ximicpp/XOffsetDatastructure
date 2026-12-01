@@ -1,0 +1,29 @@
+set(XBUFFER_FULL_OWN_HEADERS
+    xbuffer.hpp
+    xbuffer_arena.hpp
+    xbuffer_containers.hpp
+    xbuffer_wire.hpp
+    xbuffer_schema_hash.hpp
+    xbuffer_buffer.hpp
+    xbuffer_compactor.hpp
+    xbuffer_registration.hpp
+    xbuffer_schema_family.hpp
+    xbuffer_admission.hpp
+    xbuffer_core_lifetime.hpp
+    xbuffer_fixed_string.hpp
+    xbuffer_schema.hpp
+    xbuffer_schema_describe.hpp
+    xbuffer_schema_reflect.hpp
+    xbuffer_verified_paths.hpp
+    xbuffer_schema_names.hpp
+    xbuffer_handshake.hpp
+    xbuffer_fixed_message.hpp
+    xbuffer_evolution.hpp
+    xbuffer_schema_freeze.hpp
+    xbuffer_delta.hpp
+    xbuffer_receiver.hpp
+    xbuffer_shared_delta.hpp
+    xbuffer_shared_publisher.hpp
+    xbuffer_proxy.hpp
+    xbuffer_dump.hpp
+)

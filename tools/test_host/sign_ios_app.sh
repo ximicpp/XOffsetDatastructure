@@ -1,6 +1,6 @@
 #!/bin/bash
 # Signs the test host app (built with cmake/toolchains/ios-device.cmake and
-# -DXOFFSET_TEST_HOST=ON) for one iPhone, with a development certificate of the Apple
+# -DXBUFFER_TEST_HOST=ON) for one iPhone, with a development certificate of the Apple
 # ID signed in to Xcode (a free account is enough; its profiles last 7 days).
 #
 #   tools/test_host/sign_ios_app.sh APP OUT_APP DEVICE_UDID [TEAM_ID]
@@ -53,7 +53,7 @@ cmake_minimum_required(VERSION 3.20)
 project(xo_stub LANGUAGES CXX OBJCXX)
 add_executable(xo_stub MACOSX_BUNDLE "$REPO/tools/test_host/host_ios.mm" "$REPO/tools/test_host/host_core.cpp" "$REPO/tools/test_host/host_new.cpp")
 set_target_properties(xo_stub PROPERTIES
-    MACOSX_BUNDLE_INFO_PLIST "$W/stub/Info.plist" OUTPUT_NAME xoffset_test_host
+    MACOSX_BUNDLE_INFO_PLIST "$W/stub/Info.plist" OUTPUT_NAME xbuffer_test_host
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "$BUNDLE_ID"
     XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "$TEAM"
     XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
@@ -71,7 +71,7 @@ xcodebuild -project "$W/stub-build/xo_stub.xcodeproj" -scheme xo_stub -configura
     -derivedDataPath "$W/dd" build > "$W/stub-build.log" 2>&1 \
     || { say "stub build failed (Apple ID signed in to Xcode? phone connected, unlocked and trusted?):"; grep -E "error:|warning: .*[Pp]rovision" "$W/stub-build.log" | head -20; exit 1; }
 # a CMake Xcode project builds into stub-build/<config>-iphoneos whatever -derivedDataPath says
-STUB=$(find "$W/stub-build" "$W/dd" -type d -name 'xoffset_test_host.app' -path '*iphoneos*' 2>/dev/null | head -1)
+STUB=$(find "$W/stub-build" "$W/dd" -type d -name 'xbuffer_test_host.app' -path '*iphoneos*' 2>/dev/null | head -1)
 [ -f "$STUB/embedded.mobileprovision" ] || { say "the stub has no embedded.mobileprovision"; exit 1; }
 IDENTITY=$(codesign -dvv "$STUB" 2>&1 | sed -n 's/^Authority=//p' | head -1)
 codesign -d --entitlements - --xml "$STUB" > "$W/entitlements.plist" 2>/dev/null \

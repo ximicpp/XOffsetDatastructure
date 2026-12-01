@@ -1,6 +1,6 @@
 // The unchanged first experiment provides memory queries, schema fixtures and
 // checked arithmetic. Its entry point is not used by this stage comparison.
-#define XOFFSET_BENCH_VM 1
+#define XBUFFER_BENCH_VM 1
 #define main historical_benchmark_main
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -25,7 +25,7 @@ struct ImprovementRoot {
     XString text;
     XVector<XVector<std::uint32_t>> rows;
 };
-XOFFSET_REGISTER_SCHEMA_NAME(ImprovementRoot, "bench.vm-improvement.Root.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(ImprovementRoot, "bench.vm-improvement.Root.v1")
 
 namespace {
 struct Options {
@@ -91,7 +91,7 @@ void write_wire(const std::string& path, const std::string& wire) {
     require(bool(file), "fixture write failed");
 }
 
-void capture(Measurement& m, XBuffer& buffer) {
+void capture(Measurement& m, XUntypedBuffer& buffer) {
     capture_buffer(m.base, buffer);
     m.used_end = buffer.arena()->used_end;
     m.free_bytes = buffer.get_free_memory();
@@ -105,7 +105,7 @@ Measurement transport(const Options& o) {
     r.timing_scope = load ? "load_verified_allocation_copy_graph_validation; destruction_excluded"
                           : "save_verified_normalization_and_output; output_destruction_excluded";
     r.operation_unit = load ? "one_load_verified" : "one_save_verified";
-    std::optional<XBuffer> source;
+    std::optional<XUntypedBuffer> source;
     std::string fixture;
     if (load) {
         require(!o.common.wire_path.empty(), "load needs an external fixture");
@@ -117,15 +117,15 @@ Measurement transport(const Options& o) {
     for (std::size_t i = 0; i < (prepare ? 1 : o.common.cycles); ++i) {
         double elapsed{};
         std::string wire;
-        std::optional<XBuffer> loaded;
+        std::optional<XUntypedBuffer> loaded;
         if (load) {
             XWireHeaderV1 h{};
             require(fixture.size() >= sizeof(h), "fixture header truncated");
             std::memcpy(&h, fixture.data(), sizeof(h));
             const auto cap = o.common.reserve ? o.common.reserve : h.used_bytes;
             const auto from = Clock::now();
-            loaded.emplace(XBuffer::load_verified<VmBenchRoot>(fixture,
-                XBuffer::maximum_capacity(cap)));
+            loaded.emplace(XUntypedBuffer::load_verified<VmBenchRoot>(fixture,
+                XUntypedBuffer::maximum_capacity(cap)));
             elapsed = milliseconds(from, Clock::now());
             capture(m, *loaded);
         } else {
@@ -151,7 +151,7 @@ Measurement transport(const Options& o) {
         r.wire_size = bytes.size();
         // Only save trials need an extra reader. Loading already fully validated.
         if (!load && (prepare || i + 1 == o.common.cycles)) {
-            auto checked = XBuffer::load_verified<VmBenchRoot>(wire);
+            auto checked = XUntypedBuffer::load_verified<VmBenchRoot>(wire);
             require(verify_values(checked, o.common.size / 4) == values_hash, "save readback changed values");
             if (prepare || i + 1 == o.common.cycles) write_wire(o.common.wire_path, wire);
         }
@@ -169,7 +169,7 @@ Measurement owner(const Options& o) {
     r.operation_unit = "whole_allocation_phase_all_buffers; not_per_lookup_latency";
     r.timing_scope = "create_allocate_free_destroy_phase_wall_times_including_barriers_and_scheduling; worker_startup_and_validation_excluded";
     const auto n = o.common.size;
-    std::vector<std::unique_ptr<XBuffer>> buffers(n);
+    std::vector<std::unique_ptr<XUntypedBuffer>> buffers(n);
     std::vector<std::uint64_t*> pointers(multiply_bytes(n, allocations_per_buffer));
     std::vector<std::size_t> order(n);
     std::iota(order.begin(), order.end(), 0);
@@ -193,8 +193,8 @@ Measurement owner(const Options& o) {
                             // Every phase assigns disjoint buffers to each worker.
                             const auto i = stage == 0 ? pos : order[pos];
                             if (stage == 0) {
-                                buffers[i] = std::make_unique<XBuffer>(initial_small,
-                                    XBuffer::maximum_capacity(64 * KiB));
+                                buffers[i] = std::make_unique<XUntypedBuffer>(initial_small,
+                                    XUntypedBuffer::maximum_capacity(64 * KiB));
                                 buffers[i]->make<VmBenchScalarRoot>()->value = root_marker ^ i;
                             } else if (stage == 1) {
                                 auto a = buffers[i]->allocator<std::uint64_t>();
@@ -258,7 +258,7 @@ Measurement owner(const Options& o) {
     return m;
 }
 
-std::uint64_t verify_container(XBuffer& buffer, const Options& o) {
+std::uint64_t verify_container(XUntypedBuffer& buffer, const Options& o) {
     const auto& root = buffer.root<ImprovementRoot>();
     require(root.marker == root_marker, "container marker changed");
     std::uint64_t checksum = root.marker;
@@ -300,7 +300,7 @@ std::uint64_t verify_container(XBuffer& buffer, const Options& o) {
     return checksum;
 }
 
-template<class F> void retry(Measurement& m, XBuffer& buffer, F&& operation) {
+template<class F> void retry(Measurement& m, XUntypedBuffer& buffer, F&& operation) {
     for (;;) {
         try { operation(); return; }
         catch (const XBadAlloc&) {
@@ -324,7 +324,7 @@ Measurement containers(const Options& o) {
     r.operation_unit = "up_to_4096_elements; string_reserve_geometric";
     r.timing_scope = "container_operations_including_relocation_and_explicit_retry; excludes_setup_validation_wire";
     r.memory_before = memory_now();
-    XBuffer buffer(logical, XBuffer::maximum_capacity(capacity));
+    XUntypedBuffer buffer(logical, XUntypedBuffer::maximum_capacity(capacity));
     auto* root = buffer.make<ImprovementRoot>(); root->marker = root_marker;
     if (nested || o.common.workload == "vector_interleaved") {
         root->rows.reserve(nested ? 16 : 1);
@@ -375,7 +375,7 @@ Measurement containers(const Options& o) {
     m.live_payload_bytes = payload;
     auto wire = buffer.save_verified<ImprovementRoot>();
     r.wire_size = wire.size(); m.wire_checksum = hash_wire(wire);
-    auto loaded = XBuffer::load_verified<ImprovementRoot>(wire);
+    auto loaded = XUntypedBuffer::load_verified<ImprovementRoot>(wire);
     require(verify_container(loaded, o) == m.semantic_checksum, "container save/load changed values");
     write_wire(o.common.wire_path, wire);
     r.memory_after_validation = memory_now();
@@ -390,11 +390,11 @@ Measurement diagnostic(const Options& o) {
         r.operation_unit = "one_batch_create_then_destroy";
         r.timing_scope = "create_destroy_wall_time; complete_root_checks_excluded";
         for (std::size_t cycle = 0; cycle < o.common.cycles; ++cycle) {
-            std::vector<std::unique_ptr<XBuffer>> buffers; buffers.reserve(o.common.size);
+            std::vector<std::unique_ptr<XUntypedBuffer>> buffers; buffers.reserve(o.common.size);
             auto from = Clock::now();
             for (std::size_t i = 0; i < o.common.size; ++i) {
-                auto buffer = o.common.reserve ? std::make_unique<XBuffer>(initial_small,
-                    XBuffer::maximum_capacity(o.common.reserve)) : std::make_unique<XBuffer>(initial_small);
+                auto buffer = o.common.reserve ? std::make_unique<XUntypedBuffer>(initial_small,
+                    XUntypedBuffer::maximum_capacity(o.common.reserve)) : std::make_unique<XUntypedBuffer>(initial_small);
                 buffer->make<VmBenchScalarRoot>()->value = root_marker ^ i;
                 buffers.push_back(std::move(buffer));
             }
@@ -425,7 +425,7 @@ Measurement diagnostic(const Options& o) {
         r.operation_unit = "one_nested_vector_reserve_fill_or_clear";
         r.timing_scope = "allocation_fill_clear_only; payload_and_wire_checks_excluded";
         const auto logical = add_bytes(multiply_bytes(o.common.size, 4096), MiB);
-        XBuffer buffer(logical, XBuffer::maximum_capacity(logical));
+        XUntypedBuffer buffer(logical, XUntypedBuffer::maximum_capacity(logical));
         auto* root = buffer.make<ImprovementRoot>(); root->marker = root_marker;
         root->rows.reserve(o.common.size);
         auto from = Clock::now();
@@ -456,7 +456,7 @@ Measurement diagnostic(const Options& o) {
             }
         }
         auto wire = buffer.save_verified<ImprovementRoot>();
-        auto loaded = XBuffer::load_verified<ImprovementRoot>(wire);
+        auto loaded = XUntypedBuffer::load_verified<ImprovementRoot>(wire);
         const auto& checked = loaded.root<ImprovementRoot>();
         require(checked.rows.size() == o.common.size, "fragmented nested wire rows changed");
         for (std::size_t i = 0; i < o.common.size; ++i) {
@@ -472,7 +472,7 @@ Measurement diagnostic(const Options& o) {
         r.operation_unit = "one_allocate_or_free";
         r.timing_scope = "allocation_and_free_only; payload_checks_excluded";
         const auto logical = add_bytes(multiply_bytes(o.common.size, 4096), MiB);
-        XBuffer buffer(logical, XBuffer::maximum_capacity(logical));
+        XUntypedBuffer buffer(logical, XUntypedBuffer::maximum_capacity(logical));
         buffer.make<VmBenchScalarRoot>()->value = root_marker;
         auto a = buffer.allocator<std::uint8_t>();
         std::vector<std::uint8_t*> blocks(o.common.size);
@@ -556,13 +556,13 @@ int main(int argc, char** argv) {
         else if (work.rfind("verify_", 0) == 0) {
             auto check = o; check.common.workload = work.substr(7);
             auto wire = read_wire(o.common.wire_path);
-            auto loaded = XBuffer::load_verified<ImprovementRoot>(wire);
+            auto loaded = XUntypedBuffer::load_verified<ImprovementRoot>(wire);
             m.base.args = o.common;
             m.semantic_checksum = verify_container(loaded, check);
             // Exercise mutation followed by re-save and re-load in the reader.
             loaded.root<ImprovementRoot>().marker ^= 1;
             auto rewritten = loaded.save_verified<ImprovementRoot>();
-            auto reloaded = XBuffer::load_verified<ImprovementRoot>(rewritten);
+            auto reloaded = XUntypedBuffer::load_verified<ImprovementRoot>(rewritten);
             require(reloaded.root<ImprovementRoot>().marker == (root_marker ^ 1), "reader mutation lost");
             reloaded.root<ImprovementRoot>().marker = root_marker;
             require(verify_container(reloaded, check) == m.semantic_checksum, "reader rewrite lost values");

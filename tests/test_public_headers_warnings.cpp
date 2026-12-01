@@ -17,23 +17,23 @@
 #include <tuple>
 #include <vector>
 
-#include "../xoffsetdatastructure.hpp"
-#include "../xoffset_receiver.hpp"
-#include "../xoffset_handshake.hpp"
-#include "../xoffset_fixed_message.hpp"
-#include "../xoffset_fixed_string.hpp"
-#include "../xoffset_delta.hpp"
-#include "../xoffset_shared_delta.hpp"
-#include "../xoffset_shared_publisher.hpp"
-#include "../xoffset_proxy.hpp"
-#include "../xoffset_dump.hpp"
-#include "../xoffset_schema_names.hpp"
-#if XOFFSET_SCHEMA_REFLECTION
-#include "../xoffset_evolution.hpp"
-#include "../xoffset_schema_freeze.hpp"
+#include "../xbuffer.hpp"
+#include "../xbuffer_receiver.hpp"
+#include "../xbuffer_handshake.hpp"
+#include "../xbuffer_fixed_message.hpp"
+#include "../xbuffer_fixed_string.hpp"
+#include "../xbuffer_delta.hpp"
+#include "../xbuffer_shared_delta.hpp"
+#include "../xbuffer_shared_publisher.hpp"
+#include "../xbuffer_proxy.hpp"
+#include "../xbuffer_dump.hpp"
+#include "../xbuffer_schema_names.hpp"
+#if XBUFFER_SCHEMA_REFLECTION
+#include "../xbuffer_evolution.hpp"
+#include "../xbuffer_schema_freeze.hpp"
 #endif
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace warn_guard {
 struct Item {
@@ -66,7 +66,7 @@ struct Extras {
     XVector<XVariant<std::int16_t, float>> marks;
 };
 // stable_erase_if moves records that are not trivially copyable (an XString
-// member) with a raw copy of their inline bytes (XOFFSET_RECORD declares the
+// member) with a raw copy of their inline bytes (XBUFFER_RECORD declares the
 // record ordinary).
 struct Hero {
     std::uint32_t id;
@@ -91,23 +91,23 @@ struct View {
 };
 }  // namespace warn_guard
 
-XOFFSET_RECORD(warn_guard::Hit, amount, source, crit)
-XOFFSET_RECORD(warn_guard::Extras, bonus, title, event, marks)
-XOFFSET_REGISTER_SCHEMA_NAME(warn_guard::Extras, "warn_guard.Extras")
-XOFFSET_RECORD(warn_guard::Item, id, count, spare)
-XOFFSET_RECORD(warn_guard::RootV1, id, name, items, stats, spare)
-XOFFSET_RECORD(warn_guard::Root, id, name, items, stats, level, spare)
-XOFFSET_REGISTER_SCHEMA_NAME(warn_guard::RootV1, "warn_guard.Root")
-XOFFSET_REGISTER_SCHEMA_NAME(warn_guard::Root, "warn_guard.Root")
-XOFFSET_SCHEMA_FAMILY(warn_guard::Root, warn_guard::RootV1)
-XOFFSET_RECORD(warn_guard::Hero, id, name)
-XOFFSET_RECORD(warn_guard::Roster, heroes)
-XOFFSET_REGISTER_SCHEMA_NAME(warn_guard::Roster, "warn_guard.Roster")
-XOFFSET_RECORD(warn_guard::Head, tick)
-XOFFSET_RECORD(warn_guard::Unit, id, hp, name)
-XOFFSET_RECORD(warn_guard::View, head, units)
-XOFFSET_REGISTER_SCHEMA_NAME(warn_guard::View, "warn_guard.View")
-XOFFSET_PIN_SCHEMA(warn_guard::Root, "record[s:64,a:8]{@0:u64,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10},@20:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:16,a:4]{@0:u32,@4:i32,@8:spare[8]}>,@32:xflatmap[s:12,a:4]{data:rel32,size:u32,capacity:u32}<u32,i64>,@44:i32,@48:spare[12]}");
+XBUFFER_RECORD(warn_guard::Hit, amount, source, crit)
+XBUFFER_RECORD(warn_guard::Extras, bonus, title, event, marks)
+XBUFFER_REGISTER_SCHEMA_NAME(warn_guard::Extras, "warn_guard.Extras")
+XBUFFER_RECORD(warn_guard::Item, id, count, spare)
+XBUFFER_RECORD(warn_guard::RootV1, id, name, items, stats, spare)
+XBUFFER_RECORD(warn_guard::Root, id, name, items, stats, level, spare)
+XBUFFER_REGISTER_SCHEMA_NAME(warn_guard::RootV1, "warn_guard.Root")
+XBUFFER_REGISTER_SCHEMA_NAME(warn_guard::Root, "warn_guard.Root")
+XBUFFER_SCHEMA_FAMILY(warn_guard::Root, warn_guard::RootV1)
+XBUFFER_RECORD(warn_guard::Hero, id, name)
+XBUFFER_RECORD(warn_guard::Roster, heroes)
+XBUFFER_REGISTER_SCHEMA_NAME(warn_guard::Roster, "warn_guard.Roster")
+XBUFFER_RECORD(warn_guard::Head, tick)
+XBUFFER_RECORD(warn_guard::Unit, id, hp, name)
+XBUFFER_RECORD(warn_guard::View, head, units)
+XBUFFER_REGISTER_SCHEMA_NAME(warn_guard::View, "warn_guard.View")
+XBUFFER_PIN_SCHEMA(warn_guard::Root, "record[s:64,a:8]{@0:u64,@8:xstring[s:12,a:4]{data:rel32,size:u32,capacity:u32}{inline:10},@20:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:16,a:4]{@0:u32,@4:i32,@8:spare[8]}>,@32:xflatmap[s:12,a:4]{data:rel32,size:u32,capacity:u32}<u32,i64>,@44:i32,@48:spare[12]}");
 
 namespace {
 int failures = 0;
@@ -118,7 +118,7 @@ void need(bool ok, const char* what) {
     }
 }
 
-namespace xs = XOffsetDatastructure::xsync;
+namespace xs = xbuffer::xsync;
 enum : unsigned { kHead = 0, kUnit = 1 };
 using GuardConn = xs::XSyncConn<xs::XSyncFreeSlots<kUnit, 4>>;
 using GuardUnits = xs::XSyncDirtyTable<kUnit, warn_guard::Unit>;
@@ -126,8 +126,8 @@ using GuardUnits = xs::XSyncDirtyTable<kUnit, warn_guard::Unit>;
 // The server's world as the unit table's source: the world, the images and
 // this tick's dirty members (bit i: member i).
 struct UnitSource {
-    XBuffer* world;
-    XBuffer* images;
+    XUntypedBuffer* world;
+    XUntypedBuffer* images;
     const std::vector<std::uint64_t>* bits;
     std::uint64_t dirty(std::uint32_t i) const { return (*bits)[i]; }
     warn_guard::Unit& image(std::uint32_t i) const { return images->root<warn_guard::View>().units[i]; }
@@ -143,7 +143,7 @@ struct UnitSource {
 struct UnitTarget {
     using tables = std::tuple<warn_guard::Head, warn_guard::Unit>;
     template <unsigned K> static constexpr bool keyed = K == kUnit;
-    XBuffer* view;
+    XUntypedBuffer* view;
     std::vector<bool> held;
     warn_guard::View& v() { return view->root<warn_guard::View>(); }
     template <unsigned K> std::int64_t find(std::uint32_t id) {
@@ -172,9 +172,9 @@ struct UnitTarget {
 // goes back to the connection's free slots), changes and an enter.
 void shared_publisher() {
     using warn_guard::View;
-    const auto cap = XBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
-    auto world = XBuffer::create<View>(4096, cap);
-    auto images = XBuffer::create<View>(4096, cap);
+    const auto cap = XUntypedBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
+    auto world = XUntypedBuffer::create<View>(4096, cap);
+    auto images = XUntypedBuffer::create<View>(4096, cap);
     std::vector<std::uint64_t> bits;
     const char* names[] = {"scout", "archer", "a knight with a long name", "mage"};
     for (std::uint32_t i = 0; i < 4; ++i) {
@@ -192,10 +192,10 @@ void shared_publisher() {
     GuardConn conn{};
     GuardConn::cold_type cold;
     const UnitSource source{&world, &images, &bits};
-    auto client = XBuffer::create<View>(4096, cap);
+    auto client = XUntypedBuffer::create<View>(4096, cap);
     UnitTarget target{&client, {}};
     xs::XSyncCursor cursor;
-    XReceiver<XLink::from_server> rx(XBuffer::maximum_capacity(1u << 20));
+    XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1u << 20));
     std::vector<std::int32_t> slot(4, -1);
     auto publish = [&](std::uint64_t tick) {
         world.root<View>().head.tick = tick;
@@ -242,8 +242,8 @@ void shared_publisher() {
 
 int main() {
     using warn_guard::Root;
-    const auto cap = XBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
-    auto buffer = TypedXBuffer<Root>::create(4096, cap);
+    const auto cap = XUntypedBuffer::maximum_capacity(1u << 20).with_growth(XGrowPolicy::Automatic);
+    auto buffer = XBuffer<Root>::create(4096, cap);
     auto root = buffer.root();
     root.id() = 7;
     root.name() = "warning guard";
@@ -257,19 +257,19 @@ int main() {
     std::string image;
     buffer.save_verified_into(image);
     need(image == buffer.save_verified(), "save_verified_into and save_verified give the same bytes");
-    auto loaded = TypedXBuffer<Root>::load(image, cap);
+    auto loaded = XBuffer<Root>::load(image, cap);
     need(loaded.read([](const Root& r) { return r.items.size() == 2 && r.level == 3; }), "load");
 
-    XReceiver<XLink::server_peer> peer(XBuffer::maximum_capacity(1u << 20));
+    XReceiver<XLink::server_peer> peer(XUntypedBuffer::maximum_capacity(1u << 20));
     need(static_cast<bool>(peer.load_typed<Root>(image)), "receiver load");
-    XReceiver<XLink::from_client> uplink(XBuffer::maximum_capacity(1u << 20));
+    XReceiver<XLink::from_client> uplink(XUntypedBuffer::maximum_capacity(1u << 20));
     need(static_cast<bool>(uplink.view<Root>(image)), "receiver view");
 
     XDeltaBaseline baseline;
     XDeltaCursor cursor;
     std::string delta;
     (void)buffer.save_delta_into(delta, baseline);
-    auto replica = TypedXBuffer<Root>::create(4096, cap);
+    auto replica = XBuffer<Root>::create(4096, cap);
     need(static_cast<bool>(peer.apply_delta(replica, delta, cursor)), "key delta");
     root.level() = 4;
     (void)buffer.save_delta_into(delta, baseline);
@@ -278,10 +278,10 @@ int main() {
 
     auto copy = buffer.clone();
     need(copy.save_verified() == buffer.save_verified(), "clone");
-    auto into = TypedXBuffer<Root>::create(4096, cap);
+    auto into = XBuffer<Root>::create(4096, cap);
     buffer.clone_into(into);
     need(into.save_verified() == buffer.save_verified(), "clone_into");
-    need(static_cast<bool>(TypedXBuffer<Root>::load(buffer.save_compact(), cap).has_root()), "save_compact");
+    need(static_cast<bool>(XBuffer<Root>::load(buffer.save_compact(), cap).has_root()), "save_compact");
 
     std::string ack;
     const XSchemaHelloResult hello =
@@ -289,7 +289,7 @@ int main() {
     need(hello.accepted(), "an add-only family member is accepted");
     need(static_cast<bool>(read_schema_ack<warn_guard::RootV1>(ack)), "ack");
 
-    auto roster = XBuffer::create<warn_guard::Roster>(4096, cap);
+    auto roster = XUntypedBuffer::create<warn_guard::Roster>(4096, cap);
     {
         auto& heroes = roster.root<warn_guard::Roster>().heroes;
         for (std::uint32_t i = 0; i < 5; ++i) {
@@ -306,7 +306,7 @@ int main() {
     shared_publisher();
 
     using warn_guard::Extras;
-    auto extras = TypedXBuffer<Extras>::create(4096, cap);
+    auto extras = XBuffer<Extras>::create(4096, cap);
     auto x = extras.root();
     x.bonus() = 5;
     x.title().emplace() = "a title longer than an inline string";
@@ -315,7 +315,7 @@ int main() {
         e.marks.emplace_back() = 2.5f;
         e.marks.emplace_back().emplace<std::int16_t>(std::int16_t{-3});
     }), "edit optional and one-of values");
-    auto extras_back = TypedXBuffer<Extras>::load(extras.save_verified(), cap);
+    auto extras_back = XBuffer<Extras>::load(extras.save_verified(), cap);
     need(extras_back.read([](const Extras& e) {
         std::int64_t sum = 0;
         for (const auto& m : e.marks) m.visit([&](const auto& v) { sum += static_cast<std::int64_t>(v); });

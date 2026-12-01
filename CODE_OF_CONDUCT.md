@@ -3,7 +3,7 @@
 ## Our Pledge
 
 We are committed to providing a welcoming, respectful, and harassment-free experience for everyone who
-participates in XOffsetDatastructure, regardless of experience level, background, or identity.
+participates in XBuffer, regardless of experience level, background, or identity.
 
 ## Expected Behavior
 

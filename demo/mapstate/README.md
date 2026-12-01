@@ -1,7 +1,7 @@
 # Map state demo
 
 A minimal two-dimensional map with moving units that exercises the two core
-XOffset paths with real processes and real TCP:
+XBuffer paths with real processes and real TCP:
 
 1. **Server to server**: server A owns the full unit state and sends the whole
    `UnitStateBatch` to server B every simulation step; B verifies it, advances
@@ -29,7 +29,7 @@ XOffset paths with real processes and real TCP:
 Every process takes `--buffers reuse|fresh`. `reuse` (the default) keeps one
 buffer per role and refills it in place (`reload_verified`, `reset`,
 `save_verified_into`), the way a long-running service would; `fresh` makes a
-new `XBuffer` per message and destroys it after use. Both run the same
+new `XUntypedBuffer` per message and destroys it after use. Both run the same
 validator and send the same bytes: every step's request and result wire digest
 is logged, and `summarize.py` fails unless the two modes agree tick for tick.
 The same digests compared across runs show the same bytes from another
@@ -45,7 +45,7 @@ folder (`slg-demo-20261022/MAP_DEMO_DESIGN_20261022.md`). Results:
 
 | Path | Contents |
 | --- | --- |
-| `include/mapdemo/schema.hpp` | XOffset types (`UnitStateBatch`, `ViewSnapshot`, `MapCatalog`, ...), receive caps, no-padding asserts; schema version 2, declared the next version of version 1 (`XOFFSET_SCHEMA_FAMILY`) |
+| `include/mapdemo/schema.hpp` | XBuffer types (`UnitStateBatch`, `ViewSnapshot`, `MapCatalog`, ...), receive caps, no-padding asserts; schema version 2, declared the next version of version 1 (`XBUFFER_SCHEMA_FAMILY`) |
 | `include/mapdemo/schema_v1.hpp`, `schema.lock` | schema version 1 as frozen by `mapdemo_schema_freeze` (namespace `mapdemo_v1`; generated, never edited) and the lock the check compares against |
 | `include_v1/mapdemo/schema.hpp` | the version-1 schema header for `mapdemo_client_v1`: the frozen types under their usual names, version 1's constants |
 | `include/mapdemo/handshake.hpp` | the client's Hello and ack reading, on both ends |
@@ -79,7 +79,7 @@ python3 tools/prepare_vm_cmake.py --platform linux-x86_64 --out build/cmake-tool
 docker run --rm -v "$PWD:/w" -w /w -e PATH=/w/build/cmake-tool/root/bin:/usr/local/bin:/usr/bin:/bin \
   gcc@sha256:27470de79376e1033091a1f2cbfa805a10d790dcbd980389a07c4d6dc3606240 bash -c '
     cmake -S . -B build/mapdemo -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
-          -DXOFFSET_BUILD_DEMOS=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF &&
+          -DXBUFFER_BUILD_DEMOS=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF &&
     cmake --build build/mapdemo -j4 &&
     demo/mapstate/tools/run_all_tiers.sh build/mapdemo/bin/Release build/mapdemo-results'
 ```
@@ -105,31 +105,31 @@ cmake -S deps/raylib-5.5-src -B deps/raylib-5.5-build -DCMAKE_BUILD_TYPE=Release
 cmake --build deps/raylib-5.5-build -j && cmake --install deps/raylib-5.5-build --prefix deps/raylib-5.5
 
 cmake -S . -B build-demo -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=<p2996>/bin/clang++ \
-      -DXOFFSET_BUILD_DEMOS=ON -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF \
+      -DXBUFFER_BUILD_DEMOS=ON -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF \
       -DCMAKE_PREFIX_PATH=$PWD/deps/raylib-5.5
 cmake --build build-demo -j
 ```
 
-**Client targets (C++20, the `XOFFSET_RECORD` field lists)**
+**Client targets (C++20, the `XBUFFER_RECORD` field lists)**
 
 A and B stay on Linux with C++26 reflection; the client alone builds with
-`-DMAPDEMO_CLIENT_ONLY=ON -DXOFFSET_CXX_STANDARD=20`. The schema's field
+`-DMAPDEMO_CLIENT_ONLY=ON -DXBUFFER_CXX_STANDARD=20`. The schema's field
 lists give the same layout and the same handshake fingerprints as
 reflection (a C++26 build checks the lists), so a mismatch fails the
 handshake.
 
 ```bash
-COMMON="-DCMAKE_BUILD_TYPE=Release -DXOFFSET_CXX_STANDARD=20 -DXOFFSET_BUILD_DEMOS=ON -DMAPDEMO_CLIENT_ONLY=ON \
-        -DXOFFSET_BUILD_TESTS=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_BUILD_EXAMPLES=OFF"
+COMMON="-DCMAKE_BUILD_TYPE=Release -DXBUFFER_CXX_STANDARD=20 -DXBUFFER_BUILD_DEMOS=ON -DMAPDEMO_CLIENT_ONLY=ON \
+        -DXBUFFER_BUILD_TESTS=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_BUILD_EXAMPLES=OFF"
 # Windows x64, MinGW-w64 cross build (runs under wine on Linux)
 cmake -S . -B build/client-mingw -G Ninja $COMMON -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64-x86_64.cmake
-# Android arm64 (NDK r26+); XOFFSET_ANDROID_QEMU=ON links statically for qemu-aarch64 on Linux
+# Android arm64 (NDK r26+); XBUFFER_ANDROID_QEMU=ON links statically for qemu-aarch64 on Linux
 cmake -S . -B build/client-android -G Ninja $COMMON -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/android-arm64.cmake \
       -DANDROID_NDK=<ndk> -DCMAKE_MAKE_PROGRAM=$(command -v ninja)
 # iOS Simulator (macOS host, Xcode)
 cmake -S . -B build/client-iossim -G Ninja $COMMON -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios-simulator.cmake
 # Windows x64, real MSVC 19.44 under wine, or clang-cl with the MSVC STL and Windows SDK
-# ($XOFFSET_MSVC_ROOT, default /opt/msvc; both run under wine on Linux)
+# ($XBUFFER_MSVC_ROOT, default /opt/msvc; both run under wine on Linux)
 cmake -S . -B build/client-msvc -G Ninja $COMMON -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/msvc-wine-x86_64.cmake
 cmake -S . -B build/client-clang-cl -G Ninja $COMMON -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/clang-cl-x86_64.cmake
 # Windows, MSVC on Windows (Developer Command Prompt)
@@ -305,7 +305,7 @@ To train a new dictionary: run A with `--events-dump DIR` for a few hundred
 steps, then
 
 ```bash
-xoffset_zstd_dict train --id 2 --size 16384 --binding auto \
+xbuffer_zstd_dict train --id 2 --size 16384 --binding auto \
     --out demo/mapstate/dict/unit_event_v1.xozd records:DIR/events.bin
 ```
 
@@ -319,7 +319,7 @@ Version 1 of the schema is frozen in `include/mapdemo/schema_v1.hpp` and
 Version 2 (`schema.hpp`) takes `scene_units` from them, which the window
 client shows as "visible N of M", and keeps `XSpare<4>` for later. It
 declares itself the next version of version 1
-(`XOFFSET_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v1::ViewSnapshot)`),
+(`XBUFFER_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v1::ViewSnapshot)`),
 which the compiler checks: the same size, every version-1 field in place,
 the new one inside the reserved bytes. So both versions have one
 fingerprint and the same bytes. Every client starts with the library's
@@ -352,7 +352,7 @@ mapdemo_schema_freeze freeze v2 mapdemo_v2 mapdemo/schema_v2.hpp ../schema.lock
 ```
 
 then add the new fields in the reserved bytes of `schema.hpp`, declare
-`XOFFSET_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v2::ViewSnapshot)`
+`XBUFFER_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v2::ViewSnapshot)`
 and add an `include_v2/` client. `run_all_tiers.sh` runs
 `mapdemo_schema_freeze check` and fails when a root type changed its
 fingerprint without such a declaration. A change that does not fit in the

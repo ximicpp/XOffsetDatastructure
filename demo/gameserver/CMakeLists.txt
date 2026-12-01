@@ -1,5 +1,5 @@
 # Game server demo (demo/gameserver/README.md). Built only with
-# -DXOFFSET_BUILD_GAMESERVER_DEMO=ON. The servers use POSIX sockets: epoll on
+# -DXBUFFER_BUILD_GAMESERVER_DEMO=ON. The servers use POSIX sockets: epoll on
 # Linux, poll() elsewhere. On Windows only the client builds.
 #
 #   gs_logic    a logic node: shard threads with an event loop each, an IO thread,
@@ -17,7 +17,7 @@
 # The client and the client core's unit tests: they compile auth.cpp and a
 # transport themselves instead of linking gs_common, so the no-exception
 # builds share no object with the servers' build (the library's configuration
-# check refuses a mix of XOFFSET_NO_EXCEPTIONS values in one program).
+# check refuses a mix of XBUFFER_NO_EXCEPTIONS values in one program).
 function(gs_client_targets suffix)
     if(WIN32)
         set(transport src/transport_winsock.cpp)
@@ -28,17 +28,17 @@ function(gs_client_targets suffix)
     add_executable(gs_client_tests${suffix} tests/client_tests.cpp src/auth.cpp)
     foreach(t gs_client${suffix} gs_client_tests${suffix})
         target_include_directories(${t} PRIVATE include "${PROJECT_SOURCE_DIR}/examples")
-        target_link_libraries(${t} PRIVATE xoffset_common)
+        target_link_libraries(${t} PRIVATE xbuffer_common)
         if(WIN32)
             target_link_libraries(${t} PRIVATE ws2_32)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
         endif()
         if(suffix STREQUAL "_noexc")
-            xoffset_disable_exceptions(${t})
+            xbuffer_disable_exceptions(${t})
         endif()
         set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
     endforeach()
-    if(XOFFSET_BUILD_TESTS)
+    if(XBUFFER_BUILD_TESTS)
         add_test(NAME gameserver_client${suffix} COMMAND gs_client_tests${suffix})
         set_tests_properties(gameserver_client${suffix} PROPERTIES LABELS "demo")
     endif()
@@ -56,7 +56,7 @@ gs_client_targets(_noexc)
 
 add_library(gs_common STATIC src/net.cpp src/redis.cpp src/store.cpp src/admin.cpp src/auth.cpp)
 target_include_directories(gs_common PUBLIC include "${PROJECT_SOURCE_DIR}/examples")
-target_link_libraries(gs_common PUBLIC xoffset_common)
+target_link_libraries(gs_common PUBLIC xbuffer_common)
 
 foreach(program logic gateway bot)
     add_executable(gs_${program} src/${program}.cpp)
@@ -70,7 +70,7 @@ set_target_properties(gs_logic_v1 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_
 
 # Unit tests of the building blocks (frames, RESP, metrics, admin requests,
 # SHA-256 and the login tickets).
-if(XOFFSET_BUILD_TESTS)
+if(XBUFFER_BUILD_TESTS)
     add_executable(gs_unit_tests tests/unit_tests.cpp)
     target_link_libraries(gs_unit_tests PRIVATE gs_common)
     set_target_properties(gs_unit_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>)
@@ -83,7 +83,7 @@ endif()
 # the hostile-client checks), and the fault scenarios of tools/run_faults.sh
 # (the ones in tools/faults_required.txt must pass).
 find_program(GS_REDIS_SERVER redis-server)
-if(XOFFSET_BUILD_TESTS AND GS_REDIS_SERVER)
+if(XBUFFER_BUILD_TESTS AND GS_REDIS_SERVER)
     get_filename_component(gs_redis_dir "${GS_REDIS_SERVER}" DIRECTORY)
     find_program(GS_REDIS_CLI redis-cli HINTS "${gs_redis_dir}")
     add_test(NAME gameserver_demo
@@ -97,6 +97,6 @@ if(XOFFSET_BUILD_TESTS AND GS_REDIS_SERVER)
                      bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_faults.sh $<TARGET_FILE_DIR:gs_bot> all)
     # Runs alone: 40,000 bots and the servers fill the machine.
     set_tests_properties(gameserver_faults PROPERTIES LABELS "demo" TIMEOUT 1800 RUN_SERIAL TRUE)
-elseif(XOFFSET_BUILD_TESTS)
+elseif(XBUFFER_BUILD_TESTS)
     message(STATUS "gameserver demo: redis-server not found, the end-to-end and fault tests are not registered")
 endif()

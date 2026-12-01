@@ -29,7 +29,7 @@ build/bin/Debug/fuzz_v2_wire_replay crash-0123abcd                        # or s
 ```
 
 A differential failure of `test_v2_fuzz` (GCC 16 nightly) reports
-`test_v2_fuzz --replay <seed> <case>`; with `XOFFSET_FUZZ_DUMP_DIR` set it also
+`test_v2_fuzz --replay <seed> <case>`; with `XBUFFER_FUZZ_DUMP_DIR` set it also
 writes the failing input wire, which can go into `v2_wire/` when the failure
 happens before the post-accept mutation step. A failure after that step may
 not reproduce from the wire alone, because the harness derives its mutation

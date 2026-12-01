@@ -9,8 +9,8 @@
 namespace {
 
 using Character = xo::CharacterInline;
-using Buffer = XOffsetDatastructure::TypedXBuffer<Character>;
-const auto capacity = XOffsetDatastructure::XBuffer::maximum_capacity(1 << 24);
+using Buffer = xbuffer::XBuffer<Character>;
+const auto capacity = xbuffer::XUntypedBuffer::maximum_capacity(1 << 24);
 constexpr std::array<float, 10> updated_attributes{
     1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
 };

@@ -13,7 +13,7 @@
 #include <string>
 #include <string_view>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
 namespace {
 thread_local bool fail_next_allocation = false;
@@ -31,7 +31,7 @@ void operator delete[](void* pointer) noexcept { std::free(pointer); }
 void operator delete(void* pointer, std::size_t) noexcept { std::free(pointer); }
 void operator delete[](void* pointer, std::size_t) noexcept { std::free(pointer); }
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct TransportRoot {
     std::uint64_t marker{};
@@ -39,14 +39,14 @@ struct TransportRoot {
     XString name;
     XVector<std::uint8_t> bytes;
 };
-XOFFSET_RECORD_DERIVED(TransportRoot, (), marker, enabled, name, bytes)
-XOFFSET_REGISTER_SCHEMA_NAME(TransportRoot, "test.TransportRoot")
+XBUFFER_RECORD_DERIVED(TransportRoot, (), marker, enabled, name, bytes)
+XBUFFER_REGISTER_SCHEMA_NAME(TransportRoot, "test.TransportRoot")
 
 namespace {
 
-XBuffer make_transport(std::size_t length) {
-    auto buffer = XBuffer::create<TransportRoot>(length * 2 + 65536,
-        XBuffer::maximum_capacity(length * 2 + 262144));
+XUntypedBuffer make_transport(std::size_t length) {
+    auto buffer = XUntypedBuffer::create<TransportRoot>(length * 2 + 65536,
+        XUntypedBuffer::maximum_capacity(length * 2 + 262144));
     auto& root = buffer.root<TransportRoot>();
     root.marker = 0x1122334455667788ULL;
     root.enabled = true;
@@ -96,25 +96,25 @@ void check_transport(std::size_t length, const std::filesystem::path& fixture_di
     assert(source.get_address() == source_base && source.epoch() == epoch && handle.get() == root);
 
     // Pinned: the growth loop below checks that the address does not change.
-    auto loaded = XBuffer::load_verified<TransportRoot>(wire,
-        XBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY).with_storage(XStorage::Pinned));
+    auto loaded = XUntypedBuffer::load_verified<TransportRoot>(wire,
+        XUntypedBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY).with_storage(XStorage::Pinned));
     check_root(loaded.root<TransportRoot>(), length);
     assert(loaded.copy_bytes() == payload && loaded.save_verified<TransportRoot>() == wire);
-    auto exact = XBuffer::load_verified<TransportRoot>(wire,
-        XBuffer::maximum_capacity(payload.size()));
+    auto exact = XUntypedBuffer::load_verified<TransportRoot>(wire,
+        XUntypedBuffer::maximum_capacity(payload.size()));
     assert(exact.maximum_capacity() == payload.size() && !exact.grow(1));
     require_rejection([&] {
-        (void)XBuffer::load_verified<TransportRoot>(wire,
-            XBuffer::maximum_capacity(payload.size() - 1));
+        (void)XUntypedBuffer::load_verified<TransportRoot>(wire,
+            XUntypedBuffer::maximum_capacity(payload.size() - 1));
     });
 
     // A different live reservation is valid input, as is the replacement's own
     // old reservation: complete the copy before assignment releases its source.
-    auto direct = XBuffer::load_unverified(source.bytes());
+    auto direct = XUntypedBuffer::load_unverified(source.bytes());
     assert(direct.copy_bytes() == payload);
     require_rejection([&] { (void)direct.root<TransportRoot>(); });
     check_root(direct.unsafe_root<TransportRoot>(), length);
-    direct = XBuffer::load_unverified(direct.bytes());
+    direct = XUntypedBuffer::load_unverified(direct.bytes());
     assert(direct.copy_bytes() == payload);
 
     auto* loaded_root = &loaded.root<TransportRoot>();
@@ -143,7 +143,7 @@ void check_transport(std::size_t length, const std::filesystem::path& fixture_di
         std::memcpy(&h, holed_wire.data(), sizeof(h));
         assert(h.used_bytes == holed.arena()->used_end && holed_wire.size() == h.used_bytes);
         assert(h.free_dir != 0 && h.free_dir % 8 == 0 && h.free_bytes == 0);
-        auto reloaded = XBuffer::load_verified<TransportRoot>(holed_wire);
+        auto reloaded = XUntypedBuffer::load_verified<TransportRoot>(holed_wire);
         assert(reloaded.save_verified<TransportRoot>() == holed_wire);
         assert(reloaded.free_directory().offset == h.free_dir && reloaded.free_directory().bytes == 40 &&
                reloaded.free_block_count() == 0);
@@ -152,7 +152,7 @@ void check_transport(std::size_t length, const std::filesystem::path& fixture_di
         XWireHeader stripped = h;
         stripped.free_dir = 0;
         std::memcpy(no_dir.data(), &stripped, sizeof(stripped));
-        require_rejection([&] { (void)XBuffer::load_verified<TransportRoot>(no_dir); });
+        require_rejection([&] { (void)XUntypedBuffer::load_verified<TransportRoot>(no_dir); });
     }
 
     if (!fixture_directory.empty()) {
@@ -173,15 +173,15 @@ void load_failures_preserve_target() {
     const auto before = target.copy_bytes();
     const auto epoch = target.epoch();
     // Pinned loads: Enable is a VM page-permission step a slot does not have.
-    const auto pinned = XBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY)
+    const auto pinned = XUntypedBuffer::maximum_capacity(XBufferCore::DEFAULT_MAXIMUM_CAPACITY)
         .with_storage(XStorage::Pinned);
     for (const auto failure : {detail::VmOperation::Reserve, detail::VmOperation::Enable,
                                detail::VmOperation::Prepare}) {
         detail::fail_next_vm_operation(failure);
-        require_rejection([&] { target = XBuffer::load_verified<TransportRoot>(wire, pinned); });
+        require_rejection([&] { target = XUntypedBuffer::load_verified<TransportRoot>(wire, pinned); });
         assert(target.get_address() == base && target.epoch() == epoch && handle.get() == root);
         assert(target.copy_bytes() == before);
-        auto retry = XBuffer::load_verified<TransportRoot>(wire);
+        auto retry = XUntypedBuffer::load_verified<TransportRoot>(wire);
         check_root(retry.root<TransportRoot>(), 65537);
     }
     std::string corrupt_header = wire;
@@ -190,7 +190,7 @@ void load_failures_preserve_target() {
     corrupt_graph[XWIRE_PAYLOAD_BEGIN + offsetof(TransportRoot, enabled)] = 2;
     for (const auto& invalid : {corrupt_header, corrupt_graph}) {
         for (unsigned retry = 0; retry < 4; ++retry)
-            require_rejection([&] { target = XBuffer::load_verified<TransportRoot>(invalid); });
+            require_rejection([&] { target = XUntypedBuffer::load_verified<TransportRoot>(invalid); });
         assert(target.get_address() == base && target.epoch() == epoch && handle.get() == root);
         assert(target.copy_bytes() == before);
         check_root(target.root<TransportRoot>(), 31);
@@ -219,7 +219,7 @@ void save_failure_keeps_source_usable() {
     assert(source.get_address() == base && source.epoch() == epoch && handle.get() == root);
     check_root(*root, 65537);
     auto saved = source.save_verified<TransportRoot>();
-    auto loaded = XBuffer::load_verified<TransportRoot>(saved);
+    auto loaded = XUntypedBuffer::load_verified<TransportRoot>(saved);
     check_root(loaded.root<TransportRoot>(), 65537);
     saved[XWIRE_PAYLOAD_BEGIN] = static_cast<char>(source.data()[XWIRE_PAYLOAD_BEGIN] ^ 1);
     assert(source.data()[XWIRE_PAYLOAD_BEGIN] != saved[XWIRE_PAYLOAD_BEGIN]);

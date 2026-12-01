@@ -6,7 +6,7 @@
 #include <array>
 #include <cstdint>
 #include "xmesh/schema.hpp"
-#include "xoffset_handshake.hpp"
+#include "xbuffer_handshake.hpp"
 
 namespace xmesh::fp {
 
@@ -20,8 +20,8 @@ struct Fingerprint {
 
 template <class T>
 Fingerprint of(const char* name) {
-    return {name, std::uint32_t(sizeof(T)), std::uint32_t(alignof(T)), XOffsetDatastructure::wire_schema_hash_v<T>(),
-            XOffsetDatastructure::schema_name_digest_v<T>};
+    return {name, std::uint32_t(sizeof(T)), std::uint32_t(alignof(T)), xbuffer::wire_schema_hash_v<T>(),
+            xbuffer::schema_name_digest_v<T>};
 }
 
 inline std::array<Fingerprint, 11> current() {

@@ -80,7 +80,7 @@ def freeze_and_compile(args, out):
         source = getattr(args, variant).resolve()
         snap = out / "snapshots" / variant
         snap.mkdir(parents=True)
-        for name in ("xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp"):
+        for name in ("xbuffer.hpp", "xbuffer_virtual_memory.hpp"):
             shutil.copy2(source / name, snap / name)
         for name in ("bench_vm_improvements.cpp", "bench_vm_compare.cpp"):
             shutil.copy2(ROOT / "tools" / name, snap / name)

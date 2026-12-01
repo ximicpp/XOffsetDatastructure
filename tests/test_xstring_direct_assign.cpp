@@ -1,13 +1,13 @@
 // ============================================================================
 // Test: XString Direct Assignment
 // Purpose: Verify that XString::operator=(const char*) correctly allocates
-//          string data in the XOffset buffer arena (not on the heap), and that
+//          string data in the XBuffer buffer arena (not on the heap), and that
 //          the data
 //          survives serialization/deserialization.
 //
 // Background: XString stores a bound arena allocator and uses it for
 //   operator=(const char*) / assign() growth. The resulting char payload
-//   must stay inside the XOffset buffer arena instead of escaping to the heap.
+//   must stay inside the XBuffer buffer arena instead of escaping to the heap.
 //
 // This test proves:
 //   1. operator=(const char*) compiles and works
@@ -23,10 +23,10 @@
 #include "test_allocator_ctors.hpp"
 #include "../examples/player.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct StringTestData {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     StringTestData(Allocator allocator)
         : name(allocator), title(allocator), names(allocator) {}
@@ -36,15 +36,15 @@ struct StringTestData {
     XString title;
     XVector<XString> names;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(StringTestData, (), name, title, names)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(StringTestData, (), name, title, names)
 #endif
 
 bool test_basic_assign() {
     std::cout << "\n[TEST] XString operator=(const char*)\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* data = xbuf.make<StringTestData>();
 
     // Test 1: Basic assignment from const char*
@@ -93,13 +93,13 @@ bool test_serialization_roundtrip() {
 
     // Test 5: Create data with direct assignment, serialize, deserialize
     std::cout << "Test 5: Serialize after direct assign... ";
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* data = xbuf.make<StringTestData>();
     data->name = "SerializedAlice";
     data->title = "ArchMage";
 
     std::string binary = xbuf.save();
-    XBuffer loaded = XBuffer::load_unverified(binary);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(binary);
     assert(loaded.unsafe_has_root<StringTestData>()); auto& loaded_data = loaded.unsafe_root<StringTestData>();
     assert(std::string(loaded_data.name.c_str()) == "SerializedAlice");
     assert(std::string(loaded_data.title.c_str()) == "ArchMage");
@@ -114,7 +114,7 @@ bool test_serialization_roundtrip() {
     // Test 7: Re-serialize and verify
     std::cout << "Test 7: Re-serialize and verify... ";
     std::string binary2 = loaded.save();
-    XBuffer loaded2 = XBuffer::load_unverified(binary2);
+    XUntypedBuffer loaded2 = XUntypedBuffer::load_unverified(binary2);
     assert(loaded2.unsafe_has_root<StringTestData>()); auto& loaded_data2 = loaded2.unsafe_root<StringTestData>();
     assert(std::string(loaded_data2.name.c_str()) == "ModifiedBob");
     assert(std::string(loaded_data2.title.c_str()) == "ArchMage");
@@ -127,7 +127,7 @@ bool test_vector_of_strings() {
     std::cout << "\n[TEST] XVector<XString> element direct assign\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* data = xbuf.make<StringTestData>();
 
     // Test 8: Add strings to vector using emplace_back
@@ -151,7 +151,7 @@ bool test_vector_of_strings() {
     // Test 10: Verify through serialization
     std::cout << "Test 10: Serialize vector of strings... ";
     std::string binary = xbuf.save();
-    XBuffer loaded = XBuffer::load_unverified(binary);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(binary);
     assert(loaded.unsafe_has_root<StringTestData>()); auto& loaded_data = loaded.unsafe_root<StringTestData>();
     assert(loaded_data.names.size() == 3);
     assert(std::string(loaded_data.names[0].c_str()) == "Modified1");
@@ -166,7 +166,7 @@ bool test_player_direct_assign() {
     std::cout << "\n[TEST] Player struct with direct assign (replaces verbose pattern)\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
 
     // Test 11: Old verbose pattern vs new direct assign
     std::cout << "Test 11: Direct assign on Player... ";
@@ -185,7 +185,7 @@ bool test_player_direct_assign() {
     // Test 12: Verify serialization
     std::cout << "Test 12: Serialize Player... ";
     std::string binary = xbuf.save();
-    XBuffer loaded = XBuffer::load_unverified(binary);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(binary);
     assert(loaded.unsafe_has_root<Player>()); auto& loaded_player = loaded.unsafe_root<Player>();
     assert(std::string(loaded_player.name.c_str()) == "Alice");
     assert(loaded_player.id == 1);
@@ -197,7 +197,7 @@ bool test_player_direct_assign() {
     player = &xbuf.root<Player>();  // re-acquire after save shrink
     player->name = "Bob";
     binary = xbuf.save();
-    XBuffer loaded2 = XBuffer::load_unverified(binary);
+    XUntypedBuffer loaded2 = XUntypedBuffer::load_unverified(binary);
     assert(loaded2.unsafe_has_root<Player>()); auto& loaded_player2 = loaded2.unsafe_root<Player>();
     assert(std::string(loaded_player2.name.c_str()) == "Bob");
     std::cout << "[OK]\n";
@@ -219,7 +219,7 @@ bool test_heap_reassign_in_place() {
         for (std::size_t i = 0; i < length; ++i) out.push_back(static_cast<char>(0x21 + (seed * 7 + i * 13) % 90));
         return out;
     };
-    XBuffer xbuf(64 * 1024);
+    XUntypedBuffer xbuf(64 * 1024);
     auto* data = xbuf.make<StringTestData>();
     auto& s = data->name;
     s = std::string_view(pattern(cap, 1));
@@ -229,7 +229,7 @@ bool test_heap_reassign_in_place() {
         assert(s.view() == want);
         assert(s.data() == block && s.capacity() == cap);
         assert(block[want.size()] == '\0');
-#if XOFFSET_SCRUB_ERASED
+#if XBUFFER_SCRUB_ERASED
         // M4: the old characters after the terminator are zeroed.
         for (std::size_t i = want.size(); i <= cap; ++i) assert(block[i] == '\0');
 #endif
@@ -302,7 +302,7 @@ bool test_inline_reassign() {
     std::size_t cases = 0;
     for (std::size_t before = 1; before <= inline_max; ++before) {
         for (std::size_t length = 0; length <= inline_max + 2; ++length) {
-            XBuffer xbuf(4096);
+            XUntypedBuffer xbuf(4096);
             auto& s = xbuf.make<StringTestData>()->name;
             s = std::string_view(chars).substr(16 - before);
             check(s, std::string_view(chars).substr(16 - before));
@@ -319,7 +319,7 @@ bool test_inline_reassign() {
     for (std::size_t length = 1; length <= inline_max; ++length) {
         for (std::size_t from = 0; from < length; ++from) {
             for (std::size_t count = 1; from + count <= length; ++count) {
-                XBuffer xbuf(4096);
+                XUntypedBuffer xbuf(4096);
                 auto& s = xbuf.make<StringTestData>()->name;
                 s = std::string_view(chars).substr(0, length);
                 check(s, std::string_view(chars).substr(0, length));
@@ -348,7 +348,7 @@ bool test_assign_general_paths() {
     std::size_t cases = 0;
     for (std::size_t before : {0u, 1u, 5u, 10u, 11u, 24u, 40u}) {
         for (std::size_t length : {0u, 1u, 10u, 11u, 23u, 41u, 300u}) {
-            XBuffer xbuf(64 * 1024);
+            XUntypedBuffer xbuf(64 * 1024);
             auto* data = xbuf.make<StringTestData>();
             const std::string old_value = pattern(before, unsigned(before));
             const std::string want = pattern(length, unsigned(length + 5));
@@ -362,7 +362,7 @@ bool test_assign_general_paths() {
             if (before <= 10 && length != 0 && length <= 10) assert(data->name.is_inline());
             if (length > 10) assert(!data->name.is_inline());
             const std::string binary = xbuf.save();
-            XBuffer loaded = XBuffer::load_unverified(binary);
+            XUntypedBuffer loaded = XUntypedBuffer::load_unverified(binary);
             assert(loaded.unsafe_root<StringTestData>().name.view() == want);
             ++cases;
         }
@@ -386,7 +386,7 @@ bool test_copy_assign() {
     std::size_t cases = 0;
     for (std::size_t before = 0; before <= 14; ++before) {
         for (std::size_t length = 0; length <= 14; ++length) {
-            XBuffer xbuf(64 * 1024);
+            XUntypedBuffer xbuf(64 * 1024);
             auto* data = xbuf.make<StringTestData>();
             data->name = std::string_view(chars).substr(0, before);
             data->title = std::string_view(chars).substr(20, length);
@@ -402,7 +402,7 @@ bool test_copy_assign() {
             data->names[1] = data->name;  // into a head bound after the copy above
             assert(data->names[1].view() == data->title.view());
             const std::string binary = xbuf.save();
-            XBuffer loaded = XBuffer::load_unverified(binary);
+            XUntypedBuffer loaded = XUntypedBuffer::load_unverified(binary);
             assert(loaded.unsafe_root<StringTestData>().name.view() == data->title.view());
             ++cases;
         }
@@ -430,7 +430,7 @@ int main() {
     if (all_passed) {
         std::cout << "[PASS] All XString direct assignment tests passed!\n";
         std::cout << "\nSummary:\n";
-        std::cout << "  - operator=(const char*) works natively via XOffset fixed containers\n";
+        std::cout << "  - operator=(const char*) works natively via XBuffer fixed containers\n";
         std::cout << "  - Char data is allocated in the buffer arena via the internal allocator\n";
         std::cout << "  - Data survives serialization/deserialization\n";
         std::cout << "  - Works with XVector<XString> elements\n";

@@ -22,11 +22,11 @@
 #include <vector>
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size);
-extern "C" int XOffsetFuzzWriteSeeds(const char* dir);
+extern "C" int XBufferFuzzWriteSeeds(const char* dir);
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
-    if (argc == 3 && std::string_view(argv[1]) == "--write-seeds") return XOffsetFuzzWriteSeeds(argv[2]);
+    if (argc == 3 && std::string_view(argv[1]) == "--write-seeds") return XBufferFuzzWriteSeeds(argv[2]);
     if (argc < 2) {
         std::cerr << "usage: " << argv[0] << " <file|dir>...\n       " << argv[0] << " --write-seeds <dir>\n";
         return 2;

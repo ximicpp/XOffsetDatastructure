@@ -3,7 +3,7 @@
 // granule. Covers VM payloads (2^k aligned, entries only for the mapped
 // span), pinned and movable slots, pool reuse, unmapping, and heads outside
 // every payload.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <bit>
 #include <cstdint>
@@ -14,15 +14,15 @@
 #include <string>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 using xo::detail::OwnerMap;
 
 struct OwnerRoot {
     xo::XString name;
     xo::XVector<std::uint32_t> values;
 };
-XOFFSET_RECORD_DERIVED(OwnerRoot, (), name, values)
-XOFFSET_REGISTER_SCHEMA_NAME(OwnerRoot, "test.v21.owner-map")
+XBUFFER_RECORD_DERIVED(OwnerRoot, (), name, values)
+XBUFFER_REGISTER_SCHEMA_NAME(OwnerRoot, "test.v21.owner-map")
 
 namespace {
 int cases = 0;
@@ -34,7 +34,7 @@ void need(bool ok, const char* what) {
     }
 }
 
-char* base_of(const xo::XBuffer& b) { return const_cast<char*>(reinterpret_cast<const char*>(b.get_address())); }
+char* base_of(const xo::XUntypedBuffer& b) { return const_cast<char*>(reinterpret_cast<const char*>(b.get_address())); }
 
 // Every byte of [base, base + bytes) resolves to base; spot-check both ends
 // and each granule boundary in between.
@@ -50,8 +50,8 @@ void require_maps(const char* base, std::size_t bytes, const char* what) {
 }
 
 void vm_payload() {
-    auto b = xo::XBuffer::create<OwnerRoot>(1u << 20,
-        xo::XBuffer::maximum_capacity((24u << 20) - xo::detail::SlotGeometry::header_bytes).with_storage(xo::XStorage::Pinned));
+    auto b = xo::XUntypedBuffer::create<OwnerRoot>(1u << 20,
+        xo::XUntypedBuffer::maximum_capacity((24u << 20) - xo::detail::SlotGeometry::header_bytes).with_storage(xo::XStorage::Pinned));
     need(b.storage_kind() == xo::XStorageKind::Vm, "fixture is not VM storage");
     auto* base = base_of(b);
     // The region (64-byte host header, then the payload) spans the
@@ -84,8 +84,8 @@ void vm_payload() {
 void vm_power_of_two_maximum() {
     constexpr std::size_t header = xo::detail::SlotGeometry::header_bytes;
     constexpr std::size_t maximum = 32u << 20;
-    auto b = xo::XBuffer::create<OwnerRoot>(1u << 20,
-        xo::XBuffer::maximum_capacity(maximum).with_storage(xo::XStorage::Pinned));
+    auto b = xo::XUntypedBuffer::create<OwnerRoot>(1u << 20,
+        xo::XUntypedBuffer::maximum_capacity(maximum).with_storage(xo::XStorage::Pinned));
     need(b.storage_kind() == xo::XStorageKind::Vm, "2^k fixture is not VM storage");
     auto* base = base_of(b);
     const auto region = reinterpret_cast<std::uintptr_t>(base) - header;
@@ -108,9 +108,9 @@ void vm_power_of_two_maximum() {
 
 void slot_payloads() {
     if constexpr (!xo::detail::SlotGeometry::enabled) return;
-    auto movable = xo::XBuffer::create<OwnerRoot>(4096,
-        xo::XBuffer::maximum_capacity(8u << 20).with_growth(xo::XGrowPolicy::Explicit));
-    auto pinned = xo::XBuffer::create<OwnerRoot>(4096, xo::XBuffer::maximum_capacity(1u << 15));
+    auto movable = xo::XUntypedBuffer::create<OwnerRoot>(4096,
+        xo::XUntypedBuffer::maximum_capacity(8u << 20).with_growth(xo::XGrowPolicy::Explicit));
+    auto pinned = xo::XUntypedBuffer::create<OwnerRoot>(4096, xo::XUntypedBuffer::maximum_capacity(1u << 15));
     need(movable.storage_kind() == xo::XStorageKind::MovableSlot &&
          pinned.storage_kind() == xo::XStorageKind::PinnedSlot, "slot fixtures have the wrong kind");
     for (auto* b : {&movable, &pinned}) {
@@ -139,19 +139,19 @@ void reuse_and_unmap() {
     // A pooled mapping keeps its entries; whoever reuses it is bound at once.
     constexpr std::size_t maximum = 8u << 20;
     xo::XBufferPool pool(xo::XBufferPool::Limits{2, 2 * maximum, 2 * maximum});
-    const auto pooled = xo::XBuffer::maximum_capacity(maximum).with_storage(xo::XStorage::Pinned).with_pool(pool);
+    const auto pooled = xo::XUntypedBuffer::maximum_capacity(maximum).with_storage(xo::XStorage::Pinned).with_pool(pool);
     char* first = nullptr;
-    { auto b = xo::XBuffer::create<OwnerRoot>(1u << 20, pooled); first = base_of(b); }
+    { auto b = xo::XUntypedBuffer::create<OwnerRoot>(1u << 20, pooled); first = base_of(b); }
     need(pool.stats().cached_blocks == 1 && OwnerMap::payload_of(first) == first, "pooled mapping lost its entries");
-    auto again = xo::XBuffer::create<OwnerRoot>(1u << 20, pooled);
+    auto again = xo::XUntypedBuffer::create<OwnerRoot>(1u << 20, pooled);
     need(base_of(again) == first && pool.stats().hits == 1, "pool did not reuse the mapping");
     require_maps(first, maximum, "reused mapping granules");
     need(again.root<OwnerRoot>().name.binding().segment == again.arena(), "reused mapping head unbound");
     // An unpooled mapping is unmapped and its entries cleared.
     char* gone = nullptr;
     {
-        auto b = xo::XBuffer::create<OwnerRoot>(1u << 20,
-            xo::XBuffer::maximum_capacity(std::size_t(1) << 30).with_storage(xo::XStorage::Pinned));
+        auto b = xo::XUntypedBuffer::create<OwnerRoot>(1u << 20,
+            xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 30).with_storage(xo::XStorage::Pinned));
         gone = base_of(b);
         require_maps(gone, std::size_t(1) << 30, "1 GiB payload granules");
     }
@@ -174,7 +174,7 @@ void heads_outside() {
     try { heap->push_back(1); } catch (const xo::XException&) { threw = true; }
     need(threw && heap->empty(), "a vector outside every payload allocated a block");
     // Copying an inline or empty value out of a payload needs no block.
-    auto b = xo::XBuffer::create<OwnerRoot>(4096, xo::XBuffer::maximum_capacity(1u << 20));
+    auto b = xo::XUntypedBuffer::create<OwnerRoot>(4096, xo::XUntypedBuffer::maximum_capacity(1u << 20));
     b.root<OwnerRoot>().name = "tiny";
     xo::XString copy(b.root<OwnerRoot>().name);
     xo::XVector<std::uint32_t> empty_copy(b.root<OwnerRoot>().values);

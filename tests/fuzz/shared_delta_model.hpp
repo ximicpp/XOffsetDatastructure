@@ -8,10 +8,10 @@
 // bodies into a body store first (as a server shares them between clients);
 // a Replica is a client view (its own buffer, slots and id index) with its
 // cursor.
-#ifndef XOFFSET_TESTS_SHARED_DELTA_MODEL_HPP
-#define XOFFSET_TESTS_SHARED_DELTA_MODEL_HPP
+#ifndef XBUFFER_TESTS_SHARED_DELTA_MODEL_HPP
+#define XBUFFER_TESTS_SHARED_DELTA_MODEL_HPP
 
-#include "../../xoffset_receiver.hpp"
+#include "../../xbuffer_receiver.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -24,8 +24,8 @@
 #include <vector>
 
 namespace sdm {
-namespace xo = XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+namespace xo = xbuffer;
+namespace xs = xbuffer::xsync;
 
 struct Pos { std::int32_t x{}; std::int32_t y{}; };
 struct Head { std::int64_t tick{}; std::uint32_t seq{}; bool paused{}; };
@@ -48,19 +48,19 @@ struct View {
     xo::XString junk;
 };
 } // namespace sdm
-XOFFSET_RECORD(sdm::Pos, x, y)
-XOFFSET_RECORD(sdm::Head, tick, seq, paused)
-XOFFSET_RECORD(sdm::Unit, id, hp, alive, pos, name, buffs, path, level, ring)
-XOFFSET_RECORD(sdm::Cell, terrain, owner, lit)
-XOFFSET_RECORD(sdm::View, head, units, cells, junk)
-XOFFSET_REGISTER_SCHEMA_NAME(sdm::View, "test.shared_delta.view")
+XBUFFER_RECORD(sdm::Pos, x, y)
+XBUFFER_RECORD(sdm::Head, tick, seq, paused)
+XBUFFER_RECORD(sdm::Unit, id, hp, alive, pos, name, buffs, path, level, ring)
+XBUFFER_RECORD(sdm::Cell, terrain, owner, lit)
+XBUFFER_RECORD(sdm::View, head, units, cells, junk)
+XBUFFER_REGISTER_SCHEMA_NAME(sdm::View, "test.shared_delta.view")
 
 namespace sdm {
 enum : unsigned { kHead = 0, kUnit = 1, kCell = 2 };
 inline constexpr std::size_t kCells = 6;
 
-inline xo::XBuffer make_view(std::size_t junk = 0) {
-    auto b = xo::XBuffer::create<View>(4096, xo::XBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(xo::XGrowPolicy::Automatic));
+inline xo::XUntypedBuffer make_view(std::size_t junk = 0) {
+    auto b = xo::XUntypedBuffer::create<View>(4096, xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 22).with_growth(xo::XGrowPolicy::Automatic));
     // Another arena position for the client's blocks.
     if (junk) b.root<View>().junk = std::string_view(std::string(junk, 'j'));
     b.root<View>().cells.resize(kCells);
@@ -72,7 +72,7 @@ inline xo::XBuffer make_view(std::size_t junk = 0) {
 struct Target {
     using tables = std::tuple<Head, Unit, Cell>;
     template <unsigned K> static constexpr bool keyed = K == kUnit;
-    xo::XBuffer* buf = nullptr;
+    xo::XUntypedBuffer* buf = nullptr;
     std::map<std::uint32_t, std::int64_t> idx;
     std::vector<std::int64_t> free;
     std::size_t applied_ops = 0;
@@ -107,7 +107,7 @@ struct Target {
 
 // A client: its view, its target and its cursor.
 struct Replica {
-    xo::XBuffer buf;
+    xo::XUntypedBuffer buf;
     Target t;
     xs::XSyncCursor cur;
     explicit Replica(std::size_t junk = 40) : buf(make_view(junk)) { t.buf = &buf; }
@@ -124,7 +124,7 @@ struct Replica {
     bool verifies() {
         std::string w;
         buf.save_verified_into<View>(w);
-        return bool(xo::XBuffer::try_load_verified<View>(w));
+        return bool(xo::XUntypedBuffer::try_load_verified<View>(w));
     }
 };
 
@@ -146,8 +146,8 @@ inline bool same_state(Replica& a, Replica& b) {
 // The server: its records (units by server slot, ids in `ids`), the
 // baseline of one client, and the stream it writes.
 struct Server {
-    xo::XBuffer now = make_view();
-    xo::XBuffer base = make_view();
+    xo::XUntypedBuffer now = make_view();
+    xo::XUntypedBuffer base = make_view();
     std::vector<std::uint32_t> ids;     // the id of each live server slot
     std::vector<std::uint32_t> left;    // ids that left since the last message
     std::vector<std::uint32_t> entered; // ids that entered since the last message
@@ -321,7 +321,7 @@ struct Server {
 
 using FromServer = xo::XReceiver<xo::XLink::from_server>;
 inline FromServer& receiver() {
-    static FromServer rx(xo::XBuffer::maximum_capacity(std::size_t(1) << 22));
+    static FromServer rx(xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 22));
     return rx;
 }
 inline xo::XStatus apply_full(Replica& r, std::string_view m) {

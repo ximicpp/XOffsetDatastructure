@@ -27,10 +27,10 @@ inline int madvise(void* addr, std::size_t length, int advice) {
     return ::madvise(addr, length, advice);
 }
 } // namespace populate_hook
-#define XOFFSET_WIRE_MADVISE populate_hook::madvise
+#define XBUFFER_WIRE_MADVISE populate_hook::madvise
 #endif
 
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -38,15 +38,15 @@ inline int madvise(void* addr, std::size_t length, int advice) {
 #include <iostream>
 #include <string>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 #if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
-#define XOFFSET_TEST_FRESH_OUTPUT 1
+#define XBUFFER_TEST_FRESH_OUTPUT 1
 #else
 // Without resize_and_overwrite (C++20) save_verified() sizes its output with
 // resize(), which zeroes it: the output is resident before the copy and is
 // never populated. The build-matrix report measures that cost.
-#define XOFFSET_TEST_FRESH_OUTPUT 0
+#define XBUFFER_TEST_FRESH_OUTPUT 0
 #endif
 
 namespace wp {
@@ -54,15 +54,15 @@ struct Root {
     xo::XVector<std::uint64_t> data;
 };
 } // namespace wp
-XOFFSET_RECORD_DERIVED(wp::Root, (), data)
+XBUFFER_RECORD_DERIVED(wp::Root, (), data)
 
-XOFFSET_REGISTER_SCHEMA_NAME(wp::Root, "test.wire_populate.root")
-namespace XOffsetDatastructure {
+XBUFFER_REGISTER_SCHEMA_NAME(wp::Root, "test.wire_populate.root")
+namespace xbuffer {
 template<> struct wire_record_layout<wp::Root> { static constexpr bool ordinary_members = true; };
 }
 
 namespace {
-using Buffer = xo::TypedXBuffer<wp::Root>;
+using Buffer = xo::XBuffer<wp::Root>;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "test_wire_populate FAILED: " << message << "\n";
@@ -71,7 +71,7 @@ using Buffer = xo::TypedXBuffer<wp::Root>;
 void need(bool ok, const std::string& what) { if (!ok) fail(what); }
 
 Buffer make(std::size_t words) {
-    auto b = Buffer::create(1u << 16, xo::XBuffer::maximum_capacity(1u << 26).with_growth(xo::XGrowPolicy::Automatic));
+    auto b = Buffer::create(1u << 16, xo::XUntypedBuffer::maximum_capacity(1u << 26).with_growth(xo::XGrowPolicy::Automatic));
     auto& d = b.plain_root().data;
     d.reserve(words);
     for (std::size_t i = 0; i < words; ++i) d.push_back(0x9e3779b97f4a7c15ull * (i + 1));
@@ -101,7 +101,7 @@ int main() {
     h::calls = h::bytes = 0;
     const auto reference = resident_copy(big, big_size);
     need(h::calls == 0, "a resident output was populated");
-#if XOFFSET_TEST_FRESH_OUTPUT
+#if XBUFFER_TEST_FRESH_OUTPUT
     {   // Fresh output: populated chunk by chunk, same bytes.
         h::calls = h::bytes = 0;
         const auto wire = big.save_verified();
@@ -132,7 +132,7 @@ int main() {
         const auto wire = small.save_verified();
         need(h::calls == 0 && wire == resident_copy(small, wire.size()), "small output populated or different");
     }
-#if XOFFSET_TEST_FRESH_OUTPUT
+#if XBUFFER_TEST_FRESH_OUTPUT
     {   // Kernel without MADV_POPULATE_WRITE: one EINVAL, then plain copies.
         h::einval = true;
         h::calls = 0;
@@ -148,8 +148,8 @@ int main() {
         xo::detail::wire_populate_unsupported.store(false);
     }
 #endif
-    std::cout << "test_wire_populate: " << (XOFFSET_TEST_FRESH_OUTPUT ? 4 : 3) << " groups passed (" << big_size << " B wire"
-              << (XOFFSET_TEST_FRESH_OUTPUT ? "" : ", zeroed outputs") << ")\n";
+    std::cout << "test_wire_populate: " << (XBUFFER_TEST_FRESH_OUTPUT ? 4 : 3) << " groups passed (" << big_size << " B wire"
+              << (XBUFFER_TEST_FRESH_OUTPUT ? "" : ", zeroed outputs") << ")\n";
 #else
     const auto wire = big.save_verified();
     need(wire == resident_copy(big, wire.size()), "output differs");

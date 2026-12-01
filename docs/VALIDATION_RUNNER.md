@@ -45,7 +45,7 @@ newer default macOS SDK can fail with an older linker; supply `--sdk` explicitly
 On Linux native runs omit `--sdk` and provide matching library directories if
 the toolchain needs them. Additional configure arguments use
 `--cmake-arg=-DNAME=VALUE` and are recorded verbatim. Only additional cache data
-is accepted: `CMAKE_*`, `CTEST_*`, `XOFFSET_*`, `VM_SOURCE`, `BUILD_TESTING` and
+is accepted: `CMAKE_*`, `CTEST_*`, `XBUFFER_*`, `VM_SOURCE`, `BUILD_TESTING` and
 non-`-D` arguments are rejected so they cannot override the requested compiler,
 suite, sanitizer or test selection.
 
@@ -58,13 +58,13 @@ python3 tools/validate_vm.py native --suite storage --source-dir . \
   --compiler /path/to/c++ --jobs 2 --out /path/to/new-storage-result
 ```
 
-This uses `XOFFSET_STORAGE_ONLY=ON` in the maintained source. For older source
+This uses `XBUFFER_STORAGE_ONLY=ON` in the maintained source. For older source
 archives which predate that option, the runner writes a separate, recorded
 C++17 CMake driver for `test_virtual_memory_storage` and `test_vm_pool`. The
 archive's source and CMake files remain intact. Storage results establish only
 OS-layer coverage. This runner supports Clang/GNU-style compiler drivers.
 Windows MSVC storage validation uses the independent CMake entry point
-(`-DXOFFSET_STORAGE_ONLY=ON`) and Windows CI workflow; the Python runner does
+(`-DXBUFFER_STORAGE_ONLY=ON`) and Windows CI workflow; the Python runner does
 not claim an established MSVC invocation path. Windows full-library support
 requires separate P2996 integration evidence.
 

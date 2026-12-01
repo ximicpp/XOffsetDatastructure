@@ -83,10 +83,10 @@ template <class F> void untimed(CycleStats& st, const char* key, F&& f) {
     else timed(st, key, std::forward<F>(f));
 }
 
-// XOffset native delta stages (N*, LK, LN, SN) run in the same process as the
+// XBuffer native delta stages (N*, LK, LN, SN) run in the same process as the
 // application-level ones, interleaved per delivery, so whichever runs second
 // finds the world and the player warm. SLG_NATIVE_OFF=1 skips the native
-// stages: the formal runs take XOffset's application-level rows from such
+// stages: the formal runs take XBuffer's application-level rows from such
 // processes and the native rows from processes with them on.
 inline bool native_on() { static const bool on = std::getenv("SLG_NATIVE_OFF") == nullptr; return on; }
 // NB (native browse delta, report only) alone: SLG_NB_OFF=1 drops it, for A/B runs of the other stages.
@@ -106,10 +106,10 @@ template <class R, class T> void store_check(R& rz, std::span<const uint8_t> in,
     else rz.decode(in, scratch);
 }
 
-// The counterpart of XOffset's prefetch_for_update() hint before A.apply for
+// The counterpart of XBuffer's prefetch_for_update() hint before A.apply for
 // the other runners (fairness review 2026-11-03): when the battle result is
 // arriving, the scene starts loading the two armies it will write (the army
-// and its hero and troop arrays). Timed in A.res_decode, as XOffset's hint.
+// and its hero and troop arrays). Timed in A.res_decode, as XBuffer's hint.
 template <class A> void prefetch_army_for_apply(const A& a) {
 #if defined(__GNUC__) || defined(__clang__)
     __builtin_prefetch(&a, 1);
@@ -150,7 +150,7 @@ struct Runner {
 
 // SLG_REUSE=1 selects the reuse protocol for every format: one long-lived
 // encoder/decoder state per message slot (cereal output string, protobuf
-// messages + output string, FlatBufferBuilder::Clear(), XOffset
+// messages + output string, FlatBufferBuilder::Clear(), XBuffer
 // reset/reload_verified/save_verified_into) and decoded std objects reused
 // across messages. Unset: every message builds and frees its own state.
 inline bool reuse_mode() { static const bool on = std::getenv("SLG_REUSE") != nullptr; return on; }
@@ -158,9 +158,9 @@ inline bool reuse_mode() { static const bool on = std::getenv("SLG_REUSE") != nu
 // W3 (report only, SLG_XPORT=1): one transport model for every format.
 // A send ends with every wire byte copied into one reused transport buffer (the
 // kernel's socket buffer); a receive starts from that buffer and reads it into
-// memory the receiver owns: a read buffer it decodes from (std formats, XOffset
+// memory the receiver owns: a read buffer it decodes from (std formats, XBuffer
 // reload), or its final memory (cista's held buffer).
-// W3 step 0 (2026-11-12) measured XOffset's borrowed send / direct receive
+// W3 step 0 (2026-11-12) measured XBuffer's borrowed send / direct receive
 // prototypes with these columns; neither met the 20% gate, so only the columns stay.
 // The whole-block cells L, B, S, SD then record only <cell>.send+T and
 // <cell>.recv+T (the original keys come from processes without SLG_XPORT).

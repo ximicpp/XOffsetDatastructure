@@ -11,15 +11,15 @@
 #include <string_view>
 #include <vector>
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct AppendRoot {
     XVector<XString> strings;
 };
-XOFFSET_RECORD_DERIVED(AppendRoot, (), strings)
-XOFFSET_REGISTER_SCHEMA_NAME(AppendRoot, "test.StringAppend")
+XBUFFER_RECORD_DERIVED(AppendRoot, (), strings)
+XBUFFER_REGISTER_SCHEMA_NAME(AppendRoot, "test.StringAppend")
 
 namespace {
 
@@ -38,7 +38,7 @@ void check_exact(const XString& s, const std::string& want) {
     if (s.capacity() == 0) { assert(want.empty()); return; }
     const char* chars = s.data();
     assert(chars[want.size()] == '\0');
-#if XOFFSET_SCRUB_ERASED
+#if XBUFFER_SCRUB_ERASED
     // M4: nothing of an older value stays after the terminator.
     for (std::size_t i = want.size(); i <= s.capacity(); ++i) assert(chars[i] == '\0');
 #endif
@@ -66,8 +66,8 @@ int main() {
         }
     }
 
-    auto buf = XBuffer::create<AppendRoot>(64 * 1024,
-        XBuffer::maximum_capacity(std::size_t(64) << 20).with_growth(XGrowPolicy::Automatic));
+    auto buf = XUntypedBuffer::create<AppendRoot>(64 * 1024,
+        XUntypedBuffer::maximum_capacity(std::size_t(64) << 20).with_growth(XGrowPolicy::Automatic));
     auto& root = buf.root<AppendRoot>();
     constexpr std::size_t S = 24;
     for (std::size_t i = 0; i < S; ++i) root.strings.emplace_back();
@@ -140,7 +140,7 @@ int main() {
         check_exact(s, "abc");
     }
 
-    auto copy = XBuffer::load_verified<AppendRoot>(buf.save_verified<AppendRoot>());
+    auto copy = XUntypedBuffer::load_verified<AppendRoot>(buf.save_verified<AppendRoot>());
     const auto& back = copy.root<AppendRoot>();
     assert(back.strings.size() == root.strings.size());
     for (std::uint32_t i = 0; i < back.strings.size(); ++i) assert(back.strings[i].view() == root.strings[i].view());

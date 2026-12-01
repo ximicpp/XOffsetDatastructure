@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create, audit, or extract the local source distribution of the XOFFSET_VERSION release, or check
+"""Create, audit, or extract the local source distribution of the XBUFFER_VERSION release, or check
 the closure of a checkout (check-closure) without its dependency trees.
 
 No Git command, network request, compiler, or package installer is executed.
@@ -26,46 +26,46 @@ VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)
 
 
 def read_version(source):
-    """The release identity is the XOFFSET_VERSION file of the tree this script belongs to."""
-    full = (source / "XOFFSET_VERSION").read_text(encoding="utf-8").strip()
+    """The release identity is the XBUFFER_VERSION file of the tree this script belongs to."""
+    full = (source / "XBUFFER_VERSION").read_text(encoding="utf-8").strip()
     match = VERSION_PATTERN.fullmatch(full)
     if not match:
-        raise ValueError("XOFFSET_VERSION must be MAJOR.MINOR.PATCH with at most one prerelease identifier, without leading zeros")
+        raise ValueError("XBUFFER_VERSION must be MAJOR.MINOR.PATCH with at most one prerelease identifier, without leading zeros")
     return full, ".".join(match.group(1, 2, 3)), ".".join(match.group(4, 5)) if match.group(4) else ""
 
 
 VERSION, VERSION_NUMERIC, VERSION_PRERELEASE = read_version(Path(__file__).resolve().parents[1])
-VERSION_HEADER = "xoffset_version.hpp"
+VERSION_HEADER = "xbuffer_version.hpp"
 PRERELEASE_KINDS = {"alpha": 1, "beta": 2, "preview": 3, "rc": 4}
 
 
 def version_header_macros(full):
-    """The macro values xoffset_version.hpp must define for the version string full."""
+    """The macro values xbuffer_version.hpp must define for the version string full."""
     match = VERSION_PATTERN.fullmatch(full)
     if not match:
         raise ValueError("malformed version: " + full)
     major, minor, patch, kind, number = match.groups()
-    return {"XOFFSET_VERSION_MAJOR": major, "XOFFSET_VERSION_MINOR": minor, "XOFFSET_VERSION_PATCH": patch,
-            "XOFFSET_VERSION_PRERELEASE": '"' + (kind + "." + number if kind else "") + '"',
-            "XOFFSET_VERSION_STRING": '"' + full + '"',
-            "XOFFSET_DETAIL_VERSION_PRERELEASE_CODE":
+    return {"XBUFFER_VERSION_MAJOR": major, "XBUFFER_VERSION_MINOR": minor, "XBUFFER_VERSION_PATCH": patch,
+            "XBUFFER_VERSION_PRERELEASE": '"' + (kind + "." + number if kind else "") + '"',
+            "XBUFFER_VERSION_STRING": '"' + full + '"',
+            "XBUFFER_DETAIL_VERSION_PRERELEASE_CODE":
                 str(PRERELEASE_KINDS[kind] * 1000000 + int(number)) if kind else "9000000"}
 
 
 def version_header_errors(data, full, name=VERSION_HEADER):
-    """Every macro of xoffset_version.hpp (bytes) that disagrees with the version string full."""
+    """Every macro of xbuffer_version.hpp (bytes) that disagrees with the version string full."""
     text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
     errors = []
     for macro, expected in version_header_macros(full).items():
         found = re.findall(r"^#define " + macro + r" (.*)$", text, re.MULTILINE)
         if found != [expected]:
-            errors.append(name + " disagrees with XOFFSET_VERSION " + full + ": expected #define " + macro +
+            errors.append(name + " disagrees with XBUFFER_VERSION " + full + ": expected #define " + macro +
                           " " + expected + ", found " + (" / ".join(found) if found else "no definition"))
     return errors
-PACKAGE_NAME = "xoffsetdatastructure-" + VERSION
+PACKAGE_NAME = "xbuffer-" + VERSION
 MANIFEST_NAME = "SOURCE_MANIFEST.json"
-SCHEMA = "xoffset-source/v1"
-INSTALL_SCHEMA = "xoffset-install/v1"
+SCHEMA = "xbuffer-source/v1"
+INSTALL_SCHEMA = "xbuffer-install/v1"
 INSTALL_MANIFEST_NAME = "INSTALL_MANIFEST.json"
 MAX_MEMBERS = 10000
 MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -80,10 +80,10 @@ DEPENDENCY_LICENSES = ("external/boost/LICENSE_1_0.txt", "external/typelayout/LI
                        "external/typelayout/LICENSE_1_0.txt")
 EXPECTED_REVISIONS = {"boost": "da041154c6bac1a4aa98254a7d6819059e8ac0b0",
                       "typelayout": "fe295929d0a5bfa7809fb737a6eb3db279599346"}
-FULL_OWN_HEADERS = ('xoffsetdatastructure.hpp', 'xoffset_arena.hpp', 'xoffset_containers.hpp', 'xoffset_wire.hpp', 'xoffset_schema_hash.hpp', 'xoffset_buffer.hpp', 'xoffset_compactor.hpp', 'xoffset_registration.hpp', 'xoffset_schema_family.hpp', 'xoffset_admission.hpp', 'xoffset_core_lifetime.hpp', 'xoffset_fixed_string.hpp', 'xoffset_schema.hpp', 'xoffset_schema_describe.hpp', 'xoffset_schema_reflect.hpp', 'xoffset_verified_paths.hpp', 'xoffset_schema_names.hpp', 'xoffset_handshake.hpp', 'xoffset_evolution.hpp', 'xoffset_schema_freeze.hpp', 'xoffset_fixed_message.hpp', 'xoffset_delta.hpp', 'xoffset_receiver.hpp', 'xoffset_shared_delta.hpp', 'xoffset_shared_publisher.hpp', 'xoffset_proxy.hpp', 'xoffset_dump.hpp')
-ROOT_FILES = ("CMakeLists.txt", "README.md", "XOFFSET_VERSION", "CHANGELOG.md", "LICENSE",
-              "build.sh", "xoffsetdatastructure.hpp", "xoffset_virtual_memory.hpp", "xoffset_slot_storage.hpp",
-              "xoffset_error.hpp", "xoffset_config.hpp", "xoffset_version.hpp", "Dockerfile", "docker-compose.yml", ".dockerignore",
+FULL_OWN_HEADERS = ('xbuffer.hpp', 'xbuffer_arena.hpp', 'xbuffer_containers.hpp', 'xbuffer_wire.hpp', 'xbuffer_schema_hash.hpp', 'xbuffer_buffer.hpp', 'xbuffer_compactor.hpp', 'xbuffer_registration.hpp', 'xbuffer_schema_family.hpp', 'xbuffer_admission.hpp', 'xbuffer_core_lifetime.hpp', 'xbuffer_fixed_string.hpp', 'xbuffer_schema.hpp', 'xbuffer_schema_describe.hpp', 'xbuffer_schema_reflect.hpp', 'xbuffer_verified_paths.hpp', 'xbuffer_schema_names.hpp', 'xbuffer_handshake.hpp', 'xbuffer_evolution.hpp', 'xbuffer_schema_freeze.hpp', 'xbuffer_fixed_message.hpp', 'xbuffer_delta.hpp', 'xbuffer_receiver.hpp', 'xbuffer_shared_delta.hpp', 'xbuffer_shared_publisher.hpp', 'xbuffer_proxy.hpp', 'xbuffer_dump.hpp')
+ROOT_FILES = ("CMakeLists.txt", "README.md", "XBUFFER_VERSION", "CHANGELOG.md", "LICENSE",
+              "build.sh", "xbuffer.hpp", "xbuffer_virtual_memory.hpp", "xbuffer_slot_storage.hpp",
+              "xbuffer_error.hpp", "xbuffer_config.hpp", "xbuffer_version.hpp", "Dockerfile", "docker-compose.yml", ".dockerignore",
               "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md")
 # Every current document, and the reports outside docs/ that they link to; check_markdown_link_closure
 # fails the archive when a shipped Markdown file links to a file that is not in it.
@@ -137,8 +137,8 @@ MARKDOWN_LINK = re.compile(r'\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*
 MARKDOWN_FENCE = re.compile(r"^[ \t]*```.*?^[ \t]*```", re.MULTILINE | re.DOTALL)
 FORBIDDEN_PARTS = {".git", ".svn", "build", "dist", "__pycache__", ".pytest_cache"}
 GENERATED_HEADERS = {"check_compat_baselines.hpp"}
-# Developer-only subdirectories behind options that default to OFF (XOFFSET_BUILD_DEMOS,
-# XOFFSET_BUILD_GAMESERVER_DEMO, XOFFSET_BUILD_MESH_DEMO, XOFFSET_TEST_HOST / XOFFSET_PHONE_PROGRAMS).
+# Developer-only subdirectories behind options that default to OFF (XBUFFER_BUILD_DEMOS,
+# XBUFFER_BUILD_GAMESERVER_DEMO, XBUFFER_BUILD_MESH_DEMO, XBUFFER_TEST_HOST / XBUFFER_PHONE_PROGRAMS).
 # Their README may ship (DOC_FILES); their sources stay in the Git repository.
 UNDISTRIBUTED_SUBDIRECTORIES = {"demo/gameserver", "demo/mapstate", "demo/mesh", "tools/test_host"}
 SCOPE = {
@@ -257,7 +257,7 @@ def validate_new_output(out, source=None):
 
 
 def dependency_lock(payload):
-    path = "cmake/XOffsetDependencyLock.cmake"
+    path = "cmake/XBufferDependencyLock.cmake"
     try:
         text = payload[path].decode("utf-8")
     except KeyError as exc:
@@ -283,7 +283,7 @@ def dependency_lock(payload):
             raise ValueError("dependency license mismatch: " + name)
     revisions = {}
     for key in ("BOOST", "TYPELAYOUT"):
-        matches = re.findall(r"set\(XOFFSET_" + key + r"_REVISION\s+([0-9a-f]{40})\)", text)
+        matches = re.findall(r"set\(XBUFFER_" + key + r"_REVISION\s+([0-9a-f]{40})\)", text)
         if len(matches) != 1:
             raise ValueError("dependency revision unavailable: " + key)
         revisions[key.lower()] = matches[0]
@@ -359,8 +359,8 @@ def validate_payload(payload):
             raise ValueError("file is outside source distribution closure: " + name)
         if len(data) > MAX_FILE_BYTES:
             raise ValueError("source member exceeds size limit: " + name)
-    if payload["XOFFSET_VERSION"].decode("utf-8").strip() != VERSION:
-        raise ValueError("XOFFSET_VERSION differs from " + VERSION)
+    if payload["XBUFFER_VERSION"].decode("utf-8").strip() != VERSION:
+        raise ValueError("XBUFFER_VERSION differs from " + VERSION)
     for error in version_header_errors(payload[VERSION_HEADER], VERSION):
         raise ValueError(error)
     check_cpp_and_cmake_closure(payload)
@@ -499,16 +499,16 @@ def closure_payload(source, names=None):
 
 def check_closure(source, names=None):
     """Run the closure checks of create() without the dependency trees: every REQUIRED_FILES entry
-    exists, xoffset_version.hpp agrees with XOFFSET_VERSION, every literal local include and CMake
+    exists, xbuffer_version.hpp agrees with XBUFFER_VERSION, every literal local include and CMake
     input is shipped, every relative Markdown link of a shipped document resolves inside the
     archive. Reports every problem, not only the first."""
     payload = closure_payload(source, names)
     errors = ["required file missing from the tree: " + name
               for name in REQUIRED_FILES if name not in payload]
-    if "XOFFSET_VERSION" in payload and VERSION_HEADER in payload:
-        full = payload["XOFFSET_VERSION"].decode("utf-8", errors="replace").strip()
+    if "XBUFFER_VERSION" in payload and VERSION_HEADER in payload:
+        full = payload["XBUFFER_VERSION"].decode("utf-8", errors="replace").strip()
         errors += (version_header_errors(payload[VERSION_HEADER], full) if VERSION_PATTERN.fullmatch(full)
-                   else ["XOFFSET_VERSION is malformed: " + full])
+                   else ["XBUFFER_VERSION is malformed: " + full])
     errors += list(cpp_and_cmake_closure_errors(payload))
     errors += list(markdown_link_closure_errors(payload))
     return {"status": "failed" if errors else "passed", "version": VERSION,
@@ -521,7 +521,7 @@ ZERO_DEPENDENCY_MANIFEST_RE = re.compile(
 
 
 def zero_dependency_install_standard(payload):
-    raw = payload.get("share/XOffsetDatastructure/xoffset-third-party-manifest.txt")
+    raw = payload.get("share/XBuffer/xbuffer-third-party-manifest.txt")
     if raw is None:
         return None
     try:
@@ -535,23 +535,23 @@ def zero_dependency_install_standard(payload):
 def install_required(component, with_deps=True):
     if component not in ("full", "storage"):
         raise ValueError("install component must be full or storage")
-    base = {"include/xoffset_virtual_memory.hpp", "include/xoffset_slot_storage.hpp", "include/xoffset_error.hpp",
-            "include/xoffset_config.hpp", "include/" + VERSION_HEADER,
-            "share/XOffsetDatastructure/licenses/LICENSE",
-            "share/XOffsetDatastructure/VERSION", "share/XOffsetDatastructure/CHANGELOG.md",
-            "share/XOffsetDatastructure/ALPHA_COMPATIBILITY.md"}
-    base.update("lib/cmake/XOffsetDatastructure/" + name for name in (
-        "XOffsetDatastructureConfig.cmake", "XOffsetDatastructureConfigVersion.cmake", "XOffsetTargets.cmake"))
+    base = {"include/xbuffer_virtual_memory.hpp", "include/xbuffer_slot_storage.hpp", "include/xbuffer_error.hpp",
+            "include/xbuffer_config.hpp", "include/" + VERSION_HEADER,
+            "share/XBuffer/licenses/LICENSE",
+            "share/XBuffer/VERSION", "share/XBuffer/CHANGELOG.md",
+            "share/XBuffer/ALPHA_COMPATIBILITY.md"}
+    base.update("lib/cmake/XBuffer/" + name for name in (
+        "XBufferConfig.cmake", "XBufferConfigVersion.cmake", "XBufferTargets.cmake"))
     if component == "full":
         base.update("include/" + h for h in FULL_OWN_HEADERS)
-        base.add("share/XOffsetDatastructure/xoffset-third-party-manifest.txt")
+        base.add("share/XBuffer/xbuffer-third-party-manifest.txt")
         if with_deps:
-            base.update("share/XOffsetDatastructure/licenses/" + name.removeprefix("external/") for name in DEPENDENCY_LICENSES)
+            base.update("share/XBuffer/licenses/" + name.removeprefix("external/") for name in DEPENDENCY_LICENSES)
     return base
 
 
 def installed_dependency_headers(payload):
-    text = payload["share/XOffsetDatastructure/xoffset-third-party-manifest.txt"].decode("utf-8")
+    text = payload["share/XBuffer/xbuffer-third-party-manifest.txt"].decode("utf-8")
     if text.splitlines()[:2] != ["Boost " + EXPECTED_REVISIONS["boost"],
                                "TypeLayout " + EXPECTED_REVISIONS["typelayout"]]:
         raise ValueError("installed dependency revisions differ")
@@ -578,12 +578,12 @@ def installed_dependency_headers(payload):
             if name in license_rows:
                 raise ValueError("duplicate installed license record")
             license_rows[name] = digest
-            installed = "share/XOffsetDatastructure/licenses/" + name.removeprefix("external/")
+            installed = "share/XBuffer/licenses/" + name.removeprefix("external/")
         else:
             if tree is None or name in trees[tree]["files"]:
                 raise ValueError("missing tree or duplicate installed header")
             trees[tree]["files"][name] = digest
-            installed = "include/xoffset-deps/" + name
+            installed = "include/xbuffer-deps/" + name
             if installed in headers and headers[installed] != digest:
                 raise ValueError("conflicting installed dependency header")
             headers[installed] = digest
@@ -608,36 +608,36 @@ def validate_install_payload(payload, component):
             raise ValueError("forbidden installed package member: " + name)
     if required - set(payload):
         raise ValueError("installed package is missing: " + ", ".join(sorted(required - set(payload))))
-    if payload["share/XOffsetDatastructure/VERSION"].decode("utf-8").strip() != VERSION:
+    if payload["share/XBuffer/VERSION"].decode("utf-8").strip() != VERSION:
         raise ValueError("installed VERSION differs from " + VERSION)
     for error in version_header_errors(payload["include/" + VERSION_HEADER], VERSION, "include/" + VERSION_HEADER):
         raise ValueError("installed " + error)
     # Parse CMake semantics with universal newlines, while every manifest and
     # archive continues to bind the untouched platform-specific bytes.
-    config = payload["lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfig.cmake"].decode("utf-8").replace("\r\n", "\n")
+    config = payload["lib/cmake/XBuffer/XBufferConfig.cmake"].decode("utf-8").replace("\r\n", "\n")
     declarations = {
-        "XOffsetDatastructure_VERSION": '"' + VERSION + '"',
-        "XOffsetDatastructure_VERSION_NUMERIC": '"' + VERSION_NUMERIC + '"',
-        "XOffsetDatastructure_VERSION_PRERELEASE": '"' + VERSION_PRERELEASE + '"',
-        "XOffsetDatastructure_IS_PRERELEASE": "TRUE" if VERSION_PRERELEASE else "FALSE",
-        "XOffsetDatastructure_VERSION_COMPATIBILITY": '"' + ("exact-full-version-only" if VERSION_PRERELEASE else "same-major-version") + '"',
-        "XOffsetDatastructure_full_FOUND": "ON" if component == "full" else "OFF",
-        "XOffsetDatastructure_storage_FOUND": "TRUE",
+        "XBuffer_VERSION": '"' + VERSION + '"',
+        "XBuffer_VERSION_NUMERIC": '"' + VERSION_NUMERIC + '"',
+        "XBuffer_VERSION_PRERELEASE": '"' + VERSION_PRERELEASE + '"',
+        "XBuffer_IS_PRERELEASE": "TRUE" if VERSION_PRERELEASE else "FALSE",
+        "XBuffer_VERSION_COMPATIBILITY": '"' + ("exact-full-version-only" if VERSION_PRERELEASE else "same-major-version") + '"',
+        "XBuffer_full_FOUND": "ON" if component == "full" else "OFF",
+        "XBuffer_storage_FOUND": "TRUE",
     }
     for name, expected in declarations.items():
         actual = re.findall(r"^set\(" + name + r"\s+([^\n]+)\)$", config, re.MULTILINE)
         if actual != [expected]:
             raise ValueError("installed component/version metadata differs: " + name)
     if component == "full":
-        cxx_std = re.findall(r"^set\(XOffsetDatastructure_CXX_STANDARD\s+([^\n]+)\)$", config, re.MULTILINE)
+        cxx_std = re.findall(r"^set\(XBuffer_CXX_STANDARD\s+([^\n]+)\)$", config, re.MULTILINE)
         expected_std = '"' + (zero_dep_std if zero_dep_std is not None else "26") + '"'
         if cxx_std and cxx_std != [expected_std]:
             raise ValueError("installed C++ standard differs from dependency manifest")
-    version_config = payload["lib/cmake/XOffsetDatastructure/XOffsetDatastructureConfigVersion.cmake"].decode("utf-8").replace("\r\n", "\n")
+    version_config = payload["lib/cmake/XBuffer/XBufferConfigVersion.cmake"].decode("utf-8").replace("\r\n", "\n")
     if re.findall(r'^set\(PACKAGE_VERSION\s+([^\n]+)\)$', version_config, re.MULTILINE) != ['"' + VERSION + '"']:
         raise ValueError("installed ConfigVersion identity differs")
-    targets = payload["lib/cmake/XOffsetDatastructure/XOffsetTargets.cmake"].decode("utf-8")
-    expected_targets = {"XOffset::storage", "XOffset::xoffset"} if component == "full" else {"XOffset::storage"}
+    targets = payload["lib/cmake/XBuffer/XBufferTargets.cmake"].decode("utf-8")
+    expected_targets = {"XBuffer::storage", "XBuffer::xbuffer"} if component == "full" else {"XBuffer::storage"}
     actual_targets = re.findall(r"add_library\(([^\s)]+)\s+INTERFACE\s+IMPORTED\)", targets)
     if set(actual_targets) != expected_targets or len(actual_targets) != len(expected_targets):
         raise ValueError("installed component target inventory differs")

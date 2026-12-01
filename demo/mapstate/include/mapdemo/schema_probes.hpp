@@ -12,7 +12,7 @@
 #include "mapdemo/schema.hpp"
 
 namespace mapdemo::probe {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct RenamedVisibleUnit {
     std::uint32_t id{};
@@ -44,9 +44,9 @@ struct FutureViewSnapshot {
 
 } // namespace mapdemo::probe
 
-XOFFSET_RECORD(mapdemo::probe::RenamedVisibleUnit, id, health, pos, behavior, name)
-XOFFSET_RECORD(mapdemo::probe::RenamedViewSnapshot, request_id, tick, scene_id, rect, units, spare)
-XOFFSET_RECORD(mapdemo::probe::FutureViewSnapshot, request_id, tick, scene_id, rect, units, scene_units, spare,
+XBUFFER_RECORD(mapdemo::probe::RenamedVisibleUnit, id, health, pos, behavior, name)
+XBUFFER_RECORD(mapdemo::probe::RenamedViewSnapshot, request_id, tick, scene_id, rect, units, spare)
+XBUFFER_RECORD(mapdemo::probe::FutureViewSnapshot, request_id, tick, scene_id, rect, units, scene_units, spare,
                server_time_us)
-XOFFSET_REGISTER_SCHEMA_NAME(mapdemo::probe::RenamedViewSnapshot, "mapdemo.ViewSnapshot.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(mapdemo::probe::FutureViewSnapshot, "mapdemo.ViewSnapshot.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(mapdemo::probe::RenamedViewSnapshot, "mapdemo.ViewSnapshot.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(mapdemo::probe::FutureViewSnapshot, "mapdemo.ViewSnapshot.v1")

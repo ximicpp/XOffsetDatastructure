@@ -1,4 +1,4 @@
-// Integration coverage for the lifetime of an address-stable XBuffer storage.
+// Integration coverage for the lifetime of an address-stable XUntypedBuffer storage.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -22,9 +22,9 @@
 #include <unistd.h>
 #endif
 
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct StableItem {
     std::int32_t code{};
@@ -35,8 +35,8 @@ struct StableScalar {
     std::int64_t value{};
 };
 
-XOFFSET_RECORD_DERIVED(StableItem, (), code, label)
-XOFFSET_RECORD_DERIVED(StableScalar, (), value)
+XBUFFER_RECORD_DERIVED(StableItem, (), code, label)
+XBUFFER_RECORD_DERIVED(StableScalar, (), value)
 
 struct OtherStableRoot {
     std::int32_t id{};
@@ -49,15 +49,15 @@ struct StableRoot {
     XVector<std::int32_t> numbers;
     XVector<StableItem> items;
 };
-XOFFSET_RECORD_DERIVED(OtherStableRoot, (), id)
-XOFFSET_RECORD_DERIVED(StableRoot, (), id, independent_values, name, numbers, items)
+XBUFFER_RECORD_DERIVED(OtherStableRoot, (), id)
+XBUFFER_RECORD_DERIVED(StableRoot, (), id, independent_values, name, numbers, items)
 
-XOFFSET_REGISTER_SCHEMA_NAME(StableRoot, "test.StableRoot")
-XOFFSET_REGISTER_SCHEMA_NAME(OtherStableRoot, "test.OtherStableRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(StableRoot, "test.StableRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(OtherStableRoot, "test.OtherStableRoot")
 
-static_assert(std::is_same_v<decltype(std::declval<XBuffer&>().get_buffer()),
+static_assert(std::is_same_v<decltype(std::declval<XUntypedBuffer&>().get_buffer()),
                              std::span<char>>);
-static_assert(std::is_same_v<decltype(std::declval<const XBuffer&>().get_buffer()),
+static_assert(std::is_same_v<decltype(std::declval<const XUntypedBuffer&>().get_buffer()),
                              std::span<const char>>);
 
 namespace {
@@ -126,7 +126,7 @@ XWireHeader check_verified_frame(const std::string& frame, const XBufferCore& bu
     return header;
 }
 
-void check_extents(const XBuffer& buffer) {
+void check_extents(const XUntypedBuffer& buffer) {
     assert(buffer.maximum_capacity() == buffer.reserved_capacity());
     assert(buffer.get_size() <= buffer.reserved_capacity());
     assert(buffer.get_size() <= buffer.accessible_bytes());
@@ -170,7 +170,7 @@ void check_root(const StableRoot& root, std::int32_t id) {
 void page_boundaries_and_capacity() {
     const auto page = system_page_size();
     const auto maximum = page * 3 + 17;
-    XBuffer buffer(512, stable_capacity(maximum));
+    XUntypedBuffer buffer(512, stable_capacity(maximum));
     auto* root = buffer.make<StableScalar>();
     root->value = 123456789;
     auto handle = buffer.handle<StableScalar>(); // Locally constructed types need no schema name.
@@ -184,7 +184,7 @@ void page_boundaries_and_capacity() {
     assert(accessible < reservation);
     // Accessible bytes count from the payload, which starts 64 bytes into
     // its first page (after the host header).
-    assert((accessible + XOffsetDatastructure::detail::SlotGeometry::header_bytes) % page == 0);
+    assert((accessible + xbuffer::detail::SlotGeometry::header_bytes) % page == 0);
 
     const auto original_size = buffer.get_size();
     assert(buffer.grow(0));
@@ -229,20 +229,20 @@ void page_boundaries_and_capacity() {
     assert(buffer.data()[0] == 'X');
 
     require_rejection([&] {
-        XBuffer invalid(maximum + 1, stable_capacity(maximum));
+        XUntypedBuffer invalid(maximum + 1, stable_capacity(maximum));
     });
     require_rejection([&] {
-        XBuffer invalid(512, stable_capacity(
+        XUntypedBuffer invalid(512, stable_capacity(
             std::numeric_limits<std::size_t>::max()));
     });
     require_rejection([&] {
-        XBuffer invalid(std::numeric_limits<std::size_t>::max());
+        XUntypedBuffer invalid(std::numeric_limits<std::size_t>::max());
     });
 
     // The historical max_capacity parameter remains a reservation hint. It
     // does not pin: a small hinted buffer starts on a movable slot (R1).
-    XBuffer hinted(512, XBuffer::max_capacity(512));
-    assert(hinted.reserved_capacity() >= XBuffer::DEFAULT_MAXIMUM_CAPACITY);
+    XUntypedBuffer hinted(512, XUntypedBuffer::max_capacity(512));
+    assert(hinted.reserved_capacity() >= XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY);
     assert(hinted.reserved_capacity() >= 512);
     const auto* hinted_base = hinted.get_address();
     const auto hinted_epoch = hinted.epoch();
@@ -254,13 +254,13 @@ void page_boundaries_and_capacity() {
 void actual_addresses_honor_large_alignment() {
     constexpr std::array<std::size_t, 2> alignments{65536, 131072};
     const auto page = system_page_size();
-    std::array<XBuffer, 16> buffers;
+    std::array<XUntypedBuffer, 16> buffers;
     unsigned unaligned_bases = 0;
     for (std::size_t instance = 0; instance < buffers.size(); ++instance) {
         auto& buffer = buffers[instance];
         // Keep odd-page reservations alive together so the OS can supply bases
         // with different residues; a single lucky aligned mapping hid this bug.
-        buffer = XBuffer(alignments.back() * 5,
+        buffer = XUntypedBuffer(alignments.back() * 5,
                          stable_capacity(page * 257));
         const auto base = reinterpret_cast<std::uintptr_t>(buffer.get_address());
         if (base % alignments.back() != 0) ++unaligned_bases;
@@ -344,7 +344,7 @@ void actual_addresses_honor_large_alignment() {
 
 void objects_and_relative_references_survive_growth() {
     const auto page = system_page_size();
-    XBuffer buffer(page * 4, stable_capacity(page * 64));
+    XUntypedBuffer buffer(page * 4, stable_capacity(page * 64));
     auto* root = buffer.make<StableRoot>();
     fill_root(*root, 73);
     auto handle = buffer.handle<StableRoot>();
@@ -396,7 +396,7 @@ void objects_and_relative_references_survive_growth() {
 
 void shrink_regrow_and_transport() {
     const auto page = system_page_size();
-    XBuffer buffer(page * 4, stable_capacity(page * 32 + 17));
+    XUntypedBuffer buffer(page * 4, stable_capacity(page * 32 + 17));
     auto* root = buffer.make<StableRoot>();
     fill_root(*root, 91);
     const auto* base = buffer.get_address();
@@ -424,7 +424,7 @@ void shrink_regrow_and_transport() {
         check_root(*root, 91);
     }
 
-    const auto grow_preserving_storage = [](XBuffer& storage, std::size_t extra) {
+    const auto grow_preserving_storage = [](XUntypedBuffer& storage, std::size_t extra) {
         const auto* prior_base = storage.get_address();
         auto* prior_root = &storage.unsafe_root<StableRoot>();
         const auto allocator_before = allocator_snapshot(storage);
@@ -452,8 +452,8 @@ void shrink_regrow_and_transport() {
             check_root(*root, 91);
 
             const auto limit = stable_capacity(page * 32 + 17);
-            auto loaded = verified_path ? XBuffer::load_verified<StableRoot>(frame, limit)
-                : XBuffer::load_unverified(frame, limit);
+            auto loaded = verified_path ? XUntypedBuffer::load_verified<StableRoot>(frame, limit)
+                : XUntypedBuffer::load_unverified(frame, limit);
             const auto* round_base = loaded.get_address();
             auto* round_root = &loaded.unsafe_root<StableRoot>();
             auto round_handle = verified_path ? loaded.handle<StableRoot>()
@@ -473,8 +473,8 @@ void shrink_regrow_and_transport() {
             if (verified_path) (void)check_verified_frame(repeated_frame, loaded);
             else assert(repeated_frame.size() == loaded.get_size());
 
-            auto reloaded = verified_path ? XBuffer::load_verified<StableRoot>(repeated_frame, limit)
-                : XBuffer::load_unverified(repeated_frame, limit);
+            auto reloaded = verified_path ? XUntypedBuffer::load_verified<StableRoot>(repeated_frame, limit)
+                : XUntypedBuffer::load_unverified(repeated_frame, limit);
             auto* reloaded_root = &reloaded.unsafe_root<StableRoot>();
             assert(reloaded_root->numbers.size() == 33 && reloaded_root->numbers.back() == marker);
             grow_preserving_storage(reloaded, page + round + 1);
@@ -497,7 +497,7 @@ void shrink_regrow_and_transport() {
     assert(buffer.grow(page * 2));
     check_root(*root, 91);
 
-    auto raw_loaded = XBuffer::load_unverified(raw, stable_capacity(XBuffer::DEFAULT_MAXIMUM_CAPACITY));
+    auto raw_loaded = XUntypedBuffer::load_unverified(raw, stable_capacity(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY));
     const auto* loaded_base = raw_loaded.get_address();
     auto* loaded_root = &raw_loaded.unsafe_root<StableRoot>();
     const auto loaded_epoch = raw_loaded.epoch();
@@ -508,41 +508,41 @@ void shrink_regrow_and_transport() {
     assert(raw_loaded.epoch() == loaded_epoch);
     check_root(*loaded_root, 91);
 
-    auto bounded_raw = XBuffer::load_unverified(raw, stable_capacity(raw.size() + 19));
+    auto bounded_raw = XUntypedBuffer::load_unverified(raw, stable_capacity(raw.size() + 19));
     const auto* bounded_raw_base = bounded_raw.get_address();
     assert(bounded_raw.grow(19));
     assert(!bounded_raw.grow(1));
     assert(bounded_raw.get_address() == bounded_raw_base);
     check_root(bounded_raw.unsafe_root<StableRoot>(), 91);
     require_rejection([&] {
-        (void)XBuffer::load_unverified(raw, stable_capacity(raw.size() - 1));
+        (void)XUntypedBuffer::load_unverified(raw, stable_capacity(raw.size() - 1));
     });
 
     auto verified = buffer.save_verified<StableRoot>();
     const auto header = check_verified_frame(verified, buffer);
     assert(buffer.get_address() == base && buffer.epoch() == epoch);
     assert(handle.get() == root);
-    auto verified_loaded = XBuffer::load_verified<StableRoot>(verified,
-        stable_capacity(XBuffer::DEFAULT_MAXIMUM_CAPACITY));
+    auto verified_loaded = XUntypedBuffer::load_verified<StableRoot>(verified,
+        stable_capacity(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY));
     auto verified_handle = verified_loaded.handle<StableRoot>();
     const auto* verified_base = verified_loaded.get_address();
     assert(verified_loaded.grow(page * 2 + 1));
     assert(verified_loaded.get_address() == verified_base);
     check_root(*verified_handle, 91);
 
-    auto bounded_verified = XBuffer::load_verified<StableRoot>(
+    auto bounded_verified = XUntypedBuffer::load_verified<StableRoot>(
         verified, stable_capacity(static_cast<std::size_t>(header.used_bytes) + 19));
     const auto* bounded_verified_base = bounded_verified.get_address();
     assert(bounded_verified.grow(19));
     assert(!bounded_verified.grow(1));
     assert(bounded_verified.get_address() == bounded_verified_base);
     check_root(bounded_verified.root<StableRoot>(), 91);
-    auto typed = TypedXBuffer<StableRoot>::load(verified,
+    auto typed = XBuffer<StableRoot>::load(verified,
         stable_capacity(static_cast<std::size_t>(header.used_bytes) + 1));
     assert(typed.grow(1) && !typed.grow(1));
     check_root(typed.plain_root(), 91);
     require_rejection([&] {
-        (void)XBuffer::load_verified<StableRoot>(verified,
+        (void)XUntypedBuffer::load_verified<StableRoot>(verified,
             stable_capacity(static_cast<std::size_t>(header.used_bytes) - 1));
     });
 
@@ -552,7 +552,7 @@ void shrink_regrow_and_transport() {
     auto v1_frame = verified;
     std::memcpy(v1_frame.data(), "XOFFV1\0\0", 8);
     bool v1_rejected = false;
-    try { (void)XBuffer::load_verified<StableRoot>(v1_frame); }
+    try { (void)XUntypedBuffer::load_verified<StableRoot>(v1_frame); }
     catch (const XException& error) {
         v1_rejected = std::string(error.what()).find("wire format 1 is not supported") != std::string::npos;
     }
@@ -561,8 +561,8 @@ void shrink_regrow_and_transport() {
     auto reserved_header = header;
     reserved_header.header_bytes = static_cast<std::uint32_t>(page * 32);
     std::memcpy(reserved_frame.data(), &reserved_header, sizeof(reserved_header));
-    require_rejection([&] { (void)XBuffer::load_verified<StableRoot>(reserved_frame); });
-    auto plain_frame = XBuffer::load_verified<StableRoot>(verified);
+    require_rejection([&] { (void)XUntypedBuffer::load_verified<StableRoot>(reserved_frame); });
+    auto plain_frame = XUntypedBuffer::load_verified<StableRoot>(verified);
     check_root(plain_frame.root<StableRoot>(), 91);
     assert(plain_frame.grow(page));
     check_extents(plain_frame);
@@ -575,8 +575,8 @@ void shrink_regrow_and_transport() {
     check_root(compacted.root<StableRoot>(), 91);
 }
 
-XBuffer make_lifecycle_buffer(std::int32_t id) {
-    XBuffer buffer(4096, stable_capacity(XBuffer::DEFAULT_MAXIMUM_CAPACITY));
+XUntypedBuffer make_lifecycle_buffer(std::int32_t id) {
+    XUntypedBuffer buffer(4096, stable_capacity(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY));
     buffer.make<StableRoot>()->id = id;
     return buffer;
 }
@@ -584,11 +584,11 @@ XBuffer make_lifecycle_buffer(std::int32_t id) {
 void deterministic_growth_failures() {
     detail::clear_vm_failures();
     detail::fail_next_vm_operation(detail::VmOperation::Reserve);
-    require_rejection([] { XBuffer failed_reservation(512); });
+    require_rejection([] { XUntypedBuffer failed_reservation(512); });
     detail::clear_vm_failures();
 
     const auto page = system_page_size();
-    XBuffer buffer(page * 4, stable_capacity(page * 64));
+    XUntypedBuffer buffer(page * 4, stable_capacity(page * 64));
     auto* root = buffer.make<StableRoot>();
     fill_root(*root, 87);
     auto handle = buffer.handle<StableRoot>();
@@ -636,7 +636,7 @@ void handle_storage_identity() {
     auto source_handle = source.handle<StableRoot>();
     auto* transferred = source_handle.get();
     const auto* transferred_base = source.get_address();
-    XBuffer moved(std::move(source));
+    XUntypedBuffer moved(std::move(source));
     assert(source_handle.get() == nullptr);
     assert(moved.get_address() == transferred_base);
     assert(&moved.root<StableRoot>() == transferred);
@@ -691,7 +691,7 @@ void handle_storage_identity() {
     assert(target_handle.get() == &target.root<StableRoot>());
     assert(target_handle->id == 99);
 
-    target = XBuffer{};
+    target = XUntypedBuffer{};
     assert(target_handle.get() == nullptr);
     assert(target.get_size() == 0);
     assert(target.bytes().empty());
@@ -701,7 +701,7 @@ void handle_storage_identity() {
 
 void handles_reject_different_root_types() {
     auto first = make_lifecycle_buffer(101);
-    auto second = XBuffer::create<OtherStableRoot>(4096);
+    auto second = XUntypedBuffer::create<OtherStableRoot>(4096);
     second.root<OtherStableRoot>().id = 202;
     auto first_handle = first.handle<StableRoot>();
     auto second_handle = second.handle<OtherStableRoot>();
@@ -733,7 +733,7 @@ void handles_reject_different_root_types() {
 
     const auto raw = first.save();
     const auto verified = first.save_verified<StableRoot>();
-    first = XBuffer::load_unverified(raw);
+    first = XUntypedBuffer::load_unverified(raw);
     assert(first_handle.get() == nullptr);
     require_rejection([&] { (void)first.handle<StableRoot>(); });
     auto unsafe = first.unsafe_handle<StableRoot>();
@@ -741,13 +741,13 @@ void handles_reject_different_root_types() {
     assert(unsafe->id == 303);
     XHandle<StableRoot> trusted_core(static_cast<XBufferCore&>(first));
     assert(trusted_core.get() == unsafe.get());
-    first = XBuffer::load_verified<StableRoot>(verified);
+    first = XUntypedBuffer::load_verified<StableRoot>(verified);
     assert(first_handle.get() == &first.root<StableRoot>());
     assert(first_handle->id == 303);
 
     // Operating through the public base must transfer schema and admission
-    // metadata with the storage, just as XBuffer's own swap does.
-    second = XBuffer::create<OtherStableRoot>(4096);
+    // metadata with the storage, just as XUntypedBuffer's own swap does.
+    second = XUntypedBuffer::create<OtherStableRoot>(4096);
     second.root<OtherStableRoot>().id = 404;
     auto base_swap_handle = second.handle<OtherStableRoot>();
     auto& first_core = static_cast<XBufferCore&>(first);
@@ -761,7 +761,7 @@ void handles_reject_different_root_types() {
     assert(second.root<StableRoot>().id == 303);
 
     auto checked_destination = second.handle<StableRoot>();
-    auto raw_source = XBuffer::load_unverified(raw);
+    auto raw_source = XUntypedBuffer::load_unverified(raw);
     second_core = std::move(static_cast<XBufferCore&>(raw_source));
     assert(checked_destination.get() == nullptr);
     require_rejection([&] { (void)second.root<StableRoot>(); });
@@ -785,7 +785,7 @@ void independent_buffer_threads() {
             for (unsigned instance = 0; instance < 16; ++instance) {
                 // Each worker owns its own buffer. Only the process-wide owner
                 // registry is shared, including concurrent registration and removal.
-                XBuffer buffer(512, stable_capacity(page * 64));
+                XUntypedBuffer buffer(512, stable_capacity(page * 64));
                 auto* root = buffer.make<StableScalar>();
                 root->value = worker * 1000 + instance;
                 const auto* base = buffer.get_address();

@@ -1,4 +1,4 @@
-#include "xoffset_runner.hpp"
+#include "xbuffer_runner.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -44,14 +44,14 @@ template <class V, class D> static void reference_marches(V& v, HeldIndex& at, c
 }
 
 static void same_arena_held_unit_regression() {
-    using XBuffer = XOffsetDatastructure::XBuffer;
-    const auto cap = XBuffer::maximum_capacity(256 * 1024);
-    auto test = XBuffer::create<xm::ViewSnapshot>(32 * 1024, cap);
-    auto updates = XBuffer::create<xm::ViewDelta>(32 * 1024, cap);
+    using XUntypedBuffer = xbuffer::XUntypedBuffer;
+    const auto cap = XUntypedBuffer::maximum_capacity(256 * 1024);
+    auto test = XUntypedBuffer::create<xm::ViewSnapshot>(32 * 1024, cap);
+    auto updates = XUntypedBuffer::create<xm::ViewDelta>(32 * 1024, cap);
     auto& actual = test.root<xm::ViewSnapshot>();
     stdm::ViewSnapshot expected;
     HeldIndex actual_index, expected_index;
-    XOffsetRunnerT<XoTrustedModel>::BlockOps ops;
+    XBufferRunnerT<XoTrustedModel>::BlockOps ops;
 
     const auto add = [](xm::ViewDelta& delta, int32_t id, char letter) {
         WorldUnit unit;
@@ -105,19 +105,19 @@ static void same_arena_held_unit_regression() {
     compare(actual.units);
 
     const auto roundtrip = test.save_verified<xm::ViewSnapshot>();
-    auto checked = XBuffer::try_load_verified<xm::ViewSnapshot>(roundtrip, cap);
+    auto checked = XUntypedBuffer::try_load_verified<xm::ViewSnapshot>(roundtrip, cap);
     if (!checked) throw std::runtime_error("held unit move broke arena ownership");
     compare(checked->root<xm::ViewSnapshot>().units);
 }
 
 
 int main() {
-    using XBuffer = XOffsetDatastructure::XBuffer;
-    using XOffsetDatastructure::XGrowPolicy;
-    const auto cap = XBuffer::maximum_capacity(512 * 1024).with_growth(XGrowPolicy::Automatic);
-    auto test = XBuffer::create<xm::ViewSnapshot>(4096, cap);
-    auto control = XBuffer::create<xm::ViewSnapshot>(4096, cap);
-    auto updates = XBuffer::create<xm::ViewDelta>(4096, cap);
+    using XUntypedBuffer = xbuffer::XUntypedBuffer;
+    using xbuffer::XGrowPolicy;
+    const auto cap = XUntypedBuffer::maximum_capacity(512 * 1024).with_growth(XGrowPolicy::Automatic);
+    auto test = XUntypedBuffer::create<xm::ViewSnapshot>(4096, cap);
+    auto control = XUntypedBuffer::create<xm::ViewSnapshot>(4096, cap);
+    auto updates = XUntypedBuffer::create<xm::ViewDelta>(4096, cap);
     auto& actual = test.root<xm::ViewSnapshot>();
     auto& expected = control.root<xm::ViewSnapshot>();
     auto& delta = updates.root<xm::ViewDelta>();
@@ -175,8 +175,8 @@ int main() {
         throw std::runtime_error("large deletion batch differs from reference");
 
     // Force the append to fail in a fixed-size arena once the vector is full.
-    const auto fixed = XBuffer::maximum_capacity(4096).with_growth(XGrowPolicy::Explicit);
-    auto tight = XBuffer::create<xm::ViewSnapshot>(4096, fixed);
+    const auto fixed = XUntypedBuffer::maximum_capacity(4096).with_growth(XGrowPolicy::Explicit);
+    auto tight = XUntypedBuffer::create<xm::ViewSnapshot>(4096, fixed);
     auto& view = tight.root<xm::ViewSnapshot>();
     HeldIndex index;
     bool rejected = false;

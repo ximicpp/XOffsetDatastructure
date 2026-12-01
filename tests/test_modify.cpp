@@ -7,11 +7,11 @@
 #include <cassert>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // Test data structure
 struct ModifyTestData {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     ModifyTestData(Allocator allocator) 
         : numbers(allocator), names(allocator), scores(allocator), tags(allocator) {}
@@ -28,15 +28,15 @@ struct ModifyTestData {
     XMap<XString, int> scores;
     XSet<int> tags;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(ModifyTestData, (), counter, ratio, active, numbers, names, scores, tags)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(ModifyTestData, (), counter, ratio, active, numbers, names, scores, tags)
 #endif
 
 bool test_modify_basic_types() {
     std::cout << "\n[TEST] Modify Basic Types\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* data = xbuf.make<ModifyTestData>();
     
     // Test 1: Initialize values
@@ -92,7 +92,7 @@ bool test_modify_vector() {
     std::cout << "\n[TEST] Modify Vector Contents\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* data = xbuf.make<ModifyTestData>();
     
     // Test 1: Add elements
@@ -153,7 +153,7 @@ bool test_modify_vector_string() {
     std::cout << "\n[TEST] Modify Vector of Strings\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* data = xbuf.make<ModifyTestData>();
     
     // Test 1: Add string elements
@@ -206,7 +206,7 @@ bool test_modify_map() {
     std::cout << "\n[TEST] Modify Map Contents\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* data = xbuf.make<ModifyTestData>();
     
     // Test 1: Add key-value pairs
@@ -264,7 +264,7 @@ bool test_modify_set() {
     std::cout << "\n[TEST] Modify Set Contents\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* data = xbuf.make<ModifyTestData>();
     
     // Test 1: Add elements
@@ -315,7 +315,7 @@ bool test_modify_mixed_operations() {
     std::cout << "\n[TEST] Mixed Modification Operations\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(16384);
+    XUntypedBuffer xbuf(16384);
     auto* data = xbuf.make<ModifyTestData>();
     
     // Test 1: Initialize all fields
@@ -391,7 +391,7 @@ bool test_modify_mixed_operations() {
     std::cout << "Test 5: Serialize to memory... ";
     std::string buffer = xbuf.save();
 
-    XBuffer new_xbuf = XBuffer::load_unverified(buffer);
+    XUntypedBuffer new_xbuf = XUntypedBuffer::load_unverified(buffer);
     auto& new_data = new_xbuf.unsafe_root<ModifyTestData>(); bool new_found = new_xbuf.unsafe_has_root<ModifyTestData>();
     assert(new_found);
     assert(new_data.counter == 100);

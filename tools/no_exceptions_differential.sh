@@ -7,14 +7,14 @@
 # mutated wire, exact error messages included.
 #
 # usage: tools/no_exceptions_differential.sh <dir> <cases> <seed>...
-# Compiler: $CXX (default g++) with $XOFFSET_DIFF_FLAGS, as in
+# Compiler: $CXX (default g++) with $XBUFFER_DIFF_FLAGS, as in
 # tools/validation_differential.sh.
 set -euo pipefail
 dir=$1 cases=$2
 shift 2
-out=${XOFFSET_DIFF_OUT:-$dir/build/no-exceptions-differential}
+out=${XBUFFER_DIFF_OUT:-$dir/build/no-exceptions-differential}
 cxx=${CXX:-g++}
-read -r -a lang <<< "${XOFFSET_DIFF_FLAGS:--std=c++26 -freflection}"
+read -r -a lang <<< "${XBUFFER_DIFF_FLAGS:--std=c++26 -freflection}"
 mkdir -p "$out"
 flags=(-I"$dir" -isystem "$dir/external/typelayout/include")
 for lib in container core config throw_exception static_assert container_hash type_traits winapi intrusive predef; do

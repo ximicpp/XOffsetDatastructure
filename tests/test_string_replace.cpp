@@ -12,9 +12,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace fd = xo::fixed_detail;
 namespace dt = xo::detail;
 
@@ -24,19 +24,19 @@ struct ReplaceRoot {
     xo::XVector<xo::XString> words;
     xo::XVector<ReplaceAttr> attrs;
 };
-XOFFSET_RECORD_DERIVED(ReplaceAttr, (), key, value)
-XOFFSET_RECORD_DERIVED(ReplaceRoot, (), first, second, blocker, words, attrs)
-XOFFSET_REGISTER_SCHEMA_NAME(ReplaceRoot, "test.v3.full-string-replacement.v1")
+XBUFFER_RECORD_DERIVED(ReplaceAttr, (), key, value)
+XBUFFER_RECORD_DERIVED(ReplaceRoot, (), first, second, blocker, words, attrs)
+XBUFFER_REGISTER_SCHEMA_NAME(ReplaceRoot, "test.v3.full-string-replacement.v1")
 
 namespace {
 void need(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 auto policy(std::size_t cap = 16u * 1024u * 1024u) {
-    return xo::XBuffer::maximum_capacity(cap).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(cap).with_growth(xo::XGrowPolicy::Automatic);
 }
 auto make_buffer(std::size_t initial = 1024u * 1024u) {
-    return xo::XBuffer::create<ReplaceRoot>(initial, policy());
+    return xo::XUntypedBuffer::create<ReplaceRoot>(initial, policy());
 }
 template<class T> auto descriptor(const T& value) {
     static_assert(sizeof(T) == 12);
@@ -85,15 +85,15 @@ std::string logical(const ReplaceRoot& root) {
     for (const auto& attr : root.attrs) { bytes(attr.key.data(), attr.key.size()); bytes(attr.value.data(), attr.value.size()); }
     return result;
 }
-void roundtrip(xo::XBuffer& buffer) {
+void roundtrip(xo::XUntypedBuffer& buffer) {
     const auto expected = logical(buffer.root<ReplaceRoot>());
-    auto loaded = xo::XBuffer::load_verified<ReplaceRoot>(buffer.save_verified<ReplaceRoot>(), policy());
+    auto loaded = xo::XUntypedBuffer::load_verified<ReplaceRoot>(buffer.save_verified<ReplaceRoot>(), policy());
     need(logical(loaded.root<ReplaceRoot>()) == expected, "verified roundtrip contents");
     auto& root = loaded.root<ReplaceRoot>();
     root.first.assign(std::string(333, 'R'));
     root.second.assign(root.first.view().substr(1, 97));
     const auto changed = logical(root);
-    auto twice = xo::XBuffer::load_verified<ReplaceRoot>(loaded.save_verified<ReplaceRoot>(), policy());
+    auto twice = xo::XUntypedBuffer::load_verified<ReplaceRoot>(loaded.save_verified<ReplaceRoot>(), policy());
     need(logical(twice.root<ReplaceRoot>()) == changed, "reload-mutate-reload contents");
 }
 
@@ -174,7 +174,7 @@ void same_and_cross_arena_sources() {
 }
 
 void failed_growth_preserves_descriptor_and_source() {
-    auto buffer = xo::XBuffer::create<ReplaceRoot>(32768, xo::XBuffer::maximum_capacity(32768));
+    auto buffer = xo::XUntypedBuffer::create<ReplaceRoot>(32768, xo::XUntypedBuffer::maximum_capacity(32768));
     auto& root = buffer.root<ReplaceRoot>();
     root.first.assign(std::string(31, 'a')); root.blocker.assign(std::string(127, 'b'));
     const auto before = descriptor(root.first); const auto contents = logical(root); const auto binding = root.first.binding();
@@ -233,7 +233,7 @@ void repeated_full_replacement_operation_gate() {
     root.blocker.assign(std::string(1024, 'b')); const std::string desired(128, 'X');
     need(buffer.free_block_count() == 0, "operation gate fixture has holes");
     const auto live_before = live(buffer);
-#ifdef XOFFSET_STRING_REPLACE_COPY_AUDIT
+#ifdef XBUFFER_STRING_REPLACE_COPY_AUDIT
     fd::reset_string_replace_audit_stats();
 #endif
     for (auto& word : root.words) word.assign(desired);
@@ -242,7 +242,7 @@ void repeated_full_replacement_operation_gate() {
     // live bytes say it all).
     need(live(buffer) == live_before + std::uint64_t(n) * extent(129) - old_extents,
          "full replacement operation gate changed allocation count");
-#ifdef XOFFSET_STRING_REPLACE_COPY_AUDIT
+#ifdef XBUFFER_STRING_REPLACE_COPY_AUDIT
     need(fd::string_replace_audit_stats.fresh_replacements == n &&
          fd::string_replace_audit_stats.old_bytes_not_copied == old_bytes &&
          fd::string_replace_audit_stats.rhs_bytes_copied == std::uint64_t(n) * desired.size() &&
@@ -277,7 +277,7 @@ void write_wire(const char* path) {
 void read_wire(const char* path) {
     std::ifstream in(path, std::ios::binary); need(bool(in), "wire input missing");
     const std::string wire{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    auto loaded = xo::XBuffer::load_verified<ReplaceRoot>(wire, policy());
+    auto loaded = xo::XUntypedBuffer::load_verified<ReplaceRoot>(wire, policy());
     need(logical(loaded.root<ReplaceRoot>()) == expected_compatibility(), "old/new reader logical mismatch");
     roundtrip(loaded);
 }

@@ -8,8 +8,8 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 
 struct SlotRoot {
     std::uint64_t id{};
@@ -17,8 +17,8 @@ struct SlotRoot {
     XVector<std::uint32_t> values;
     XVector<XString> labels;
 };
-XOFFSET_RECORD_DERIVED(SlotRoot, (), id, name, values, labels)
-XOFFSET_REGISTER_SCHEMA_NAME(SlotRoot, "test.SlotRoot")
+XBUFFER_RECORD_DERIVED(SlotRoot, (), id, name, values, labels)
+XBUFFER_REGISTER_SCHEMA_NAME(SlotRoot, "test.SlotRoot")
 
 namespace {
 void need(bool ok, const char* what) { if (!ok) throw std::runtime_error(what); }
@@ -27,7 +27,7 @@ constexpr auto kDefault = XBufferCore::DEFAULT_MAXIMUM_CAPACITY;
 constexpr auto kSlotMax = XBufferCore::SLOT_MAX;
 
 XBufferCore::MaximumCapacity pinned(std::size_t bytes = kDefault) {
-    return XBuffer::maximum_capacity(bytes).with_storage(XStorage::Pinned);
+    return XUntypedBuffer::maximum_capacity(bytes).with_storage(XStorage::Pinned);
 }
 
 template <class F>
@@ -38,7 +38,7 @@ bool throws_invalid(F&& f) {
 
 // The same mutation sequence for every storage: allocations, a freed block
 // (a hole), string growth and a vector that outgrows its first block.
-void fill(XBuffer& b, std::uint64_t id, std::size_t n) {
+void fill(XUntypedBuffer& b, std::uint64_t id, std::size_t n) {
     auto& r = b.root<SlotRoot>();
     r.id = id;
     r.name = "slot-" + std::to_string(id) + std::string(48, 'n');
@@ -49,7 +49,7 @@ void fill(XBuffer& b, std::uint64_t id, std::size_t n) {
     for (std::size_t i = 0; i < 4; ++i) r.labels.emplace_back() = "label-" + std::to_string(i) + std::string(i * 9, 'l');
 }
 
-void check(XBuffer& b, std::uint64_t id, std::size_t n) {
+void check(XUntypedBuffer& b, std::uint64_t id, std::size_t n) {
     auto& r = b.root<SlotRoot>();
     need(r.id == id, "id");
     need(r.name == "slot-" + std::to_string(id) + std::string(48, 'n'), "name");
@@ -59,7 +59,7 @@ void check(XBuffer& b, std::uint64_t id, std::size_t n) {
 }
 
 // Grows an Explicit buffer by hand until `n` values fit.
-void fill_explicit(XBuffer& b, std::uint64_t id, std::size_t n) {
+void fill_explicit(XUntypedBuffer& b, std::uint64_t id, std::size_t n) {
     for (;;) {
         try {
             fill(b, id, n);
@@ -76,7 +76,7 @@ void fill_explicit(XBuffer& b, std::uint64_t id, std::size_t n) {
 // The transport side of begin_verified_reload: the header into the image's
 // first bytes, the extent table, then the rest of a dense image or each
 // extent at its image offset.
-void direct_reload(XBuffer& b, const std::string& w) {
+void direct_reload(XUntypedBuffer& b, const std::string& w) {
     XWireHeader h{};
     std::memcpy(&h, w.data(), sizeof(h));
     auto t = b.begin_verified_reload<SlotRoot>(h.used_bytes, h.extent_count);
@@ -101,55 +101,55 @@ void direct_reload(XBuffer& b, const std::string& w) {
 }
 
 void storage_rule() {
-    XBuffer by_size(4096);
+    XUntypedBuffer by_size(4096);
     need(by_size.storage_kind() == XStorageKind::MovableSlot && !by_size.address_stable(), "default -> movable slot");
     need(by_size.maximum_capacity() == kDefault, "default maximum");
     need(by_size.reserved_bytes() == 8192 && by_size.accessible_bytes() == 8192 - 64, "8 KiB class");
     need(reinterpret_cast<std::uintptr_t>(by_size.get_address()) % 64 == 0, "payload 64-aligned");
 
-    auto created = XBuffer::create<SlotRoot>(4096, XBuffer::maximum_capacity(8 * 1024 * 1024));
+    auto created = XUntypedBuffer::create<SlotRoot>(4096, XUntypedBuffer::maximum_capacity(8 * 1024 * 1024));
     need(created.storage_kind() == XStorageKind::MovableSlot, "README create -> movable slot");
 
     for (auto growth : {XGrowPolicy::Explicit, XGrowPolicy::Automatic}) {
-        XBuffer small(4096, XBuffer::maximum_capacity(64 * 1024).with_growth(growth));
+        XUntypedBuffer small(4096, XUntypedBuffer::maximum_capacity(64 * 1024).with_growth(growth));
         need(small.storage_kind() == XStorageKind::PinnedSlot && small.address_stable(), "small maximum -> pinned slot");
         // 64 KiB + the header needs the 128 KiB class.
         need(small.reserved_bytes() == 128 * 1024, "pinned slot holds the maximum");
-        XBuffer at_max(4096, XBuffer::maximum_capacity(kSlotMax).with_growth(growth));
+        XUntypedBuffer at_max(4096, XUntypedBuffer::maximum_capacity(kSlotMax).with_growth(growth));
         need(at_max.storage_kind() == XStorageKind::PinnedSlot, "SLOT_MAX -> pinned slot");
     }
 
-    XBuffer automatic(4096, XBuffer::maximum_capacity(256 * 1024 * 1024).with_growth(XGrowPolicy::Automatic));
+    XUntypedBuffer automatic(4096, XUntypedBuffer::maximum_capacity(256 * 1024 * 1024).with_growth(XGrowPolicy::Automatic));
     need(automatic.storage_kind() == XStorageKind::Vm, "Automatic, large maximum -> VM");
-    XBuffer large_initial(kSlotMax + 1);
+    XUntypedBuffer large_initial(kSlotMax + 1);
     need(large_initial.storage_kind() == XStorageKind::Vm, "initial > SLOT_MAX -> VM");
     XBufferPool pool(XBufferPool::Limits{2, 1u << 26, 1u << 26});
-    XBuffer pooled(4096, XBuffer::maximum_capacity(1024 * 1024).with_pool(pool));
+    XUntypedBuffer pooled(4096, XUntypedBuffer::maximum_capacity(1024 * 1024).with_pool(pool));
     need(pooled.storage_kind() == XStorageKind::Vm, "pool -> VM");
-    XBuffer pinned_small(4096, pinned(64 * 1024));
+    XUntypedBuffer pinned_small(4096, pinned(64 * 1024));
     need(pinned_small.storage_kind() == XStorageKind::Vm, "Pinned -> VM");
 
-    const auto movable = XBuffer::maximum_capacity(kDefault).with_storage(XStorage::Movable);
-    XBuffer explicit_movable(4096, movable);
+    const auto movable = XUntypedBuffer::maximum_capacity(kDefault).with_storage(XStorage::Movable);
+    XUntypedBuffer explicit_movable(4096, movable);
     need(explicit_movable.storage_kind() == XStorageKind::MovableSlot, "Movable request");
-    need(throws_invalid([&] { XBuffer b(4096, movable.with_growth(XGrowPolicy::Automatic)); }),
+    need(throws_invalid([&] { XUntypedBuffer b(4096, movable.with_growth(XGrowPolicy::Automatic)); }),
          "Movable + Automatic + large maximum refused");
-    need(throws_invalid([&] { XBuffer b(4096, movable.with_pool(pool)); }), "Movable + pool refused");
-    need(throws_invalid([&] { XBuffer b(kSlotMax + 1, movable); }), "Movable + large initial refused");
+    need(throws_invalid([&] { XUntypedBuffer b(4096, movable.with_pool(pool)); }), "Movable + pool refused");
+    need(throws_invalid([&] { XUntypedBuffer b(kSlotMax + 1, movable); }), "Movable + large initial refused");
 
     // Loads take the rule with the used size as the initial size.
-    const auto wire = XBuffer::create<SlotRoot>(4096).save_verified<SlotRoot>();
-    auto loaded = XBuffer::load_verified<SlotRoot>(wire);
+    const auto wire = XUntypedBuffer::create<SlotRoot>(4096).save_verified<SlotRoot>();
+    auto loaded = XUntypedBuffer::load_verified<SlotRoot>(wire);
     need(loaded.storage_kind() == XStorageKind::MovableSlot, "load_verified without maximum -> movable slot");
-    auto loaded_auto = XBuffer::load_verified<SlotRoot>(wire,
-        XBuffer::maximum_capacity(256u << 20).with_growth(XGrowPolicy::Automatic));
+    auto loaded_auto = XUntypedBuffer::load_verified<SlotRoot>(wire,
+        XUntypedBuffer::maximum_capacity(256u << 20).with_growth(XGrowPolicy::Automatic));
     need(loaded_auto.storage_kind() == XStorageKind::Vm, "Automatic load -> VM");
-    auto raw = XBuffer::load_unverified(XBuffer::create<SlotRoot>(4096).save());
+    auto raw = XUntypedBuffer::load_unverified(XUntypedBuffer::create<SlotRoot>(4096).save());
     need(raw.storage_kind() == XStorageKind::MovableSlot, "unverified load -> movable slot");
 }
 
 void movable_grow() {
-    auto b = XBuffer::create<SlotRoot>(1024);
+    auto b = XUntypedBuffer::create<SlotRoot>(1024);
     fill_explicit(b, 3, 40);
     auto handle = b.handle<SlotRoot>();
     const auto holes = b.free_block_count();
@@ -194,14 +194,14 @@ void movable_grow() {
     check(b, 3, 40);
 
     // A grow over the maximum fails and changes nothing.
-    auto c = XBuffer::create<SlotRoot>(1024);
+    auto c = XUntypedBuffer::create<SlotRoot>(1024);
     const auto* c_address = c.get_address();
     need(!c.grow(kDefault), "over maximum refused");
     need(c.get_address() == c_address && c.has_root<SlotRoot>(), "unchanged after refusal");
 }
 
 void grow_failures_are_atomic() {
-    auto b = XBuffer::create<SlotRoot>(1024);
+    auto b = XUntypedBuffer::create<SlotRoot>(1024);
     fill_explicit(b, 5, 10);
     const auto bytes = b.copy_bytes();
     const auto* address = b.get_address();
@@ -221,35 +221,35 @@ void grow_failures_are_atomic() {
 
 void wire_equal_across_storage() {
     for (const std::size_t n : {std::size_t(3), std::size_t(500), std::size_t(20000)}) {
-        auto vm = XBuffer::create<SlotRoot>(4096, pinned().with_growth(XGrowPolicy::Automatic));
-        auto pinned_slot = XBuffer::create<SlotRoot>(4096,
-            XBuffer::maximum_capacity(kSlotMax).with_growth(XGrowPolicy::Automatic));
-        auto movable = XBuffer::create<SlotRoot>(1024);
+        auto vm = XUntypedBuffer::create<SlotRoot>(4096, pinned().with_growth(XGrowPolicy::Automatic));
+        auto pinned_slot = XUntypedBuffer::create<SlotRoot>(4096,
+            XUntypedBuffer::maximum_capacity(kSlotMax).with_growth(XGrowPolicy::Automatic));
+        auto movable = XUntypedBuffer::create<SlotRoot>(1024);
         fill(vm, n, n);
         if (n * 4 + 4096 < kSlotMax / 2) fill(pinned_slot, n, n);
         fill_explicit(movable, n, n);
         const auto wire = vm.save_verified<SlotRoot>();
         if (n * 4 + 4096 < kSlotMax / 2) need(pinned_slot.save_verified<SlotRoot>() == wire, "pinned slot wire == VM wire");
-#if XOFFSET_SCRUB_RESET
+#if XBUFFER_SCRUB_RESET
         need(movable.save_verified<SlotRoot>() == wire, "movable slot wire == VM wire");
 #else
-        // fill_explicit resets and refills: without XOFFSET_SCRUB_RESET the
+        // fill_explicit resets and refills: without XBUFFER_SCRUB_RESET the
         // blocks' slack keeps bytes of the attempt before, so the compact
         // wires are compared.
         need(movable.save_compact<SlotRoot>() == vm.save_compact<SlotRoot>(), "movable slot wire == VM wire");
 #endif
-        auto back = XBuffer::load_verified<SlotRoot>(wire);
+        auto back = XUntypedBuffer::load_verified<SlotRoot>(wire);
         check(back, n, n);
         need(back.save_verified<SlotRoot>() == wire, "reload re-emits");
     }
 }
 
 void reload_onto_slots() {
-    const auto small = [] { auto b = XBuffer::create<SlotRoot>(4096, pinned()); fill(b, 1, 5); return b.save_verified<SlotRoot>(); }();
-    const auto mid = [] { auto b = XBuffer::create<SlotRoot>(4096, pinned().with_growth(XGrowPolicy::Automatic)); fill(b, 2, 5000); return b.save_verified<SlotRoot>(); }();
-    const auto big = [] { auto b = XBuffer::create<SlotRoot>(4096, pinned().with_growth(XGrowPolicy::Automatic)); fill(b, 4, 90000); return b.save_verified<SlotRoot>(); }();
+    const auto small = [] { auto b = XUntypedBuffer::create<SlotRoot>(4096, pinned()); fill(b, 1, 5); return b.save_verified<SlotRoot>(); }();
+    const auto mid = [] { auto b = XUntypedBuffer::create<SlotRoot>(4096, pinned().with_growth(XGrowPolicy::Automatic)); fill(b, 2, 5000); return b.save_verified<SlotRoot>(); }();
+    const auto big = [] { auto b = XUntypedBuffer::create<SlotRoot>(4096, pinned().with_growth(XGrowPolicy::Automatic)); fill(b, 4, 90000); return b.save_verified<SlotRoot>(); }();
 
-    auto b = XBuffer::load_verified<SlotRoot>(small);
+    auto b = XUntypedBuffer::load_verified<SlotRoot>(small);
     need(b.storage_kind() == XStorageKind::MovableSlot, "small load on a slot");
     const auto* address = b.get_address();
     b.reload_verified<SlotRoot>(small);
@@ -270,7 +270,7 @@ void reload_onto_slots() {
     need(b.save_verified<SlotRoot>() == big, "big re-emits");
 
     // A pinned slot never moves: its slot holds the whole maximum.
-    auto p = XBuffer::load_verified<SlotRoot>(small, XBuffer::maximum_capacity(kSlotMax));
+    auto p = XUntypedBuffer::load_verified<SlotRoot>(small, XUntypedBuffer::maximum_capacity(kSlotMax));
     need(p.storage_kind() == XStorageKind::PinnedSlot, "pinned slot");
     const auto* p_address = p.get_address();
     p.reload_verified<SlotRoot>(mid);
@@ -278,7 +278,7 @@ void reload_onto_slots() {
     check(p, 2, 5000);
 
     // Direct reload: begin moves a too-small slot before handing out spans.
-    auto d = XBuffer::load_verified<SlotRoot>(small);
+    auto d = XUntypedBuffer::load_verified<SlotRoot>(small);
     const auto* d_address = d.get_address();
     for (const auto* wire : {&mid, &small, &mid}) {
         direct_reload(d, *wire);
@@ -289,19 +289,19 @@ void reload_onto_slots() {
 }
 
 void owners_without_storage() {
-    const auto wire = [] { auto b = XBuffer::create<SlotRoot>(4096); fill_explicit(b, 9, 30); return b.save_verified<SlotRoot>(); }();
-    XBuffer empty;
+    const auto wire = [] { auto b = XUntypedBuffer::create<SlotRoot>(4096); fill_explicit(b, 9, 30); return b.save_verified<SlotRoot>(); }();
+    XUntypedBuffer empty;
     empty.reload_verified<SlotRoot>(wire);
     need(empty.storage_kind() == XStorageKind::MovableSlot && empty.maximum_capacity() == kDefault, "storage on demand");
     check(empty, 9, 30);
 
-    XBuffer direct;
+    XUntypedBuffer direct;
     direct_reload(direct, wire);
     check(direct, 9, 30);
     need(direct.save_verified<SlotRoot>() == wire, "direct reload on a new owner re-emits");
 
     // A moved-from buffer has no storage either.
-    XBuffer moved(std::move(direct));
+    XUntypedBuffer moved(std::move(direct));
     direct.reload_verified<SlotRoot>(wire);
     check(direct, 9, 30);
     check(moved, 9, 30);
@@ -309,7 +309,7 @@ void owners_without_storage() {
     // Without a maximum the M1 default limit applies.
     bool refused = false;
     try {
-        XBuffer none;
+        XUntypedBuffer none;
         (void)none.begin_verified_reload<SlotRoot>(kDefault + 8);
     } catch (const XBadAlloc&) { refused = true; }
     need(refused, "on-demand storage keeps the default maximum");
@@ -317,12 +317,12 @@ void owners_without_storage() {
 
 // Nonzero bytes written the way the library writes them: in blocks below
 // used_end, so every byte past used_end stays zero (N2).
-void dirty_with_block(XBuffer& b, std::size_t bytes) {
+void dirty_with_block(XUntypedBuffer& b, std::size_t bytes) {
     auto* block = b.arena()->allocate_aligned(bytes, 8);
     std::memset(block, 0xee, bytes);
 }
 
-void need_zero_past_header(const XBuffer& b, const char* what) {
+void need_zero_past_header(const XUntypedBuffer& b, const char* what) {
     for (std::size_t i = 48; i < b.get_size(); ++i) need(b.data()[i] == 0, what);
 }
 
@@ -335,7 +335,7 @@ void need_zero_past_header(const XBuffer& b, const char* what) {
 void reused_slots_read_zero() {
     const void* slot = nullptr;
     auto take = [&](const char* what) {
-        XBuffer b(3000);
+        XUntypedBuffer b(3000);
         need(b.get_address() == slot, "same slot reused");
         need_zero_past_header(b, what);
         need(b.grow(b.accessible_bytes() - b.get_size()), "grow in reused slot");
@@ -343,37 +343,37 @@ void reused_slots_read_zero() {
         return b;
     };
     {
-        XBuffer b(3000);
+        XUntypedBuffer b(3000);
         need(b.grow(b.accessible_bytes() - b.get_size()), "fill the slot");
         dirty_with_block(b, b.get_size() - 48);
         slot = b.get_address();
     }
     {
-        XBuffer b = take("reused slot cleared");
+        XUntypedBuffer b = take("reused slot cleared");
         dirty_with_block(b, 1000);
     }
     {
-        XBuffer b = take("partly used slot cleared");
+        XUntypedBuffer b = take("partly used slot cleared");
         dirty_with_block(b, 2500);
         (void)b.reset<SlotRoot>();
         dirty_with_block(b, 100);
     }
-    const auto small_wire = XBuffer::create<SlotRoot>(1024).save_verified<SlotRoot>();
+    const auto small_wire = XUntypedBuffer::create<SlotRoot>(1024).save_verified<SlotRoot>();
     {
-        XBuffer b = take("slot left with reset content cleared");
+        XUntypedBuffer b = take("slot left with reset content cleared");
         dirty_with_block(b, 3000);
         b.reload_verified<SlotRoot>(small_wire);
     }
-    { XBuffer b = take("slot reloaded with less content cleared"); }
+    { XUntypedBuffer b = take("slot reloaded with less content cleared"); }
 
     XBufferPool pool(XBufferPool::Limits{2, 1u << 26, 1u << 26});
-    const auto pooled = XBuffer::maximum_capacity(1024 * 1024).with_pool(pool);
+    const auto pooled = XUntypedBuffer::maximum_capacity(1024 * 1024).with_pool(pool);
     {
-        XBuffer b(16384, pooled);
+        XUntypedBuffer b(16384, pooled);
         dirty_with_block(b, 16384 - 48);
     }
     {
-        XBuffer b(4096, pooled);
+        XUntypedBuffer b(4096, pooled);
         need(pool.stats().hits == 1, "pooled mapping reused");
         need_zero_past_header(b, "pooled mapping cleared");
         need(b.grow(16384 - b.get_size()), "grow the pooled mapping");
@@ -381,14 +381,14 @@ void reused_slots_read_zero() {
         dirty_with_block(b, 3000);
     }
     {
-        XBuffer b(16384, pooled);
+        XUntypedBuffer b(16384, pooled);
         need(pool.stats().hits == 2, "pooled mapping reused again");
         need_zero_past_header(b, "partly used pooled mapping cleared");
     }
 }
 
 void growth_policy_switch_pins() {
-    auto b = XBuffer::create<SlotRoot>(1024);
+    auto b = XUntypedBuffer::create<SlotRoot>(1024);
     fill_explicit(b, 11, 20);
     const auto epoch = b.epoch();
     b.set_growth_policy(XGrowPolicy::Automatic);
@@ -401,13 +401,13 @@ void growth_policy_switch_pins() {
 }
 
 void reset_and_swap() {
-    auto a = XBuffer::create<SlotRoot>(1024);
+    auto a = XUntypedBuffer::create<SlotRoot>(1024);
     fill_explicit(a, 12, 50);
     const auto* address = a.get_address();
     (void)a.reset<SlotRoot>();
     need(a.get_address() == address && a.root<SlotRoot>().values.empty(), "reset keeps the slot");
 
-    auto vm = XBuffer::create<SlotRoot>(4096, pinned());
+    auto vm = XUntypedBuffer::create<SlotRoot>(4096, pinned());
     fill(vm, 13, 50);
     fill_explicit(a, 12, 50);
     a.swap(vm);
@@ -420,10 +420,10 @@ void reset_and_swap() {
 }
 
 void cross_thread_release() {
-    std::vector<XBuffer> made;
+    std::vector<XUntypedBuffer> made;
     std::thread producer([&] {
         for (int i = 0; i < 2000; ++i) {
-            auto b = XBuffer::create<SlotRoot>(1024 + (i % 7) * 4096);
+            auto b = XUntypedBuffer::create<SlotRoot>(1024 + (i % 7) * 4096);
             b.root<SlotRoot>().id = std::uint64_t(i);
             made.push_back(std::move(b));
         }
@@ -437,12 +437,12 @@ void cross_thread_release() {
     const auto stats = XBufferCore::slot_storage_stats();
     need(stats.chunks > 0 && stats.global_free_slots > 0, "consumer thread exit returned its cache");
     XBufferCore::trim_slot_storage();
-    XBuffer after(30000);
+    XUntypedBuffer after(30000);
     for (std::size_t i = 48; i < after.get_size(); ++i) need(after.data()[i] == 0, "slot after trim reads zero");
 }
 
 void compaction_onto_slot() {
-    auto b = XBuffer::create<SlotRoot>(1024);
+    auto b = XUntypedBuffer::create<SlotRoot>(1024);
     fill_explicit(b, 14, 300);
     auto compacted = XCompactor::compact<SlotRoot>(b);
     need(compacted.storage_kind() == XStorageKind::MovableSlot, "compaction target on a slot");

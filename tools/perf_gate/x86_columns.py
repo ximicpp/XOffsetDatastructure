@@ -2,12 +2,12 @@
 """Cloud x86 and client-uplink columns of the SLG scorecard: paired ratios and
 the 3.6 thresholds (docs/RELEASING.md section 2a).
 
-usage: x86_columns.py DIR [--tag TAG] [--d3-tag D3TAG] [--xo xoffset_trusted]
+usage: x86_columns.py DIR [--tag TAG] [--d3-tag D3TAG] [--xo xbuffer_trusted]
                           [--rivals zpp_bits,cista_unchecked] [--json OUT]
 
 DIR holds one bench/slg JSONL per process, named <TAG>_<format>_<batch>.jsonl
 (tools/perf_gate/x86_columns.sh writes them so: every format of a batch runs
-in its own process, the batches interleaved). With --d3-tag, the XOffset
+in its own process, the batches interleaved). With --d3-tag, the XBuffer
 processes <D3TAG>_<xo>_<batch>.jsonl (SLG_D3=1, native on) give the D cells,
 paired with each rival's U* rows of the same batch. Every format of one batch runs
 the same seed, so cycle c of batch b carries the same messages in every
@@ -17,7 +17,7 @@ is the point estimate; its one-sided 95% upper bound uses the spread between
 batches (separate processes, so it covers each process's own placement),
 Student t with nb - 1 degrees of freedom.
 
-Verdict per cell and rival (XOffset ÷ rival, below 1 = XOffset faster):
+Verdict per cell and rival (XBuffer ÷ rival, below 1 = XBuffer faster):
   main cells   pass: GM <= 1.00; warn: 1.00 < GM <= 1.05 (inside the cloud A/A
                spread: run 10 more batches and judge all of them); fail: GM > 1.05
   report       printed, no verdict: UL.send (client uplink send; report-only
@@ -40,7 +40,7 @@ import sys
 # (column, cell, kind, xo run, xo keys, rival keys). Server cells time *.send,
 # client cells the warm single device's receive + apply (*W.recv), as the SLG
 # scorecard's main columns (tools/perf_gate/scorecard.py). The D cells pair
-# XOffset's shared-delta rows (the SLG_D3=1 processes, --d3-tag) with each
+# XBuffer's shared-delta rows (the SLG_D3=1 processes, --d3-tag) with each
 # rival's per-client U* rows from the main processes: rivals have no D3 path.
 CELLS = [
     ("x86 server", "L.send", "main", "main", ["L.send"], ["L.send"]),
@@ -158,8 +158,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("dir")
     ap.add_argument("--tag", default="head")
-    ap.add_argument("--d3-tag", help="tag of the SLG_D3=1 XOffset processes (the D cells)")
-    ap.add_argument("--xo", default="xoffset_trusted")
+    ap.add_argument("--d3-tag", help="tag of the SLG_D3=1 XBuffer processes (the D cells)")
+    ap.add_argument("--xo", default="xbuffer_trusted")
     ap.add_argument("--rivals", default="zpp_bits,cista_unchecked")
     ap.add_argument("--json")
     a = ap.parse_args(argv)

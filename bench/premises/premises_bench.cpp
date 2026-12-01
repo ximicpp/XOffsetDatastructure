@@ -1,22 +1,22 @@
-// Premises sweep: where XOffset wins, ties or loses send+receive, as a function of
+// Premises sweep: where XBuffer wins, ties or loses send+receive, as a function of
 // message size, buffer dirtiness and validation tier.
 //
 // Reuses the CppCon 2024 bench adapters unchanged (bench/cppcon2024/cppcon2024_bench.cpp is
-// included with its main renamed): the same Character schema for XOffset, zpp::bits, cista,
+// included with its main renamed): the same Character schema for XBuffer, zpp::bits, cista,
 // Protocol Buffers and FlatBuffers; cereal is added here over the same std model.
 //
 // Axes
 //   size  k:    the 2024 Character with every container count scaled by k (k = 1 is the
 //               2024 shape: 64 items, 16 path points, 16 attributes, 8 equips x 8, 4 skills).
-//   dirt:       the sender's XOffset buffer after (a) grow-shrink churn of amplitude g (each
+//   dirt:       the sender's XBuffer buffer after (a) grow-shrink churn of amplitude g (each
 //               container grows by g x its size and shrinks back: same logical state, spare
 //               capacity and freed blocks left behind), (b) n iterations of the 2024
 //               read/write loop (logically neutral), (c) 100,000 random edits (the logical
 //               state changes; every rival is then measured on that same final state).
-//               "+relayout" (XOffset only): the same dirty sender after one relayout()
+//               "+relayout" (XBuffer only): the same dirty sender after one relayout()
 //               (docs/USER_GUIDE.md 4.7), which lays its content out as save_compact does.
-//   tier:       trusted (no verification: XOffset admit, cista UNCHECKED, FlatBuffers without
-//               Verifier) and checked (safe on hostile input with a mutable result: XOffset
+//   tier:       trusted (no verification: XBuffer admit, cista UNCHECKED, FlatBuffers without
+//               Verifier) and checked (safe on hostile input with a mutable result: XBuffer
 //               full, cista NONE / DEEP_CHECK, FlatBuffers Verifier + unpack). zpp::bits,
 //               protobuf and cereal always check bounds while decoding: the same cell is
 //               their trusted and checked one.
@@ -55,7 +55,7 @@ template <CerealArchive A> void serialize(A& ar, Character& v) {
 }  // namespace cc24::stdm
 
 namespace sweep {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using C = xo::Character;
 using cc24::stdm::Character;
 
@@ -94,7 +94,7 @@ static Character make_scaled(double k) {
   return c;
 }
 
-// XOffset state -> std model (for measuring the rivals on a state XOffset churned).
+// XBuffer state -> std model (for measuring the rivals on a state XBuffer churned).
 static Character to_std(const C& x) {
   Character c{};
   c.id = x.id; c.name = std::string(cc24::sv(x.name)); c.level = x.level;
@@ -113,14 +113,14 @@ static Character to_std(const C& x) {
   return c;
 }
 
-static const auto kCap = XBuffer::maximum_capacity(size_t(1) << 27);
+static const auto kCap = XUntypedBuffer::maximum_capacity(size_t(1) << 27);
 // Senders grow automatically (states up to ~1 MB and churned); the 2024 bench used a
 // fixed 16 KiB buffer, enough for k = 1 only.
 static const auto kCapAuto = kCap.with_growth(XGrowPolicy::Automatic);
-static TypedXBuffer<C> make_xo(const Character& c) {
-  auto b = TypedXBuffer<C>::create(16 * 1024, kCapAuto);
+static XBuffer<C> make_xo(const Character& c) {
+  auto b = XBuffer<C>::create(16 * 1024, kCapAuto);
   b.edit([&](C& r) { xo::fill(r, c); });
-  if (!b.ok()) throw std::runtime_error("xoffset fill failed: " + std::to_string(int(b.error())));
+  if (!b.ok()) throw std::runtime_error("xbuffer fill failed: " + std::to_string(int(b.error())));
   return b;
 }
 
@@ -129,7 +129,7 @@ struct Dirt { std::string label; char kind; double g; size_t n; };  // kind: 'c'
 
 // Grow-shrink: every container grows by g x its size (at least 1 element when g > 0) and
 // shrinks back, one edit() scope per container; the name goes to 64 characters and back.
-static void dirty_grow(TypedXBuffer<C>& b, double g) {
+static void dirty_grow(XBuffer<C>& b, double g) {
   if (g <= 0) return;
   auto extra = [&](size_t n) { return std::max<size_t>(1, size_t(std::ceil(double(n) * g))); };
   std::mt19937_64 rng(777);
@@ -170,7 +170,7 @@ static void dirty_grow(TypedXBuffer<C>& b, double g) {
   if (!b.ok()) throw std::runtime_error("grow dirt failed");
 }
 
-static void dirty_rw(TypedXBuffer<C>& b, size_t n) {
+static void dirty_rw(XBuffer<C>& b, size_t n) {
   for (size_t i = 0; i < n; ++i)
     b.edit([&](C& r) {
       cc24::rw_once<C, xo::Item>(r, op_at(i % g_keys.size()), [](auto& m, uint64_t key, const xo::Item& it) { m[key] = it; },
@@ -182,7 +182,7 @@ static void dirty_rw(TypedXBuffer<C>& b, size_t n) {
 // Random churn: 100,000 edits, one edit() each; container sizes stay between half and
 // one and a half times their scaled size (at least 2), equipment gets 4..12 attributes,
 // the name 4..20 characters. Deterministic (seed 11).
-static void dirty_churn(TypedXBuffer<C>& b, double k, size_t steps) {
+static void dirty_churn(XBuffer<C>& b, double k, size_t steps) {
   std::mt19937_64 rng(11);
   auto lo = [](size_t base) { return base / 2; };
   auto hi = [](size_t base) { return std::max<size_t>(2, base + base / 2); };
@@ -242,7 +242,7 @@ static void dirty_churn(TypedXBuffer<C>& b, double k, size_t steps) {
 }
 
 // The sender sheds what the dirt left behind: one relayout() (same logical state).
-static void relayout_once(TypedXBuffer<C>& b) {
+static void relayout_once(XBuffer<C>& b) {
   const XStatus r = b.relayout();
   if (!r) throw std::runtime_error("relayout failed: " + std::string(r.error().message));
 }
@@ -260,7 +260,7 @@ static std::vector<Cell> g_cells;
 
 static double zbytes(const void* p, size_t n) { return double(zstd3(p, n)); }
 
-// XOffset variants on a given sender buffer.
+// XBuffer variants on a given sender buffer.
 enum class XoV { admit, full, view_admit, view_bounds, admit_zero_runs, compact_admit, compact0_admit };
 static const char* xo_name(XoV v) {
   switch (v) {
@@ -272,13 +272,13 @@ static const char* xo_name(XoV v) {
   return "?";
 }
 struct XoState {
-  TypedXBuffer<C> src, held; std::string w;
+  XBuffer<C> src, held; std::string w;
   XReceiver<XLink::server_peer> rx{kCap}; XReceiver<XLink::from_client> rxc{kCap};
-  XoState(TypedXBuffer<C>&& s, TypedXBuffer<C>&& h) : src(std::move(s)), held(std::move(h)) {}
+  XoState(XBuffer<C>&& s, XBuffer<C>&& h) : src(std::move(s)), held(std::move(h)) {}
 };
-static Prepared prep_xo(TypedXBuffer<C> src, XoV v) {
+static Prepared prep_xo(XBuffer<C> src, XoV v) {
   const std::string w0 = src.save_verified();
-  auto st = std::make_shared<XoState>(std::move(src), TypedXBuffer<C>::load(w0, kCap));
+  auto st = std::make_shared<XoState>(std::move(src), XBuffer<C>::load(w0, kCap));
   XoState& s = *st;
   Prepared p; p.keep = st;
   p.want = cc24::checksum(s.src.plain_root());
@@ -419,7 +419,7 @@ static void add_rivals(const std::string& group, const std::string& sz, const st
   add("cereal", prep_cereal);
 }
 static void add_xo(const std::string& group, const std::string& sz, const std::string& dirt,
-                   std::function<TypedXBuffer<C>()> make, std::initializer_list<XoV> vs) {
+                   std::function<XBuffer<C>()> make, std::initializer_list<XoV> vs) {
   for (XoV v : vs)
     g_cells.push_back({group + "/" + xo_name(v) + "/" + sz + "/" + dirt, group, xo_name(v), sz, dirt, [make, v] { return prep_xo(make(), v); }});
 }
@@ -432,7 +432,7 @@ static void build_cells() {
            {XoV::admit, XoV::full, XoV::view_admit, XoV::view_bounds, XoV::compact_admit});
     add_rivals("size", s.label, "clean", [k] { return make_scaled(k); });
   }
-  // 2. dirt sweep: XOffset only (the rivals' wire depends on the logical state, which is
+  // 2. dirt sweep: XBuffer only (the rivals' wire depends on the logical state, which is
   // unchanged); compared with the rivals of the size sweep at the same k.
   const std::vector<Dirt> dirts = {
       {"g0.25", 'g', 0.25, 0}, {"g0.5", 'g', 0.5, 0}, {"g1", 'g', 1, 0}, {"g2", 'g', 2, 0}, {"g4", 'g', 4, 0}, {"g8", 'g', 8, 0},

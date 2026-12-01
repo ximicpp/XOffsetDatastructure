@@ -7,7 +7,7 @@
 // mapdemo_client_v1 is a client built from that snapshot
 // (include_v1/mapdemo/schema.hpp). Version 2 only added a field, in bytes
 // version 1 reserved (ViewSnapshot::scene_units, from XSpare): the two
-// versions are one add-only family (XOFFSET_SCHEMA_FAMILY at the end of this
+// versions are one add-only family (XBUFFER_SCHEMA_FAMILY at the end of this
 // file), with one fingerprint and the same bytes, so A sends a version-1
 // client the very wire it sends any other, deltas included. Any other change
 // to a root type's layout starts a new generation, which A refuses at the
@@ -15,7 +15,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include "mapdemo/schema_v1.hpp"
 
 // The schema version these headers describe; code the version-1 client
@@ -23,7 +23,7 @@
 #define MAPDEMO_SCHEMA_VERSION 2
 
 namespace mapdemo {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct Point { float x{}; float y{}; };
 struct Rect { Point min; Point max; };   // half-open: min inclusive, max exclusive
@@ -135,22 +135,22 @@ inline Rect scene_bounds() { return Rect{{0.0f, 0.0f}, {kSceneSize, kSceneSize}}
 // Legal, non-empty-area rect that is empty by construction (positions <= kMaxCoord).
 inline Rect empty_probe_rect() { return Rect{{0.0f, 4095.5f}, {kSceneSize, kSceneSize}}; }
 
-// Receive/build limits. Every XBuffer of a type uses its type's cap; growth is
+// Receive/build limits. Every XUntypedBuffer of a type uses its type's cap; growth is
 // automatic up to the cap (B grows the received batch in place).
-inline XBuffer::MaximumCapacity cap_batch() {
-    return XBuffer::maximum_capacity(kCapBatch).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_batch() {
+    return XUntypedBuffer::maximum_capacity(kCapBatch).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_snapshot() {
-    return XBuffer::maximum_capacity(kCapSnapshot).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_snapshot() {
+    return XUntypedBuffer::maximum_capacity(kCapSnapshot).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_catalog() {
-    return XBuffer::maximum_capacity(kCapCatalog).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_catalog() {
+    return XUntypedBuffer::maximum_capacity(kCapCatalog).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_view_request() {
-    return XBuffer::maximum_capacity(kCapViewRequest).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_view_request() {
+    return XUntypedBuffer::maximum_capacity(kCapViewRequest).with_growth(XGrowPolicy::Automatic);
 }
-inline XBuffer::MaximumCapacity cap_event() {
-    return XBuffer::maximum_capacity(kCapEvent).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity cap_event() {
+    return XUntypedBuffer::maximum_capacity(kCapEvent).with_growth(XGrowPolicy::Automatic);
 }
 
 } // namespace mapdemo
@@ -159,48 +159,48 @@ inline XBuffer::MaximumCapacity cap_event() {
 // backend: MinGW, MSVC, Android NDK, Apple clang) read the schema from these
 // lines; the C++26 build checks them against reflection, so both backends
 // describe the same records and compute the same wire_schema_hash_v (the
-// Hello handshake compares it). XOFFSET_RECORD also declares each type an
+// Hello handshake compares it). XBUFFER_RECORD also declares each type an
 // ordinary record (no bases, unions, bit-fields or [[no_unique_address]]), so
 // the library may move record elements with one memmove and rebuild only
 // their inline heads.
-XOFFSET_RECORD(mapdemo::Point, x, y)
-XOFFSET_RECORD(mapdemo::Rect, min, max)
-XOFFSET_RECORD(mapdemo::SceneData, id, name, bounds)
-XOFFSET_RECORD(mapdemo::SiteData, id, scene_id, pos, name)
-XOFFSET_RECORD(mapdemo::MapCatalog, scenes, sites)
-XOFFSET_RECORD(mapdemo::UnitState, id, scene_id, pos, speed, hp, behavior, next_waypoint, name, path)
-XOFFSET_RECORD(mapdemo::UnitStateBatch, tick, reserved0, units)
-XOFFSET_RECORD(mapdemo::ViewRequest, request_id, scene_id, reserved0, rect)
-XOFFSET_RECORD(mapdemo::VisibleUnit, id, hp, pos, behavior, name)
-XOFFSET_RECORD(mapdemo::ViewSnapshot, request_id, tick, scene_id, rect, units, scene_units, spare)
-XOFFSET_RECORD(mapdemo::UnitEvent, tick, unit_id, hp, pos, behavior, next_waypoint, name, path)
+XBUFFER_RECORD(mapdemo::Point, x, y)
+XBUFFER_RECORD(mapdemo::Rect, min, max)
+XBUFFER_RECORD(mapdemo::SceneData, id, name, bounds)
+XBUFFER_RECORD(mapdemo::SiteData, id, scene_id, pos, name)
+XBUFFER_RECORD(mapdemo::MapCatalog, scenes, sites)
+XBUFFER_RECORD(mapdemo::UnitState, id, scene_id, pos, speed, hp, behavior, next_waypoint, name, path)
+XBUFFER_RECORD(mapdemo::UnitStateBatch, tick, reserved0, units)
+XBUFFER_RECORD(mapdemo::ViewRequest, request_id, scene_id, reserved0, rect)
+XBUFFER_RECORD(mapdemo::VisibleUnit, id, hp, pos, behavior, name)
+XBUFFER_RECORD(mapdemo::ViewSnapshot, request_id, tick, scene_id, rect, units, scene_units, spare)
+XBUFFER_RECORD(mapdemo::UnitEvent, tick, unit_id, hp, pos, behavior, next_waypoint, name, path)
 
-XOFFSET_REGISTER_SCHEMA_NAME(mapdemo::MapCatalog, "mapdemo.MapCatalog.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(mapdemo::UnitStateBatch, "mapdemo.UnitStateBatch.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(mapdemo::ViewRequest, "mapdemo.ViewRequest.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(mapdemo::ViewSnapshot, "mapdemo.ViewSnapshot.v1")
-XOFFSET_REGISTER_SCHEMA_NAME(mapdemo::UnitEvent, "mapdemo.UnitEvent.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(mapdemo::MapCatalog, "mapdemo.MapCatalog.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(mapdemo::UnitStateBatch, "mapdemo.UnitStateBatch.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(mapdemo::ViewRequest, "mapdemo.ViewRequest.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(mapdemo::ViewSnapshot, "mapdemo.ViewSnapshot.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(mapdemo::UnitEvent, "mapdemo.UnitEvent.v1")
 
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::SceneData);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::SiteData);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::MapCatalog);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::UnitState);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::UnitStateBatch);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::ViewRequest);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::VisibleUnit);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::ViewSnapshot);
-XOFFSET_REQUIRE_NO_PADDING(mapdemo::UnitEvent);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::SceneData);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::SiteData);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::MapCatalog);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::UnitState);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::UnitStateBatch);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::ViewRequest);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::VisibleUnit);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::ViewSnapshot);
+XBUFFER_REQUIRE_NO_PADDING(mapdemo::UnitEvent);
 static_assert(sizeof(mapdemo::UnitState) == 56);
 static_assert(sizeof(mapdemo::VisibleUnit) == 32);
 static_assert(sizeof(mapdemo::ViewSnapshot) == 56);
 static_assert(sizeof(mapdemo::UnitStateBatch) == 24);
 static_assert(sizeof(mapdemo::ViewRequest) == 32);
 static_assert(sizeof(mapdemo::UnitEvent) == 56);
-static_assert(XOffsetDatastructure::detail::shift_relocate_supported<mapdemo::UnitState>());
+static_assert(xbuffer::detail::shift_relocate_supported<mapdemo::UnitState>());
 
 // Version 2 of ViewSnapshot is the next version of the frozen version 1: the
 // same size, every version-1 field in place, scene_units inside version 1's
 // XSpare<8> (checked here, at compile time, on every backend). Both have
 // version 1's fingerprint, and the handshake knows the field names of both,
 // so a version-1 client and A (version 2) answer each other `same`.
-XOFFSET_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v1::ViewSnapshot)
+XBUFFER_SCHEMA_FAMILY(mapdemo::ViewSnapshot, mapdemo_v1::ViewSnapshot)

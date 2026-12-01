@@ -12,10 +12,10 @@ def fingerprint():
         raise RuntimeError("repository dependency lock mismatch")
     paths = sorted(ROOT.glob("*.hpp")) + [
         ROOT / "tests/test_cross_compiler_wire.cpp",
-        ROOT / "bench/slg/include/slg/model_xoffset.hpp",
+        ROOT / "bench/slg/include/slg/model_xbuffer.hpp",
         ROOT / "tools/schema_guard/catalog_slg.hpp",
         ROOT / "tools/schema_guard/wire_runtime.cpp",
-        ROOT / "cmake/XOffsetDependencyLock.cmake",
+        ROOT / "cmake/XBufferDependencyLock.cmake",
     ]
     files = {p.relative_to(ROOT).as_posix(): verify.sha(p) for p in paths}
     data = {"files": files, "dependencies": dependencies}

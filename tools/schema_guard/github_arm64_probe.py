@@ -21,15 +21,15 @@ def verify_inputs(data):
     if digest != data["fingerprint"]:
         raise ValueError("input fingerprint mismatch")
     expected = {p.relative_to(ROOT).as_posix() for p in ROOT.glob("*.hpp")} | {
-        "tests/test_cross_compiler_wire.cpp", "bench/slg/include/slg/model_xoffset.hpp",
+        "tests/test_cross_compiler_wire.cpp", "bench/slg/include/slg/model_xbuffer.hpp",
         "tools/schema_guard/catalog_slg.hpp", "tools/schema_guard/wire_runtime.cpp",
-        "cmake/XOffsetDependencyLock.cmake"}
+        "cmake/XBufferDependencyLock.cmake"}
     if set(inputs["files"]) != expected:
         raise ValueError("source file set mismatch")
     for path, digest in inputs["files"].items():
         if sha(ROOT / path) != digest:
             raise ValueError("source changed: " + path)
-    lock = (ROOT / "cmake/XOffsetDependencyLock.cmake").read_text(encoding="utf-8")
+    lock = (ROOT / "cmake/XBufferDependencyLock.cmake").read_text(encoding="utf-8")
     entries = dict(re.findall(r'"(external/[^"|]+)\|([0-9a-f]{64})"', lock))
     records = inputs["dependencies"]
     if len(records) != 14 or len(entries) != 14:

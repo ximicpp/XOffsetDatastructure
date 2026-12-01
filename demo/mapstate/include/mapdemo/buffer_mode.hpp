@@ -6,7 +6,7 @@
 
 namespace mapdemo {
 
-// Fresh: every received batch, request and snapshot is a new XBuffer
+// Fresh: every received batch, request and snapshot is a new XUntypedBuffer
 //        (load_verified / create + save_verified), destroyed after use.
 // Reuse: each process keeps its buffers and refills them in place
 //        (reload_verified / reset + save_verified_into) and hands network

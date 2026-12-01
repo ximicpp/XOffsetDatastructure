@@ -1,5 +1,5 @@
 // libFuzzer target for the shared delta receiver (XS 2.0,
-// xoffset_shared_delta.hpp, docs/SHARED_DELTA.md):
+// xbuffer_shared_delta.hpp, docs/SHARED_DELTA.md):
 // XReceiver<from_server>::apply_sync on a client view that holds a server's
 // records (tests/fuzz/shared_delta_model.hpp), the entry a client feeds with
 // bytes from the network.
@@ -27,9 +27,9 @@
 //     (stream and version: the third and fourth bytes), applied to the
 //     replica after it empties its units.
 //
-// Build: -DXOFFSET_BUILD_FUZZERS=ON (libFuzzer); fuzz_shared_delta_replay is
+// Build: -DXBUFFER_BUILD_FUZZERS=ON (libFuzzer); fuzz_shared_delta_replay is
 // the same file linked with replay_main.cpp (any compiler).
-#define XOFFSET_FORCE_FULL_CHECK 0
+#define XBUFFER_FORCE_FULL_CHECK 0
 #include "shared_delta_model.hpp"
 
 #include <cstdio>
@@ -48,13 +48,13 @@ using namespace sdm;
 }
 void need(bool ok, const char* what) { if (!ok) fail(what); }
 
-// Drill builds only (CMake -DXOFFSET_FUZZ_INJECT_CRASH=ON): an input starting
-// with XOFFSET-INJECT crashes the harness.
+// Drill builds only (CMake -DXBUFFER_FUZZ_INJECT_CRASH=ON): an input starting
+// with XBUFFER-INJECT crashes the harness.
 void inject_crash_drill([[maybe_unused]] const std::uint8_t* data, [[maybe_unused]] std::size_t size) {
-#ifdef XOFFSET_FUZZ_INJECT_CRASH
-    constexpr char marker[] = "XOFFSET-INJECT";
+#ifdef XBUFFER_FUZZ_INJECT_CRASH
+    constexpr char marker[] = "XBUFFER-INJECT";
     if (size >= sizeof(marker) - 1 && std::memcmp(data, marker, sizeof(marker) - 1) == 0) {
-        std::cerr << "XOFFSET_FUZZ_INJECT_CRASH: injected crash (drill input)\n";
+        std::cerr << "XBUFFER_FUZZ_INJECT_CRASH: injected crash (drill input)\n";
         std::abort();
     }
 #endif
@@ -70,12 +70,12 @@ struct In {
     std::string rest() { std::string s(reinterpret_cast<const char*>(p + at), left()); at = n; return s; }
 };
 
-// XOFFSET_FUZZ_STATS=1: at exit, messages by outcome (accepted, rejected
+// XBUFFER_FUZZ_STATS=1: at exit, messages by outcome (accepted, rejected
 // by code), to see that a corpus gets past the checks.
 struct Stats {
     std::size_t accepted = 0, rejected[256] = {};
     ~Stats() {
-        const char* v = std::getenv("XOFFSET_FUZZ_STATS");
+        const char* v = std::getenv("XBUFFER_FUZZ_STATS");
         if (!v || !*v) return;
         std::cerr << "fuzz_shared_delta: accepted " << accepted;
         for (unsigned c = 0; c < 256; ++c)
@@ -205,7 +205,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 // Seeds: random inputs for every mode, and every fixture's real next delta
 // without its head (mode 0) and whole (mode 2), its key message without its
 // head and stream (mode 3).
-extern "C" int XOffsetFuzzWriteSeeds(const char* dir) {
+extern "C" int XBufferFuzzWriteSeeds(const char* dir) {
     std::filesystem::create_directories(dir);
     std::size_t count = 0;
     auto put = [&](const std::string& bytes) {

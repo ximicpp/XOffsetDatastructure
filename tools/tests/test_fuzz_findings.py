@@ -12,8 +12,8 @@ Running: build/fuzz-artifacts/v2_wire-crash-1
 =================================================================
 ==12==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x502000000031 at pc 0x55 bp 0x7f sp 0x7f
 READ of size 4 at 0x502000000031 thread T0
-    #0 0x55d0c8a1 in xo::detail::read_u32(unsigned char const*) /workspace/include/xoffset/wire.hpp:120:12
-    #1 0x55d0c8b2 in bool xo::validate<fz::Root>(std::span<unsigned char const, 18446744073709551615ul>) /workspace/include/xoffset/validate.hpp:40:5
+    #0 0x55d0c8a1 in xo::detail::read_u32(unsigned char const*) /workspace/include/xbuffer/wire.hpp:120:12
+    #1 0x55d0c8b2 in bool xo::validate<fz::Root>(std::span<unsigned char const, 18446744073709551615ul>) /workspace/include/xbuffer/validate.hpp:40:5
     #2 0x55d0c8c3 in boost::foo() /workspace/external/boost/x.hpp:1:1
     #3 0x55d0c8d4 in (anonymous namespace)::run_case(std::string const&) /workspace/tests/fuzz/v2_fuzz_core.hpp:690:9
     #4 0x55d0c8e5 in LLVMFuzzerTestOneInput /workspace/tests/fuzz/fuzz_v2_wire.cpp:12:5
@@ -34,7 +34,7 @@ DIFF = '''v2 fuzz FAILED: case 4711: typed=accept, reload=reject(bad header 0x10
 
 # Shape of a real drill crash (fuzz.yml run 39783623036): frames without a
 # function name (libc, no symbols) sit between symbolized ones.
-INJECT = '''XOFFSET_FUZZ_INJECT_CRASH: injected crash (drill input)
+INJECT = '''XBUFFER_FUZZ_INJECT_CRASH: injected crash (drill input)
 ==116== ERROR: libFuzzer: deadly signal
     #0 0x5620090fb555 in __sanitizer_print_stack_trace (/workspace/build/fuzz/bin/Debug/fuzz_wire_schemas+0x170555)
     #2 0x56200902ebc7 in fuzzer::Fuzzer::CrashCallback() (/workspace/build/fuzz/bin/Debug/fuzz_wire_schemas+0xa3bc7)

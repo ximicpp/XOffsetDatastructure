@@ -2,8 +2,8 @@
 #include <cassert>
 #include <iostream>
 #include <limits>
-#include "../xoffsetdatastructure.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer.hpp"
+using namespace xbuffer;
 
 struct RuntimeRoot {
     int32_t id{};
@@ -13,10 +13,10 @@ struct RuntimeRoot {
     XMap<XString, int32_t> map;
 };
 struct OtherRoot { int32_t id{}; };
-XOFFSET_RECORD_DERIVED(RuntimeRoot, (), id, name, first, guard, second, strings, map)
-XOFFSET_RECORD_DERIVED(OtherRoot, (), id)
-XOFFSET_REGISTER_SCHEMA_NAME(RuntimeRoot, "test.RuntimeRoot")
-XOFFSET_REGISTER_SCHEMA_NAME(OtherRoot, "test.OtherRoot")
+XBUFFER_RECORD_DERIVED(RuntimeRoot, (), id, name, first, guard, second, strings, map)
+XBUFFER_RECORD_DERIVED(OtherRoot, (), id)
+XBUFFER_REGISTER_SCHEMA_NAME(RuntimeRoot, "test.RuntimeRoot")
+XBUFFER_REGISTER_SCHEMA_NAME(OtherRoot, "test.OtherRoot")
 
 template <typename F> void must_reject(F&& f) {
     bool rejected = false;
@@ -25,7 +25,7 @@ template <typename F> void must_reject(F&& f) {
 }
 
 void free_block_sizes() {
-    auto buf = XBuffer::create<RuntimeRoot>(8192);
+    auto buf = XUntypedBuffer::create<RuntimeRoot>(8192);
     auto& r = buf.root<RuntimeRoot>();
     r.first.reserve(18); // 72 bytes in the 128-byte class.
     r.guard.reserve(4);
@@ -34,25 +34,25 @@ void free_block_sizes() {
     r.second.reserve(32);
     for (int i = 0; i < 32; ++i) r.second.push_back(99);
     for (auto value : r.guard) assert(value == 42);
-    auto loaded = XBuffer::load_verified<RuntimeRoot>(buf.save_verified<RuntimeRoot>());
+    auto loaded = XUntypedBuffer::load_verified<RuntimeRoot>(buf.save_verified<RuntimeRoot>());
     assert(loaded.root<RuntimeRoot>().guard[0] == 42);
 }
 
 void move_ownership() {
-    auto source = XBuffer::create<RuntimeRoot>(4096);
+    auto source = XUntypedBuffer::create<RuntimeRoot>(4096);
     source.root<RuntimeRoot>().id = 7;
     auto source_handle = source.handle<RuntimeRoot>();
-    XBuffer moved(std::move(source));
+    XUntypedBuffer moved(std::move(source));
     assert(!source_handle);
     moved.root<RuntimeRoot>().name = "moved";
-    auto target = XBuffer::create<RuntimeRoot>(4096);
+    auto target = XUntypedBuffer::create<RuntimeRoot>(4096);
     auto handle = target.handle<RuntimeRoot>();
     target = std::move(moved);
     assert(handle->id == 7);
     handle->first.push_back(123);
     assert(target.root<RuntimeRoot>().first[0] == 123);
     const auto bytes = target.save_verified<RuntimeRoot>();
-    auto loaded = TypedXBuffer<RuntimeRoot>::load(bytes);
+    auto loaded = XBuffer<RuntimeRoot>::load(bytes);
     bool grew = loaded.grow(4096);
     assert(grew);
     loaded.plain_root().name = std::string(300, 'x');
@@ -60,7 +60,7 @@ void move_ownership() {
 }
 
 void strings_and_aliases() {
-    auto buf = XBuffer::create<RuntimeRoot>(65536);
+    auto buf = XUntypedBuffer::create<RuntimeRoot>(65536);
     auto& r = buf.root<RuntimeRoot>();
     r.name = "";
     assert(r.name.empty() && r.name.c_str()[0] == '\0');
@@ -97,7 +97,7 @@ void strings_and_aliases() {
 // moved element, order, the zeroed vacated slots (M4), and the general path
 // once the vector is full.
 void mid_insert_erase() {
-    auto buf = XBuffer::create<RuntimeRoot>(65536);
+    auto buf = XUntypedBuffer::create<RuntimeRoot>(65536);
     auto& v = buf.root<RuntimeRoot>().first;
     v.reserve(16);
     for (int i = 0; i < 8; ++i) v.push_back(i * 10);
@@ -112,20 +112,20 @@ void mid_insert_erase() {
     const int32_t erased[] = {0, 20, 50, 30, 50, 60, -1, 70};
     assert(v.size() == 8 && v.capacity() == 16);
     for (std::uint32_t i = 0; i < 8; ++i) assert(v[i] == erased[i]);
-#if XOFFSET_SCRUB_ERASED
+#if XBUFFER_SCRUB_ERASED
     assert(v.data()[8] == 0 && v.data()[9] == 0);   // M4: erase zeroes the vacated slots
 #endif
     while (v.size() < v.capacity()) v.push_back(7);
     v.insert(v.begin() + 1, v[2]);
     assert(v.size() == 17 && v[0] == 0 && v[1] == 50 && v[2] == 20 && v[16] == 7);
-    auto loaded = XBuffer::load_verified<RuntimeRoot>(buf.save_verified<RuntimeRoot>());
+    auto loaded = XUntypedBuffer::load_verified<RuntimeRoot>(buf.save_verified<RuntimeRoot>());
     const auto& w = loaded.root<RuntimeRoot>().first;
     assert(w.size() == 17);
     for (std::uint32_t i = 0; i < 17; ++i) assert(w[i] == v[i]);
 }
 
 void limits_and_schema() {
-    auto buf = XBuffer::create<RuntimeRoot>(4096);
+    auto buf = XUntypedBuffer::create<RuntimeRoot>(4096);
     auto& r = buf.root<RuntimeRoot>();
     must_reject([&] { r.first.reserve(1u << 30); });
     must_reject([&] { r.first.reserve(1ull << 32); });
@@ -142,7 +142,7 @@ void limits_and_schema() {
     must_reject([&] { (void)buf.save_verified<OtherRoot>(); });
     must_reject([&] { (void)buf.make<OtherRoot>(); });
     assert(buf.matches_schema<RuntimeRoot>());
-    auto raw = XBuffer::load_unverified(buf.save());
+    auto raw = XUntypedBuffer::load_unverified(buf.save());
     must_reject([&] { (void)raw.save_verified<RuntimeRoot>(); });
 }
 

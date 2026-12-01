@@ -14,7 +14,7 @@
 #     format of a batch in a process of its own, batches interleaved, one
 #     pinned core. Per batch: one SLG_NATIVE_OFF=1 process per format (tag
 #     head) and one SLG_D3=1 process with native on (tag d3, the D rows) for
-#     XOffset and for each rival shared encoding in SHARED (4.0 W1), when the
+#     XBuffer and for each rival shared encoding in SHARED (4.0 W1), when the
 #     ref's bench has it.
 # The bench and library come from <ref>; the scoring (scorecard.py) comes from
 # the checkout this script is in, so an old tag is scored by today's rules.
@@ -29,7 +29,7 @@
 #   src/ deps/ bin/  the exported tree, the pinned dependencies, the binaries
 #
 # env CPU=2           core to pin (keep other heavy work off it)
-#     FORMATS="xoffset_trusted zpp_bits cista_unchecked"
+#     FORMATS="xbuffer_trusted zpp_bits cista_unchecked"
 #     SHARED="zpp_bits zpp_bits_dirty"   rivals' shared encodings, run as d3 processes
 #                     (4.0 W1); skipped for a ref whose bench lacks them
 #     ZSTD=1          also build with SLG_WITH_COMPRESSION=1 and run ZBATCHES (default 1)
@@ -51,7 +51,7 @@ REF=${1:?usage: repro_scorecard.sh <ref> <outdir> [batches] [cycles]}
 OUT=$(readlink -f -m "${2:?usage: repro_scorecard.sh <ref> <outdir> [batches] [cycles]}")
 NB=${3:-8}; CY=${4:-21}
 CPU=${CPU:-2}; ZSTD=${ZSTD:-1}; ZBATCHES=${ZBATCHES:-1}; JOBS=${JOBS:-4}; XPORT=${XPORT:-0}
-FORMATS=${FORMATS:-"xoffset_trusted zpp_bits cista_unchecked"}
+FORMATS=${FORMATS:-"xbuffer_trusted zpp_bits cista_unchecked"}
 SHARED=${SHARED-"zpp_bits zpp_bits_dirty"}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=${REPO:-$(git -C "$HERE" rev-parse --show-toplevel)}
@@ -65,7 +65,7 @@ DEPS=(
   "zstd https://github.com/facebook/zstd f8745da6ff1ad1e7bab384bd1f9d742439278e99 v1.5.7"
   "lz4 https://github.com/lz4/lz4 ebb370ca83af193212df4dcbadcc5d87bc0de2f0 v1.10.0"
 )
-CXXFLAGS="-std=c++26 -freflection -O3 -DNDEBUG -DSLG_WITH_XOFFSET=1 -DSLG_WITH_ZPP_BITS=1 -DSLG_WITH_CISTA=1"
+CXXFLAGS="-std=c++26 -freflection -O3 -DNDEBUG -DSLG_WITH_XBUFFER=1 -DSLG_WITH_ZPP_BITS=1 -DSLG_WITH_CISTA=1"
 EXTRA_CXXFLAGS=${EXTRA_CXXFLAGS:-}
 if [ -n "$EXTRA_CXXFLAGS" ]; then CXXFLAGS="$CXXFLAGS $EXTRA_CXXFLAGS"; fi
 INCLUDES="-I/src -I/src/bench/slg/include -I/src/bench/slg/adapters -I/src/bench/slg/bench -isystem /deps/zpp_bits -isystem /deps/cista/include"
@@ -168,7 +168,7 @@ env = {
   "run": {"scale": e["SCALE"], "seed": int(e["SEED"]), "batches": int(e["NB"]), "cycles": int(e["CY"]),
           "cpu": e["CPU"], "formats": e["FORMATS"].split(),
           "env_head": "SLG_REUSE=1 SLG_CASES=demo SLG_NATIVE_OFF=1",
-          "env_d3": "SLG_REUSE=1 SLG_CASES=demo SLG_D3=1 (native on), XOffset and the shared rivals",
+          "env_d3": "SLG_REUSE=1 SLG_CASES=demo SLG_D3=1 (native on), XBuffer and the shared rivals",
           "shared": e["SHARED_RUN"].split(),
           "order": "per batch: head process per format in FORMATS order, then the d3 processes",
           "zstd_pass": {"enabled": e["ZSTD"] == "1", "batches": int(e["ZBATCHES"])}},
@@ -194,7 +194,7 @@ run() {  # bin rawdir tag format batch extra-env...
 batch() {  # bin rawdir batch
   for f in $FORMATS; do run "$1" "$2" head "$f" "$3" SLG_NATIVE_OFF=1; done
   for f in $FORMATS; do
-    if [[ $f == xoffset* ]]; then run "$1" "$2" d3 "$f" "$3" SLG_D3=1; fi
+    if [[ $f == xbuffer* ]]; then run "$1" "$2" d3 "$f" "$3" SLG_D3=1; fi
   done
   for f in $SHARED_RUN; do run "$1" "$2" d3 "$f" "$3" SLG_D3=1; done
   if [[ $XPORT == 1 && $2 == raw ]]; then
@@ -219,15 +219,15 @@ e = json.load(open(p)); e["time"]["end"] = end
 e["host"]["loadavg_end"] = open("/proc/loadavg").read().split()[:3]
 json.dump(e, open(p, "w"), indent=1)
 PY
-ARGS=("$OUT/raw" --env "$OUT/env.json" --json "$OUT/scorecard.json" --rivals "$(echo $FORMATS | tr ' ' '\n' | grep -v '^xoffset' | paste -sd,)"
+ARGS=("$OUT/raw" --env "$OUT/env.json" --json "$OUT/scorecard.json" --rivals "$(echo $FORMATS | tr ' ' '\n' | grep -v '^xbuffer' | paste -sd,)"
       --shared-rivals "$(echo $SHARED_RUN | tr ' ' ',')")
 [[ $ZSTD == 1 ]] && ARGS+=(--bytes-dir "$OUT/rawz")
 [[ -n ${BASELINE:-} ]] && ARGS+=(--baseline "$BASELINE")
 python3 "$HERE/scorecard.py" "${ARGS[@]}" > "$OUT/SCORECARD.md"
 if [[ $XPORT == 1 ]]; then
   { echo; python3 "$HERE/xport_columns.py" "$OUT/raw" --json "$OUT/xport.json" \
-      --xo "$(echo $FORMATS | tr ' ' '\n' | grep '^xoffset' | head -1)" \
-      --rivals "$(echo $FORMATS | tr ' ' '\n' | grep -v '^xoffset' | paste -sd,)"; } >> "$OUT/SCORECARD.md"
+      --xo "$(echo $FORMATS | tr ' ' '\n' | grep '^xbuffer' | head -1)" \
+      --rivals "$(echo $FORMATS | tr ' ' '\n' | grep -v '^xbuffer' | paste -sd,)"; } >> "$OUT/SCORECARD.md"
 fi
 cat "$OUT/SCORECARD.md"
 log "done: $OUT/SCORECARD.md"

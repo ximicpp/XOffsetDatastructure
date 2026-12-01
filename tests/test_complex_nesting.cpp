@@ -6,9 +6,9 @@
 #include <cstdio>
 #include <cassert>
 #include <cstring>
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 // ============================================================================
 // Complex Type Hierarchy — ALL pure aggregates, zero boilerplate
@@ -94,13 +94,13 @@ struct ManyFields {
     XSet<int32_t> set1;
     XMap<int32_t, int32_t> map1;
 };
-XOFFSET_RECORD_DERIVED(Tag, (), id, label)
-XOFFSET_RECORD_DERIVED(Skill, (), skill_id, name, levels, tags)
-XOFFSET_RECORD_DERIVED(Character, (), char_id, name, health, skills, badges, stats)
-XOFFSET_RECORD_DERIVED(Guild, (), guild_id, guild_name, members, ranks)
-XOFFSET_RECORD_DERIVED(World, (), world_id, world_name, guilds, active_worlds)
-XOFFSET_RECORD_DERIVED(ContainerOnly, (), name, data, unique_ids)
-XOFFSET_RECORD_DERIVED(PodOnly, (), a, b, c, d, e, f)
+XBUFFER_RECORD_DERIVED(Tag, (), id, label)
+XBUFFER_RECORD_DERIVED(Skill, (), skill_id, name, levels, tags)
+XBUFFER_RECORD_DERIVED(Character, (), char_id, name, health, skills, badges, stats)
+XBUFFER_RECORD_DERIVED(Guild, (), guild_id, guild_name, members, ranks)
+XBUFFER_RECORD_DERIVED(World, (), world_id, world_name, guilds, active_worlds)
+XBUFFER_RECORD_DERIVED(ContainerOnly, (), name, data, unique_ids)
+XBUFFER_RECORD_DERIVED(PodOnly, (), a, b, c, d, e, f)
 
 // ============================================================================
 // Tests
@@ -109,7 +109,7 @@ XOFFSET_RECORD_DERIVED(PodOnly, (), a, b, c, d, e, f)
 bool test_deep_nesting() {
     fprintf(stderr, "\n[TEST] 4-level deep nesting: World > Guild > Character > Skill > Tag\n");
 
-    XBuffer xbuf(1024 * 512);  // 512KB for deep nesting (generous for Linux overhead)
+    XUntypedBuffer xbuf(1024 * 512);  // 512KB for deep nesting (generous for Linux overhead)
     auto* world = xbuf.make<World>();
     world->world_id = 1;
     world->world_name = "Azeroth";
@@ -178,7 +178,7 @@ bool test_deep_nesting() {
 
     // Persistence test
     auto saved = xbuf.save();
-    auto loaded = XBuffer::load_unverified(saved);
+    auto loaded = XUntypedBuffer::load_unverified(saved);
     auto& w = loaded.unsafe_root<World>();
 
     assert(w.world_name == "Azeroth");
@@ -198,7 +198,7 @@ bool test_deep_nesting() {
 bool test_vector_realloc_deep() {
     fprintf(stderr, "\n[TEST] Heavy reallocation with nested structs\n");
 
-    XBuffer xbuf(1024 * 512);  // 512KB
+    XUntypedBuffer xbuf(1024 * 512);  // 512KB
     auto* world = xbuf.make<World>();
     world->world_id = 42;
     world->world_name = "StressWorld";
@@ -253,7 +253,7 @@ bool test_vector_realloc_deep() {
 bool test_compaction_deep() {
     fprintf(stderr, "\n[TEST] Compaction of deeply nested pure aggregates\n");
 
-    XBuffer xbuf(1024 * 64);
+    XUntypedBuffer xbuf(1024 * 64);
     auto* world = xbuf.make<World>();
     world->world_id = 7;
     world->world_name = "CompactWorld";
@@ -283,7 +283,7 @@ bool test_compaction_deep() {
     auto before = xbuf.stats();
 
     // Compact
-    XBuffer compacted = XCompactor::compact<World>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<World>(xbuf);
     auto after = compacted.stats();
 
     assert(after.total_size <= before.total_size);
@@ -305,7 +305,7 @@ bool test_compaction_deep() {
 bool test_container_only_struct() {
     fprintf(stderr, "\n[TEST] Struct with only container members (no POD)\n");
 
-    XBuffer xbuf(8192);
+    XUntypedBuffer xbuf(8192);
     auto* root = xbuf.make<ContainerOnly>();
     root->name = "ContainerStruct";
     root->data.push_back(1);
@@ -319,7 +319,7 @@ bool test_container_only_struct() {
     assert(root->unique_ids.size() == 2);
 
     auto saved = xbuf.save();
-    auto loaded = XBuffer::load_unverified(saved);
+    auto loaded = XUntypedBuffer::load_unverified(saved);
     auto& l = loaded.unsafe_root<ContainerOnly>();
     assert(l.name == "ContainerStruct");
     assert(l.data[2] == 3);
@@ -332,12 +332,12 @@ bool test_container_only_struct() {
 bool test_pod_only_struct() {
     fprintf(stderr, "\n[TEST] Struct with only POD members (trivially copyable)\n");
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* p = xbuf.make<PodOnly>();
     p->a = 1; p->b = 2; p->c = 3.14f; p->d = 2.718; p->e = 'X'; p->f = true;
 
     auto saved = xbuf.save();
-    auto loaded = XBuffer::load_unverified(saved);
+    auto loaded = XUntypedBuffer::load_unverified(saved);
     auto& l = loaded.unsafe_root<PodOnly>();
     assert(l.a == 1 && l.b == 2);
     assert(l.c == 3.14f && l.d == 2.718);
@@ -353,12 +353,12 @@ bool test_pod_only_struct() {
 struct ContainerOnlyRoot {
     XVector<ContainerOnly> items;
 };
-XOFFSET_RECORD_DERIVED(ContainerOnlyRoot, (), items)
+XBUFFER_RECORD_DERIVED(ContainerOnlyRoot, (), items)
 
 bool test_vector_of_container_only() {
     fprintf(stderr, "\n[TEST] XVector<ContainerOnly> — struct with no POD as element\n");
 
-    XBuffer xbuf(32768);
+    XUntypedBuffer xbuf(32768);
 
     auto* r = xbuf.make<ContainerOnlyRoot>();
 
@@ -388,7 +388,7 @@ bool test_vector_of_container_only() {
 bool test_xhandle_deep_nesting() {
     fprintf(stderr, "\n[TEST] XHandle with deep nesting + grow()\n");
 
-    XBuffer xbuf(65536);
+    XUntypedBuffer xbuf(65536);
     auto h = xbuf.make_handle<World>();
     h->world_id = 99;
     h->world_name = "HandleWorld";
@@ -437,14 +437,14 @@ struct PersonRecord {
     ContactInfo contact;   // nested two levels deep
     XVector<int32_t> tags;
 };
-XOFFSET_RECORD_DERIVED(Address, (), city, street)
-XOFFSET_RECORD_DERIVED(ContactInfo, (), home, work, zip_code)
-XOFFSET_RECORD_DERIVED(PersonRecord, (), id, name, contact, tags)
+XBUFFER_RECORD_DERIVED(Address, (), city, street)
+XBUFFER_RECORD_DERIVED(ContactInfo, (), home, work, zip_code)
+XBUFFER_RECORD_DERIVED(PersonRecord, (), id, name, contact, tags)
 
 bool test_direct_composite_member() {
     fprintf(stderr, "\n[TEST] Direct composite struct member (Address inside ContactInfo inside PersonRecord)\n");
 
-    XBuffer xbuf(16384);
+    XUntypedBuffer xbuf(16384);
     auto* p = xbuf.make<PersonRecord>();
 
     // Write through nested composite members
@@ -472,7 +472,7 @@ bool test_direct_composite_member() {
 
     // Persistence round-trip
     auto saved = xbuf.save();
-    auto loaded = XBuffer::load_unverified(saved);
+    auto loaded = XUntypedBuffer::load_unverified(saved);
     auto& l = loaded.unsafe_root<PersonRecord>();
 
     assert(l.id == 1);
@@ -487,7 +487,7 @@ bool test_direct_composite_member() {
     fprintf(stderr, "  Persistence round-trip [OK]\n");
 
     // Compaction
-    XBuffer compacted = XCompactor::compact<PersonRecord>(xbuf);
+    XUntypedBuffer compacted = XCompactor::compact<PersonRecord>(xbuf);
     auto& c = compacted.root<PersonRecord>();
 
     assert(c.name == "Alice");
@@ -502,12 +502,12 @@ bool test_direct_composite_member() {
 struct PersonDirectory {
     XVector<PersonRecord> people;
 };
-XOFFSET_RECORD_DERIVED(PersonDirectory, (), people)
+XBUFFER_RECORD_DERIVED(PersonDirectory, (), people)
 
 bool test_vector_of_direct_composite() {
     fprintf(stderr, "\n[TEST] XVector<PersonRecord> — composite member inside container element\n");
 
-    XBuffer xbuf(65536);
+    XUntypedBuffer xbuf(65536);
 
     auto* dir = xbuf.make<PersonDirectory>();
 

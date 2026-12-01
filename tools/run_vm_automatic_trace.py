@@ -19,7 +19,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 BOOST_LIBS = ('container', 'core', 'config', 'throw_exception', 'static_assert',
               'container_hash', 'type_traits', 'winapi', 'intrusive', 'predef')
-SOURCES = ('xoffsetdatastructure.hpp', 'xoffset_virtual_memory.hpp')
+SOURCES = ('xbuffer.hpp', 'xbuffer_virtual_memory.hpp')
 HELPERS = ('bench_vm_automatic_trace.cpp', 'bench_vm_compare.cpp', 'run_vm_automatic_trace.py',
            'test_vm_automatic_tail_candidate.cpp')
 MODES = ('preallocated', 'explicit', 'automatic')
@@ -154,7 +154,7 @@ def prepare(args):
                    '-Wl,-rpath,' + args.library_dir]
         commands = {}
         for name, folder, enabled in [('timed', source, 0), ('instrumented', diag, 1)]:
-            cmd = common + [f'-DXOFFSET_TRACE_DIAGNOSTIC={enabled}', '-I', str(folder),
+            cmd = common + [f'-DXBUFFER_TRACE_DIAGNOSTIC={enabled}', '-I', str(folder),
                             str(folder / 'bench_vm_automatic_trace.cpp'), '-o', str(out / name)]
             commands[name] = cmd
             result = subprocess.run(cmd, capture_output=True, text=True)
@@ -162,7 +162,7 @@ def prepare(args):
             if result.returncode: raise RuntimeError(f'{name} compilation failed')
         for name, path in [('storage_policies', source / 'tests/test_storage_policies.cpp'),
                            ('candidate_boundaries', source / 'test_vm_automatic_tail_candidate.cpp')]:
-            cmd = common + ['-UNDEBUG', f'-DXOFFSET_CANDIDATE_TAIL_FLUSH={int(args.candidate_tail_flush)}',
+            cmd = common + ['-UNDEBUG', f'-DXBUFFER_CANDIDATE_TAIL_FLUSH={int(args.candidate_tail_flush)}',
                             '-I', str(source), str(path), '-o', str(out / name)]
             commands[name] = cmd
             result = subprocess.run(cmd, capture_output=True, text=True)

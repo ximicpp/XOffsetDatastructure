@@ -1,5 +1,5 @@
 // ============================================================================
-// Test: XBuffer API (Single-Object Model)
+// Test: XUntypedBuffer API (Single-Object Model)
 // Purpose: Test the simplified single-root-object API:
 //   make<T>(), root<T>(), has_root<T>(), handle<T>(),
 //   make_handle<T>(), stats(), save(), load()
@@ -10,10 +10,10 @@
 #include <string>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct TestData {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     TestData(Allocator alloc) : name(alloc), items(alloc) {}
 #endif
@@ -23,11 +23,11 @@ struct TestData {
     XString name;
     XVector<int32_t> items;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(TestData, (), id, score, name, items)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(TestData, (), id, score, name, items)
 #endif
 
-XOFFSET_REGISTER_SCHEMA_NAME(TestData, "test.TestData")
+XBUFFER_REGISTER_SCHEMA_NAME(TestData, "test.TestData")
 
 // ============================================================================
 // Test 1: make<T>() + root<T>() + has_root<T>()
@@ -36,7 +36,7 @@ bool test_make_and_root() {
     std::cout << "\n[TEST] make<T>() + root<T>() + has_root<T>()\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
 
     // Before make
     assert(!xbuf.has_root<TestData>());
@@ -66,7 +66,7 @@ bool test_serialization() {
     std::cout << "\n[TEST] save / load_unverified\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<TestData>();
     obj->id = 99;
     obj->score = 1000;
@@ -77,7 +77,7 @@ bool test_serialization() {
     std::string data = xbuf.save();
     std::cout << "  Serialized: " << data.size() << " bytes ... [OK]\n";
 
-    XBuffer loaded = XBuffer::load_unverified(data);
+    XUntypedBuffer loaded = XUntypedBuffer::load_unverified(data);
     assert(loaded.unsafe_has_root<TestData>());
     auto& r = loaded.unsafe_root<TestData>();
     assert(r.id == 99);
@@ -98,7 +98,7 @@ bool test_stats() {
     std::cout << "\n[TEST] stats()\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<TestData>();
     obj->name = "StatsTest";
 
@@ -122,7 +122,7 @@ bool test_allocator() {
     std::cout << "\n[TEST] allocator<T>()\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<TestData>();
 
     auto alloc = xbuf.allocator<int32_t>();
@@ -140,7 +140,7 @@ bool test_grow_root() {
     std::cout << "\n[TEST] grow() + root() re-acquire\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(1024);
+    XUntypedBuffer xbuf(1024);
     auto* obj = xbuf.make<TestData>();
     obj->id = 55;
     obj->name = "GrowTest";
@@ -162,23 +162,23 @@ bool test_create_api() {
     std::cout << "\n[TEST] create<T>()\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf = XBuffer::create<TestData>(4096);
+    XUntypedBuffer xbuf = XUntypedBuffer::create<TestData>(4096);
     assert(xbuf.has_root<TestData>());
 
     auto& root = xbuf.root<TestData>();
     root.id = 77;
     root.name = "Created";
 
-    auto typed = TypedXBuffer<TestData>::create(4096);
+    auto typed = XBuffer<TestData>::create(4096);
     typed.plain_root().id = 88;
     typed.plain_root().name = "TypedCreated";
 
     std::string verified = typed.save_verified();
-    auto loaded = TypedXBuffer<TestData>::load(verified);
+    auto loaded = XBuffer<TestData>::load(verified);
     assert(loaded.plain_root().id == 88);
     assert(std::string(loaded.plain_root().name.c_str()) == "TypedCreated");
 
-    std::cout << "  XBuffer::create / TypedXBuffer::create ... [OK]\n";
+    std::cout << "  XUntypedBuffer::create / XBuffer::create ... [OK]\n";
     return true;
 }
 
@@ -189,7 +189,7 @@ bool test_explicit_grow_retry_contract() {
     std::cout << "\n[TEST] explicit grow() retry contract\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(512, XBuffer::max_capacity(512));
+    XUntypedBuffer xbuf(512, XUntypedBuffer::max_capacity(512));
     auto* obj = xbuf.make<TestData>();
     obj->id = 7;
     obj->name = "RetryTest";
@@ -229,7 +229,7 @@ bool test_explicit_grow_retry_contract() {
 }
 
 int main() {
-    std::cout << "=== XBuffer API Tests (Single-Object Model) ===\n";
+    std::cout << "=== XUntypedBuffer API Tests (Single-Object Model) ===\n";
 
     bool all_passed = true;
     all_passed &= test_make_and_root();
@@ -242,7 +242,7 @@ int main() {
 
     std::cout << "\n";
     if (all_passed) {
-        std::cout << "[PASS] All XBuffer API tests passed!\n";
+        std::cout << "[PASS] All XUntypedBuffer API tests passed!\n";
         return 0;
     } else {
         std::cout << "[FAIL] Some tests failed!\n";

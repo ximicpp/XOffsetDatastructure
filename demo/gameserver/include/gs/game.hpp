@@ -11,10 +11,10 @@
 
 namespace gs {
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
-inline XBuffer::MaximumCapacity grow_to(std::size_t bytes) {
-    return XBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+inline XUntypedBuffer::MaximumCapacity grow_to(std::size_t bytes) {
+    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
 // Redis keys: one value per entity, holding its saved arena bytes. Who may
@@ -54,7 +54,7 @@ constexpr std::uint32_t kSlgFirstItem = 1000;
 // PlayerT: game::Player, or game_v1::Player in gs_logic_v1 (the previous
 // release of the server).
 template <typename PlayerT>
-void add_slg_profile(TypedXBuffer<PlayerT>& p) {
+void add_slg_profile(XBuffer<PlayerT>& p) {
     p.edit(
         [](PlayerT& v) {
             for (std::uint32_t hero = std::uint32_t(v.heroes.size()) + 1; hero <= kSlgHeroes; ++hero) {
@@ -73,7 +73,7 @@ void add_slg_profile(TypedXBuffer<PlayerT>& p) {
 // the count in place, or the whole map when the item is new (an insert
 // moves entries).
 template <typename PlayerT>
-void collect_item(TypedXBuffer<PlayerT>& p) {
+void collect_item(XBuffer<PlayerT>& p) {
     p.edit(
         [&p](PlayerT& v) {
             const std::uint32_t item = kSlgFirstItem + std::uint32_t((v.gold / 100) % kSlgItemKinds);
@@ -90,7 +90,7 @@ void collect_item(TypedXBuffer<PlayerT>& p) {
 // The static configuration table, as the offline tool would build it
 // (gs_logic --write-config writes one to a file, --config-file reads it).
 inline std::string build_config(std::int64_t farm_gold_per_level = kFarmGoldPerLevel, std::uint32_t version = 1) {
-    auto t = TypedXBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
+    auto t = XBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
     t.root().version() = version;
     t.edit(
         [&](game::ConfigTable& c) {

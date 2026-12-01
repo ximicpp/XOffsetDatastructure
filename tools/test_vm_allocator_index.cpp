@@ -2,7 +2,7 @@
 // diagnostic probe s3_validate_index() is required (F's probe returns true).
 // All checks remain active under NDEBUG.  FIFO expectations are independent
 // vector records of successful release events, never the candidate's buckets.
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 using Header = XBufferCore::AllocationHeader;

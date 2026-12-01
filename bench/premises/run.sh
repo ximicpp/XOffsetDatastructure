@@ -41,7 +41,7 @@ docker run --rm --network none -v "$SRC":/src:ro -v "$OUT/deps":/deps:ro -v "$OU
   if [ "'"$SLG"'" = 1 ]; then
     protoc --cpp_out=. -I /src/bench/slg/schema /src/bench/slg/schema/slg.proto
     flatc --cpp -o . /src/bench/slg/schema/slg.fbs
-    g++ -std=c++26 -freflection -O3 -DNDEBUG -DSLG_WITH_XOFFSET=1 -DSLG_WITH_ZPP_BITS=1 -DSLG_WITH_CISTA=1 \
+    g++ -std=c++26 -freflection -O3 -DNDEBUG -DSLG_WITH_XBUFFER=1 -DSLG_WITH_ZPP_BITS=1 -DSLG_WITH_CISTA=1 \
       -DSLG_WITH_PROTOBUF=1 -DSLG_WITH_FLATBUFFERS=1 -DSLG_WITH_CEREAL=1 \
       -I/src -I/src/bench/slg/include -I/src/bench/slg/adapters -I/src/bench/slg/bench -I/out/gen \
       -isystem /deps/zpp_bits -isystem /deps/cista/include -isystem /deps/cereal/include \
@@ -59,7 +59,7 @@ python3 "$HERE/analysis/sweep_analyze.py" "$OUT/raw" "$OUT/sweep.json" > "$OUT/s
 python3 "$HERE/analysis/sweep_extra.py" "$OUT/raw" >> "$OUT/summary.md"
 
 if [[ $SLG == 1 ]]; then
-  FORMATS=(xoffset_trusted xoffset zpp_bits cista_unchecked cista protobuf flatbuffers flatbuffers_noverify cereal)
+  FORMATS=(xbuffer_trusted xbuffer zpp_bits cista_unchecked cista protobuf flatbuffers flatbuffers_noverify cereal)
   mkdir -p "$OUT/slg"
   for b in $(seq 1 "$SLG_BATCHES"); do
     n=${#FORMATS[@]}
@@ -71,9 +71,9 @@ if [[ $SLG == 1 ]]; then
         --seed 20261021 --formats "$f" --out "/out/head_${f}_${b}.jsonl" > /dev/null 2>&1
     done
   done
-  { python3 "$HERE/analysis/slg_analyze.py" "$OUT/slg" --xo xoffset_trusted \
-      --rivals zpp_bits,cista_unchecked,flatbuffers_noverify,protobuf,cereal --title "Trusted tier: xoffset_trusted"
-    python3 "$HERE/analysis/slg_analyze.py" "$OUT/slg" --xo xoffset \
-      --rivals zpp_bits,cista,flatbuffers,protobuf,cereal --title "Checked tier: xoffset (reload_verified)"; } > "$OUT/slg_summary.md"
+  { python3 "$HERE/analysis/slg_analyze.py" "$OUT/slg" --xo xbuffer_trusted \
+      --rivals zpp_bits,cista_unchecked,flatbuffers_noverify,protobuf,cereal --title "Trusted tier: xbuffer_trusted"
+    python3 "$HERE/analysis/slg_analyze.py" "$OUT/slg" --xo xbuffer \
+      --rivals zpp_bits,cista,flatbuffers,protobuf,cereal --title "Checked tier: xbuffer (reload_verified)"; } > "$OUT/slg_summary.md"
 fi
 cat "$OUT/summary.md"

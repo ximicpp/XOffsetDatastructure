@@ -1,6 +1,6 @@
 # V2 threat model (2.0.0-preview.8; "0.3.0-beta.1" in this text means the state since that version)
 
-This document describes what XOffset V2 protects against when receiving an **untrusted wire**, what it
+This document describes what XBuffer V2 protects against when receiving an **untrusted wire**, what it
 does not, and what callers must add outside the library. Format details are in
 [WIRE_FORMAT.md](WIRE_FORMAT.md) and integration requirements in [DEPLOYMENT.md](DEPLOYMENT.md). All
 measurements here can be reproduced with the method of section 6.
@@ -33,7 +33,7 @@ the standard library itself.
 Untrusted bytes can only enter through the interfaces below, which all validate with the same
 strength:
 
-- `XBuffer::load_verified<T>`, `TypedXBuffer<T>::load`;
+- `XUntypedBuffer::load_verified<T>`, `XBuffer<T>::load`;
 - Schema evolution: `evolve_load_verified<W>` for stored data of an older generation (picks the
   generation from the wire header, then goes through `load_verified` above), `accept_schema_hello` and
   `read_schema_ack` (handshake messages, also through `load_verified`, with additional 64 KiB and entry
@@ -54,10 +54,10 @@ Receive checks have three tiers (decided 2026-11-04; the trusted and bounds tier
 in 3.4): the trusted tier checks only wire header admission and the image bounds, and is for server to
 server, server to client and your own saved files; it is **not** an entry point for untrusted input
 (debug and sanitizer builds still validate fully). The trusted tier for whole-buffer receive and deltas
-is `XReceiver<XLink::server_peer / from_server>::reload / load / apply_delta` (`xoffset_receiver.hpp`);
+is `XReceiver<XLink::server_peer / from_server>::reload / load / apply_delta` (`xbuffer_receiver.hpp`);
 `XReceiver<XLink::from_client>` rejects the trusted tier at compile time; a client connection
 mistakenly built as a trusted-link receiver is found by code review. A deployment whose clients are its
-own code over a protected transport can build with `XOFFSET_CHECK_UPLINK=0` (a switch since 2026-11-17,
+own code over a protected transport can build with `XBUFFER_CHECK_UPLINK=0` (a switch since 2026-11-17,
 default 1, see 4.1): the client link then defaults to the trusted tier too, and only calls that name
 `XCheck::bounds` / `XCheck::full` are checked. By definition the trusted tier
 does not take untrusted input and does not promise a usable result for arbitrary input; fuzzing and the
@@ -77,11 +77,11 @@ in section 5.
 
 | ID | Threat | Status | Basis / gap |
 | --- | --- | --- | --- |
-| T1 | A crafted wire makes the receiver read or write out of bounds | **Protected** (a server built with `XOFFSET_CHECK_UPLINK=0` is not protected against client uplink, see 4.1) | Full validation (WIRE_FORMAT section 5); ASan+UBSan CI with Clang and GCC 16; libFuzzer on every PR (multiple schemas, section 5); pre-release GCC 16 ASan+UBSan differential fuzzing of 4.8 million cases with no disagreement. Gap: daily long fuzz runs are not yet running (section 5, F4) |
+| T1 | A crafted wire makes the receiver read or write out of bounds | **Protected** (a server built with `XBUFFER_CHECK_UPLINK=0` is not protected against client uplink, see 4.1) | Full validation (WIRE_FORMAT section 5); ASan+UBSan CI with Clang and GCC 16; libFuzzer on every PR (multiple schemas, section 5); pre-release GCC 16 ASan+UBSan differential fuzzing of 4.8 million cases with no disagreement. Gap: daily long fuzz runs are not yet running (section 5, F4) |
 | T2 | Tampering with field values (A3) | **Not protected** | A wire that only changes scalar values passes validation; the wire header has no checksum (format 2.1 removed the always-zero `crc32c`) and no MAC. TLS or message signatures must be used outside the library |
 | T3 | Forging schema identity | No privilege gained | The schema fingerprint (64-bit FNV-1a) is a consistency check, not authentication: an attacker copying the fingerprint can only make the receiver fully validate against **the receiver's own type** |
 | T4 | Resource exhaustion | **Bounded by default** (M1: 64 MiB default when no limit is passed) | See 3.1; servers receiving client data should still set a smaller limit (DEPLOYMENT section 5) |
-| T5 | Old bytes of deleted data sent with the wire (A4) | **Partly protected** (since 2026-11-16, performance first); essentially protected with `XOFFSET_HARDENED=1`, or with `save_compact` for types without implicit padding | Freed blocks are still zeroed (P1, M3). The default build does not zero bytes vacated by containers (P2) or padding bytes (P3), and `save_verified` and delta sync send them as they are; since 2026-11-17 `reset` does not zero either, so a reused buffer carries bytes of its previous content into the slack and padding of the next (P4). `XOFFSET_HARDENED=1` turns on M4 and M6 (the default behavior in internal-4.0.0 and earlier); `save_compact` never carries old bytes from holes, container slack or string tails in any build, but copies the implicit padding of records as it is (P3, P4). See 3.2 and 4.1 |
+| T5 | Old bytes of deleted data sent with the wire (A4) | **Partly protected** (since 2026-11-16, performance first); essentially protected with `XBUFFER_HARDENED=1`, or with `save_compact` for types without implicit padding | Freed blocks are still zeroed (P1, M3). The default build does not zero bytes vacated by containers (P2) or padding bytes (P3), and `save_verified` and delta sync send them as they are; since 2026-11-17 `reset` does not zero either, so a reused buffer carries bytes of its previous content into the slack and padding of the next (P4). `XBUFFER_HARDENED=1` turns on M4 and M6 (the default behavior in internal-4.0.0 and earlier); `save_compact` never carries old bytes from holes, container slack or string tails in any build, but copies the implicit padding of records as it is (P3, P4). See 3.2 and 4.1 |
 | T6 | Different compilers interpret the same wire differently | One case found and fixed | When an enum key defines only `operator<=>`, Clang and GCC order sets oppositely and reject each other's wires; the fix and the CI cross-read job are in the GCC 16 port PR |
 | T7 | Invalid business values (negative gold and the like) | **Not protected** | Not part of structural validation; check them as ordinary business input |
 | T8 | Amplifying cost with old-generation images (schema evolution) | **Bounded** | Only stored data converts (`evolve_load_verified`); no message from a peer does. An image of the oldest generation of a lineage costs one more full validation plus one conversion per step; the converted object can be larger than the image (new fields, wider types). The conversion target buffer's limit defaults to the `maximum_capacity` passed to the load, and exceeding it fails. Estimate the amplification from the lineage length and shorten it if needed. `fuzz_schema_evolution` covers this entry point |
@@ -151,7 +151,7 @@ fields and so on), and P3 could also leak data from the server's stack.
 
 **Status (since 2026-11-16):** performance comes first by default, so zeroing for P2 and P3 became
 compile switches, **off by default**; since 2026-11-17 so is the zeroing on reset (P4 below).
-`XOFFSET_HARDENED=1` turns them all on (the default behavior in
+`XBUFFER_HARDENED=1` turns them all on (the default behavior in
 internal-4.0.0 and earlier), or each can be turned on separately (section 4.1). In the default build, bytes sent
 by `save_verified` and delta sync may contain elements already erased from
 containers, and content the buffer held before it was reset. `save_compact` writes no holes and rewrites slack and string tails as 0, but copies the implicit
@@ -166,18 +166,18 @@ padding of records as it is, so for types with implicit padding it carries the b
   position overwrites them (strings still write the terminating NUL). Blocks owned by erased elements
   are freed and zeroed as usual (M3), so what remains is the elements' own inline bytes (scalar fields,
   inline arrays, inline strings of up to 10 bytes) and the old tails of shortened heap strings.
-  `XOFFSET_SCRUB_ERASED=1` zeroes the bytes vacated by `clear`, `resize`, `erase` and assignment, and
-  `XOFFSET_SCRUB_POPPED=1` zeroes elements removed by `pop_back` (M4).
+  `XBUFFER_SCRUB_ERASED=1` zeroes the bytes vacated by `clear`, `resize`, `erase` and assignment, and
+  `XBUFFER_SCRUB_POPPED=1` zeroes elements removed by `pop_back` (M4).
 - P3: not zeroed by default. Container elements with implicit padding carry the padding bytes of the
   value they were built from, usually bytes from the sender's stack; two builds of the same content can
   give different wires, and a delta can carry the padding of a record reassigned with equal values
   (measured 2026-11-25, GCC 13 and Clang 18 at -O0: every padding byte came from the stack; at -O2 on
   x86-64 none did, which depends on the compiler). Every path copies padding as it is, `save_compact`
   included. `XMap` entries are records too: `XMap<std::int32_t, std::int64_t>` has 4 padding bytes per
-  entry. With `XOFFSET_SCRUB_PADDING=1` the padding of container elements the library
+  entry. With `XBUFFER_SCRUB_PADDING=1` the padding of container elements the library
   builds or moves (including map entries) is zeroed (M6). The simpler way is to give wire types no
-  implicit padding: find it at compile time with `XOFFSET_REQUIRE_NO_PADDING(T)` or
-  `XOFFSET_REJECT_IMPLICIT_PADDING` and turn it into explicit fields. Padded records the caller assigns
+  implicit padding: find it at compile time with `XBUFFER_REQUIRE_NO_PADDING(T)` or
+  `XBUFFER_REJECT_IMPLICIT_PADDING` and turn it into explicit fields. Padded records the caller assigns
   directly are out of the library's reach in any build.
 - P4, reset (not zeroed by default since 2026-11-17): `reset<T>()` only marks the buffer empty, and the
   bytes of the previous content stay past the new `used_end`. The blocks of the new content are
@@ -186,7 +186,7 @@ padding of records as it is, so for types with implicit padding it carries the b
   padding of records) still hold the previous content. So **one send buffer that builds messages for
   different receivers in turn carries content of the previous receiver's message inside the next
   wire** (measured 2026-11-16: one buffer building 40 messages in turn, 3 carried content of the
-  message before). With `XOFFSET_SCRUB_RESET=1`, `reset` zeroes all used bytes (the behavior in internal-4.0.0
+  message before). With `XBUFFER_SCRUB_RESET=1`, `reset` zeroes all used bytes (the behavior in internal-4.0.0
   and earlier). `save_compact` drops the slack and string tails in any build, but copies the implicit
   padding of records as it is, so with types that have implicit padding it still carries bytes of the
   previous content (measured 2026-11-25: a 1552-byte compact wire built after `reset` carried 140 to
@@ -203,7 +203,7 @@ padding of records as it is, so for types with implicit padding it carries the b
 
 Regression tests: `test_wire_hole_zeroing` (P1, P2, forwarding, M1/M2), `test_implicit_padding` (P3) and
 `test_reset_used_range` (P4). Each test is built twice: the default build checks that holes are 0, that `save_compact` carries no old
-bytes (their types have no implicit padding), and that content is correct; the `XOFFSET_HARDENED=1` build (`*_hardened`) checks that the wire
+bytes (their types have no implicit padding), and that content is correct; the `XBUFFER_HARDENED=1` build (`*_hardened`) checks that the wire
 contains no old bytes at all, that padding is 0 and that the wire is deterministic.
 
 ## 4. Mitigations (all implemented in 0.3.0-beta.1)
@@ -214,12 +214,12 @@ the zeroing on reset too, and all are turned on by the switches of section 4.1; 
 
 | ID | Mitigation | Impact |
 | --- | --- | --- |
-| M1 | When `load_verified` gets no limit, it uses the default limit (64 MiB, adjustable with `XOFFSET_DEFAULT_MAXIMUM_CAPACITY`) and rejects larger wires before reserving; pass `maximum_capacity` explicitly for larger wires | Public API behavior change: wires larger than 64 MiB need an explicit limit. Read path performance unchanged |
-| M2 | The error for an insufficient limit became `used_bytes … exceeds maximum_capacity …` (previously the generic `XOffset arena allocation failed`) | Diagnostics only |
+| M1 | When `load_verified` gets no limit, it uses the default limit (64 MiB, adjustable with `XBUFFER_DEFAULT_MAXIMUM_CAPACITY`) and rejects larger wires before reserving; pass `maximum_capacity` explicitly for larger wires | Public API behavior change: wires larger than 64 MiB need an explicit limit. Read path performance unchanged |
+| M2 | The error for an insufficient limit became `used_bytes … exceeds maximum_capacity …` (previously the generic `XBuffer arena allocation failed`) | Diagnostics only |
 | M3 | Blocks are zeroed when freed, so holes in the arena are 0 (P1); output paths unchanged | Changes the bytes of wires with holes (goldens need updating); the cost is on the free path, proportional to the bytes freed. Holes of a loaded wire keep the sender's bytes, and saving directly after loading forwards them unchanged (no local memory leaks, but a malicious sender can smuggle bytes downstream). The first implementation zero-filled holes at output time and made formal output about 22% slower, so it was changed to zeroing on free |
-| M4 | (Off by default) Zero the element bytes vacated when a container shrinks (P2): `XOFFSET_SCRUB_ERASED=1` covers `clear`, shrinking `resize`, `erase` and assigning a shorter value; `XOFFSET_SCRUB_POPPED=1` covers `pop_back` | Cost only on the modification path, proportional to the bytes removed; when on, `clear()` is O(n) |
+| M4 | (Off by default) Zero the element bytes vacated when a container shrinks (P2): `XBUFFER_SCRUB_ERASED=1` covers `clear`, shrinking `resize`, `erase` and assigning a shorter value; `XBUFFER_SCRUB_POPPED=1` covers `pop_back` | Cost only on the modification path, proportional to the bytes removed; when on, `clear()` is O(n) |
 | M5 | Documentation: DEPLOYMENT states "checking the wire length is not enough, a limit must be set", and P1–P3 | No code impact |
-| M6 | Padding bytes (P3): compile-time check switches (`XOFFSET_REQUIRE_NO_PADDING`, `XOFFSET_REJECT_IMPLICIT_PADDING`) make a schema with implicit padding an error so users turn it into explicit fields; with `XOFFSET_SCRUB_PADDING=1` (off by default) the library zeroes padding positions when building or moving container elements | The compile-time check has no run-time cost; the cost of zeroing is in 4.1 |
+| M6 | Padding bytes (P3): compile-time check switches (`XBUFFER_REQUIRE_NO_PADDING`, `XBUFFER_REJECT_IMPLICIT_PADDING`) make a schema with implicit padding an error so users turn it into explicit fields; with `XBUFFER_SCRUB_PADDING=1` (off by default) the library zeroes padding positions when building or moving container elements | The compile-time check has no run-time cost; the cost of zeroing is in 4.1 |
 
 ### 4.1 Hardening switches (off by default since 2026-11-16)
 
@@ -227,26 +227,26 @@ The measures below spend time on the hot modification and send paths; they prote
 a buffer being sent with the wire (P2, P3 and P4 of T5) or against the caller's own usage errors.
 Because performance comes first by default (including reset zeroing since 2026-11-17), every item is a
 compile switch, default 0;
-`-DXOFFSET_<name>=1` turns one on, and `-DXOFFSET_HARDENED=1` (CMake option `XOFFSET_HARDENED=ON`)
+`-DXBUFFER_<name>=1` turns one on, and `-DXBUFFER_HARDENED=1` (CMake option `XBUFFER_HARDENED=ON`)
 turns on all items not set individually. The switches change the behavior of inline functions, so all
 translation units of one program must use the same values.
 
 | Switch | When on | When off (default) | Instructions saved by turning it off |
 | --- | --- | --- | --- |
-| `XOFFSET_SCRUB_POPPED` | M4: `pop_back()` zeroes the removed element | The element's inline bytes stay in the slack until the next append overwrites them | CppCon 2024 tuned layout read/write 7.6%; SLG UP.apply 1.9% |
-| `XOFFSET_SCRUB_ERASED` | M4: `clear()`, shrinking `resize()`, `erase` and assigning a shorter value zero the vacated bytes | Old elements and characters stay in the slack | CppCon tuned layout read/write about 4% more; SLG LD.apply 3.8%, LDW.recv 3.4%; native delta bytes NB.delta 9.9% smaller (zeroing is also a change and has to be sent with the delta) |
-| `XOFFSET_SCRUB_PADDING` | M6: implicit padding of container elements the library builds or moves is zeroed | Padding carries bytes from the value it was built from (usually from the stack); wires with the same content may differ | SLG A.apply 1.6%, SD 1.3% |
-| `XOFFSET_PIN_QUARANTINE` | Blocks reclaimed inside an `edit()` / `read()` scope are reused only when the scope ends. Inside any pin scope (`edit`, `read`, `build`) the image, delta and clone calls (`save`, `save_verified*`, `save_delta*`, `clone*`, with their `try_*` forms) are refused with `borrowed`, the buffer unchanged, since what they would emit is not exactly covered until the scope ends; `save_compact` is allowed (USER_GUIDE 3.6) | Blocks can be reused right away. An already invalidated reference in the scope (obtained before a container grew or erased) may read other data written later; the invalidation rules themselves are the same as `std::vector` | CppCon 2024 layout read/write 12.6% (about 18% in time); every SLG cell under 0.5%. The other side: with immediate reuse the buffer is smaller but holes can be more fragmented. When the CppCon 2024 character data is filled in one `edit()`, the wire goes from 3232 bytes with 1 hole to 3112 bytes with 2 holes, and one send/receive round takes 123 more instructions (9%) |
-| `XOFFSET_SAVE_SELF_CHECK` | Before every save of a small message (under 4 KiB), re-check the arena header's magic and size, and that the output `std::string` does not overlap the buffer's own storage | Both are sender self-checks: passing the buffer's own storage as the output is undefined behavior; a corrupted arena header is not reported. Larger messages take the generic path, where both checks still run | SLG UP.send 5.7%, UC.send 1.8% |
-| `XOFFSET_SCRUB_RESET` | `reset()` zeroes all used bytes; a reset buffer is byte for byte the same as a new one | `reset()` does not zero. The previous content stays past the new `used_end`, and the slack and padding of the new content's blocks carry it; a send buffer that builds messages for different receivers in turn carries bytes of the previous message into the next (P4 in 3.2) | SLG UP.send 4.1%, UC.send 2.6%, EB.send 2.4%, SD 2.2%, LD.send 2.0%; one `reset` alone (`reloc.reset`) 43%. Swapping or moving buffers carries one more field: 9 more instructions per `std::swap`, 3 more per move |
+| `XBUFFER_SCRUB_POPPED` | M4: `pop_back()` zeroes the removed element | The element's inline bytes stay in the slack until the next append overwrites them | CppCon 2024 tuned layout read/write 7.6%; SLG UP.apply 1.9% |
+| `XBUFFER_SCRUB_ERASED` | M4: `clear()`, shrinking `resize()`, `erase` and assigning a shorter value zero the vacated bytes | Old elements and characters stay in the slack | CppCon tuned layout read/write about 4% more; SLG LD.apply 3.8%, LDW.recv 3.4%; native delta bytes NB.delta 9.9% smaller (zeroing is also a change and has to be sent with the delta) |
+| `XBUFFER_SCRUB_PADDING` | M6: implicit padding of container elements the library builds or moves is zeroed | Padding carries bytes from the value it was built from (usually from the stack); wires with the same content may differ | SLG A.apply 1.6%, SD 1.3% |
+| `XBUFFER_PIN_QUARANTINE` | Blocks reclaimed inside an `edit()` / `read()` scope are reused only when the scope ends. Inside any pin scope (`edit`, `read`, `build`) the image, delta and clone calls (`save`, `save_verified*`, `save_delta*`, `clone*`, with their `try_*` forms) are refused with `borrowed`, the buffer unchanged, since what they would emit is not exactly covered until the scope ends; `save_compact` is allowed (USER_GUIDE 3.6) | Blocks can be reused right away. An already invalidated reference in the scope (obtained before a container grew or erased) may read other data written later; the invalidation rules themselves are the same as `std::vector` | CppCon 2024 layout read/write 12.6% (about 18% in time); every SLG cell under 0.5%. The other side: with immediate reuse the buffer is smaller but holes can be more fragmented. When the CppCon 2024 character data is filled in one `edit()`, the wire goes from 3232 bytes with 1 hole to 3112 bytes with 2 holes, and one send/receive round takes 123 more instructions (9%) |
+| `XBUFFER_SAVE_SELF_CHECK` | Before every save of a small message (under 4 KiB), re-check the arena header's magic and size, and that the output `std::string` does not overlap the buffer's own storage | Both are sender self-checks: passing the buffer's own storage as the output is undefined behavior; a corrupted arena header is not reported. Larger messages take the generic path, where both checks still run | SLG UP.send 5.7%, UC.send 1.8% |
+| `XBUFFER_SCRUB_RESET` | `reset()` zeroes all used bytes; a reset buffer is byte for byte the same as a new one | `reset()` does not zero. The previous content stays past the new `used_end`, and the slack and padding of the new content's blocks carry it; a send buffer that builds messages for different receivers in turn carries bytes of the previous message into the next (P4 in 3.2) | SLG UP.send 4.1%, UC.send 2.6%, EB.send 2.4%, SD 2.2%, LD.send 2.0%; one `reset` alone (`reloc.reset`) 43%. Swapping or moving buffers carries one more field: 9 more instructions per `std::swap`, 3 more per move |
 
 Numbers are callgrind instruction counts on P2996 Clang x86-64 (2026-11-16 and 2026-11-17,
 `relax-survey-20261116/`).
 
-**One item that is on by default: the client uplink check `XOFFSET_CHECK_UPLINK` (default 1;
-`XOFFSET_HARDENED` does not change it).** `XReceiver<XLink::from_client>` checks by default: `view()`
+**One item that is on by default: the client uplink check `XBUFFER_CHECK_UPLINK` (default 1;
+`XBUFFER_HARDENED` does not change it).** `XReceiver<XLink::from_client>` checks by default: `view()`
 uses the bounds tier, `reload()` / `load()` / `apply_delta()` the full tier, and `XCheck::admit` on
-this link does not compile. Built with `-DXOFFSET_CHECK_UPLINK=0`, the client link defaults to the
+this link does not compile. Built with `-DXBUFFER_CHECK_UPLINK=0`, the client link defaults to the
 trusted tier like the trusted links and checks only the wire header and that the root lies in the
 payload; **any client can then send one crafted message that makes the server read out of bounds
 (`view`) or write out of bounds (modifying the result of `reload`), crash, or read and change server
@@ -261,13 +261,13 @@ Not switches and unchanged:
   sync breaks.
 - Trusted links still check only the wire header; any link can name `XCheck::bounds` or `XCheck::full`
   on a call.
-- The M1 default limit, argument checks, `XOFFSET_FORCE_FULL_CHECK` (default 1 in debug and sanitizer
+- The M1 default limit, argument checks, `XBUFFER_FORCE_FULL_CHECK` (default 1 in debug and sanitizer
   builds, where the trusted tier runs full validation anyway).
 
-When sending to receivers that must not see deleted data, either build with `XOFFSET_HARDENED=1` (or
-its four zeroing switches `XOFFSET_SCRUB_ERASED`, `XOFFSET_SCRUB_POPPED`, `XOFFSET_SCRUB_PADDING`,
-`XOFFSET_SCRUB_RESET`), or send on that path with `save_compact` and give the sent types no implicit
-padding (`XOFFSET_REQUIRE_NO_PADDING(T)` or `XOFFSET_REJECT_IMPLICIT_PADDING`).
+When sending to receivers that must not see deleted data, either build with `XBUFFER_HARDENED=1` (or
+its four zeroing switches `XBUFFER_SCRUB_ERASED`, `XBUFFER_SCRUB_POPPED`, `XBUFFER_SCRUB_PADDING`,
+`XBUFFER_SCRUB_RESET`), or send on that path with `save_compact` and give the sent types no implicit
+padding (`XBUFFER_REQUIRE_NO_PADDING(T)` or `XBUFFER_REJECT_IMPLICIT_PADDING`).
 
 ## 5. Continuous fuzzing
 
@@ -277,13 +277,13 @@ every entry point of section 2, and a release ships only with no findings. Entry
 
 | Entry point | Harness (ASan+UBSan) |
 | --- | --- |
-| `load_verified` (with and without `upstream`), `TypedXBuffer<T>::load`, `try_load_verified` | `fuzz_v2_wire`, `fuzz_wire_schemas` (libFuzzer); `test_v2_fuzz` (GCC 16 differential, with an independent oracle) |
+| `load_verified` (with and without `upstream`), `XBuffer<T>::load`, `try_load_verified` | `fuzz_v2_wire`, `fuzz_wire_schemas` (libFuzzer); `test_v2_fuzz` (GCC 16 differential, with an independent oracle) |
 | `reload_verified`, `begin_verified_reload`, movable slot storage | Same as above (the reload, direct and slot columns, compared byte for byte with loading into a new buffer) |
 | Schema evolution: `evolve_load_verified`, `accept_schema_hello`, `read_schema_ack` | `fuzz_schema_evolution` |
 | Delta apply: `try_apply_delta_verified` / `apply_delta_verified` (3.3) | `fuzz_delta_sync` (both reflection and field-list builds): the fast paths (none, in_place) are compared with full validation on a cloned copy for verdict, error and result; on rejection the copy and cursor are unchanged; accepted results can be validated and loaded again |
 | Trusted tier (3.4): `reload`, `load`, `apply_delta` (admit) of `XReceiver<server_peer / from_server>` | Whole buffer: column 6 of `v2_fuzz_core.hpp` (`fuzz_v2_wire`, `test_v2_fuzz`): what the full tier accepts must be accepted with byte-identical results, and what the oracle rejects at the header stage must be rejected. Deltas: `fuzz_delta_sync` runs admit on another clone: what the full tier accepts must be accepted with the same result, parse-stage errors must be the same, and on rejection the copy and cursor are unchanged. Inputs admit additionally accepts are not read |
 | Shared deltas (3.5): `XReceiver<server_peer / from_server>::apply_sync` (XS 2.0 since 4.0, full and admit) | `fuzz_shared_delta` (both reflection and field-list builds): four kinds of input, raw root records and operation sections, real message streams with tampering, whole messages, and key messages; each first goes through full, which on rejection leaves records and cursor unchanged and whose accepted results can be validated and loaded again; what full accepts then goes through admit on a copy, and records and cursor must be the same. Admit does not read inputs full rejects (the message body trusts the sender) |
-| Add-only type evolution: one wire, image delta or shared delta body read by several versions of one family (`XOFFSET_SCHEMA_FAMILY`, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) sections 1 to 4) | `fuzz_schema_family` (both reflection and field-list builds), the in-place pair: three versions of one family get every input; a later version accepts nothing an earlier one rejects (full and admit tiers, shared delta change and whole bodies), versions that accept a wire re-save the same bytes, an edit by the earliest version keeps every byte of the later ones, and versions that accept a body end it at the same place and hold the same bytes after applying it |
+| Add-only type evolution: one wire, image delta or shared delta body read by several versions of one family (`XBUFFER_SCHEMA_FAMILY`, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) sections 1 to 4) | `fuzz_schema_family` (both reflection and field-list builds), the in-place pair: three versions of one family get every input; a later version accepts nothing an earlier one rejects (full and admit tiers, shared delta change and whole bodies), versions that accept a wire re-save the same bytes, an edit by the earliest version keeps every byte of the later ones, and versions that accept a body end it at the same place and hold the same bytes after applying it |
 | Bounds tier (3.5): `XReceiver<from_client>::view` (bounds) | Column 9 of `v2_fuzz_core.hpp` (`fuzz_v2_wire`, `test_v2_fuzz`): the wire is copied into a heap block of exactly its size; dense wires the full tier accepts must be accepted and every field read must be the same; sparse wires and wires the oracle rejects at the header stage must be rejected; inputs additionally accepted are read completely through the view and must stay in bounds (ASan). `test_receiver_view`: crafted out-of-bounds blocks, overlong inline strings, missing NUL, bool 2, overlap amplification and random mutation |
 | Client field-list build, no-exception build | The C++20 field-list builds of `fuzz_v2_wire` and `fuzz_wire_schemas` (libFuzzer), and `tools/fuzz_outcome_diff.sh` (compares results and error text one by one across three builds) |
 
@@ -340,6 +340,6 @@ are kept but do not run. The daily long runs moved to a cloud Docker host runnin
 Measurement environment: cloud x86-64 container (Intel Xeon 2.1 GHz, 4 cores), GCC 16.2.0, `-O2`,
 single runs, not a formal performance measurement. Method: take a small valid wire, enlarge `used_bytes`
 and the payload header's `used_end`, add a hole covering the new range (R1) or tile it with many small
-holes (R2), make it a single-range sparse wire, call `TypedXBuffer<T>::load`, and record the time,
+holes (R2), make it a single-range sparse wire, call `XBuffer<T>::load`, and record the time,
 `reserved_bytes()` and the RSS from `/proc/self/status`. For T5: save after replacing a string or
 migrating a vector, and search the wire for the old content.

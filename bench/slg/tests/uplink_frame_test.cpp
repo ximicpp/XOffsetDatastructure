@@ -1,5 +1,5 @@
-#include "xoffset_runner.hpp"   // slg::xm::MarchOrderPrefix
-#include "xoffset_receiver.hpp"
+#include "xbuffer_runner.hpp"   // slg::xm::MarchOrderPrefix
+#include "xbuffer_receiver.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -9,15 +9,15 @@
 #include <stdexcept>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 namespace xm = slg::xm;
 
 struct FlatCountProbe {
     std::int64_t id{};
     xo::XVector<std::uint32_t> values;
 };
-XOFFSET_RECORD(FlatCountProbe, id, values)
-XOFFSET_REGISTER_SCHEMA_NAME(FlatCountProbe, "slg.flat_count_probe")
+XBUFFER_RECORD(FlatCountProbe, id, values)
+XBUFFER_REGISTER_SCHEMA_NAME(FlatCountProbe, "slg.flat_count_probe")
 
 template <class Root, class Prefix, std::size_t Field, class Element, xo::detail::FlatRecordFraming Mode,
           class Vector, class Fill, class Generate>
@@ -26,8 +26,8 @@ void verify(Vector vector, Fill fill, Generate generate) {
     if (!writer.wire().empty())
         throw std::runtime_error("unwritten output is not empty");
 
-    const auto cap = xo::XBuffer::maximum_capacity(1 << 20);
-    auto buffer = xo::XBuffer::create<Root>(128 * 1024, cap);
+    const auto cap = xo::XUntypedBuffer::maximum_capacity(1 << 20);
+    auto buffer = xo::XUntypedBuffer::create<Root>(128 * 1024, cap);
     auto& expected = buffer.template root<Root>();
     xo::XReceiver<xo::XLink::from_client> receiver(cap);
     constexpr std::array<std::size_t, 16> lengths{0, 1, 2, 4, 3, 1, 0, 4, 2, 257, 256, 254, 16, 1024, 0, 6};
@@ -59,7 +59,7 @@ void verify(Vector vector, Fill fill, Generate generate) {
             throw std::runtime_error("output differs from save_compact");
         }
         const auto view = receiver.template view<Root>(writer.wire());
-        auto checked = xo::XBuffer::try_load_verified<Root>(writer.wire(), cap);
+        auto checked = xo::XUntypedBuffer::try_load_verified<Root>(writer.wire(), cap);
         if (!view || !checked || vector(view->root()).size() != count ||
             vector(checked->template root<Root>()).size() != count)
             throw std::runtime_error("checked receive rejected output");

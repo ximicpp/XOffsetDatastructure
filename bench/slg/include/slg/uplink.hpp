@@ -14,11 +14,11 @@
 //
 // Checks per format: the rivals decode as everywhere else in this bench
 // (FlatBuffers runs the Verifier, cista DEEP_CHECK / CAST as its format,
-// protobuf and the std formats parse); xoffset reloads the wire with the full
+// protobuf and the std formats parse); xbuffer reloads the wire with the full
 // check (XReceiver<from_client> default for a mutable result, the same as
-// reload_verified); xoffset_trusted views it in place with the bounds check
+// reload_verified); xbuffer_trusted views it in place with the bounds check
 // (XReceiver<from_client>::view, XCheck::bounds) and reads the view. For the
-// bounds ÷ full ratio in one process, xoffset_trusted also times ULF.recv:
+// bounds ÷ full ratio in one process, xbuffer_trusted also times ULF.recv:
 // the full-check reload of the same wire plus the same read, the order of the
 // two alternating by message.
 //
@@ -30,7 +30,7 @@
 //   (or std::size_t up_encode_input(const OrderInput&): write the order into the wire)
 //   uint64_t up_recv()                 the server receives the wire and returns query_order
 //   std::string_view up_wire()
-// Optional: uint64_t up_recv_full()   (ULF.recv, xoffset_trusted)
+// Optional: uint64_t up_recv_full()   (ULF.recv, xbuffer_trusted)
 #pragma once
 #include <cstdint>
 #include <cstdlib>

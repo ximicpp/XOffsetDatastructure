@@ -6,13 +6,13 @@
 // format version error.
 //
 // The pinned bytes are those of a build that zeroes what containers vacate
-// (M4, XOFFSET_HARDENED): the model erases elements, and without the scrub
+// (M4, XBUFFER_HARDENED): the model erases elements, and without the scrub
 // switches their old bytes stay in spare capacity. The format is the same in
 // both builds; this single-file program always builds the scrubbed one.
-#ifndef XOFFSET_HARDENED
-#define XOFFSET_HARDENED 1
+#ifndef XBUFFER_HARDENED
+#define XBUFFER_HARDENED 1
 #endif
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -23,7 +23,7 @@
 #include <string_view>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace golden {
 struct Entry {
@@ -40,10 +40,10 @@ struct Model {
     xo::XMap<xo::XString, std::uint64_t> props;
 };
 } // namespace golden
-XOFFSET_RECORD_DERIVED(golden::Entry, (), id, active, label, values)
-XOFFSET_RECORD_DERIVED(golden::Model, (), version, name, entries, ids, props)
+XBUFFER_RECORD_DERIVED(golden::Entry, (), id, active, label, values)
+XBUFFER_RECORD_DERIVED(golden::Model, (), version, name, entries, ids, props)
 
-XOFFSET_REGISTER_SCHEMA_NAME(golden::Model, "golden.v2.model")
+XBUFFER_REGISTER_SCHEMA_NAME(golden::Model, "golden.v2.model")
 
 // Pinned bytes of build(false) / build(true). Update only for an intended
 // format change (and say so in the change description). 2026-10-21: hole
@@ -88,7 +88,7 @@ XOFFSET_REGISTER_SCHEMA_NAME(golden::Model, "golden.v2.model")
 #define GOLDEN_N10_FNV 0x2b5fed45acb19bf6ull
 
 namespace {
-using Buffer = xo::TypedXBuffer<golden::Model>;
+using Buffer = xo::XBuffer<golden::Model>;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "test_v2_golden FAILED: " << message << "\n";
@@ -109,7 +109,7 @@ std::string text(std::uint32_t seed, std::size_t n) {
 
 // Deterministic content; `large` frees a >= 4 KiB block before saving.
 Buffer make(bool large) {
-    auto buf = Buffer::create(4096, xo::XBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic));
+    auto buf = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic));
     auto& m = buf.plain_root();
     m.version = 7;
     m.name = "golden-model";               // heap (> 10 bytes)
@@ -154,11 +154,11 @@ void check(const std::string& wire, bool expect_sparse, std::size_t pinned_size,
         std::cerr << "size=" << wire.size() << " fnv=0x" << std::hex << fnv1a(wire) << std::dec << "\n";
         fail("golden bytes changed");
     }
-    auto loaded = Buffer(xo::XBuffer::load_verified<golden::Model>(wire));
+    auto loaded = Buffer(xo::XUntypedBuffer::load_verified<golden::Model>(wire));
     if (loaded.save_verified(options) != wire) fail("write-read-write not byte stable");
     // Again through a growable reload and a no-op mutation cycle.
-    auto again = Buffer(xo::XBuffer::load_verified<golden::Model>(
-        wire, xo::XBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic)));
+    auto again = Buffer(xo::XUntypedBuffer::load_verified<golden::Model>(
+        wire, xo::XUntypedBuffer::maximum_capacity(1u << 20).with_growth(xo::XGrowPolicy::Automatic)));
     if (again.plain_root().entries.size() == 0 || again.save_verified(options) != wire) fail("second rewrite differs");
 }
 
@@ -232,7 +232,7 @@ int main() {
         // wire, and every form loads the dense image.
         if (free_run_wire(large_dense) != large) fail("free-run emission differs from its rule on the golden model");
         for (const auto* wire : {&large, &sparse}) {
-            auto loaded = Buffer(xo::XBuffer::load_verified<golden::Model>(*wire));
+            auto loaded = Buffer(xo::XUntypedBuffer::load_verified<golden::Model>(*wire));
             if (loaded.save_verified(kDense) != large_dense) fail("sparse wire does not load the dense payload");
         }
     }
@@ -243,7 +243,7 @@ int main() {
         std::memcpy(old.data(), magic, 8);
         const char* expected = magic[5] == '1' ? "wire format 1 is not supported" : "wire format 2.0 is not supported";
         try {
-            (void)xo::XBuffer::load_verified<golden::Model>(old);
+            (void)xo::XUntypedBuffer::load_verified<golden::Model>(old);
             fail("V1 / V2.0 wire accepted");
         } catch (const xo::XException& e) {
             if (std::string(e.what()).find(expected) == std::string::npos)

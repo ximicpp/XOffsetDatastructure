@@ -5,11 +5,11 @@
 // sparse wires from save_verified and save_verified_into); free blocks a
 // loaded wire brought in keep the sender's bytes (forwarded unchanged); and
 // save_compact carries nothing that was freed or vacated. With the M4 scrub switches
-// (XOFFSET_SCRUB_ERASED, _POPPED; this program is built again as *_hardened
-// with XOFFSET_HARDENED=1) vacated elements are zeroed too, so no emitted wire
+// (XBUFFER_SCRUB_ERASED, _POPPED; this program is built again as *_hardened
+// with XBUFFER_HARDENED=1) vacated elements are zeroed too, so no emitted wire
 // carries anything deleted. Also checks the M1/M2 limits on declared wire
 // sizes.
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 
 #include <array>
 #include <cstdint>
@@ -20,7 +20,7 @@
 #include <string_view>
 #include <vector>
 
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 
 namespace hz {
 struct Entry {
@@ -35,20 +35,20 @@ struct Root {
     xo::XVector<xo::XString> big;
 };
 } // namespace hz
-XOFFSET_RECORD_DERIVED(hz::Entry, (), flag, value, note)
-XOFFSET_RECORD_DERIVED(hz::Root, (), secret, entries, filler, big)
+XBUFFER_RECORD_DERIVED(hz::Entry, (), flag, value, note)
+XBUFFER_RECORD_DERIVED(hz::Root, (), secret, entries, filler, big)
 
-XOFFSET_REGISTER_SCHEMA_NAME(hz::Root, "test.wire_hole_zeroing.root")
-namespace XOffsetDatastructure {
+XBUFFER_REGISTER_SCHEMA_NAME(hz::Root, "test.wire_hole_zeroing.root")
+namespace xbuffer {
 template<> struct wire_record_layout<hz::Entry> { static constexpr bool ordinary_members = true; };
 template<> struct wire_record_layout<hz::Root> { static constexpr bool ordinary_members = true; };
 }
 
 namespace {
-using Buffer = xo::TypedXBuffer<hz::Root>;
+using Buffer = xo::XBuffer<hz::Root>;
 constexpr std::string_view kSecret = "SECRET-TOKEN-0123456789-abcdefghijklmnop";
 // Whether this build zeroes what containers vacate (M4); freed blocks always are (M3).
-constexpr bool kScrubbed = XOFFSET_SCRUB_ERASED && XOFFSET_SCRUB_POPPED;
+constexpr bool kScrubbed = XBUFFER_SCRUB_ERASED && XBUFFER_SCRUB_POPPED;
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "test_wire_hole_zeroing FAILED: " << message << "\n";
@@ -56,7 +56,7 @@ constexpr bool kScrubbed = XOFFSET_SCRUB_ERASED && XOFFSET_SCRUB_POPPED;
 }
 
 xo::XBufferCore::MaximumCapacity cap() {
-    return xo::XBuffer::maximum_capacity(16u << 20).with_growth(xo::XGrowPolicy::Automatic);
+    return xo::XUntypedBuffer::maximum_capacity(16u << 20).with_growth(xo::XGrowPolicy::Automatic);
 }
 
 // Retires blocks that held recognizable contents; `sparse` adds a 64 KiB run
@@ -282,7 +282,7 @@ void declared_size_limits() {
     auto what = rejection([&] { (void)Buffer::load(claim); });
     if (what.find("exceeds the default maximum_capacity") == std::string::npos)
         fail("default limit message: " + what);
-    what = rejection([&] { (void)Buffer::load(claim, xo::XBuffer::maximum_capacity(1u << 20)); });
+    what = rejection([&] { (void)Buffer::load(claim, xo::XUntypedBuffer::maximum_capacity(1u << 20)); });
     if (what.find("exceeds maximum_capacity 1048576") == std::string::npos)
         fail("explicit limit message: " + what);
     // Within the default limit a claim is still accepted, and free-run
@@ -298,7 +298,7 @@ void declared_size_limits() {
     if (automatic.size() > base.size() + 64 || parse(automatic).header.free_dir != 0)
         fail("the default emission of a 32 MiB free claim is not compact");
     // An explicit limit admits larger wires.
-    auto large = Buffer::load(inflate_sparse(base, 96u << 20), xo::XBuffer::maximum_capacity(128u << 20));
+    auto large = Buffer::load(inflate_sparse(base, 96u << 20), xo::XUntypedBuffer::maximum_capacity(128u << 20));
     if (large.arena()->used_end != (96u << 20)) fail("explicit limit did not admit 96 MiB");
 }
 } // namespace

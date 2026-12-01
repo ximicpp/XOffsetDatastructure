@@ -1,6 +1,6 @@
 #pragma once
 
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 #include "common.hpp"
 
 #include <array>
@@ -9,7 +9,7 @@
 #include <type_traits>
 
 namespace xo {
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 struct Skill { uint32_t id, level; };
 struct Item { uint32_t id; uint32_t number; uint64_t uuid; uint64_t timestamp; };
 struct Position { float x, y, z; };
@@ -19,12 +19,12 @@ struct Character {
   XMap<uint64_t, Item> items; XVector<Position> path; XVector<float> attributes; XVector<Equip> equips; XVector<Skill> skills;
 };
 }  // namespace xo
-XOFFSET_RECORD(xo::Skill, id, level)
-XOFFSET_RECORD(xo::Item, id, number, uuid, timestamp)
-XOFFSET_RECORD(xo::Position, x, y, z)
-XOFFSET_RECORD(xo::Equip, id, number, uuid, timestamp, level, attributes)
-XOFFSET_RECORD(xo::Character, id, name, level, healthpoint, manapoint, speed, pos, items, path, attributes, equips, skills)
-XOFFSET_REGISTER_SCHEMA_NAME(xo::Character, "bench.cppcon2024.Character")
+XBUFFER_RECORD(xo::Skill, id, level)
+XBUFFER_RECORD(xo::Item, id, number, uuid, timestamp)
+XBUFFER_RECORD(xo::Position, x, y, z)
+XBUFFER_RECORD(xo::Equip, id, number, uuid, timestamp, level, attributes)
+XBUFFER_RECORD(xo::Character, id, name, level, healthpoint, manapoint, speed, pos, items, path, attributes, equips, skills)
+XBUFFER_REGISTER_SCHEMA_NAME(xo::Character, "bench.cppcon2024.Character")
 
 namespace xo {
 // Most equipment has at most eight attributes. Larger equipment keeps
@@ -78,11 +78,11 @@ struct CharacterInline {
 };
 }  // namespace xo
 
-XOFFSET_RECORD(xo::InlineAttributes, values, overflow, count)
-XOFFSET_RECORD(xo::InlineEquip, id, number, uuid, timestamp, level, attributes)
-XOFFSET_RECORD(xo::CharacterInline, id, name, level, healthpoint, manapoint, speed,
+XBUFFER_RECORD(xo::InlineAttributes, values, overflow, count)
+XBUFFER_RECORD(xo::InlineEquip, id, number, uuid, timestamp, level, attributes)
+XBUFFER_RECORD(xo::CharacterInline, id, name, level, healthpoint, manapoint, speed,
                pos, items, path, attributes, equips, skills)
-XOFFSET_REGISTER_SCHEMA_NAME(xo::CharacterInline, "bench.cppcon2024.CharacterInlineSorted")
+XBUFFER_REGISTER_SCHEMA_NAME(xo::CharacterInline, "bench.cppcon2024.CharacterInlineSorted")
 
 namespace xo {
 template<class C>

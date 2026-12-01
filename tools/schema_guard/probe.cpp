@@ -48,11 +48,11 @@
 #else
 # error "schema guard: target identity must be selected"
 #endif
-#include "xoffsetdatastructure.hpp"
+#include "xbuffer.hpp"
 // The core headers no longer include TypeLayout; the probe checks its pins.
 #include <boost/typelayout.hpp>
 #include XSG_CATALOG
-#ifdef XOFFSET_DISABLE_PLATFORM_CHECKS
+#ifdef XBUFFER_DISABLE_PLATFORM_CHECKS
 # error "schema guard refuses disabled platform checks"
 #endif
 #ifndef XSG_SCHEMA_ROOTS
@@ -68,10 +68,10 @@ consteval bool xsg_typelayout_match(std::string_view expected) {
     return std::string_view(sig.value, sig.size) == expected;
 }
 #define XSG_CHECK(T, PIN, TYPE_PIN) \
-    static_assert(::XOffsetDatastructure::is_wire_admitted_v<T>, "schema not wire admitted"); \
+    static_assert(::xbuffer::is_wire_admitted_v<T>, "schema not wire admitted"); \
     static_assert(::boost::typelayout::is_byte_copy_safe_v<T>, "TypeLayout byte-copy safety failed"); \
-    static_assert(::XOffsetDatastructure::has_schema_name_v<T>, "root schema name missing"); \
-    XOFFSET_PIN_SCHEMA(T, PIN); \
+    static_assert(::xbuffer::has_schema_name_v<T>, "root schema name missing"); \
+    XBUFFER_PIN_SCHEMA(T, PIN); \
     static_assert(xsg_typelayout_match<T>(TYPE_PIN), "TypeLayout signature mismatch");
 XSG_SCHEMA_ROOTS(XSG_CHECK)
 #undef XSG_CHECK
@@ -89,7 +89,7 @@ consteval auto xsg_names(std::index_sequence<I...>) {
 template <class T>
 consteval bool xsg_fields_match(std::string_view expected) {
     constexpr auto names = xsg_names<T>(
-        std::make_index_sequence<::XOffsetDatastructure::schema::member_count_v<T>>{});
+        std::make_index_sequence<::xbuffer::schema::member_count_v<T>>{});
     std::size_t pos = 0;
     for (std::size_t i = 0; i < names.size(); ++i) {
         const auto end = expected.find('|', pos);
@@ -128,7 +128,7 @@ consteval bool xsg_member_fields(std::index_sequence<I...>) {
 }
 template<class T> consteval bool xsg_complete_fields() {
     using U=std::remove_cv_t<T>;
-    namespace d=::XOffsetDatastructure::detail;
+    namespace d=::xbuffer::detail;
     if constexpr (std::is_arithmetic_v<U> || std::is_enum_v<U> || std::is_same_v<U,std::byte> || d::is_fixed_string_v<U>) return true;
     else if constexpr (std::is_array_v<U>) return xsg_complete_fields<std::remove_extent_t<U>>();
     else if constexpr (d::is_fixed_flat_map_v<U>) return xsg_complete_fields<typename U::key_type>() && xsg_complete_fields<typename U::mapped_type>();
@@ -136,7 +136,7 @@ template<class T> consteval bool xsg_complete_fields() {
     else if constexpr (requires { typename U::value_type; std::tuple_size<U>::value; }) return xsg_complete_fields<typename U::value_type>();
     else {
         static_assert(xsg_fields_covered<U>::value, "schema reachable record field list missing");
-        return xsg_member_fields<U>(std::make_index_sequence<::XOffsetDatastructure::schema::member_count_v<U>>{});
+        return xsg_member_fields<U>(std::make_index_sequence<::xbuffer::schema::member_count_v<U>>{});
     }
 }
 #define XSG_CHECK_ALL_FIELDS(T, PIN, TYPE_PIN) static_assert(xsg_complete_fields<T>());

@@ -9,7 +9,7 @@ workspace at /workspace; every path passed here is workspace-relative.
 
   diff    read the logs of the parallel test_v2_fuzz processes; each process
           that failed becomes a finding, with the input wire it dumped
-          (XOFFSET_FUZZ_DUMP_DIR) and its `test_v2_fuzz --replay` command
+          (XBUFFER_FUZZ_DUMP_DIR) and its `test_v2_fuzz --replay` command
   replay  run <target>_replay over corpus, regression and seed inputs in
           chunks; an input that fails becomes a finding and the replay goes
           on with the inputs after it
@@ -40,7 +40,7 @@ GCC_REPRO = ('docker run --rm -v "$PWD:/workspace" -w /workspace '
 
 
 def reproduce(image, target, command):
-    flags = ' '.join(os.environ.get('XOFFSET_GCC_SANITIZE', '-fsanitize=address,undefined').split())
+    flags = ' '.join(os.environ.get('XBUFFER_GCC_SANITIZE', '-fsanitize=address,undefined').split())
     return [GCC_REPRO.format(image=image, flags=flags, target=target, command=command)]
 
 
@@ -49,7 +49,7 @@ def document(job, findings, extra):
         'schema': 1,
         'job': job,
         'needs': job,
-        'mode': os.environ.get('XOFFSET_FUZZ_MODE', ''),
+        'mode': os.environ.get('XBUFFER_FUZZ_MODE', ''),
         'sha': os.environ.get('GITHUB_SHA', ''),
         'ref': os.environ.get('GITHUB_REF_NAME', ''),
         'run_id': os.environ.get('GITHUB_RUN_ID', ''),
@@ -70,7 +70,7 @@ def add_finding(groups, out, target, kind, code, text, source, repro, note):
         info['error_type'] = 'timeout'
     elif not info['reproduced']:
         # No sanitizer or differential report: a plain abort or exit code.
-        inject = re.search(r'^XOFFSET_FUZZ_INJECT_CRASH: (.*)$', text, re.M)
+        inject = re.search(r'^XBUFFER_FUZZ_INJECT_CRASH: (.*)$', text, re.M)
         info['error_type'] = 'inject: ' + inject.group(1) if inject else '%s (exit %s)' % (kind, code)
         info['reproduced'] = True
     info['signature'] = fuzz_findings.signature(target, info['error_type'], info['top_frames'])

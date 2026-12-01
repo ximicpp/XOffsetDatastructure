@@ -219,7 +219,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-section "XOffsetDatastructure Build"
+section "XBuffer Build"
 
 ensure_submodule "external/typelayout" "external/typelayout/include/boost/typelayout.hpp" --recursive
 ensure_submodule "external/boost" "external/boost/CMakeLists.txt"
@@ -258,10 +258,10 @@ cmake_args=(
     -S .
     -B "$BUILD_DIR"
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
-    -DXOFFSET_STORAGE_ONLY=OFF
-    -DXOFFSET_BUILD_TESTS=ON
-    -DXOFFSET_BUILD_TOOLS=ON
-    -DXOFFSET_BUILD_EXAMPLES=ON
+    -DXBUFFER_STORAGE_ONLY=OFF
+    -DXBUFFER_BUILD_TESTS=ON
+    -DXBUFFER_BUILD_TOOLS=ON
+    -DXBUFFER_BUILD_EXAMPLES=ON
     -DCMAKE_CXX_COMPILER="$CXX_COMPILER"
     -DCMAKE_CXX_FLAGS=
     -DCMAKE_EXE_LINKER_FLAGS=

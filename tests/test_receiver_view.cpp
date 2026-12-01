@@ -12,10 +12,10 @@
 //     order, padding) read in bounds: they are copied into exact-size heap
 //     blocks, so AddressSanitizer catches a read past the wire.
 //
-// Built with XOFFSET_FORCE_FULL_CHECK=0 so that the walk itself is tested
+// Built with XBUFFER_FORCE_FULL_CHECK=0 so that the walk itself is tested
 // (test_receiver_forced covers the forced full check). No exception of its
 // own: also built as test_receiver_view_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
+#define XBUFFER_FORCE_FULL_CHECK 0
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -24,8 +24,8 @@
 #include <span>
 #include <string>
 #include <vector>
-#include "../xoffset_receiver.hpp"
-using namespace XOffsetDatastructure;
+#include "../xbuffer_receiver.hpp"
+using namespace xbuffer;
 
 struct VwItem {
     std::uint32_t id{};
@@ -33,7 +33,7 @@ struct VwItem {
     XString name;
     XVector<std::uint16_t> marks;
 };
-XOFFSET_RECORD_DERIVED(VwItem, (), id, ready, name, marks)
+XBUFFER_RECORD_DERIVED(VwItem, (), id, ready, name, marks)
 
 struct VwRoot {
     std::uint64_t seq{};
@@ -44,21 +44,21 @@ struct VwRoot {
     XSet<std::uint32_t> keys;
     bool flag{};
 };
-XOFFSET_RECORD_DERIVED(VwRoot, (), seq, title, values, items, names, keys, flag)
-XOFFSET_REGISTER_SCHEMA_NAME(VwRoot, "test.ReceiverViewRoot")
+XBUFFER_RECORD_DERIVED(VwRoot, (), seq, title, values, items, names, keys, flag)
+XBUFFER_REGISTER_SCHEMA_NAME(VwRoot, "test.ReceiverViewRoot")
 
 // Groups of items: an outer vector whose elements are vectors that need the walk.
 struct VwGroups {
     XVector<XVector<VwItem>> groups;
 };
-XOFFSET_RECORD_DERIVED(VwGroups, (), groups)
-XOFFSET_REGISTER_SCHEMA_NAME(VwGroups, "test.ReceiverViewGroups")
+XBUFFER_RECORD_DERIVED(VwGroups, (), groups)
+XBUFFER_REGISTER_SCHEMA_NAME(VwGroups, "test.ReceiverViewGroups")
 
 static_assert(default_view_check<XLink::server_peer> == XCheck::admit);
 static_assert(default_view_check<XLink::from_server> == XCheck::admit);
 // The walk is tested by name (XCheck::bounds), so that the same tests run
-// whether or not a client link checks by default (XOFFSET_CHECK_UPLINK).
-static_assert(default_view_check<XLink::from_client> == (XOFFSET_CHECK_UPLINK ? XCheck::bounds : XCheck::admit));
+// whether or not a client link checks by default (XBUFFER_CHECK_UPLINK).
+static_assert(default_view_check<XLink::from_client> == (XBUFFER_CHECK_UPLINK ? XCheck::bounds : XCheck::admit));
 static_assert(!detail::force_full_check);
 // A view gives only const access.
 static_assert(std::is_same_v<decltype(std::declval<XView<VwRoot>&>().root()), const VwRoot&>);
@@ -74,7 +74,7 @@ void need(bool ok, const char* what) {
 }
 
 constexpr std::size_t kMax = std::size_t(1) << 24;
-auto cap() { return XBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
+auto cap() { return XUntypedBuffer::maximum_capacity(kMax).with_growth(XGrowPolicy::Automatic); }
 
 struct Rng {
     std::uint64_t s;
@@ -88,9 +88,9 @@ struct Rng {
     std::uint32_t below(std::uint32_t n) { return n ? std::uint32_t(next() % n) : 0; }
 };
 
-XBuffer make_source(std::uint64_t seed, std::size_t scale) {
+XUntypedBuffer make_source(std::uint64_t seed, std::size_t scale) {
     Rng rng{seed};
-    auto b = XBuffer::create<VwRoot>(4096, cap());
+    auto b = XUntypedBuffer::create<VwRoot>(4096, cap());
     auto& r = b.root<VwRoot>();
     r.seq = rng.next();
     r.title = std::string(rng.below(60), char('a' + rng.below(26))).c_str();
@@ -177,7 +177,7 @@ template <class B, class F> std::uint64_t offset_in(const B& b, const F& field) 
 void view_matches_full() {
     XReceiver<XLink::from_client> client(cap());
     XReceiver<XLink::server_peer> peer(cap());
-    auto verified = XBuffer::create<VwRoot>(4096, cap());
+    auto verified = XUntypedBuffer::create<VwRoot>(4096, cap());
     std::size_t cases = 0;
     for (std::uint64_t seed = 1; seed <= 300; ++seed) {
         const std::size_t scale = seed % 7 == 0 ? 20000 : seed % 3 == 0 ? 600 : 24;
@@ -214,7 +214,7 @@ void rejects_framing() {
         auto v = rx.view<VwRoot, XCheck::bounds>(exact.span());
         need(!v && v.code() == code, what);
         // The full check gives the same code where it rejects at the header.
-        auto full = XBuffer::try_load_verified<VwRoot>(exact.span(), cap());
+        auto full = XUntypedBuffer::try_load_verified<VwRoot>(exact.span(), cap());
         if (code != XErrc::invalid_argument) need(!full && full.code() == code, "the full check agrees");
     };
     rejects(wire.substr(0, 20), XErrc::truncated, "truncated header");
@@ -243,7 +243,7 @@ void rejects_framing() {
     rejects(bad, XErrc::size_mismatch, "long body");
     // Over the receiver's maximum capacity (the full check with the same limit agrees).
     {
-        XReceiver<XLink::from_client> small(XBuffer::maximum_capacity(256));
+        XReceiver<XLink::from_client> small(XUntypedBuffer::maximum_capacity(256));
         const Exact exact(wire);
         auto v = small.view<VwRoot, XCheck::bounds>(exact.span());
         need(!v && v.code() == XErrc::capacity_exceeded, "used_bytes over the maximum capacity");
@@ -276,7 +276,7 @@ void rejects_framing() {
 // invalid_payload, and so does the full check.
 void rejects_payload() {
     XReceiver<XLink::from_client> rx(cap());
-    auto src = XBuffer::create<VwRoot>(4096, cap());
+    auto src = XUntypedBuffer::create<VwRoot>(4096, cap());
     auto& r = src.root<VwRoot>();
     r.title = std::string(40, 't').c_str();                 // heap string
     for (std::uint32_t i = 0; i < 16; ++i) r.values.push_back(i);
@@ -299,7 +299,7 @@ void rejects_payload() {
         const Exact exact(w);
         auto v = rx.view<VwRoot, XCheck::bounds>(exact.span());
         need(!v && v.code() == XErrc::invalid_payload, what);
-        need(!XBuffer::try_load_verified<VwRoot>(exact.span(), cap()), "the full check rejects it too");
+        need(!XUntypedBuffer::try_load_verified<VwRoot>(exact.span(), cap()), "the full check rejects it too");
     };
     std::string bad;
     // A vector's block past the payload, before it, in the payload header, misaligned.
@@ -345,7 +345,7 @@ void rejects_payload() {
 void overlap_bounded() {
     XReceiver<XLink::from_client> rx(cap());
     constexpr std::uint32_t kGroups = 256, kItems = 128;
-    auto src = XBuffer::create<VwGroups>(4096, cap());
+    auto src = XUntypedBuffer::create<VwGroups>(4096, cap());
     auto& g = src.root<VwGroups>();
     for (std::uint32_t i = 0; i < kGroups; ++i) g.groups.emplace_back();
     for (std::uint32_t k = 0; k < kItems; ++k) {
@@ -374,7 +374,7 @@ void overlap_bounded() {
     std::string two = wire;
     aim(two, 2, 8);  // a second group naming the first 8 items
     const Exact shared(two);
-    need(!XBuffer::try_load_verified<VwGroups>(shared.span(), cap()), "the full check refuses the overlap");
+    need(!XUntypedBuffer::try_load_verified<VwGroups>(shared.span(), cap()), "the full check refuses the overlap");
     auto w = rx.view<VwGroups, XCheck::bounds>(shared.span());
     need(w.has_value(), "a small overlap is viewed (read-only, in bounds)");
     if (w) need(dump(**w).size() > 0, "reading the overlap");
@@ -407,7 +407,7 @@ void mutations_read_in_bounds() {
             if (!v) { ++refused; continue; }
             ++viewed;
             (void)dump(v->root());  // every const access, in bounds
-            if (!XBuffer::try_load_verified<VwRoot>(exact.span(), cap())) ++full_refused_viewed;
+            if (!XUntypedBuffer::try_load_verified<VwRoot>(exact.span(), cap())) ++full_refused_viewed;
         }
     }
     need(viewed > 0 && refused > 0, "mutations both viewed and refused");
@@ -417,7 +417,7 @@ void mutations_read_in_bounds() {
 } // namespace
 
 // The check a client link applies when none is named: bounds with
-// XOFFSET_CHECK_UPLINK, admit (as on the trusted links) without.
+// XBUFFER_CHECK_UPLINK, admit (as on the trusted links) without.
 void client_default() {
     XReceiver<XLink::from_client> rx(cap());
     auto src = make_source(11, 200);
@@ -425,8 +425,8 @@ void client_default() {
     const Exact exact(wire);
     auto v = rx.view<VwRoot>(exact.span());
     need(v.has_value(), "default view of a valid wire");
-    if (v) need(v->tier() == (XOFFSET_CHECK_UPLINK ? XCheck::bounds : XCheck::admit), "default view reports its check");
-#if !XOFFSET_CHECK_UPLINK
+    if (v) need(v->tier() == (XBUFFER_CHECK_UPLINK ? XCheck::bounds : XCheck::admit), "default view reports its check");
+#if !XBUFFER_CHECK_UPLINK
     auto a = rx.view<VwRoot, XCheck::admit>(exact.span());
     need(a.has_value() && a->tier() == XCheck::admit, "named admit view on a client link");
 #endif

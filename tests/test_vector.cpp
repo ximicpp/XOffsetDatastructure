@@ -12,10 +12,10 @@
 #include <span>
 #include "test_allocator_ctors.hpp"
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 struct VectorTest {
-#if XOFFSET_TEST_ALLOCATOR_CTORS
+#if XBUFFER_TEST_ALLOCATOR_CTORS
     template <typename Allocator>
     VectorTest(Allocator allocator) 
         : intVector(allocator), 
@@ -27,15 +27,15 @@ struct VectorTest {
     XVector<float> floatVector;
     XVector<XString> stringVector;
 };
-#if !XOFFSET_TEST_ALLOCATOR_CTORS
-XOFFSET_RECORD_DERIVED(VectorTest, (), intVector, floatVector, stringVector)
+#if !XBUFFER_TEST_ALLOCATOR_CTORS
+XBUFFER_RECORD_DERIVED(VectorTest, (), intVector, floatVector, stringVector)
 #endif
 
 bool test_vector_operations() {
     std::cout << "\n[TEST] Vector Operations\n";
     std::cout << std::string(50, '-') << "\n";
     
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<VectorTest>();
     
     // Test 1: push_back
@@ -86,7 +86,7 @@ bool test_vector_operations() {
     // Test 6: Persistence
     std::cout << "Test 6: Persistence test... ";
     auto buffer = xbuf.get_buffer();
-    XBuffer loaded_buf(buffer.data(), buffer.size());
+    XUntypedBuffer loaded_buf(buffer.data(), buffer.size());
     auto& loaded_obj = loaded_buf.unsafe_root<VectorTest>();
     assert(loaded_obj.floatVector.size() == 100);
     assert(loaded_obj.stringVector.size() == 10);
@@ -115,7 +115,7 @@ static_assert(sizeof(IntIt) == sizeof(int*) && std::is_trivially_copyable_v<IntI
 
 bool test_vector_iterators() {
     std::cout << "\n[TEST] Vector iterators\n";
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<VectorTest>();
     auto& v = obj->intVector;
     assert(v.begin() == v.end());
@@ -161,7 +161,7 @@ struct GrowthTest {
     XVector<XString> strings;
     XVector<int> exact;
 };
-XOFFSET_RECORD_DERIVED(GrowthTest, (), bytes, shorts, floats, wides, strings, exact)
+XBUFFER_RECORD_DERIVED(GrowthTest, (), bytes, shorts, floats, wides, strings, exact)
 
 template <class V, class Value>
 static bool first_block_holds(V& v, std::uint32_t expected, Value value) {
@@ -179,7 +179,7 @@ bool test_vector_first_block() {
     std::cout << "\n[TEST] Vector first block\n";
     static_assert(fixed_detail::first_capacity<std::uint8_t>() == 32 && fixed_detail::first_capacity<float>() == 8 &&
                   fixed_detail::first_capacity<std::uint64_t>() == 4 && fixed_detail::first_capacity<XString>() == 4);
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* obj = xbuf.make<GrowthTest>();
     bool ok = first_block_holds(obj->bytes, 32, std::uint8_t(7)) &&
               first_block_holds(obj->shorts, 16, std::uint16_t(7)) &&
@@ -190,7 +190,7 @@ bool test_vector_first_block() {
     obj->exact.reserve(3);
     ok = ok && obj->exact.capacity() == 3;
     const std::uint64_t two[] = {1, 2};
-    XBuffer other(4096);
+    XUntypedBuffer other(4096);
     auto* fresh = other.make<GrowthTest>();
     fresh->wides.assign_range(two);
     ok = ok && fresh->wides.capacity() == 2;

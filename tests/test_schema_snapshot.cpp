@@ -1,18 +1,18 @@
 // A frozen schema snapshot (tools/schema_freeze output) used by a client: only
 // the snapshot headers and the handshake, no reflection needed. Built in every
 // configuration, so a C++20 field-list build proves that the generated
-// XOFFSET_RECORD lines are complete, and that the client computes the
+// XBUFFER_RECORD lines are complete, and that the client computes the
 // schema_hash and field-name digest the server's lock file recorded.
 #include "schema_freeze/game_v2.hpp"
 #include "schema_freeze/optional_v1.hpp"
 #include "schema_freeze/variant_v1.hpp"
-#include "../xoffset_handshake.hpp"
+#include "../xbuffer_handshake.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <string>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 
 namespace {
 int failures = 0;
@@ -36,7 +36,7 @@ static_assert(schema_name_digest_v<variant_v1::Hero> == 0x3aab851118544185ull);
 
 template <typename Player>
 std::string old_client_message() {
-    auto b = TypedXBuffer<Player>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    auto b = XBuffer<Player>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
     auto& p = b.plain_root();
     p.name = "old client";
     p.level = 7;
@@ -53,7 +53,7 @@ std::string old_client_message() {
 template <typename Player>
 void round_trip() {
     const std::string wire = old_client_message<Player>();
-    auto back = TypedXBuffer<Player>::load_verified(wire, XBuffer::maximum_capacity(1 << 20));
+    auto back = XBuffer<Player>::load_verified(wire, XUntypedBuffer::maximum_capacity(1 << 20));
     const auto& p = back.plain_root();
     CHECK(p.name.view() == "old client" && p.level == 7 && p.slots[1][2] == 5);
     CHECK(p.items.size() == 1 && p.items[0].rarity == game_v1::Rarity::legendary);
@@ -64,7 +64,7 @@ void round_trip() {
 
 // The snapshot with optional fields: present and absent values round-trip.
 void optional_round_trip() {
-    auto b = TypedXBuffer<optional_v1::Hero>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    auto b = XBuffer<optional_v1::Hero>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
     auto& h = b.plain_root();
     h.id = 4;
     h.stats = optional_v1::Stats{10, 20};
@@ -72,7 +72,7 @@ void optional_round_trip() {
     h.marks.emplace_back();
     h.marks.emplace_back() = std::int64_t{-3};
     h.rarity = optional_v1::Rarity::legendary;
-    auto back = TypedXBuffer<optional_v1::Hero>::load_verified(b.save_compact(), XBuffer::maximum_capacity(1 << 20));
+    auto back = XBuffer<optional_v1::Hero>::load_verified(b.save_compact(), XUntypedBuffer::maximum_capacity(1 << 20));
     const auto& r = back.plain_root();
     CHECK(r.id == 4 && r.stats && r.stats->mp == 20 && r.title && r.title->view() == "a title longer than an inline string");
     CHECK(r.marks.size() == 2 && !r.marks[0] && r.marks[1] && *r.marks[1] == -3);
@@ -81,7 +81,7 @@ void optional_round_trip() {
 
 // The snapshot with one-of fields: held, empty and nested values round-trip.
 void variant_round_trip() {
-    auto b = TypedXBuffer<variant_v1::Hero>::create(4096, XBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
+    auto b = XBuffer<variant_v1::Hero>::create(4096, XUntypedBuffer::maximum_capacity(1 << 20).with_growth(XGrowPolicy::Automatic));
     auto& h = b.plain_root();
     h.id = 5;
     h.ev = variant_v1::Hit{30, 2};
@@ -89,7 +89,7 @@ void variant_round_trip() {
     h.log.emplace_back();
     h.last.emplace() = std::int32_t{8};
     h.nested.emplace<XVariant<std::uint8_t, variant_v1::Rarity>>() = variant_v1::Rarity::rare;
-    auto back = TypedXBuffer<variant_v1::Hero>::load_verified(b.save_compact(), XBuffer::maximum_capacity(1 << 20));
+    auto back = XBuffer<variant_v1::Hero>::load_verified(b.save_compact(), XUntypedBuffer::maximum_capacity(1 << 20));
     const auto& r = back.plain_root();
     CHECK(r.id == 5 && r.ev.get_if<variant_v1::Hit>() && r.ev.get_if<variant_v1::Hit>()->amount == 30);
     CHECK(r.log.size() == 2 && r.log[0].holds<variant_v1::Move>() && r.log[1].empty());

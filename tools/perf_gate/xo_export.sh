@@ -1,5 +1,5 @@
 #!/bin/bash
-# Export one XOffsetDatastructure commit with its pinned dependencies into a fresh
+# Export one XBuffer commit with its pinned dependencies into a fresh
 # directory, from local mirrors (macOS bash 3.2 and Linux). Replaces per-batch
 # `git clone` + `git submodule update --init --recursive`, which filled the Mac's system disk
 # and often timed out on the recursive Boost fetch.
@@ -8,11 +8,11 @@
 #
 # DEST gets: the repository tree at COMMIT (git archive), external/typelayout at the
 # commit's gitlink, and external/boost with only what the build reads: LICENSE_1_0.txt and
-# libs/<lib>/include of the libraries cmake/XOffsetDependencyLock.cmake pins. CMake checks
+# libs/<lib>/include of the libraries cmake/XBufferDependencyLock.cmake pins. CMake checks
 # those bytes against the lock, so no .git metadata is needed.
 #
 # Mirrors live under XO_GIT (default /Volumes/XOffsetCS/git) and are created on first use:
-#   XOffsetDatastructure.git, TypeLayout.git   bare mirrors, fetched when a commit is missing
+#   XBuffer.git, TypeLayout.git   bare mirrors, fetched when a commit is missing
 #   boost-export/<boost gitlink>/              the Boost subset, built once per gitlink
 set -euo pipefail
 [ $# -eq 2 ] || { sed -n '2,17p' "$0"; exit 2; }
@@ -33,8 +33,8 @@ mirror() {
     git -C "$m" rev-parse "$3^{commit}"
 }
 
-full=$(mirror XOffsetDatastructure.git https://github.com/ximicpp/XOffsetDatastructure.git "$COMMIT")
-X=$XO_GIT/XOffsetDatastructure.git
+full=$(mirror XBuffer.git https://github.com/ximicpp/XOffsetDatastructure.git "$COMMIT")
+X=$XO_GIT/XBuffer.git
 gitlink() { git -C "$X" ls-tree "$full" "$1" | awk '$2 == "commit" {print $3}'; }
 tl=$(gitlink external/typelayout); bl=$(gitlink external/boost)
 [ -n "$tl" ] && [ -n "$bl" ] || { echo "$full: missing external/typelayout or external/boost gitlink" >&2; exit 1; }
@@ -66,4 +66,8 @@ if [ ! -e "$B/.complete" ]; then
 fi
 mkdir -p "$DEST/external/boost"
 cp -R "$B/LICENSE_1_0.txt" "$B/libs" "$DEST/external/boost/"
+# A commit from before the 2.0.0 rename gets the same scripted rename (tools/rename/README.md).
+if [ -f "$DEST/xoffsetdatastructure.hpp" ] && [ ! -e "$DEST/xbuffer.hpp" ]; then
+    python3 "$(dirname "$0")/../rename/rename_to_xbuffer.py" --export "$DEST" --quiet
+fi
 echo "exported $full (tree $(git -C "$X" rev-parse "$full^{tree}")) typelayout $tl boost $bl -> $DEST"

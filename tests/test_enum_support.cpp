@@ -1,17 +1,17 @@
 // ============================================================================
 // Test: Enum Type Support
 // Purpose: Verify that fixed-underlying-type enums are recognized as safe
-//          types for XBuffer, and that their TypeLayout signatures are correct.
+//          types for XUntypedBuffer, and that their TypeLayout signatures are correct.
 // ============================================================================
 
 #include <compare>
 #include <cstdint>
 #include <iostream>
 #include <cassert>
-#include "../xoffsetdatastructure.hpp"
+#include "../xbuffer.hpp"
 #include <boost/typelayout.hpp>
 
-using namespace XOffsetDatastructure;
+using namespace xbuffer;
 using namespace boost::typelayout;
 
 // ============================================================================
@@ -96,7 +96,7 @@ struct RankedKeys {
     XMap<Rank, std::int32_t> by_rank;
     XSet<Tier> tiers;
 };
-XOFFSET_REGISTER_SCHEMA_NAME(RankedKeys, "test.enum.ranked_keys")
+XBUFFER_REGISTER_SCHEMA_NAME(RankedKeys, "test.enum.ranked_keys")
 
 // ============================================================================
 // Test 1: Enum safety checks
@@ -107,21 +107,21 @@ bool test_enum_safety() {
     std::cout << std::string(50, '-') << "\n";
 
     // Scoped enums should be safe
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<WeaponType>,
+    static_assert(xbuffer::is_byte_copy_safe_v<WeaponType>,
         "WeaponType (enum class : uint8_t) should be safe");
     std::cout << "  WeaponType (enum class : uint8_t) ... [SAFE]\n";
 
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<QuestStatus>,
+    static_assert(xbuffer::is_byte_copy_safe_v<QuestStatus>,
         "QuestStatus (enum class : int32_t) should be safe");
     std::cout << "  QuestStatus (enum class : int32_t) ... [SAFE]\n";
 
     // Unscoped enum with explicit type should be safe
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Color>,
+    static_assert(xbuffer::is_byte_copy_safe_v<Color>,
         "Color (enum : uint16_t) should be safe");
     std::cout << "  Color (enum : uint16_t) ... [SAFE]\n";
 
     // Struct containing enums should be safe
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<PlayerStats>,
+    static_assert(xbuffer::is_byte_copy_safe_v<PlayerStats>,
         "PlayerStats (struct with enum fields) should be safe");
     std::cout << "  PlayerStats (struct with enums) ... [SAFE]\n";
 
@@ -161,14 +161,14 @@ bool test_enum_signatures() {
 }
 
 // ============================================================================
-// Test 3: Enum in XBuffer
+// Test 3: Enum in XUntypedBuffer
 // ============================================================================
 
 bool test_enum_in_xbuffer() {
-    std::cout << "\n[TEST] Enum in XBuffer\n";
+    std::cout << "\n[TEST] Enum in XUntypedBuffer\n";
     std::cout << std::string(50, '-') << "\n";
 
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* stats = xbuf.make<PlayerStats>();
 
     stats->id = 42;
@@ -185,7 +185,7 @@ bool test_enum_in_xbuffer() {
     assert(found.color == Blue);
     assert(found.level == 10);
 
-    std::cout << "  Create PlayerStats in XBuffer... [OK]\n";
+    std::cout << "  Create PlayerStats in XUntypedBuffer... [OK]\n";
     std::cout << "  Read back enum fields... [OK]\n";
     std::cout << "  WeaponType = Staff (" << static_cast<int>(found.weapon) << ") [OK]\n";
     std::cout << "  QuestStatus = InProgress (" << static_cast<int>(found.quest) << ") [OK]\n";
@@ -213,7 +213,7 @@ bool test_enum_default_underlying() {
     std::cout << "  Direction is_fixed_enum = true ... [OK]\n";
 
     // Safety check: enum class defaults to int (portable, safe)
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Direction>,
+    static_assert(xbuffer::is_byte_copy_safe_v<Direction>,
         "Direction (enum class defaulting to int) should be safe");
     std::cout << "  Direction is_byte_copy_safe_v = true ... [OK]\n";
 
@@ -233,12 +233,12 @@ bool test_enum_in_xvector() {
     std::cout << std::string(50, '-') << "\n";
 
     // XVector<enum> should be safe
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<Inventory>,
+    static_assert(xbuffer::is_byte_copy_safe_v<Inventory>,
         "Inventory (struct with XVector<enum>) should be safe");
     std::cout << "  Inventory (with XVector<WeaponType>) is_byte_copy_safe_v ... [OK]\n";
 
     // Create and populate
-    XBuffer xbuf(4096);
+    XUntypedBuffer xbuf(4096);
     auto* inv = xbuf.make<Inventory>();
 
     inv->weapons.push_back(WeaponType::Sword);
@@ -272,7 +272,7 @@ bool test_enum_spaceship_key_order() {
     std::cout << "\n[TEST] Enum keys ordered by operator<=>\n";
     std::cout << std::string(50, '-') << "\n";
 
-    auto buffer = TypedXBuffer<RankedKeys>::create(65536, XBuffer::maximum_capacity(1u << 20));
+    auto buffer = XBuffer<RankedKeys>::create(65536, XUntypedBuffer::maximum_capacity(1u << 20));
     auto& root = buffer.plain_root();
     for (auto r : {Rank::mid, Rank::low, Rank::high}) {
         root.ranks.insert(r);
@@ -309,7 +309,7 @@ bool test_enum_spaceship_key_order() {
     std::cout << "  XSet/XMap<Rank> iterate high, mid, low ... [OK]\n";
 
     const auto wire = buffer.save_verified();
-    auto loaded = TypedXBuffer<RankedKeys>::load(wire, XBuffer::maximum_capacity(1u << 20));
+    auto loaded = XBuffer<RankedKeys>::load(wire, XUntypedBuffer::maximum_capacity(1u << 20));
     if (loaded.plain_root().ranks.size() != 3 || loaded.save_verified() != wire) {
         std::cout << "  verified round trip changed the keys ... [FAIL]\n";
         return false;
@@ -355,7 +355,7 @@ bool test_enum_nested_signature() {
     std::cout << std::string(50, '-') << "\n";
 
     // EquipmentSlot contains a WeaponType enum field
-    static_assert(XOffsetDatastructure::is_byte_copy_safe_v<EquipmentSlot>,
+    static_assert(xbuffer::is_byte_copy_safe_v<EquipmentSlot>,
         "EquipmentSlot (struct with enum member) should be safe");
     std::cout << "  EquipmentSlot is_byte_copy_safe_v ... [OK]\n";
 
@@ -365,8 +365,8 @@ bool test_enum_nested_signature() {
     std::cout << "  EquipmentSlot definition: " << slot_def << "\n";
     std::cout << "  EquipmentSlot layout:     " << slot_layout << "\n";
 
-    // Verify in XBuffer
-    XBuffer xbuf(4096);
+    // Verify in XUntypedBuffer
+    XUntypedBuffer xbuf(4096);
     auto* slot = xbuf.make<EquipmentSlot>();
     slot->weapon = WeaponType::Dagger;
     slot->durability = 75;
@@ -374,7 +374,7 @@ bool test_enum_nested_signature() {
     auto& found = xbuf.root<EquipmentSlot>();
     assert(found.weapon == WeaponType::Dagger);
     assert(found.durability == 75);
-    std::cout << "  EquipmentSlot in XBuffer read/write ... [OK]\n";
+    std::cout << "  EquipmentSlot in XUntypedBuffer read/write ... [OK]\n";
 
     return true;
 }

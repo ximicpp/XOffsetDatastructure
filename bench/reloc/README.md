@@ -1,6 +1,6 @@
 # Relocation tax benchmark (PERF_GOAL G9)
 
-This benchmark times single container operations on XOffset containers against the same operations on std containers. Both sides run in one process and nothing is encoded or sent. Each round gives one ratio per comparison, XOffset ÷ baseline.
+This benchmark times single container operations on XBuffer containers against the same operations on std containers. Both sides run in one process and nothing is encoded or sent. Each round gives one ratio per comparison, XBuffer ÷ baseline.
 
 G9 says that, for every item, the Bonferroni one-sided 95% upper bound (UB) of that ratio must be ≤ 1.05.
 
@@ -31,8 +31,8 @@ Reported only:
 
 - **Node containers.** `std::map` / `std::set`, beside the flat containers.
 - **`*.reused`.** This is X1's protocol: the same keys every round, and lookups that walk the keys in insertion order. The branch predictor can learn this sequence: the thread "container operation speedup" found that it makes std::flat_map lookups look fast. The fresh-key cases are the ones judged.
-- **`str.assign_short` / `str.assign_short.copy`.** `str.assign_short` assigns a `std::string_view` on the XOffset side and copies a `std::string` on the std side: libc++ copies a short string as its 24-byte representation, while the view has to be measured and copied byte by byte. Since 2026-10-27 G9 judges `str.assign_short.view` instead, where both sides assign from a view (ledger `g9-assign-protocol`). `.copy` has both sides copy a string of their own type, an XString from the same buffer on the XOffset side. G9 still has 19 comparisons.
-- **`.plain`.** The same hero and army records, not declared ordinary. The `.ord` records are declared with `XOFFSET_ORDINARY_RECORDS`, as a user following the guide would write them: together with the records they hold as container elements (`Skill`, `Buff`, `Troop`; user guide section 3.1). Before 2026-10-26 those three were not declared, so the `.ord` heroes took the element-by-element path of the `.plain` ones. On a library without the macro, the two specializations are written out. `static_assert`s check that each declaration took effect and, on a library with the macro, that `.ord` heroes move by SHIFT and `.plain` heroes do not.
+- **`str.assign_short` / `str.assign_short.copy`.** `str.assign_short` assigns a `std::string_view` on the XBuffer side and copies a `std::string` on the std side: libc++ copies a short string as its 24-byte representation, while the view has to be measured and copied byte by byte. Since 2026-10-27 G9 judges `str.assign_short.view` instead, where both sides assign from a view (ledger `g9-assign-protocol`). `.copy` has both sides copy a string of their own type, an XString from the same buffer on the XBuffer side. G9 still has 19 comparisons.
+- **`.plain`.** The same hero and army records, not declared ordinary. The `.ord` records are declared with `XBUFFER_ORDINARY_RECORDS`, as a user following the guide would write them: together with the records they hold as container elements (`Skill`, `Buff`, `Troop`; user guide section 3.1). Before 2026-10-26 those three were not declared, so the `.ord` heroes took the element-by-element path of the `.plain` ones. On a library without the macro, the two specializations are written out. `static_assert`s check that each declaration took effect and, on a library with the macro, that `.ord` heroes move by SHIFT and `.plain` heroes do not.
 
 Choices worth knowing:
 
@@ -51,13 +51,13 @@ build/reloc/reloc_bench --rounds 201 --out raw.jsonl       # timing
 python3 bench/reloc/tools/analyze.py raw.jsonl [raw2.jsonl ...]
 ```
 
-- **Compilers.** GCC 16 or P2996 Clang. `XOFFSET_ROOT` defaults to this repository.
+- **Compilers.** GCC 16 or P2996 Clang. `XBUFFER_ROOT` defaults to this repository.
 - **Flat containers.** std::flat_map / std::flat_set need `<flat_map>` / `<flat_set>`. If the standard library lacks them, the binary prints the cases as skipped, and those maps / sets are reported against `std::map` / `std::set` only.
 - **Selecting cases.** `--cases a,b` selects cases by exact name, or by prefix when the name ends in `*` (for example `map.*`).
 
 ## Protocol and statistics
 
-- **Round order.** Within a round the sides run back to back, after 3 warm-up rounds. The order rotates by one every round: XOffset first in even rounds when there are two sides.
+- **Round order.** Within a round the sides run back to back, after 3 warm-up rounds. The order rotates by one every round: XBuffer first in even rounds when there are two sides.
 - **Ratios.** `analyze.py` pools the rounds of all files it is given. For each comparison it takes the per-round ratios r_i and reports:
   - the geometric mean GM = exp(mean ln r);
   - UB = exp(mean ln r + t(1 − 0.05/k, n − 1) · sd(ln r)/√n), where k is the number of G9 comparisons in the data.
@@ -69,7 +69,7 @@ python3 bench/reloc/tools/analyze.py raw.jsonl [raw2.jsonl ...]
 
 `-DRELOC_IR_COUNT=ON` builds a binary for callgrind. Run it under `valgrind --tool=callgrind --collect-atstart=no`:
 
-- Collection is on only inside the XOffset side's timed region of the cases named by `RELOC_IR_KEYS` (comma-separated: an exact case name, or a prefix ending in `*`).
+- Collection is on only inside the XBuffer side's timed region of the cases named by `RELOC_IR_KEYS` (comma-separated: an exact case name, or a prefix ending in `*`).
 - Collection is off in rounds below `RELOC_IR_SKIP_ROUNDS` (default 0) and in warm-up rounds.
 - Without the option, nothing changes in the timing path and no valgrind header is needed.
 

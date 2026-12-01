@@ -224,7 +224,7 @@ std::uint64_t wire_digest(std::string_view bytes) noexcept {
     return h ^ (h >> 32);
 }
 
-bool in_buffer(const XBuffer& buffer, const void* p, std::size_t bytes) noexcept {
+bool in_buffer(const XUntypedBuffer& buffer, const void* p, std::size_t bytes) noexcept {
     const auto base = reinterpret_cast<std::uintptr_t>(buffer.get_address());
     const auto size = static_cast<std::uintptr_t>(buffer.get_size());
     const auto at = reinterpret_cast<std::uintptr_t>(p);

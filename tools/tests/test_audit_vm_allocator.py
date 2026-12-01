@@ -216,7 +216,7 @@ class OfflineAuditTests(unittest.TestCase):
         self.seal(validation)
         result = AUDIT.audit(self.bundle, validation, True, worktree)
         self.assertEqual(result["worktree_files"], 2)
-        (worktree / "xoffsetdatastructure.hpp").write_text("changed")
+        (worktree / "xbuffer.hpp").write_text("changed")
         with self.assertRaisesRegex(AUDIT.AuditError, "baseline header"):
             AUDIT.audit(self.bundle, validation, True, worktree)
 

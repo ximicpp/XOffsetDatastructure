@@ -1,11 +1,11 @@
-#ifndef XOFFSET_SIGNATURE_TYPE_LIST_HPP
-#define XOFFSET_SIGNATURE_TYPE_LIST_HPP
+#ifndef XBUFFER_SIGNATURE_TYPE_LIST_HPP
+#define XBUFFER_SIGNATURE_TYPE_LIST_HPP
 
-#define XOFFSET_SIGNATURE_TYPE_LIST(X) \
-    X(xoffset::signature::catalog::ScalarRecord, "catalog.ScalarRecord") \
-    X(xoffset::signature::catalog::NestedValue, "catalog.NestedValue") \
-    X(xoffset::signature::catalog::WireCatalogRoot, "catalog.WireCatalogRoot") \
-    X(xoffset::signature::catalog::OptionalRecord, "catalog.OptionalRecord") \
-    X(xoffset::signature::catalog::VariantRecord, "catalog.VariantRecord")
+#define XBUFFER_SIGNATURE_TYPE_LIST(X) \
+    X(xbuffer::signature::catalog::ScalarRecord, "catalog.ScalarRecord") \
+    X(xbuffer::signature::catalog::NestedValue, "catalog.NestedValue") \
+    X(xbuffer::signature::catalog::WireCatalogRoot, "catalog.WireCatalogRoot") \
+    X(xbuffer::signature::catalog::OptionalRecord, "catalog.OptionalRecord") \
+    X(xbuffer::signature::catalog::VariantRecord, "catalog.VariantRecord")
 
-#endif // XOFFSET_SIGNATURE_TYPE_LIST_HPP
+#endif // XBUFFER_SIGNATURE_TYPE_LIST_HPP

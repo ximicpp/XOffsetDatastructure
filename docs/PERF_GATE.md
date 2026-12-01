@@ -23,7 +23,7 @@ section 3:
 The `meta` step, first in every tier but `daily`, needs no compiler and no submodules: reflection only
 in the reflection backend, no CJK characters in tracked text files, and the release packaging closure
 of the tracked files (`tools/prepare_release.py check-closure`: every file the source archive requires
-exists, `xoffset_version.hpp` agrees with `XOFFSET_VERSION`, every literal local include and CMake input ships, and every relative link of a shipped
+exists, `xbuffer_version.hpp` agrees with `XBUFFER_VERSION`, every literal local include and CMake input ships, and every relative link of a shipped
 Markdown file resolves inside the archive), so a PR that would break `prepare_release.py create`
 fails before the release.
 
@@ -46,7 +46,7 @@ both judged:
 
 1. Export three copies of the library code in the same job: **anchor** (`bench/perf/ANCHOR`), **base**
    (the merge-base for a PR, the first parent for a push) and **head**.
-2. All three are compiled into `slg_bench`, `sc_xoffset` and `reloc_bench` with **head's bench code**
+2. All three are compiled into `slg_bench`, `sc_xbuffer` and `reloc_bench` with **head's bench code**
    (for manual replays, the bench code of the chosen branch) (`bench/slg/`, `bench/formal/`,
    `bench/reloc/`). When base or anchor does not compile with head's bench (the public API changed), it
    uses its own version's bench instead, marked "different bench" with a warning; if that still does not
@@ -55,8 +55,8 @@ both judged:
    cover it. `reloc_bench` is optional: when base or anchor cannot compile it, only the `reloc.*`
    comparisons are missing (warning); when head cannot compile it, the build fails. `family_ir`
    (`bench/evolution/family_ir.cpp`) is optional the same way: a base or anchor tree without `XSpare` and
-   `XOFFSET_SCHEMA_FAMILY` only loses `family.*`.
-3. Correctness is checked before counting: SLG `--mode verify --scale S` (xoffset agrees with cereal,
+   `XBUFFER_SCHEMA_FAMILY` only loses `family.*`.
+3. Correctness is checked before counting: SLG `--mode verify --scale S` (xbuffer agrees with cereal,
    once with the reuse protocol and once with the per-message protocol); the formal harness generates S
    and M input wires with its own `encode` and `validate`s S and M; `reloc_bench --mode verify` (each
    side's result digest agrees per round, with the item names); `family_ir --check` (both rows of each
@@ -99,11 +99,11 @@ change when the code does not, and the push results already cover every merge.
 | --- | --- | --- |
 | SLG | S scale, seed 20261021, `SLG_REUSE=1` (measure c), 8 cycles, collecting only cycles 4–7 (the first cycles are still warming up: in scenario A of d2d9bba the per-cycle Ir of cycles 4–7 is only 74% of cycles 1–2; the formal Mac SLG measures steady state) | Each timed stage `slg.<key>` (such as `slg.A.apply`, `slg.S.ticks_middle`); scenario totals `slg.A`…`slg.D` = the sum of that scenario's stages |
 | Formal harness | M fixture (`bench/formal/model/reference.py --scale M`, default seed) | `formal.load`, `formal.query_before`, `formal.mutate`, `formal.emit_after`, `formal.retire`, `formal.reload`, `formal.query_after`, `formal.cleanup`; `formal.read_sum` = query_before + query_after; `formal.total` report only |
-| SLG demo case set, trusted tier (hole table items, internal-4.2.0) | S scale, seed 20261021, `SLG_REUSE=1 SLG_CASES=demo SLG_NATIVE_OFF=1 SLG_XOFFSET_CAP_MIB=16`, `--formats xoffset_trusted`; steady state: 15 cycles, collecting only S.store_recv in cycle 15 (by then a stored player carries about 27 holes); whole run: 21 cycles, every instruction of the process (`--collect-atstart=yes`: setup, timed and untimed stages) | `slgd.S.store_recv` (the steady-state receive of a stored player); `slgd.whole` (the whole run) |
-| Relocation tax (G9) | `bench/reloc`, one process per item: `--rounds 5 --warmup 1 --cases <item>`, `RELOC_IR_SKIP_ROUNDS=2`, collecting only XOffset's timed region (rounds 2–4) | Each item `reloc.<item>` (such as `reloc.vec.push_back`, `reloc.map.insert.fresh`), including the report-only `*.reused`, `.plain` and node container comparison items |
+| SLG demo case set, trusted tier (hole table items, internal-4.2.0) | S scale, seed 20261021, `SLG_REUSE=1 SLG_CASES=demo SLG_NATIVE_OFF=1 SLG_XBUFFER_CAP_MIB=16`, `--formats xbuffer_trusted`; steady state: 15 cycles, collecting only S.store_recv in cycle 15 (by then a stored player carries about 27 holes); whole run: 21 cycles, every instruction of the process (`--collect-atstart=yes`: setup, timed and untimed stages) | `slgd.S.store_recv` (the steady-state receive of a stored player); `slgd.whole` (the whole run) |
+| Relocation tax (G9) | `bench/reloc`, one process per item: `--rounds 5 --warmup 1 --cases <item>`, `RELOC_IR_SKIP_ROUNDS=2`, collecting only XBuffer's timed region (rounds 2–4) | Each item `reloc.<item>` (such as `reloc.vec.push_back`, `reloc.map.insert.fresh`), including the report-only `*.reused`, `.plain` and node container comparison items |
 | Add-only type evolution ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) sections 1 to 4) | `bench/evolution/family_ir.cpp`: the SLG PlayerState with reserved bytes in two versions of one family, one process per row, `--row <row> 20` (20 measured calls after one warm-up, collecting only inside them) | `family.send.same`, `family.recv.same`, `family.delta.same` (a v2 server and a v2 client) and the `.in_family` row of each (the same server and a v1 client) |
 
-SLG builds only XOffset + cereal (cereal v1.3.2, `ebef1e92`, headers). M-scale SLG exceeds the address
+SLG builds only XBuffer + cereal (cereal v1.3.2, `ebef1e92`, headers). M-scale SLG exceeds the address
 space under valgrind (512 × 256 MiB reservations), so S is used. The formal harness's M input wire is
 encoded by each binary itself and its sha256 recorded; when it differs from anchor the summary says "M
 input wire changed", and wire format changes require maintainer approval.
@@ -125,8 +125,8 @@ whole run is there so that work moved out of a timed stage still counts: a hole 
 The share is computed on whichever of base and head is larger. `slg.S.ticks_middle` (the middle-erase
 stress item) is a scenario of its own and judged by the stage thresholds. Each `reloc.<item>` is also a
 scenario of its own, judged by the stage thresholds (> 1.02 warning, > 1.05 failure); G9's own verdict
-(the UB of XOffset ÷ std ≤ 1.05) comes from the Mac batches, and the gate only catches instruction count
-regressions on the XOffset side.
+(the UB of XBuffer ÷ std ≤ 1.05) comes from the Mac batches, and the gate only catches instruction count
+regressions on the XBuffer side.
 
 Each `family.*` row is a scenario of its own as well (stage thresholds against base and anchor). On top of
 that, in the head every `family.<op>.in_family` row must **equal** its `family.<op>.same` row, to the
@@ -139,7 +139,7 @@ programs of one version. Any difference fails the gate, and the ledger cannot ex
 
 ```json
 {
-  "schema": "xoffset-perf-ledger-v1",
+  "schema": "xbuffer-perf-ledger-v1",
   "entries": [
     {
       "id": "pr26-mutate",
@@ -278,12 +278,12 @@ The gate builds with compile commands directly (no CMake), and requires of `benc
 
 | Location | Requirement |
 | --- | --- |
-| `bench/slg/bench/slg_bench.cpp` | Entry point; include directories `include`, `adapters`, `bench`; compiles with `-DSLG_WITH_XOFFSET=1 -DSLG_WITH_CEREAL=1` |
+| `bench/slg/bench/slg_bench.cpp` | Entry point; include directories `include`, `adapters`, `bench`; compiles with `-DSLG_WITH_XBUFFER=1 -DSLG_WITH_CEREAL=1` |
 | `bench/slg/bench/runner.hpp` | With `-DSLG_IR_COUNT=1`: `timed()` toggles collection with `CALLGRIND_TOGGLE_COLLECT` for regions whose key **exactly equals** an entry of `SLG_IR_KEYS` (comma-separated), or matches a prefix entry ending in `*`; with `SLG_IR_SKIP_CYCLES=N`, cycles 0…N−1 are not collected (the main loop sets `slg::ir_cycle() = c` each cycle). Without `SLG_IR_COUNT` it includes no valgrind header and does not change the timing code |
 | Output of `bench/slg` | `--mode bench --out f.jsonl` writes one `{"cycle","format","metric","ns"}` per line; the gate uses it to discover stage names |
-| `bench/formal/driver.cpp` | With `-DSC_IR_COUNT=1`, collects only the one stage named by `SC_IR_PHASE` (load, query_before, mutate, emit_after, retire, reload, query_after, cleanup); `-DSC_ADAPTER_HEADER="adapters/xoffset/adapter.hpp" -DSC_ADAPTER_TYPE=sc::XOffsetAdapter`, include directories `include` and the root |
+| `bench/formal/driver.cpp` | With `-DSC_IR_COUNT=1`, collects only the one stage named by `SC_IR_PHASE` (load, query_before, mutate, emit_after, retire, reload, query_after, cleanup); `-DSC_ADAPTER_HEADER="adapters/xbuffer/adapter.hpp" -DSC_ADAPTER_TYPE=sc::XBufferAdapter`, include directories `include` and the root |
 | `bench/formal/model/reference.py` | `--scale S|M --out DIR` generates the fixture (`input.canonical.bin`, `trace.bin`, `fixture.json`) |
-| `bench/reloc/reloc_bench.cpp` | Single-file entry point needing only the library include directory; with `-DRELOC_IR_COUNT=1`, collects only in XOffset's timed region of the items selected by `RELOC_IR_KEYS` (exact names or `*` prefixes), and with `RELOC_IR_SKIP_ROUNDS=N`, rounds 0…N−1 and the warm-up round are not collected; `--cases <item>` runs only that item; `--mode verify --out f.jsonl` verifies and writes `{"case","round",…}` per line, which the gate uses to discover item names |
+| `bench/reloc/reloc_bench.cpp` | Single-file entry point needing only the library include directory; with `-DRELOC_IR_COUNT=1`, collects only in XBuffer's timed region of the items selected by `RELOC_IR_KEYS` (exact names or `*` prefixes), and with `RELOC_IR_SKIP_ROUNDS=N`, rounds 0…N−1 and the warm-up round are not collected; `--cases <item>` runs only that item; `--mode verify --out f.jsonl` verifies and writes `{"case","round",…}` per line, which the gate uses to discover item names |
 | `bench/evolution/family_ir.cpp` | Single-file entry point; include directories: the library, `external/typelayout/include` and `bench/slg/include`; `--list` prints the rows, `--check` verifies them, `--row <row> N` runs N measured calls after one warm-up, and with `-DFAMILY_IR_COUNT=1` collects only inside them |
 
 Exact matching is required: with prefix matching, `C.snapshot` would also count `C.snapshot2`.
@@ -304,7 +304,7 @@ going into the next patch release.
 ## 8a. Machine code comparison (class 0 evidence)
 
 `tools/perf_gate/asm_equal.py` answers "is the machine code of the three bench programs (the formal
-harness `sc_xoffset`, `slg_bench`, `reloc_bench`) the same before and after the change", the criterion for
+harness `sc_xbuffer`, `slg_bench`, `reloc_bench`) the same before and after the change", the criterion for
 MERGE_RULES_V2 class 0, "disassembly identical instruction by instruction under both compilers". The
 `asm` step of `tools/local_validate.sh` reuses the builds of the Ir step and compares once each under GCC
 16 and P2996, writing the result into REPORT.md; by default it only reports, and with `--asm-strict` a

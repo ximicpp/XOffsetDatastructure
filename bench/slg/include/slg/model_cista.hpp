@@ -6,7 +6,7 @@
 // erase, cista::offset::hash_map can serialize into a buffer that cista's own
 // deserialize check rejects ("hash storage: growth left"; reproduced on v0.16 and
 // on master 2026-10-20 with insert/erase of int32 keys). The maps are therefore a
-// sorted cista vector of key/value pairs, the same kind of map as XOffset's XMap
+// sorted cista vector of key/value pairs, the same kind of map as XBuffer's XMap
 // (a flat sorted map): binary-search lookup, insert and erase shift the tail.
 #pragma once
 #include <algorithm>

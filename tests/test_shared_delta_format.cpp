@@ -4,10 +4,10 @@
 // receiver (XReceiver::apply_sync with XCheck::full and XCheck::admit). A
 // change to any of these bytes is a new format, with its own format byte.
 //
-// Built with XOFFSET_FORCE_FULL_CHECK=0 so admit is the real admit path. No
+// Built with XBUFFER_FORCE_FULL_CHECK=0 so admit is the real admit path. No
 // exception of its own: also built as test_shared_delta_format_noexc.
-#define XOFFSET_FORCE_FULL_CHECK 0
-#include "../xoffset_receiver.hpp"
+#define XBUFFER_FORCE_FULL_CHECK 0
+#include "../xbuffer_receiver.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -17,8 +17,8 @@
 #include <string_view>
 #include <tuple>
 
-namespace xo = XOffsetDatastructure;
-namespace xs = XOffsetDatastructure::xsync;
+namespace xo = xbuffer;
+namespace xs = xbuffer::xsync;
 
 namespace sdf {
 struct Head { std::int64_t tick{}; std::uint32_t seq{}; };
@@ -31,10 +31,10 @@ struct Item {
 };
 struct View { Head head; xo::XVector<Item> items; };
 } // namespace sdf
-XOFFSET_RECORD(sdf::Head, tick, seq)
-XOFFSET_RECORD(sdf::Item, hp, on, pos, name, marks)
-XOFFSET_RECORD(sdf::View, head, items)
-XOFFSET_REGISTER_SCHEMA_NAME(sdf::View, "test.shared_delta_format.view")
+XBUFFER_RECORD(sdf::Head, tick, seq)
+XBUFFER_RECORD(sdf::Item, hp, on, pos, name, marks)
+XBUFFER_RECORD(sdf::View, head, items)
+XBUFFER_REGISTER_SCHEMA_NAME(sdf::View, "test.shared_delta_format.view")
 
 namespace {
 [[noreturn]] void fail(const char* what) {
@@ -59,7 +59,7 @@ void same_bytes(std::string_view got, std::string_view want, const char* what) {
 struct Target {
     using tables = std::tuple<sdf::Head, sdf::Item>;
     template <unsigned K> static constexpr bool keyed = K == 1;
-    xo::XBuffer* buf;
+    xo::XUntypedBuffer* buf;
     std::map<std::uint32_t, std::int64_t> idx;
     sdf::View& view() { return buf->root<sdf::View>(); }
     template <unsigned K> std::int64_t find(std::uint32_t id) {
@@ -82,8 +82,8 @@ struct Target {
     template <unsigned K> void leave(std::uint32_t id, std::int64_t) { idx.erase(id); }
 };
 
-xo::XBuffer make() {
-    return xo::XBuffer::create<sdf::View>(4096, xo::XBuffer::maximum_capacity(std::size_t(1) << 20).with_growth(xo::XGrowPolicy::Automatic));
+xo::XUntypedBuffer make() {
+    return xo::XUntypedBuffer::create<sdf::View>(4096, xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 20).with_growth(xo::XGrowPolicy::Automatic));
 }
 
 void set(sdf::Item& it, std::uint32_t hp, bool on, std::int16_t pos, std::string_view name, std::initializer_list<std::uint16_t> marks) {
@@ -206,7 +206,7 @@ int main() {
     if (!xs::is_key(bytes(kKey, sizeof kKey)) || xs::is_key(bytes(kDelta, sizeof kDelta))) fail("is_key");
 
     // Receiver, both tiers.
-    xo::XReceiver<xo::XLink::from_server> rx(xo::XBuffer::maximum_capacity(std::size_t(1) << 20));
+    xo::XReceiver<xo::XLink::from_server> rx(xo::XUntypedBuffer::maximum_capacity(std::size_t(1) << 20));
     for (int tier = 0; tier < 2; ++tier) {
         auto view = make();
         Target t{&view, {}};

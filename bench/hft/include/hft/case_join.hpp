@@ -10,8 +10,8 @@
 // client cannot reuse the memory the server frees.
 //
 // Formats (server state -> bytes -> client state):
-//   xo             XBuffer -> save() -> load_unverified + unsafe_root (trusted link)
-//   xo_verified    XBuffer -> save_compact -> load_verified
+//   xo             XUntypedBuffer -> save() -> load_unverified + unsafe_root (trusted link)
+//   xo_verified    XUntypedBuffer -> save_compact -> load_verified
 //   cista          cista state -> serialize -> copy + deserialize mode::CAST (trusted)
 //   cista_checked  same, deserialize mode::DEEP_CHECK
 //   pool           pool -> array copy (pool.hpp) -> array copy + rebuild the order index
@@ -63,11 +63,11 @@ void apply_range(const Feed& feed, std::size_t from, std::size_t to, F&& apply) 
     for (std::size_t i = from; i < to; ++i) apply(u[i]);
 }
 
-// The in-place XOffset state: one XBuffer on each end.
+// The in-place XBuffer state: one XUntypedBuffer on each end.
 template <bool Verified>
 void join_xo(const Feed& feed, const std::vector<std::uint32_t>& books, Join& j) {
     std::string wire;
-    XBuffer server = XBuffer::create<State>(std::size_t(16) << 20, state_capacity());
+    XUntypedBuffer server = XUntypedBuffer::create<State>(std::size_t(16) << 20, state_capacity());
     {
         State* s = &server.root<State>();
         init_state(*s, feed.symbol, books);
@@ -81,8 +81,8 @@ void join_xo(const Feed& feed, const std::vector<std::uint32_t>& books, Join& j)
     }
     j.bytes = wire.size();
     j.ready.begin();
-    XBuffer client = Verified ? XBuffer::load_verified<State>(bytes_of(wire), state_capacity())
-                              : XBuffer::load_unverified(bytes_of(wire), state_capacity());
+    XUntypedBuffer client = Verified ? XUntypedBuffer::load_verified<State>(bytes_of(wire), state_capacity())
+                              : XUntypedBuffer::load_unverified(bytes_of(wire), state_capacity());
     State* c = Verified ? &client.root<State>() : &client.unsafe_root<State>();
     Applier<State> ap;
     ap.index(*c);

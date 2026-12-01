@@ -17,11 +17,11 @@
 #     --findings-dir OUT --needs-json OUT/needs.json \
 #     --expect gcc16-diff,gcc16-replay,libfuzzer-v2_wire,libfuzzer-wire_schemas,libfuzzer-schema_evolution,libfuzzer-delta_sync,libfuzzer-shared_delta,libfuzzer-schema_family ...
 #
-# --inject is the drill: builds with XOFFSET_FUZZ_INJECT_CRASH=ON, runs an
-# XOFFSET-INJECT input on v2_wire (one finding expected) and keeps the corpus
+# --inject is the drill: builds with XBUFFER_FUZZ_INJECT_CRASH=ON, runs an
+# XBUFFER-INJECT input on v2_wire (one finding expected) and keeps the corpus
 # out of the store.
 #
-# --backend fieldlist fuzzes the build clients use: C++20 with XOFFSET_RECORD
+# --backend fieldlist fuzzes the build clients use: C++20 with XBUFFER_RECORD
 # field lists instead of reflection (same compiler and sanitizers; targets
 # v2_wire and wire_schemas, schema evolution is server side). Its jobs are
 # libfuzzer-fieldlist-<target> under the needs key `libfuzzer-fieldlist`, its
@@ -117,7 +117,7 @@ if [ ! -x "$P2996_ROOT/bin/clang++" ]; then
 fi
 FUZZ_RT=$(find "$P2996_ROOT/lib/clang" -name libclang_rt.fuzzer.a | head -n 1)
 [ -n "$FUZZ_RT" ] || { echo "no libclang_rt.fuzzer.a under $P2996_ROOT" | tee "$OUT/toolchain.log"; exit 0; }
-BOOST_LIBS=$(grep -o 'external/boost/libs/[^|]*' cmake/XOffsetDependencyLock.cmake | sed 's#^external/boost/##; s#/include$##' | sort -u)
+BOOST_LIBS=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sed 's#^external/boost/##; s#/include$##' | sort -u)
 { git submodule update --init --force external/typelayout external/boost &&
   git -C external/boost submodule update --init --force $BOOST_LIBS; } > "$OUT/submodules.log" 2>&1 ||
   { echo "submodule checkout failed, see submodules.log"; exit 0; }
@@ -144,10 +144,10 @@ chmod +x build/xo-native
 BUILD=build/$JOB
 BUILD_TARGETS="test_v2_fuzz fuzz_v2_wire fuzz_wire_schemas fuzz_wire_schemas_seeds fuzz_delta_sync fuzz_delta_sync_replay fuzz_shared_delta fuzz_shared_delta_replay fuzz_schema_family fuzz_schema_family_seeds"
 [ "$BACKEND" = reflection ] && BUILD_TARGETS="$BUILD_TARGETS fuzz_schema_evolution fuzz_schema_evolution_seeds"
-{ "$CMAKE" -S . -B $BUILD -DCMAKE_BUILD_TYPE=Debug -DXOFFSET_CXX_STANDARD=$STD -DCMAKE_CXX_COMPILER="$P2996_ROOT/bin/clang++" \
+{ "$CMAKE" -S . -B $BUILD -DCMAKE_BUILD_TYPE=Debug -DXBUFFER_CXX_STANDARD=$STD -DCMAKE_CXX_COMPILER="$P2996_ROOT/bin/clang++" \
     "-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -ffile-prefix-map=$ROOT=/workspace" \
     -DCMAKE_BUILD_RPATH="$P2996_ROOT/lib/x86_64-unknown-linux-gnu" \
-    -DXOFFSET_BUILD_FUZZERS=ON -DXOFFSET_BUILD_EXAMPLES=OFF -DXOFFSET_BUILD_TOOLS=OFF -DXOFFSET_FUZZ_INJECT_CRASH=$INJECT &&
+    -DXBUFFER_BUILD_FUZZERS=ON -DXBUFFER_BUILD_EXAMPLES=OFF -DXBUFFER_BUILD_TOOLS=OFF -DXBUFFER_FUZZ_INJECT_CRASH=$INJECT &&
   "$CMAKE" --build $BUILD --parallel "$(nproc)" --target $BUILD_TARGETS; } > "$OUT/$JOB-build.log" 2>&1 ||
   { echo "libFuzzer build failed, see $JOB-build.log"; tail -n 20 "$OUT/$JOB-build.log"; exit 0; }
 BIN=$BUILD/bin/Debug
@@ -177,9 +177,9 @@ for T in $TARGETS; do
     if [ "$INJECT" = ON ] && [ "$T" = v2_wire ]; then
       # libFuzzer never saves an input file it is given directly, and fork
       # mode drops crashing initial-corpus inputs, so copy the drill input.
-      mkdir -p "$W/inject" && printf 'XOFFSET-INJECT' > "$W/inject/XOFFSET-INJECT"
-      build/xo-native $FUZZER $FUZZ_FLAGS "$W/inject/XOFFSET-INJECT" ||
-        cp "$W/inject/XOFFSET-INJECT" "$ARTS/$T-crash-$(sha1sum < "$W/inject/XOFFSET-INJECT" | cut -c1-40)"
+      mkdir -p "$W/inject" && printf 'XBUFFER-INJECT' > "$W/inject/XBUFFER-INJECT"
+      build/xo-native $FUZZER $FUZZ_FLAGS "$W/inject/XBUFFER-INJECT" ||
+        cp "$W/inject/XBUFFER-INJECT" "$ARTS/$T-crash-$(sha1sum < "$W/inject/XBUFFER-INJECT" | cut -c1-40)"
     fi
     # Fork mode also skips crashing initial-corpus inputs silently, so the
     # kept corpus and the seeds are replayed once in a single process first.

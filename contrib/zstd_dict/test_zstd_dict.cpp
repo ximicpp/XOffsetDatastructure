@@ -1,14 +1,14 @@
-// xoffset_zstd_dict unit test: dictionary file, lean frames, batches and
-// every refusal. Synthetic samples shaped like small XOffset wires (40-byte
-// 3.0 header, a record, a name), so it needs no XOffset build.
-#include "xoffset_zstd_dict.hpp"
+// xbuffer_zstd_dict unit test: dictionary file, lean frames, batches and
+// every refusal. Synthetic samples shaped like small XBuffer wires (40-byte
+// 3.0 header, a record, a name), so it needs no XBuffer build.
+#include "xbuffer_zstd_dict.hpp"
 
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
 
-namespace zd = xoffset_zstd_dict;
+namespace zd = xbuffer_zstd_dict;
 
 namespace {
 
@@ -155,7 +155,7 @@ int main() {
     expect(dec1.decode(frame, m0.size(), back), zd::Errc::ok, "exactly the cap");
     check(back == m0, "exactly the cap round trip");
     expect(enc1.encode(sample(1, kSchemaB), back), zd::Errc::binding_mismatch, "encoder refuses another schema");
-    expect(enc1.encode("plain bytes, not an XOffset wire, long enough to have 40 bytes", back), zd::Errc::binding_mismatch,
+    expect(enc1.encode("plain bytes, not an XBuffer wire, long enough to have 40 bytes", back), zd::Errc::binding_mismatch,
            "encoder refuses a non-wire");
     {
         std::string w = m0;

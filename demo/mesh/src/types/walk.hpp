@@ -137,7 +137,7 @@ std::string show_key(const T& k) {
     else return show_scalar(k);
 }
 
-// Compares an object (A, the XOffset side) with its model (B); the first
+// Compares an object (A, the XBuffer side) with its model (B); the first
 // difference ends the walk, as "Order.lines[2].qty: 3 != 4".
 struct Compare {
     std::string error;

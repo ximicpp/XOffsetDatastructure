@@ -6,12 +6,12 @@
 // Field lists, so every build (C++20 clients too) uses them.
 #pragma once
 
-#include "../../xoffsetdatastructure.hpp"
+#include "../../xbuffer.hpp"
 
 #include <cstdint>
 
 namespace fam {
-namespace xo = XOffsetDatastructure;
+namespace xo = xbuffer;
 enum class Class : std::uint8_t { none = 0, warrior = 1, mage = 2 };
 
 namespace v1 {
@@ -144,25 +144,25 @@ struct Player {
 } // namespace solo
 } // namespace fam
 
-XOFFSET_RECORD(fam::v1::Stats, atk, def, spare)
-XOFFSET_RECORD(fam::v1::Hero, id, level, name, skills, stats, spare)
-XOFFSET_RECORD(fam::v1::Player, uid, gold, gems, nick, heroes, buffs, runes, spare)
-XOFFSET_RECORD(fam::v2::Rune, id, kind, level)
-XOFFSET_RECORD(fam::v2::Stats, atk, def, crit, spare)
-XOFFSET_RECORD(fam::v2::Hero, id, level, name, skills, stats, star, awake, spare)
-XOFFSET_RECORD(fam::v2::Player, uid, gold, gems, nick, heroes, buffs, runes, vip, spare)
-XOFFSET_RECORD(fam::v3::Stats, atk, def, crit, dodge)
-XOFFSET_RECORD(fam::v3::Hero, id, level, name, skills, stats, star, awake, skin, cls, spare)
-XOFFSET_RECORD(fam::v3::Player, uid, gold, gems, nick, heroes, buffs, runes, vip, flags, guild)
-XOFFSET_RECORD(fam::v2b::Player, uid, gold, gems, nick, heroes, buffs, runes, season, spare)
-XOFFSET_RECORD(fam::solo::Player, uid, gold, gems, nick, heroes, buffs, runes, spare)
+XBUFFER_RECORD(fam::v1::Stats, atk, def, spare)
+XBUFFER_RECORD(fam::v1::Hero, id, level, name, skills, stats, spare)
+XBUFFER_RECORD(fam::v1::Player, uid, gold, gems, nick, heroes, buffs, runes, spare)
+XBUFFER_RECORD(fam::v2::Rune, id, kind, level)
+XBUFFER_RECORD(fam::v2::Stats, atk, def, crit, spare)
+XBUFFER_RECORD(fam::v2::Hero, id, level, name, skills, stats, star, awake, spare)
+XBUFFER_RECORD(fam::v2::Player, uid, gold, gems, nick, heroes, buffs, runes, vip, spare)
+XBUFFER_RECORD(fam::v3::Stats, atk, def, crit, dodge)
+XBUFFER_RECORD(fam::v3::Hero, id, level, name, skills, stats, star, awake, skin, cls, spare)
+XBUFFER_RECORD(fam::v3::Player, uid, gold, gems, nick, heroes, buffs, runes, vip, flags, guild)
+XBUFFER_RECORD(fam::v2b::Player, uid, gold, gems, nick, heroes, buffs, runes, season, spare)
+XBUFFER_RECORD(fam::solo::Player, uid, gold, gems, nick, heroes, buffs, runes, spare)
 
-XOFFSET_REGISTER_SCHEMA_NAME(fam::v1::Player, "test.family.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(fam::v2::Player, "test.family.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(fam::v3::Player, "test.family.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(fam::v2b::Player, "test.family.Player")
-XOFFSET_REGISTER_SCHEMA_NAME(fam::solo::Player, "test.family.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(fam::v1::Player, "test.family.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(fam::v2::Player, "test.family.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(fam::v3::Player, "test.family.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(fam::v2b::Player, "test.family.Player")
+XBUFFER_REGISTER_SCHEMA_NAME(fam::solo::Player, "test.family.Player")
 
-XOFFSET_SCHEMA_FAMILY(fam::v2::Player, fam::v1::Player)
-XOFFSET_SCHEMA_FAMILY(fam::v3::Player, fam::v2::Player)
-XOFFSET_SCHEMA_FAMILY(fam::v2b::Player, fam::v1::Player)
+XBUFFER_SCHEMA_FAMILY(fam::v2::Player, fam::v1::Player)
+XBUFFER_SCHEMA_FAMILY(fam::v3::Player, fam::v2::Player)
+XBUFFER_SCHEMA_FAMILY(fam::v2b::Player, fam::v1::Player)

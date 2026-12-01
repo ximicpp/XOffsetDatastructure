@@ -30,10 +30,10 @@ struct Root {
     xo::XVector<Named> list;
 };
 } // namespace cmp
-XOFFSET_RECORD_DERIVED(cmp::Pod, (), tag, value)
-XOFFSET_RECORD_DERIVED(cmp::Named, (), id, name, ids)
-XOFFSET_RECORD_DERIVED(cmp::Root, (), version, pod, pods, named, other, list)
-XOFFSET_REGISTER_SCHEMA_NAME(cmp::Root, "test.save_composed.root")
+XBUFFER_RECORD_DERIVED(cmp::Pod, (), tag, value)
+XBUFFER_RECORD_DERIVED(cmp::Named, (), id, name, ids)
+XBUFFER_RECORD_DERIVED(cmp::Root, (), version, pod, pods, named, other, list)
+XBUFFER_REGISTER_SCHEMA_NAME(cmp::Root, "test.save_composed.root")
 static_assert(xo::has_implicit_padding_v<cmp::Pod> && xo::has_implicit_padding_v<cmp::Named>);
 
 namespace {
@@ -145,10 +145,10 @@ void check(Buffer& draft, Buffer& a, Buffer& b, const std::string& where) {
     need(draft.copy_bytes() == draft_before, where + ": draft changed");
     need(a.copy_bytes() == a_before && b.copy_bytes() == b_before, where + ": a source changed");
 }
-using CmpBuffer = xo::TypedXBuffer<cmp::Root>;
+using CmpBuffer = xo::XBuffer<cmp::Root>;
 
 CmpBuffer make_cmp(std::uint32_t seed) {
-    auto b = CmpBuffer::create(4096, xo::XBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
+    auto b = CmpBuffer::create(4096, xo::XUntypedBuffer::maximum_capacity(1u << 22).with_growth(xo::XGrowPolicy::Automatic));
     auto& r = b.plain_root();
     r.version = seed;
     r.pod.tag = std::uint8_t(seed);
