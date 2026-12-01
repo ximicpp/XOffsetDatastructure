@@ -20,6 +20,7 @@
 # (Linux x86-64, GCC 16, C++26 reflection). This build must accept every reference wire
 # (--read) and write the same bytes (diff -r). Without --ref only the corpus is written.
 # Requires Bash, CMake/CTest 3.21+, Ninja, Python 3.10+ and the target toolchain and runner.
+# -j sets build parallelism and the default for CTest. CTEST_PARALLEL_LEVEL overrides only CTest.
 # Exit status: 0 when every step that ran passed.
 set -uo pipefail
 # Runs under macOS bash 3.2 too: no empty-array expansions under set -u.
@@ -97,8 +98,8 @@ fi
 BUILT=$STATUS
 if [[ $STATUS -eq 0 ]]; then
     step "CTest inventory" "$LOG/ctest-registered.json" ctest --test-dir "$BUILD" --show-only=json-v1
-    step ctest "$LOG/ctest.log" ctest --test-dir "$BUILD" --no-tests=error --output-on-failure \
-        --parallel "$JOBS" --timeout 1800 --output-junit "$LOG/ctest.xml"
+    step ctest "$LOG/ctest.log" env "CTEST_PARALLEL_LEVEL=${CTEST_PARALLEL_LEVEL-$JOBS}" \
+        ctest --test-dir "$BUILD" --no-tests=error --output-on-failure --timeout 1800 --output-junit "$LOG/ctest.xml"
     summary=$(grep -E 'tests passed|tests failed' "$LOG/ctest.log" | tail -1)
     [[ -n "$summary" ]] && rows+=("| ctest summary | $summary | |")
 fi
