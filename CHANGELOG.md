@@ -5,6 +5,8 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Fixed: with Android NDK r30, `save_compact` of a root whose compact size equals its `sizeof` warned
+  `'memset' will set 0 bytes` (failing `-Werror` builds); the dead branch is now `if constexpr`.
 - Renamed to XBuffer. The library was XOffsetDatastructure; from 2.0.0 every name follows the new
   one (`tools/rename/rename_to_xbuffer.py` did the rename, `tools/rename/README.md`):
 

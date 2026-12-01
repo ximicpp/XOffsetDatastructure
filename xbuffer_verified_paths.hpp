@@ -1074,7 +1074,7 @@ namespace detail {
         char* payload = out + sizeof(XWireHeader);
         DirectWriter<Plain> w{payload, root_bytes, limit - XWIRE_PAYLOAD_BEGIN, slack_div};
         std::memcpy(payload, static_cast<const void*>(&root), sizeof(T));
-        if (root_bytes != sizeof(T)) std::memset(payload + sizeof(T), 0, root_bytes - sizeof(T));
+        if constexpr (root_bytes != sizeof(T)) std::memset(payload + sizeof(T), 0, root_bytes - sizeof(T));
         compose_value(root, 0, w, set);
         if (w.overflow) return 0;
         write_compact_wire_header<T>(out, XWIRE_PAYLOAD_BEGIN + w.cursor);
