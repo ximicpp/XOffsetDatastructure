@@ -359,8 +359,11 @@
 #   tools/rename/rename_to_xbuffer.py (names only: namespace, headers, macros, paths). Accepted
 #   on the same machine code as the parent under GCC 16 and P2996 (asm_equal) and Ir 1.0000;
 #   keys, bytes, wires and results unchanged. The notes above keep the names of their date.
+# 2026-11-30 (2.0.0 documents): bench/xbuffer_runner.hpp, include/slg/login.hpp and README.md
+#   cite the relayout section of docs/USER_GUIDE.md, now 4.4 (was 4.7); comments and text only.
+#   No code, key, byte or result changed.
 aeb9201ff0ce7db65843bd8db664a95746cf19f113f9741bf29cde72c0f379fd  CMakeLists.txt
-827f983a53f16a90fe51a3aa2eedb0f592d8babc83bf7c260c4c6ced768ce564  README.md
+9c1fb8d1b92cf70bfc7678073d1138a43d58affe89fd7ff9d4828d6e14d10322  README.md
 ea141af841831b376028f48ab0d4c22e66ce2671f01d9e14c9f66814f5ebaa6e  adapters/cereal_format.hpp
 6441a0f51cf04424de67df98f6a3696b378f8ec3cd3d97c2bf5a6ec065db2768  adapters/flatbuffers_format.hpp
 677c3607ff9390c5a1b9d6a348da3dcd7aee4eef52740a35911d2ab041136ced  adapters/protobuf_format.hpp
@@ -372,11 +375,11 @@ f4c7fcf5054497cfcc0da11ac2f9196ffd0dcd742257e45e24ccac278c6e784e  bench/cista_ru
 e21d9f6bc3544d8256ee1f38584c5a24828e2c6d7f59489b44cd2d34a4889c7a  bench/slg_bench.cpp
 8cd3f7c2ccc22b473427435f0c0734698129c8fba144b27368f4487517037356  bench/small_msg_probe.cpp
 9a41bfc96c1719885de7db503310a4d68dedfc091fe8bed4bb76e07ed010690d  bench/std_runner.hpp
-3bbe658203fb7a357a4c0045463c08fbab8b705b8ff32113c2a4becc4f0c59db  bench/xbuffer_runner.hpp
+9c459a84ce7042ec616a9728fe21267faea740bf27de356e8f1bc4c8d1fda6f3  bench/xbuffer_runner.hpp
 12cab27be9331a4a09ae66f444cf5852dd81e363df562748a4ea854932e35e44  include/slg/cista_free.hpp
 f901dd6b3534240a5038157eaf601d756c07557bcd7fad74b80f8615513b6ab8  include/slg/flat_held_index.hpp
 4117412242bf96f12d5f8f0033c0273fe0312c2367ecc67336f388d3f63cc7ba  include/slg/generic.hpp
-2f1fb9cbb5716c37f713c4b79a487b411680599061c397750f74e16c0a3d4def  include/slg/login.hpp
+ec8966421d498e312c94c885f1fdda7c47c9219ade72da149b6b0acad9ef9447  include/slg/login.hpp
 5b1802ebab732de20e7ef3732c386fa678d199bcc8c671c833d2d431b825a0ae  include/slg/model_cista.hpp
 bf19c395e9213f6ae239b6a049de2ffec69daef36524050d14565680c5fe26c3  include/slg/model_std.hpp
 a3e5bdd07fb7be488d6f1adb884e9e3ac903aaf6275f012ec47fba8e9eef68ed  include/slg/model_xbuffer.hpp
