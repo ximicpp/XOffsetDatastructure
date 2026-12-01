@@ -4217,9 +4217,12 @@ namespace xbuffer {
             }
 
             // Admit selects the trust tier admit (apply_incremental_admit,
-            // apply_key<T, true>); false is apply_delta_verified<T>.
-            template <typename T, bool Admit = false>
-            static vstatus apply(XUntypedBuffer& xbuf, std::span<const std::byte> data, XDeltaCursor& cursor) {
+            // apply_key<T, true>); false is apply_delta_verified<T>. `fresh`:
+            // an XReceiver's capacity (empty for apply_delta_verified<T>), for
+            // a key delta into a buffer without storage.
+            template <typename T, bool Admit = false, typename... Fresh>
+            static vstatus apply(XUntypedBuffer& xbuf, std::span<const std::byte> data, XDeltaCursor& cursor,
+                                 const Fresh&... fresh) {
                 static_assert(::xbuffer::detail::explain_wire_admission<std::remove_cvref_t<T>>(),
                               "apply_delta_verified<T>() requires an admitted fixed-schema wire type.");
                 if constexpr (Admit) {
@@ -4230,7 +4233,34 @@ namespace xbuffer {
                             return vok();
                     }
                 }
+                return apply_general<T, Admit>(xbuf, data, cursor, fresh...);
+            }
+            // An XReceiver's apply: a buffer that has storage keeps its own
+            // limit; one without storage takes apply_into_empty.
+            template <typename T, bool Admit>
+            XBUFFER_DETAIL_NOINLINE static vstatus apply_general(XUntypedBuffer& xbuf, std::span<const std::byte> data,
+                                                                 XDeltaCursor& cursor,
+                                                                 const XUntypedBuffer::MaximumCapacity& fresh) {
+                if (static_cast<XBufferCore&>(xbuf).data() == nullptr) [[unlikely]]
+                    return apply_into_empty<T, Admit>(xbuf, data, cursor, fresh);
                 return apply_general<T, Admit>(xbuf, data, cursor);
+            }
+            // A receiver's delta into a buffer without storage (default
+            // constructed or moved from): storage with the receiver's
+            // MaximumCapacity, as the receiver's load gives, then the existing
+            // path (a key delta above the limit: capacity_exceeded before
+            // anything is written). On failure the buffer is without storage
+            // again.
+            template <typename T, bool Admit>
+            XBUFFER_DETAIL_COLD static vstatus apply_into_empty(XUntypedBuffer& xbuf, std::span<const std::byte> data,
+                                                                XDeltaCursor& cursor,
+                                                                const XUntypedBuffer::MaximumCapacity& fresh) {
+                XBufferCore& core = xbuf;
+                XBUFFER_VTRY(core.create_receiver_storage(XWIRE_PAYLOAD_BEGIN, fresh));
+                XBUFFER_ROLLBACK_BEGIN
+                    XBUFFER_VTRY(apply_general<T, Admit>(xbuf, data, cursor));
+                XBUFFER_ROLLBACK_END(core.drop_receiver_storage())
+                return vok();
             }
             template <typename T, bool Admit>
             XBUFFER_DETAIL_NOINLINE static vstatus apply_general(XUntypedBuffer& xbuf, std::span<const std::byte> data,

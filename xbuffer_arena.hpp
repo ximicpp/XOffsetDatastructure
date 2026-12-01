@@ -2446,6 +2446,13 @@ namespace xbuffer {
 
         detail::vstatus init_fresh(size_type size, size_type max_reserved, const XBufferPool& pool = {},
                                    XStorage request = XStorage::Auto, size_type reserve = 0) {
+            return init_fresh_body(size, max_reserved, pool, request, reserve);
+        }
+        // init_fresh's body, inline in create_receiver_storage too (a caller
+        // of init_fresh there would change how the other paths inline it).
+        XBUFFER_DETAIL_INLINE detail::vstatus init_fresh_body(size_type size, size_type max_reserved,
+                                                              const XBufferPool& pool, XStorage request,
+                                                              size_type reserve) {
             if (size > MAX_PAYLOAD || max_reserved > MAX_PAYLOAD)
                 XBUFFER_VFAIL(XBadAlloc, XErrc::capacity_exceeded, detail::payload_limit_message);
             size = std::max(size, min_payload_size());
@@ -2726,6 +2733,23 @@ namespace xbuffer {
             return detail::vok();
         }
 
+    protected:
+        // XReceiver::reload and a key delta in XReceiver::apply_delta into a
+        // buffer without storage (default constructed or moved from): storage
+        // with the receiver's MaximumCapacity (limit, growth policy, pool,
+        // storage kind), as the receiver's load gives, for `size` bytes of
+        // content (the existing reload or delta path grows it as needed);
+        // above the limit, capacity_exceeded and still no storage.
+        XBUFFER_DETAIL_COLD detail::vstatus create_receiver_storage(size_type size, const MaximumCapacity& cap) {
+            if (size > cap.value) XBUFFER_VFAIL(XBadAlloc, XErrc::capacity_exceeded, detail::arena_failure_message);
+            packed_.growth_policy = cap.growth;
+            return init_fresh_body(std::max(size, min_payload_size()), cap.value, cap.pool, cap.storage, cap.reserve);
+        }
+        // The same buffer after the reload or delta failed: without storage
+        // again, as before it.
+        XBUFFER_DETAIL_COLD void drop_receiver_storage() noexcept { *this = XBufferCore(); }
+
+    private:
         // Cold half of ensure_storage, out of line so the inlined reinit
         // admission stays small.
         XBUFFER_DETAIL_NOINLINE detail::vstatus create_storage(size_type size) {

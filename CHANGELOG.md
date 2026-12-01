@@ -62,6 +62,13 @@ of this file and in the pull requests.
   older generations and the freeze tool, fixed-size messages (now in `docs/FIXED_MESSAGE.md`), JSON
   diagnostics, storage tuning, `XWireEmission::zero_runs` and the composing `save_compact_into`. The
   low-level interface (section 11) carries no promise. The documents use the public form throughout.
+- Changed behavior: `XReceiver::reload` and a key delta in `XReceiver::apply_delta` into a buffer
+  without storage (default constructed or moved from) give it storage as the receiver's `load` would,
+  from the receiver's `MaximumCapacity` (limit, growth policy, pool, storage kind). Before, such a
+  buffer got the default limit (64 MiB) whatever the receiver's was, so a wire or key delta above the
+  receiver's limit was accepted there; it is now refused with `capacity_exceeded`, and the buffer
+  stays without storage. A buffer that has storage keeps its own limit, as before, and the low-level
+  `reload_verified<T>` and `apply_delta_verified<T>` are unchanged.
 - iOS: `cmake/toolchains/ios-simulator.cmake` and `ios-device.cmake` default to deployment target
   15.0 (was 14.0), and the documented iOS minimum is iOS 15. The libc++ of the iOS SDK of Xcode 27.2
   raises `#warning "The selected platform is no longer supported by libc++"` in every translation unit
