@@ -1,3 +1,7 @@
+# The tests' independent compaction oracle (XCompactor) lives in tests/support;
+# it is not part of the library since 2.0.0.
+include_directories(${PROJECT_SOURCE_DIR}/tests/support)
+
 # Tests that ask P2996 reflection or TypeLayout themselves (std::meta in the
 # test, TypeLayout signatures, member counts or safety levels, zero-boilerplate
 # records), or whose records all need it (user constructors with custom
@@ -102,6 +106,7 @@ set(BASIC_TESTS
     test_compaction
     test_modify
     test_xbuffer_api
+    test_public_surface
 )
 
 foreach(test_name ${BASIC_TESTS})
@@ -126,7 +131,6 @@ set(REFLECTION_TESTS
     test_enum_support
     test_xstring_direct_assign
     test_string_append
-    test_xhandle
     test_schema_envelope
     test_fixed_layout_containers
     test_error_paths
@@ -488,7 +492,7 @@ set(NO_EXCEPTIONS_TESTS
     test_type_signatures
     test_v2_fuzz
     test_wire_populate
-    test_xhandle
+    test_public_surface
     test_xstring_direct_assign
     test_schema_handshake
     test_xspare

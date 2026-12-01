@@ -22,7 +22,7 @@ def cmake_path(path):
 
 # The main header's parts (it includes them in this order).
 PARTS = ("xbuffer_arena.hpp", "xbuffer_containers.hpp", "xbuffer_wire.hpp", "xbuffer_schema_hash.hpp",
-         "xbuffer_buffer.hpp", "xbuffer_compactor.hpp", "xbuffer_registration.hpp")
+         "xbuffer_buffer.hpp", "xbuffer_registration.hpp")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

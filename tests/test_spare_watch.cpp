@@ -117,7 +117,7 @@ void received_same(Buffer& b, const std::string& wire, const std::string& where)
 // `expected`.
 void check_entries(Buffer& b, const std::string& expected, const std::string& where) {
     need(b.save_verified() == expected, where + ": save_verified");
-    need(b.XUntypedBuffer::save_verified<sw::Root>() == expected, where + ": XUntypedBuffer::save_verified");
+    need(b.raw().save_verified<sw::Root>() == expected, where + ": XUntypedBuffer::save_verified");
     std::string out;
     b.save_verified_into(out);
     need(out == expected, where + ": save_verified_into (empty output)");
@@ -137,7 +137,7 @@ void check_entries(Buffer& b, const std::string& expected, const std::string& wh
 // The free bytes alone keep the image, the watched spare turns it compact.
 void expect_spare_compact(Buffer& b, const std::string& where) {
     need(!free_bytes_prefer_compact(b), where + ": the free bytes alone already prefer compact");
-    need(b.spare_watched(), where + ": no head registered");
+    need(b.raw().spare_watched(), where + ": no head registered");
     const auto compact = b.save_compact();
     const auto h = header_of(compact);
     need(h.extent_count == 0 && h.free_dir == 0 && h.free_bytes == 0 && compact.size() == h.used_bytes,
@@ -174,7 +174,7 @@ void check_shrink_paths() {
         expect_image(b, "grown, before the shrink");
         auto& v = b.plain_root().values;
         while (v.size() > 257) v.pop_back();
-        need(!b.spare_watched(), "pop_back: registered above a quarter");
+        need(!b.raw().spare_watched(), "pop_back: registered above a quarter");
         v.pop_back();
         expect_spare_compact(b, "pop_back");
     }
@@ -281,7 +281,7 @@ void check_kept_image() {
             for (std::uint64_t i = 0; i < 1024; ++i) v.push_back(i * 3 + 1);
             expect_image(b, "clear and refill, frame " + std::to_string(frame));
             need(b.save_verified() == before, "clear and refill: bytes changed");
-            need(!b.spare_watched(), "clear and refill: the entry survived the refill");
+            need(!b.raw().spare_watched(), "clear and refill: the entry survived the refill");
         }
     }
     {   // Oscillation around half of the capacity never crosses a quarter.
@@ -291,7 +291,7 @@ void check_kept_image() {
         for (int round = 0; round < 20; ++round) {
             while (v.size() > 480) v.pop_back();
             while (v.size() < 560) v.push_back(7);
-            need(!b.spare_watched(), "oscillation: registered");
+            need(!b.raw().spare_watched(), "oscillation: registered");
         }
         while (v.size() > 513) v.pop_back();
         expect_image(b, "oscillation around half");
@@ -301,24 +301,24 @@ void check_kept_image() {
         grow_values(b);
         auto& v = b.plain_root().values;
         v.resize(10);
-        need(b.spare_watched(), "refill: not registered");
+        need(b.raw().spare_watched(), "refill: not registered");
         for (std::uint64_t i = 0; i < 600; ++i) v.push_back(i);
         expect_image(b, "refilled above half");
-        need(!b.spare_watched(), "refill: the entry survived the send");
+        need(!b.raw().spare_watched(), "refill: the entry survived the send");
     }
     {   // Below 1 KiB of capacity nothing registers.
         auto b = fresh();
         grow_values(b, 100);
         need(b.plain_root().values.capacity() * 8 >= 1024, "small capacity: fixture");
         b.plain_root().values.resize(5);
-        need(b.spare_watched(), "1 KiB of capacity: not registered");
+        need(b.raw().spare_watched(), "1 KiB of capacity: not registered");
     }
     {
         auto b = fresh();
         grow_values(b, 60);
         need(b.plain_root().values.capacity() * 8 < 1024, "small capacity: fixture");
         b.plain_root().values.resize(5);
-        need(!b.spare_watched(), "small capacity: registered");
+        need(!b.raw().spare_watched(), "small capacity: registered");
         expect_image(b, "small capacity");
     }
 }
@@ -327,7 +327,7 @@ Buffer shrunk() {
     auto b = fresh();
     grow_values(b);
     b.plain_root().values.resize(64);
-    need(b.spare_watched(), "fixture: not registered");
+    need(b.raw().spare_watched(), "fixture: not registered");
     return b;
 }
 
@@ -375,10 +375,10 @@ void check_follows_content() {
         auto a = shrunk();
         const auto image = a.save_verified(kRuns);
         auto other = shrunk();
-        other.reload_verified(image);
+        other.raw().reload_verified<sw::Root>(image);
         expect_image(other, "reload of an image with spare");
-        need(!other.spare_watched(), "reload: the watch survived");
-        a.reload_verified(image);
+        need(!other.raw().spare_watched(), "reload: the watch survived");
+        a.raw().reload_verified<sw::Root>(image);
         expect_image(a, "reload of its own image");
     }
     {
@@ -387,7 +387,7 @@ void check_follows_content() {
         a.plain_root().id = 5;
         grow_values(a, 16);
         expect_image(a, "reset");
-        need(!a.spare_watched(), "reset: the watch survived");
+        need(!a.raw().spare_watched(), "reset: the watch survived");
     }
 }
 
@@ -400,7 +400,7 @@ void check_stale_entries() {
         r.emplace_back().id = 2;
         for (std::uint64_t i = 0; i < 1024; ++i) r[1].data.push_back(i);
         r[1].data.resize(100);
-        need(b.spare_watched(), "outer move: not registered");
+        need(b.raw().spare_watched(), "outer move: not registered");
         for (std::uint64_t i = 3; i < 40; ++i) r.emplace_back().id = i;   // relocates the heads
         const auto wire = b.save_verified();
         received_same(b, wire, "head moved by its outer vector");
@@ -412,7 +412,7 @@ void check_stale_entries() {
         for (std::uint64_t i = 0; i < 3; ++i) root.records.emplace_back().id = i;
         for (std::uint64_t i = 0; i < 1024; ++i) root.records[2].data.push_back(i);
         root.records[2].data.resize(10);
-        need(b.spare_watched(), "destroyed: not registered");
+        need(b.raw().spare_watched(), "destroyed: not registered");
         root.records.pop_back();
         auto wire = b.save_verified();
         received_same(b, wire, "registered element destroyed");
@@ -436,11 +436,11 @@ void check_stale_entries() {
                 root.records[i].data.resize(16);
             }
         }
-        need(b.spare_watched(), "slots: not registered");
+        need(b.raw().spare_watched(), "slots: not registered");
         expect_spare_compact(b, "more heads than slots");
         int compacts = 0, images = 0, by_spare = 0;
         for (int step = 1; step <= 800; ++step) {
-            if (step % 40 == 0) b.reload_verified(b.save_compact());
+            if (step % 40 == 0) b.raw().reload_verified<sw::Root>(b.save_compact());
             auto& root = b.plain_root();
             switch (rng() % 8) {
             case 0: root.values.push_back(rng()); break;

@@ -54,9 +54,9 @@ int main() {
 
     // Client: its copy, the cursor that says which state the copy holds, and
     // the receiver for data from the server.
-    XUntypedBuffer held(4096, XUntypedBuffer::maximum_capacity(1 << 20));
+    auto held = XBuffer<View>::create(4096, maximum_capacity(1 << 20));
     XDeltaCursor cursor;
-    XReceiver<XLink::from_server> rx(XUntypedBuffer::maximum_capacity(1 << 20));
+    XReceiver<XLink::from_server> rx(maximum_capacity(1 << 20));
 
     std::string delta;
     for (int tick = 1; tick <= 6; ++tick) {
@@ -86,12 +86,12 @@ int main() {
         }
 
         // Client: apply; on rejection ask for a key delta.
-        const XStatus r = rx.apply_delta<View>(held, delta, cursor);
+        const XStatus r = rx.apply_delta(held, delta, cursor);
         if (!r) {
             std::printf("tick %d: delta rejected (%s); asking for a key delta\n", tick, r.error().message.c_str());
             client_base.reset();  // server: the next delta for this client is a key delta
             world.save_delta_into(delta, client_base);
-            if (!rx.apply_delta<View>(held, delta, cursor)) return 1;
+            if (!rx.apply_delta(held, delta, cursor)) return 1;
             std::printf("tick %d: key delta of %zu bytes applied\n", tick, delta.size());
             continue;
         }
@@ -100,12 +100,14 @@ int main() {
     }
 
     // The client's copy is the server's, read in place.
-    const View& seen = held.root<View>();
     const auto v = world.root();
-    const bool same = seen.tick == v.tick() && seen.units.size() == v.units().size() &&
-                      seen.units[5].hp == v.units()[5].hp();
-    std::printf("client holds tick %llu, %zu units, unit 5 hp %d: %s\n",
-                static_cast<unsigned long long>(seen.tick), std::size_t(seen.units.size()), seen.units[5].hp,
-                same ? "same as the server" : "DIFFERENT");
+    const bool same = held.read([&](const View& seen) {
+        const bool equal = seen.tick == v.tick() && seen.units.size() == v.units().size() &&
+                           seen.units[5].hp == v.units()[5].hp();
+        std::printf("client holds tick %llu, %zu units, unit 5 hp %d: %s\n",
+                    static_cast<unsigned long long>(seen.tick), std::size_t(seen.units.size()), seen.units[5].hp,
+                    equal ? "same as the server" : "DIFFERENT");
+        return equal;
+    });
     return same ? 0 : 1;
 }

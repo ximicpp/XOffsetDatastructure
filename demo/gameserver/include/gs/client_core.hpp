@@ -279,7 +279,7 @@ public:
 protected:
     ClientSession(ClientCounters& counters, ClientOptions options)
         : counters_(&counters), options_(std::move(options)) {
-        auto city = XBuffer<game::City>::try_create(512, XUntypedBuffer::maximum_capacity(kCityLimit));
+        auto city = XBuffer<game::City>::try_create(512, maximum_capacity(kCityLimit));
         if (!city) status_ = XStatus(city.error());
         else city_.emplace(std::move(*city));
     }
@@ -289,7 +289,7 @@ protected:
 
     XStatus status_;
     ClientOptions options_;
-    XReceiver<XLink::from_server> rx_{XUntypedBuffer::maximum_capacity(kPlayerLimit)};
+    XReceiver<XLink::from_server> rx_{maximum_capacity(kPlayerLimit)};
     std::optional<XBuffer<game::City>> city_;
     XDeltaCursor player_cursor_, city_cursor_;
 
@@ -514,7 +514,7 @@ class ClientCore final : public ClientSession {
 public:
     explicit ClientCore(ClientCounters& counters, ClientOptions options = {})
         : ClientSession(counters, std::move(options)) {
-        auto p = XBuffer<PlayerT>::try_create(1024, XUntypedBuffer::maximum_capacity(kPlayerLimit));
+        auto p = XBuffer<PlayerT>::try_create(1024, maximum_capacity(kPlayerLimit));
         if (!p) status_ = XStatus(p.error());
         else player_.emplace(std::move(*p));
     }
@@ -565,7 +565,7 @@ private:
 class CommandWriter {
 public:
     CommandWriter() {
-        auto b = XBuffer<game::Command>::try_create(256, XUntypedBuffer::maximum_capacity(kCommandLimit));
+        auto b = XBuffer<game::Command>::try_create(256, maximum_capacity(kCommandLimit));
         if (b) buf_.emplace(std::move(*b));
     }
     bool ok() const { return buf_.has_value(); }

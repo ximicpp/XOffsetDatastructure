@@ -36,6 +36,8 @@ std::string payload_of(const xo::XUntypedBuffer& b) {
     const auto* sm = b.arena();
     return std::string(static_cast<const char*>(b.get_address()), static_cast<std::size_t>(sm->used_end));
 }
+// The typed buffers of these tests reach the payload through raw().
+template <class T> std::string payload_of(const xo::XBuffer<T>& b) { return payload_of(b.raw()); }
 
 // Runs fn with deltas on this thread forced through the general path or not.
 template <class Fn>
@@ -211,10 +213,10 @@ void stream(std::uint64_t seed, int steps) {
     auto base_a = std::make_unique<xo::XDeltaBaseline>(xo::XDeltaRecord::touches, stream_id);
     auto base_b = std::make_unique<xo::XDeltaBaseline>(xo::XDeltaRecord::touches, stream_id);
     xo::XDeltaBaseline copy_a(stream_id + 2), copy_b(stream_id + 2);
-    Buffer rep_a(4096, cap), rep_b(4096, cap);
+    Buffer rep_a{xo::XUntypedBuffer(4096, cap)}, rep_b{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor cur_a, cur_b;
     xo::XDeltaBaseline relay_a(xo::XDeltaRecord::touches, stream_id + 4), relay_b(xo::XDeltaRecord::touches, stream_id + 4);
-    Buffer down_a(4096, cap), down_b(4096, cap);
+    Buffer down_a{xo::XUntypedBuffer(4096, cap)}, down_b{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor down_cur_a, down_cur_b;
     for (int step = 0; step < steps; ++step, ++totals.steps) {
         const std::string where = "seed " + std::to_string(seed) + " step " + std::to_string(step);
@@ -302,7 +304,7 @@ void fixed_cases() {
         it.name = random_text(rng, 30);
     }
     xo::XDeltaBaseline base(xo::XDeltaRecord::touches, 77);
-    Buffer rep(4096, cap);
+    Buffer rep{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor cur;
     std::string d;
     auto st = src.save_delta_into(d, base);
@@ -321,7 +323,7 @@ void fixed_cases() {
     // A recorded failure drops the short path's token: the string overload
     // refuses (an empty delta, or XException) like the span overload, and
     // after clear_error() the buffer pairs again.
-    src.record_error(xo::XErrc::out_of_storage);
+    src.raw().record_error(xo::XErrc::out_of_storage);
     src.touch_set(r.epoch, r.epoch + 1);
     bool refused = false;
 #if XBUFFER_NO_EXCEPTIONS
@@ -366,7 +368,7 @@ void fixed_cases() {
     // frame but for the header (its stream differs).
     {
         auto twin = src.clone();
-        Buffer twin_rep(4096, cap);
+        Buffer twin_rep{xo::XUntypedBuffer(4096, cap)};
         xo::XDeltaBaseline twin_base(xo::XDeltaRecord::touches, 99);
         xo::XDeltaCursor twin_cur;
         std::string td;
@@ -380,11 +382,11 @@ void fixed_cases() {
                  bool(apply(true, twin_rep, on_path(true, [&] { return twin.save_delta(twin_base); }), twin_cur)),
              "fixed: title");
         const char* text = r.title.c_str();
-        const auto at = std::size_t(text - static_cast<const char*>(src.get_address()));
+        const auto at = std::size_t(text - static_cast<const char*>(src.raw().get_address()));
         const std::size_t block = (at + 63) / 64 * 64;  // a block inside the text
         for (std::size_t n : {std::size_t(57), std::size_t(56), std::size_t(55)}) {
             for (auto* b : {&src, &twin}) {
-                char* base_at = const_cast<char*>(static_cast<const char*>(b->get_address())) + block;
+                char* base_at = const_cast<char*>(static_cast<const char*>(b->raw().get_address())) + block;
                 for (std::size_t k = 7; k < 7 + n; ++k) base_at[k] = char('a' + (k + n) % 26);
                 b->touch(base_at + 7, n);
             }
@@ -420,7 +422,7 @@ void crafted_cases() {
     std::mt19937_64 rng(9);
     fill(src.plain_root(), rng);
     xo::XDeltaBaseline base(xo::XDeltaRecord::touches, 1234);
-    Buffer rep(4096, cap);
+    Buffer rep{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor cur;
     need(bool(apply(false, rep, src.save_delta(base), cur)), "crafted: key delta");
     const std::size_t used = payload_of(rep).size();

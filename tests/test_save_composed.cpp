@@ -82,9 +82,9 @@ void check(Buffer& draft, Buffer& a, Buffer& b, const std::string& where) {
     // Nothing here, save_verified (used by the references) included, may
     // change any of the three buffers.
     (void)draft.save_verified(); (void)a.save_verified(); (void)b.save_verified();
-    const auto draft_before = draft.copy_bytes();
-    const auto a_before = a.copy_bytes();
-    const auto b_before = b.copy_bytes();
+    const auto draft_before = draft.raw().copy_bytes();
+    const auto a_before = a.raw().copy_bytes();
+    const auto b_before = b.raw().copy_bytes();
     auto& d = draft.plain_root();
     for (const auto options : {kTight, xo::XCompactOptions{}}) {
         const std::string w = where + (options.slack_div ? " (slack)" : " (tight)");
@@ -142,8 +142,8 @@ void check(Buffer& draft, Buffer& a, Buffer& b, const std::string& where) {
     if (!d.items.empty())
         rejected([&](std::string& o) { draft.save_compact_into(o, kTight, xo::xassign(d.items[0].name, b.plain_root().title)); },
                  "target inside a container");
-    need(draft.copy_bytes() == draft_before, where + ": draft changed");
-    need(a.copy_bytes() == a_before && b.copy_bytes() == b_before, where + ": a source changed");
+    need(draft.raw().copy_bytes() == draft_before, where + ": draft changed");
+    need(a.raw().copy_bytes() == a_before && b.raw().copy_bytes() == b_before, where + ": a source changed");
 }
 using CmpBuffer = xo::XBuffer<cmp::Root>;
 
@@ -181,7 +181,7 @@ void padded_targets() {
     std::memset(static_cast<void*>(&pod), 0x5A, sizeof pod);
     pod.tag = 9;
     pod.value = 99;
-    const auto draft_before = draft.copy_bytes();
+    const auto draft_before = draft.raw().copy_bytes();
     for (const auto options : {kTight, xo::XCompactOptions{}}) {
         auto clone = *typed_load<cmp::Root>(draft.save_verified());
         auto& c = clone.plain_root();
@@ -218,7 +218,7 @@ void padded_targets() {
         zero_padding(offsetof(cmp::Root, named), xo::detail::padding_ranges<cmp::Named>);
         zero_padding(offsetof(cmp::Root, other), xo::detail::padding_ranges<cmp::Named>);
     }
-    need(draft.copy_bytes() == draft_before, "padded targets: draft changed");
+    need(draft.raw().copy_bytes() == draft_before, "padded targets: draft changed");
 }
 
 // Heap strings are copied in 8-byte words: the source block of a string

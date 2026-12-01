@@ -5,7 +5,6 @@ set(XBUFFER_FULL_OWN_HEADERS
     xbuffer_wire.hpp
     xbuffer_schema_hash.hpp
     xbuffer_buffer.hpp
-    xbuffer_compactor.hpp
     xbuffer_registration.hpp
     xbuffer_schema_family.hpp
     xbuffer_admission.hpp

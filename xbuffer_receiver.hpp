@@ -237,11 +237,12 @@ public:
 
     /// `cap` bounds what load() may reserve for one wire. reload() is bounded
     /// by the destination buffer's own maximum capacity.
-    explicit XReceiver(XUntypedBuffer::MaximumCapacity cap) noexcept : cap_(cap) {}
+    explicit XReceiver(MaximumCapacity cap) noexcept : cap_(cap) {}
 
-    XUntypedBuffer::MaximumCapacity maximum_capacity() const noexcept { return cap_; }
+    MaximumCapacity maximum_capacity() const noexcept { return cap_; }
 
-    /// Loads `wire` into `dst`, reusing its mapping, like reload_verified<T>:
+    /// Loads `wire` into `dst`, reusing its mapping (low level: an
+    /// XUntypedBuffer with the root type given, like reload_verified<T>):
     /// on success dst holds the sender's payload with typed root access; on
     /// failure dst is left empty without typed root access. Every reference
     /// into dst's previous content is invalidated. No host allocation per
@@ -264,18 +265,31 @@ public:
     /// The same for a typed buffer: rx.reload(buffer, wire), rx.reload<XCheck::full>(buffer, wire).
     template <XCheck C = default_mutable_check<L>, typename T>
     [[nodiscard]] XStatus reload(XBuffer<T>& dst, std::span<const std::byte> wire) {
-        return reload<T, C>(static_cast<XUntypedBuffer&>(dst), wire);
+        return reload<T, C>(dst.raw(), wire);
     }
 
     template <XCheck C = default_mutable_check<L>, typename T>
     [[nodiscard]] XStatus reload(XBuffer<T>& dst, const std::string& wire) {
-        return reload<T, C>(static_cast<XUntypedBuffer&>(dst), detail::as_wire(wire));
+        return reload<T, C>(dst.raw(), detail::as_wire(wire));
     }
 
-    /// A new buffer holding `wire` (at most maximum_capacity()), like
-    /// load_verified<T>. Maps fresh memory every call: use reload() on a hot path.
+    /// A new buffer holding `wire` (at most maximum_capacity()), with the
+    /// check C. Maps fresh memory every call: use reload() on a hot path.
     template <typename T, XCheck C = default_mutable_check<L>>
-    [[nodiscard]] XResult<XUntypedBuffer> load(std::span<const std::byte> wire) {
+    [[nodiscard]] XResult<XBuffer<T>> load(std::span<const std::byte> wire) {
+        auto loaded = load_untyped<T, C>(wire);
+        if (!loaded) return loaded.error();
+        return XResult<XBuffer<T>>(XBuffer<T>(std::move(*loaded)));
+    }
+
+    template <typename T, XCheck C = default_mutable_check<L>>
+    [[nodiscard]] XResult<XBuffer<T>> load(const std::string& wire) {
+        return load<T, C>(detail::as_wire(wire));
+    }
+
+    /// load() as a low-level XUntypedBuffer (like load_verified<T>).
+    template <typename T, XCheck C = default_mutable_check<L>>
+    [[nodiscard]] XResult<XUntypedBuffer> load_untyped(std::span<const std::byte> wire) {
         check_mutable<C>();
         if constexpr (C == XCheck::full || detail::force_full_check) {
             return XUntypedBuffer::try_load_verified<T>(wire, cap_);
@@ -287,21 +301,8 @@ public:
     }
 
     template <typename T, XCheck C = default_mutable_check<L>>
-    [[nodiscard]] XResult<XUntypedBuffer> load(const std::string& wire) {
-        return load<T, C>(detail::as_wire(wire));
-    }
-
-    /// load() as a XBuffer<T>.
-    template <typename T, XCheck C = default_mutable_check<L>>
-    [[nodiscard]] XResult<XBuffer<T>> load_typed(std::span<const std::byte> wire) {
-        auto loaded = load<T, C>(wire);
-        if (!loaded) return loaded.error();
-        return XResult<XBuffer<T>>(XBuffer<T>(std::move(*loaded)));
-    }
-
-    template <typename T, XCheck C = default_mutable_check<L>>
-    [[nodiscard]] XResult<XBuffer<T>> load_typed(const std::string& wire) {
-        return load_typed<T, C>(detail::as_wire(wire));
+    [[nodiscard]] XResult<XUntypedBuffer> load_untyped(const std::string& wire) {
+        return load_untyped<T, C>(detail::as_wire(wire));
     }
 
     /// Applies `delta` to `dst`, the replica `cursor` follows, like
@@ -333,12 +334,12 @@ public:
     /// The same for a typed buffer: rx.apply_delta(buffer, delta, cursor).
     template <XCheck C = default_mutable_check<L>, typename T>
     [[nodiscard]] XStatus apply_delta(XBuffer<T>& dst, std::span<const std::byte> delta, XDeltaCursor& cursor) {
-        return apply_delta<T, C>(static_cast<XUntypedBuffer&>(dst), delta, cursor);
+        return apply_delta<T, C>(dst.raw(), delta, cursor);
     }
 
     template <XCheck C = default_mutable_check<L>, typename T>
     [[nodiscard]] XStatus apply_delta(XBuffer<T>& dst, const std::string& delta, XDeltaCursor& cursor) {
-        return apply_delta<T, C>(static_cast<XUntypedBuffer&>(dst), detail::as_wire(delta), cursor);
+        return apply_delta<T, C>(dst.raw(), detail::as_wire(delta), cursor);
     }
 
     /// Applies the shared delta `msg` (an XS 2.0 message) to the records
@@ -481,7 +482,7 @@ private:
                       "use XCheck::full");
     }
 
-    XUntypedBuffer::MaximumCapacity cap_;
+    MaximumCapacity cap_;
 };
 
 } // namespace xbuffer

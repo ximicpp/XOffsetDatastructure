@@ -108,7 +108,7 @@ xo::XUntypedBuffer::MaximumCapacity growable() {
     return xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic);
 }
 
-Buffer load(const std::string& wire) { return Buffer::load_verified(wire, growable()); }
+Buffer load(const std::string& wire) { return Buffer::load(wire, growable()); }
 
 // ---- logical digest: sizes, scalars, string bytes, element order ----------
 template <class T> void digest(const T& value, std::string& out);
@@ -211,20 +211,20 @@ void hygiene(const T& value, const std::string& where, bool padding) {
 }
 
 void holes_zero(Buffer& buf, const std::string& where) {
-    auto* base = static_cast<const unsigned char*>(buf.get_address());
-    buf.for_each_free_block([&](xo::XBufferCore::WireHole hole) {
+    auto* base = static_cast<const unsigned char*>(buf.raw().get_address());
+    buf.raw().for_each_free_block([&](xo::XBufferCore::WireHole hole) {
         constexpr std::uint32_t header = xo::XBufferCore::free_block_header_bytes; // the allocator's
         if (!all_zero(base + hole.offset + header, hole.bytes - header)) fail(where + ": hole not zero");
     });
 }
 
-std::uint64_t used_end(Buffer& buf) { return buf.arena()->used_end; }
+std::uint64_t used_end(Buffer& buf) { return buf.raw().arena()->used_end; }
 
 // Payload [0, used_end) and the free table in canonical order.
 std::string state_bytes(Buffer& buf) {
     const auto used = used_end(buf);
-    std::string out(static_cast<const char*>(buf.get_address()), std::size_t(used));
-    buf.for_each_free_block([&](xo::XBufferCore::WireHole hole) {
+    std::string out(static_cast<const char*>(buf.raw().get_address()), std::size_t(used));
+    buf.raw().for_each_free_block([&](xo::XBufferCore::WireHole hole) {
         out.append(reinterpret_cast<const char*>(&hole), sizeof(hole));
     });
     return out;
@@ -238,7 +238,7 @@ void legal(Buffer& buf, const std::string& where) {
         fail(where + ": save_verified threw: " + e.what());
     }
     try {
-        auto again = Buffer::load_verified(wire);
+        auto again = Buffer::load(wire);
         if (digest_of(again.plain_root()) != digest_of(buf.plain_root())) fail(where + ": reloaded digest differs");
     } catch (const xo::XException& e) {
         fail(where + ": load_verified of the saved wire threw: " + e.what());
@@ -595,8 +595,8 @@ void run_explicit_case(std::size_t index, Rng& rng, Coverage& cov) {
     std::memcpy(&header, wire.data(), sizeof(header));
     const auto room = std::size_t(header.used_bytes) + 8u * (rng() % 64);
     auto cap = xo::XUntypedBuffer::maximum_capacity(room);
-    auto a = Buffer::load_verified(wire, cap);
-    auto b = Buffer::load_verified(wire, cap);
+    auto a = Buffer::load(wire, cap);
+    auto b = Buffer::load(wire, cap);
     const auto before = digest_of(a.plain_root());
     Op op = choose_op(rng, a.plain_root(), a.plain_root(), false);
     // One container assignment each (a record assignment is several).
@@ -651,7 +651,7 @@ void steady_state(Rng& rng) {
         legal(dst, "steady state");
         std::cout << "  steady state " << (fast ? "A" : "B") << ": used_end after 1/2/3/100 = "
                   << curve[0] << "/" << curve[1] << "/" << curve[2] << "/" << curve.back()
-                  << " free_bytes=" << dst.free_block_bytes()
+                  << " free_bytes=" << dst.raw().free_block_bytes()
                   << " wire_bytes=" << dst.save_verified().size() << "\n";
     }
     // Random shapes: reported only.
@@ -670,7 +670,7 @@ void steady_state(Rng& rng) {
         xd::subtree_copy_hook_enabled = true;
         legal(dst, "random shapes");
         std::cout << "  random shapes " << (fast ? "A" : "B") << ": used_end=" << used_end(dst)
-                  << " free_bytes=" << dst.free_block_bytes()
+                  << " free_bytes=" << dst.raw().free_block_bytes()
                   << " wire_bytes=" << dst.save_verified().size() << "\n";
     }
 }

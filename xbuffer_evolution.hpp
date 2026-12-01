@@ -846,13 +846,13 @@ namespace xbuffer {
         const std::size_t cap = options.maximum_capacity ? options.maximum_capacity : source.maximum_capacity();
         std::size_t initial = options.initial_bytes;
         if (initial == 0) {
-            const std::size_t used = memory_stats(source).used_size;
+            const std::size_t used = memory_stats(source.raw()).used_size;
             initial = used > (std::numeric_limits<std::size_t>::max)() / 2 ? used : used * 2;
             if (initial < 4096) initial = 4096;
         }
         if (initial > cap) initial = cap;
-        XBuffer<To> target(initial, XUntypedBuffer::maximum_capacity(cap).with_growth(XGrowPolicy::Automatic));
-        To& to = *target.make();
+        XUntypedBuffer target(initial, XUntypedBuffer::maximum_capacity(cap).with_growth(XGrowPolicy::Automatic));
+        To& to = *target.make<To>();
         XEvolveContext ctx;
         if (options.base_tag == detail::evolve::type_tag<To>()) ctx.set_base(options.base, options.base_tag);
         try {
@@ -860,7 +860,7 @@ namespace xbuffer {
         } catch (const XBadAlloc&) {
             ctx.fail("target buffer exceeds its maximum capacity");
         }
-        return target;
+        return XBuffer<To>(std::move(target));
     }
 
     // What one conversion From -> To does, field by field: copy, convert,
@@ -1042,7 +1042,7 @@ namespace xbuffer {
 
         // Loads an image of any generation of W's lineage and upgrades it to W.
         // An image of W's own generation (W's add-only family included) and an
-        // image of no listed generation go to load_verified<W>, which rejects
+        // image of no listed generation go to XBuffer<W>::load, which rejects
         // the latter with its usual message.
         template <typename W, typename Bytes>
         XBuffer<W> load_any_version(const Bytes& wire, std::optional<XUntypedBuffer::MaximumCapacity> cap,
@@ -1051,12 +1051,12 @@ namespace xbuffer {
             const std::size_t index = peek ? find_version<W>(peek.fingerprint.schema_hash) : npos;
             if (index == npos || index == working_index<W> ||
                 peek.fingerprint.root_type_id != wire_root_type_id_v<W>())
-                return XBuffer<W>::load_verified(wire, cap);
+                return XBuffer<W>::load(wire, cap);
             return with_index<version_count<W>>(index, [&](auto I) -> XBuffer<W> {
                 if constexpr (I() == working_index<W>) {
-                    return XBuffer<W>::load_verified(wire, cap);
+                    return XBuffer<W>::load(wire, cap);
                 } else {
-                    auto old = XBuffer<version_t<W, I()>>::load_verified(wire, cap);
+                    auto old = XBuffer<version_t<W, I()>>::load(wire, cap);
                     XEvolveOptions o = options;
                     if (o.maximum_capacity == 0) o.maximum_capacity = old.maximum_capacity();
                     return chain<W, I(), working_index<W>>(old, o);

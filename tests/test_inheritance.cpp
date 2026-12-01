@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cstring>
 #include "../xbuffer.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 using namespace xbuffer;
 

@@ -73,8 +73,8 @@ constexpr int kShards = 4;
 
 // Server-side buffers grow on demand below their limit, so an in-place
 // change never runs out of room.
-XUntypedBuffer::MaximumCapacity grow_to(std::size_t bytes) {
-    return XUntypedBuffer::maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
+MaximumCapacity grow_to(std::size_t bytes) {
+    return maximum_capacity(bytes).with_growth(XGrowPolicy::Automatic);
 }
 
 std::mutex g_log_mutex;
@@ -546,7 +546,7 @@ private:
     XBuffer<game::ConfigTable> config_ = XBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
     bool config_ok_ = false;
     XReceiver<XLink::server_peer> peer_rx_{grow_to(kAllianceLimit)};           // storage, other shards
-    XReceiver<XLink::from_client> client_rx_{XUntypedBuffer::maximum_capacity(kCommandLimit)};  // client commands
+    XReceiver<XLink::from_client> client_rx_{maximum_capacity(kCommandLimit)};  // client commands
     std::string out_;  // reused for every save and delta
 };
 
@@ -794,12 +794,12 @@ private:
     std::string label_;
     std::uint64_t player_id_;
     ClientLink link_;
-    XReceiver<XLink::from_server> rx_{XUntypedBuffer::maximum_capacity(kPlayerLimit)};
-    XBuffer<PlayerT> player_ = XBuffer<PlayerT>::create(1024, XUntypedBuffer::maximum_capacity(kPlayerLimit));
-    XBuffer<game::City> city_ = XBuffer<game::City>::create(512, XUntypedBuffer::maximum_capacity(kCityLimit));
+    XReceiver<XLink::from_server> rx_{maximum_capacity(kPlayerLimit)};
+    XBuffer<PlayerT> player_ = XBuffer<PlayerT>::create(1024, maximum_capacity(kPlayerLimit));
+    XBuffer<game::City> city_ = XBuffer<game::City>::create(512, maximum_capacity(kCityLimit));
     XDeltaCursor player_cursor_;
     XDeltaCursor city_cursor_;
-    XBuffer<game::Command> out_ = XBuffer<game::Command>::create(256, XUntypedBuffer::maximum_capacity(kCommandLimit));
+    XBuffer<game::Command> out_ = XBuffer<game::Command>::create(256, maximum_capacity(kCommandLimit));
     std::string wire_;
 };
 
@@ -992,11 +992,11 @@ int main() {
     log("\n== GM: inspect saves straight from storage ==\n");
     {
         XReceiver<XLink::server_peer> rx(grow_to(kPlayerLimit));
-        auto alice_save = rx.load_typed<game::Player>(*cluster.storage.get(key("player", alice)));
-        auto carol_save = rx.load_typed<game::Player>(*cluster.storage.get(key("player", carol)));
+        auto alice_save = rx.load<game::Player>(*cluster.storage.get(key("player", alice)));
+        auto carol_save = rx.load<game::Player>(*cluster.storage.get(key("player", carol)));
         // A tool of the previous release still reads the new saves.
-        auto carol_old_tool = rx.load_typed<game_v1::Player>(*cluster.storage.get(key("player", carol)));
-        auto wolves_save = rx.load_typed<game::Alliance>(*cluster.storage.get(key("alliance", wolves)));
+        auto carol_old_tool = rx.load<game_v1::Player>(*cluster.storage.get(key("player", carol)));
+        auto wolves_save = rx.load<game::Alliance>(*cluster.storage.get(key("alliance", wolves)));
         expect(alice_save && carol_save && carol_old_tool && wolves_save, "saves load");
         if (alice_save && carol_save && carol_old_tool && wolves_save) {
             alice_save->read([&](const game::Player& p) {

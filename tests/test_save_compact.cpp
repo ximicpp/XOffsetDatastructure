@@ -13,6 +13,7 @@
 // The second save_compact_into into the same string takes the reused-output
 // path (one walk into the existing capacity); the others start over.
 #include "fuzz/v2_fuzz_core.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 namespace {
 void need(bool ok, const std::string& what) { if (!ok) fail(what); }
@@ -43,7 +44,7 @@ bool slack_extra(const fz::Root& t, const fz::Root& s, std::size_t& extra) {
 std::string reference(Buffer& source) {
     auto clone = typed_load(source.save_verified());
     if (!clone) fail("clone for XCompactor rejected");
-    auto compacted = xo::XCompactor::compact<fz::Root>(*clone);
+    auto compacted = xo::XCompactor::compact<fz::Root>(clone->raw());
     return compacted.save_verified<fz::Root>();
 }
 
@@ -82,21 +83,21 @@ void check_common(Buffer& b, const std::string& wire, xo::XCompactOptions option
 }
 
 void check(Buffer& b, const std::string& where) {
-    const auto before = b.copy_bytes();
+    const auto before = b.raw().copy_bytes();
     const auto size_before = b.get_size();
     const auto semantics = dump(b.plain_root());
     const auto wire = b.save_compact(kTight);
-    need(b.copy_bytes() == before && b.get_size() == size_before, where + ": save_compact changed the source");
+    need(b.raw().copy_bytes() == before && b.get_size() == size_before, where + ": save_compact changed the source");
     need(wire == reference(b), where + ": differs from XCompactor + save_verified");
     check_common(b, wire, kTight, semantics, where + " (tight)");
     // The canonical wire is never larger than the dense one.
     need(wire.size() <= b.save_verified().size(), where + ": compact wire larger than dense");
 
     // save_verified above leaves the source as it was.
-    const auto before_slack = b.copy_bytes();
+    const auto before_slack = b.raw().copy_bytes();
     const auto size_slack = b.get_size();
     const auto slack = b.save_compact();
-    need(b.copy_bytes() == before_slack && b.get_size() == size_slack, where + ": save_compact (slack) changed the source");
+    need(b.raw().copy_bytes() == before_slack && b.get_size() == size_slack, where + ": save_compact (slack) changed the source");
     check_common(b, slack, {}, semantics, where + " (slack)");
     // Slack only adds spare elements to vectors of at least 8 elements.
     auto tight_loaded = typed_load(wire);

@@ -11,7 +11,6 @@
 #include "xbuffer_wire.hpp"
 #include "xbuffer_schema_hash.hpp"
 #include "xbuffer_buffer.hpp"
-#include "xbuffer_compactor.hpp"
 #include "xbuffer_registration.hpp"
 #include "xbuffer_schema_family.hpp"
 

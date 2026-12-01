@@ -66,6 +66,11 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> holes_of(const xo::XUntyped
     std::sort(out.begin(), out.end());
     return out;
 }
+// The typed buffers of these tests reach the payload through raw().
+template <class T> std::string payload_of(const xo::XBuffer<T>& b) { return payload_of(b.raw()); }
+template <class T> std::vector<std::pair<std::uint32_t, std::uint32_t>> holes_of(const xo::XBuffer<T>& b) {
+    return holes_of(b.raw());
+}
 
 constexpr xo::XCompactOptions kTight{.slack_div = 0};
 
@@ -83,26 +88,26 @@ template <class Root>
 xo::XStatus apply_entry(xo::XBuffer<Root>& rep, const std::string& d, xo::XDeltaCursor& cur) {
 #if !XBUFFER_NO_EXCEPTIONS
     std::optional<xo::XBuffer<Root>> twin;
-    if (rep.arena() && rep.has_root()) twin.emplace(rep.clone());
-    else twin.emplace(xo::XBuffer<Root>(4096, xo::XUntypedBuffer::maximum_capacity(rep.maximum_capacity()
+    if (rep.raw().arena() && rep.has_root()) twin.emplace(rep.clone());
+    else twin.emplace(xo::XBuffer<Root>(xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(rep.maximum_capacity()
                                                                                  ? rep.maximum_capacity()
-                                                                                 : kLimit)));
+                                                                                 : kLimit))));
     auto twin_cursor = cur;
     std::optional<xo::XError> thrown;
     try {
-        twin->apply_delta_verified(d, twin_cursor);
+        twin->raw().template apply_delta_verified<Root>(d, twin_cursor);
     } catch (const xo::XException& e) {
         thrown = xo::XError{e.code(), e.what()};
     }
 #endif
-    auto r = rep.try_apply_delta_verified(d, cur);
+    auto r = rep.raw().template try_apply_delta_verified<Root>(d, cur);
     if (!r) need(r.code() != xo::XErrc::ok && !r.error().message.empty(), "rejected without a code and message");
     {
         // The receiver's map of checked bytes, kept from delta to delta,
         // equals the one built afresh (a stale mark could let a later delta
         // skip a check the whole verification makes).
         const char* what = "";
-        const bool agree = xo::detail::DeltaAccess::checks_agree<Root>(cur, rep, what);
+        const bool agree = xo::detail::DeltaAccess::checks_agree<Root>(cur, rep.raw(), what);
         need(agree, std::string("receiver map differs from a fresh one: ") + what);
     }
 #if !XBUFFER_NO_EXCEPTIONS
@@ -112,7 +117,7 @@ xo::XStatus apply_entry(xo::XBuffer<Root>& rep, const std::string& d, xo::XDelta
     if (thrown) {
         need(thrown->code == r.code() && thrown->message == r.error().message,
              "try_ and throwing entries report different errors: " + r.error().message + " / " + thrown->message);
-    } else if (rep.arena() && rep.has_root()) {
+    } else if (rep.raw().arena() && rep.has_root()) {
         need(payload_of(*twin) == payload_of(rep), "throwing entry produced a different payload");
         need(twin_cursor.version() == cur.version(), "throwing entry moved the cursor differently");
     }
@@ -226,11 +231,11 @@ void random_stream(std::uint64_t seed, int steps) {
     auto src = Buffer::create(4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic));
     fill(src.plain_root(), rng);
     xo::XDeltaBaseline base(seed * 2 + 1);
-    Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)); // an empty arena: only a key delta applies
+    Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))}; // an empty arena: only a key delta applies
     xo::XDeltaCursor cur;
     // A second receiver of the same deltas that joins late: it starts from
     // the baseline's key_delta (the recorded state, same stream and version).
-    Buffer late(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    Buffer late{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor late_cur;
     bool joined = false;
     for (int step = 0; step < steps; ++step) {
@@ -371,7 +376,7 @@ void fixed_cases() {
         auto src = Buffer::create(4096, cap);
         fill(src.plain_root(), rng);
         xo::XDeltaBaseline base;
-        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+        Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
         xo::XDeltaCursor cur;
         need(bool(apply_entry(rep, delta_of(src, base), cur)), "key rejected");
         src.plain_root().title = "first";
@@ -387,7 +392,7 @@ void fixed_cases() {
         need(bool(apply_entry(rep, d2, cur)), "d2 rejected");
         same_state(src.plain_root(), src, rep, "in order");
 
-        Buffer other(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+        Buffer other{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
         xo::XDeltaCursor empty;
         r = apply_entry(other, d1, empty);
         need(!r && r.code() == xo::XErrc::delta_base_mismatch && empty.empty(), "non-key delta on an empty cursor");
@@ -405,7 +410,7 @@ void fixed_cases() {
         auto src = Buffer::create(4096, cap);
         fill(src.plain_root(), rng);
         xo::XDeltaBaseline base;
-        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+        Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
         xo::XDeltaCursor cur;
         need(bool(apply_entry(rep, delta_of(src, base), cur)), "key rejected");
         rep.plain_root().epoch ^= 0xFF; // not allowed by the contract: replicas are read-only
@@ -428,7 +433,7 @@ void fixed_cases() {
         auto src = Buffer::create(4096, cap);
         fill(src.plain_root(), rng);
         xo::XDeltaBaseline base;
-        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(64 * 1024));
+        Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(64 * 1024))};
         xo::XDeltaCursor cur;
         need(bool(apply_entry(rep, delta_of(src, base), cur)), "key rejected");
         auto& big = src.plain_root().items.emplace_back();
@@ -446,7 +451,7 @@ void fixed_cases() {
         fill(src.plain_root(), rng);
         src.plain_root().items.emplace_back().name = "a heap string that is long enough";
         xo::XDeltaBaseline base;
-        Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+        Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
         xo::XDeltaCursor cur;
         auto key = delta_of(src, base);
         need(bool(apply_entry(rep, key, cur)), "key rejected");
@@ -496,11 +501,11 @@ void view_sizes() {
     for (std::size_t i = 0; i < 120; ++i) enter(v.slots[i]);
     v.live = 120;
     xo::XDeltaBaseline base;
-    ViewBuffer client(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    ViewBuffer client{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor cur;
     std::string d;
     (void)server.save_delta_into(d, base);
-    need(bool(client.try_apply_delta_verified(d, cur)), "view key delta rejected");
+    need(bool(client.raw().try_apply_delta_verified<dz::View>(d, cur)), "view key delta rejected");
     const std::size_t key_bytes = d.size();
     std::uint64_t delta_sum = 0, full_sum = 0, compact_sum = 0, blocks = 0;
     const int ticks = 200;
@@ -524,7 +529,7 @@ void view_sizes() {
         blocks += stats.blocks;
         full_sum += server.save_verified().size();
         compact_sum += server.save_compact(kTight).size();
-        need(bool(client.try_apply_delta_verified(d, cur)), "view delta rejected at tick " + std::to_string(t));
+        need(bool(client.raw().try_apply_delta_verified<dz::View>(d, cur)), "view delta rejected at tick " + std::to_string(t));
         need(payload_of(client) == payload_of(server), "view replica differs at tick " + std::to_string(t));
     }
     std::cout << "view (120 units, 30% move, 5% hp, 2 leave + 2 enter per tick): key delta " << key_bytes
@@ -632,7 +637,7 @@ void block_section_case() {
     auto src = Buffer::create(4096, cap);
     fill(src.plain_root(), rng);
     xo::XDeltaBaseline base;
-    Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor cur;
     need(bool(apply_entry(rep, delta_of(src, base), cur)), "block section: key delta rejected");
     src.plain_root().epoch += 1;
@@ -640,7 +645,7 @@ void block_section_case() {
     xo::XDeltaOptions whole;
     whole.whole_blocks = true;
     const std::string good = delta_of(src, base, whole);
-    const std::size_t used = std::size_t(rep.arena()->used_end);
+    const std::size_t used = std::size_t(rep.raw().arena()->used_end);
     const std::size_t last = (used - 1) / 64; // index of the last block (block k: bytes [64k, 64k + 64))
     const auto make = [&](std::uint32_t count, std::string section) {
         return delta_header(cur.stream(), cur.version() + 1, count) + section;
@@ -738,6 +743,10 @@ std::string poke_delta(const xo::XUntypedBuffer& rep, const xo::XDeltaCursor& cu
     (void)rep;
     return delta_header(cur.stream(), cur.version() + 1, blocks) + section;
 }
+template <class T>
+std::string poke_delta(const xo::XBuffer<T>& rep, const xo::XDeltaCursor& cur, std::size_t at, const std::string& bytes) {
+    return poke_delta(rep.raw(), cur, at, bytes);
+}
 
 // Which check each kind of change takes, and the in-place checks rejecting
 // what verification rejects.
@@ -760,7 +769,7 @@ void check_path_case() {
     r.title = "a title that is long enough for a heap block";
     r.attrs.emplace(xo::XString("hp", r.attrs.get_stored_allocator()), 10);
     xo::XDeltaBaseline base;
-    Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor cur;
     need(bool(apply_entry(rep, delta_of(src, base), cur)) && cur.last_check() == xo::XDeltaCheck::key,
          "check path: key delta");
@@ -822,7 +831,7 @@ void check_path_case() {
     step("a scalar after a full check", C::none, [&] { r.epoch = 79; });
 
     // Hand-made deltas through the in-place checks and the unchecked path.
-    const char* rbase = static_cast<const char*>(rep.get_address());
+    const char* rbase = static_cast<const char*>(rep.raw().get_address());
     const auto off = [&](const void* p) { return std::size_t(static_cast<const char*>(p) - rbase); };
     const auto rejects = [&](const char* what, const std::string& d, const char* text) {
         const auto before = payload_of(rep);
@@ -864,13 +873,13 @@ void check_path_case() {
         rejects("a vector block over the arena header", poke_delta(rep, cur, head, head_bytes(8, 2, 4)),
                 "wire validation");
         rejects("a vector block past used_end",
-                poke_delta(rep, cur, head, head_bytes(std::int64_t(rep.arena()->used_end) - 8, 2, 8)),
+                poke_delta(rep, cur, head, head_bytes(std::int64_t(rep.raw().arena()->used_end) - 8, 2, 8)),
                 "wire validation");
         rejects("a vector block that is not 8-aligned",
                 poke_delta(rep, cur, head, head_bytes(std::int64_t(off(rep.plain_root().items[0].vals.data())) + 2, 2, 4)),
                 "wire validation");
         std::vector<std::pair<std::uint32_t, std::uint32_t>> holes;
-        rep.for_each_free_block([&](xo::XBufferCore::WireHole h) { holes.emplace_back(h.offset, h.bytes); });
+        rep.raw().for_each_free_block([&](xo::XBufferCore::WireHole h) { holes.emplace_back(h.offset, h.bytes); });
         need(!holes.empty(), "check path: no hole to move into");
         // (The free regions are registered after the live blocks: the free
         // block now overlaps one.)
@@ -1054,15 +1063,15 @@ void touched_stream(std::uint64_t seed, int steps) {
     auto src = Buffer::create(4096, cap);
     fill(src.plain_root(), rng);
     xo::XDeltaBaseline tb(seed * 2 + 1), wb(seed * 2 + 1);
-    Buffer rep(4096, cap);
+    Buffer rep{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor cur;
     xo::XDeltaBaseline rtb(seed * 4 + 3), rwb(seed * 4 + 3);
-    Buffer down(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    Buffer down{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor down_cur;
     // A second touched_only receiver of src that gets a delta now and then
     // (the touch log is then shared: each baseline finds its own touches).
     xo::XDeltaBaseline tb2(seed * 8 + 5);
-    Buffer rep2(4096, cap);
+    Buffer rep2{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor cur2;
     for (int step = 0; step < steps; ++step) {
         const std::string where = "touched seed " + std::to_string(seed) + " step " + std::to_string(step);
@@ -1141,12 +1150,12 @@ void touches_stream(std::uint64_t seed, int steps) {
     auto src = Buffer::create(4096, cap);
     fill(src.plain_root(), rng);
     xo::XDeltaBaseline xb(xo::XDeltaRecord::touches), cb(seed * 2 + 1);
-    Buffer rep(4096, cap);
+    Buffer rep{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor cur;
-    Buffer crep(4096, cap);
+    Buffer crep{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor ccur;
     xo::XDeltaBaseline rb(xo::XDeltaRecord::touches, seed * 4 + 3);
-    Buffer down(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    Buffer down{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor down_cur;
     for (int step = 0; step < steps; ++step) {
         const std::string where = "touches seed " + std::to_string(seed) + " step " + std::to_string(step);
@@ -1217,7 +1226,7 @@ void touches_fixed_case() {
     fill(src.plain_root(), rng);
     while (src.plain_root().items.size() < 2) src.plain_root().items.emplace_back().id = 1;
     xo::XDeltaBaseline xb(xo::XDeltaRecord::touches);
-    Buffer rep(4096, cap);
+    Buffer rep{xo::XUntypedBuffer(4096, cap)};
     xo::XDeltaCursor cur;
     std::string d;
     auto st = src.save_delta_into(d, xb);
@@ -1272,9 +1281,9 @@ void touches_fixed_case() {
     // ones are joined): the period's touched 64-byte blocks go whole,
     // adjacent ones as one run (one baseline keeps them past the list), and
     // the next period sends its own blocks only.
-    const auto used = std::size_t(src.arena()->used_end);
+    const auto used = std::size_t(src.raw().arena()->used_end);
     need(used / 64 > xo::detail::DeltaTouchLog::run_capacity + 4, "touches: payload too small for the list");
-    const auto base = static_cast<const char*>(src.get_address());
+    const auto base = static_cast<const char*>(src.raw().get_address());
     // The runs and bytes of whole blocks holding the given elements.
     const auto whole_runs = [&](std::size_t from, std::size_t step) {
         std::set<std::size_t> blocks;
@@ -1338,7 +1347,7 @@ void touched_fixed_case() {
     xo::XDeltaOptions touched;
     touched.touched_only = true;
     xo::XDeltaBaseline base;
-    Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor cur;
     need(bool(apply_entry(rep, delta_of(src, base, touched), cur)), "touched: key delta");
     const std::size_t whole = payload_of(src).size() - xo::XDELTA_IMAGE_BEGIN;
@@ -1350,7 +1359,7 @@ void touched_fixed_case() {
     auto st = src.save_delta_into(d, base, touched);
     // Its block: 64 bytes, or the 32 a delta writes of block 0.
     const auto epoch_at = std::size_t(reinterpret_cast<const char*>(&src.plain_root().epoch) -
-                                      static_cast<const char*>(static_cast<const xo::XBufferCore&>(src).get_address()));
+                                      static_cast<const char*>(src.raw().get_address()));
     const std::size_t epoch_block = epoch_at < 64 ? 64 - xo::XDELTA_IMAGE_BEGIN : 64;
     need(epoch_at % 64 + sizeof(src.plain_root().epoch) <= 64, "touched: the scalar crosses a block");
     need(!st.empty && st.compared_bytes == epoch_block, "touched: one touched scalar did not compare one block");
@@ -1411,7 +1420,7 @@ void touched_fixed_case() {
     same_state(src.plain_root(), src, rep, "touched: foreign touch");
     // Content replaced in place (reload): everything is compared.
     auto copy = src.save_verified();
-    src.reload_verified(copy);
+    src.raw().reload_verified<fz::Root>(copy);
     src.plain_root().epoch += 1;
     src.touch(src.plain_root().epoch);
     st = src.save_delta_into(d, base, touched);
@@ -1446,18 +1455,18 @@ void touched_growth_case() {
         for (std::uint32_t i = 0; i < count; ++i) src.plain_root().slots.emplace_back().id = i + 1;
         need(holes_of(src).empty(), where + ": holes before the change");
         xo::XDeltaBaseline base;
-        xo::XBuffer<dz::View> rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+        xo::XBuffer<dz::View> rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
         xo::XDeltaCursor cur;
         std::string d;
         (void)src.save_delta_into(d, base, touched);
-        need(bool(rep.try_apply_delta_verified(d, cur)), where + ": key delta");
+        need(bool(rep.raw().try_apply_delta_verified<dz::View>(d, cur)), where + ": key delta");
         auto& name = src.plain_root().slots[0].name;
         name = "a name too long to stay inline";  // a new block at the end
         need(holes_of(src).empty(), where + ": holes after the change");
         src.touch(&name, sizeof(name));  // the head only
         const auto st = src.save_delta_into(d, base, touched);
         need(!st.empty, where + ": no delta");
-        auto r = rep.try_apply_delta_verified(d, cur);
+        auto r = rep.raw().try_apply_delta_verified<dz::View>(d, cur);
         need(bool(r), where + ": delta rejected: " + (r ? std::string() : r.error().message));
         need(payload_of(src) == payload_of(rep), where + ": the grown bytes were not sent");
     }
@@ -1485,7 +1494,8 @@ void touched_hole_move_case() {
         src.plain_root().b.reserve(8);
         for (std::uint64_t i = 0; i < 8; ++i) src.plain_root().b.push_back(1000 + i);
         xo::XDeltaBaseline tb(n), wb(n), xb(xo::XDeltaRecord::touches);
-        Moves rt(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)), rx(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+        Moves rt{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))},
+            rx{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
         xo::XDeltaCursor ct, cx;
         std::string dt, dw, dx;
         const auto send = [&](const char* step) {
@@ -1506,7 +1516,7 @@ void touched_hole_move_case() {
             need(payload_of(rx) == payload_of(src), at + ": the touches replica differs");
         };
         const auto in_hole = [&](const void* p, std::uint32_t used) {
-            return std::uint64_t(static_cast<const char*>(p) - static_cast<const char*>(src.get_address())) < used;
+            return std::uint64_t(static_cast<const char*>(p) - static_cast<const char*>(src.raw().get_address())) < used;
         };
         send("key");
         // a outgrows its block: the old block (512 bytes) becomes a hole.
@@ -1515,7 +1525,7 @@ void touched_hole_move_case() {
         need(!holes_of(src).empty(), where + ": no hole after a moved");
         send("a moved");
         // b moves to a block of n slots, which the hole can hold.
-        std::uint32_t used = src.arena()->used_end;
+        std::uint32_t used = src.raw().arena()->used_end;
         src.plain_root().b.reserve(n);
         src.plain_root().b.push_back(2000);
         into_hole += in_hole(src.plain_root().b.data(), used);
@@ -1525,7 +1535,7 @@ void touched_hole_move_case() {
         src.plain_root().note = std::string(std::size_t(n) * 4, 'x');
         src.touch(src.plain_root().note);
         send("note");
-        used = src.arena()->used_end;
+        used = src.raw().arena()->used_end;
         src.plain_root().note = std::string(std::size_t(n) * 8, 'y');
         into_hole += in_hole(src.plain_root().note.data(), used);
         src.touch(src.plain_root().note);
@@ -1573,7 +1583,7 @@ void thread_scratch_case() {
             std::vector<xo::XDeltaCursor> curs(replicas);
             std::vector<std::unique_ptr<xo::XBuffer<dz::View>>> reps;
             for (int r = 0; r < replicas; ++r)
-                reps.push_back(std::make_unique<xo::XBuffer<dz::View>>(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)));
+                reps.push_back(std::make_unique<xo::XBuffer<dz::View>>(xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))));
             std::string d;
             for (int step = 0; step < steps && errors[t].empty(); ++step) {
                 auto& v = src.plain_root();
@@ -1586,7 +1596,7 @@ void thread_scratch_case() {
                 for (int r = 0; r < replicas; ++r) {
                     (void)src.save_delta_into(d, bases[std::size_t(r)]);
                     if (d.empty()) continue;
-                    auto res = reps[std::size_t(r)]->try_apply_delta_verified(d, curs[std::size_t(r)]);
+                    auto res = reps[std::size_t(r)]->raw().try_apply_delta_verified<dz::View>(d, curs[std::size_t(r)]);
                     if (!res) {
                         errors[t] = "thread delta rejected: " + res.error().message;
                         break;
@@ -1601,11 +1611,11 @@ void thread_scratch_case() {
             xo::XDeltaBaseline fresh;
             (void)src.save_delta_into(l.key, fresh);
             l.expect = payload_of(src);
-            l.rep = std::make_unique<xo::XBuffer<dz::View>>(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+            l.rep = std::make_unique<xo::XBuffer<dz::View>>(xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)));
 #if XBUFFER_THREAD_CACHES
-            at_exit.run = [&l] { l.applied = bool(l.rep->try_apply_delta_verified(l.key, l.cur)); };
+            at_exit.run = [&l] { l.applied = bool(l.rep->raw().try_apply_delta_verified<dz::View>(l.key, l.cur)); };
 #else
-            l.applied = bool(l.rep->try_apply_delta_verified(l.key, l.cur));
+            l.applied = bool(l.rep->raw().try_apply_delta_verified<dz::View>(l.key, l.cur));
 #endif
         });
     for (auto& th : pool) th.join();
@@ -1623,7 +1633,7 @@ void wrong_type_case() {
     xo::XDeltaBaseline vbase;
     std::string vkey;
     (void)view.save_delta_into(vkey, vbase);
-    Buffer rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    Buffer rep{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor cur;
     auto r = apply_entry(rep, vkey, cur);
     need(!r && r.code() == xo::XErrc::root_type_mismatch && cur.empty(), "key delta of another root type applied");

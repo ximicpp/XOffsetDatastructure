@@ -17,7 +17,7 @@ int main() {
     constexpr std::size_t limit = 512 * 1024;
     // Pinned: a VM reservation whose address never changes. Without it this
     // buffer would start on a movable slot, where grow() may move it.
-    const auto pinned = XUntypedBuffer::maximum_capacity(limit).with_storage(XStorage::Pinned);
+    const auto pinned = maximum_capacity(limit).with_storage(XStorage::Pinned);
     auto buffer = XBuffer<StableExample>::create(4096, pinned);
     // A Pinned buffer never moves, so a plain reference (plain_root()) stays
     // valid across grow(); on other storage use root() (a proxy) or a pin
@@ -26,19 +26,18 @@ int main() {
     root->sequence = 42;
     root->name = "stable arena";
     root->values.push_back(7);
-    const auto* base = buffer.get_address();
     if (!buffer.grow(64 * 1024)) return 1;
-    assert(buffer.get_address() == base && &buffer.plain_root() == root);
+    assert(&buffer.plain_root() == root);
     auto snapshot = buffer.save_verified();
-    assert(buffer.get_address() == base && &buffer.plain_root() == root);
+    assert(&buffer.plain_root() == root);
 
     auto restored = XBuffer<StableExample>::load(snapshot, pinned);
-    const auto* restored_base = restored.get_address();
+    const auto* restored_root = &restored.plain_root();
     if (!restored.grow(64 * 1024)) return 1;
-    assert(restored.get_address() == restored_base);
+    assert(&restored.plain_root() == restored_root);
     assert(restored.root().sequence().get() == 42 && restored.root().values().get(0) == 7);
     if (buffer.grow(buffer.maximum_capacity() - buffer.get_size() + 1)) return 1;
-    std::cout << "Base preserved; logical=" << buffer.get_size()
+    std::cout << "Root address preserved; logical=" << buffer.get_size()
               << ", accessible=" << buffer.accessible_bytes()
               << ", reserved=" << buffer.reserved_bytes()
               << "; snapshot copied " << snapshot.size() << " bytes\n";
@@ -48,14 +47,14 @@ int main() {
     // limit), so size the pool's byte limits from that, not from `limit`.
     const std::size_t per_mapping = buffer.reserved_bytes();
     XBufferPool pool({2, 2 * per_mapping, 2 * per_mapping});
-    const auto options = XUntypedBuffer::maximum_capacity(limit)
+    const auto options = maximum_capacity(limit)
         .with_growth(XGrowPolicy::Automatic).with_pool(pool);
     {
         auto automatic = XBuffer<StableExample>::create(256, options);
-        const auto* address = automatic.get_address();
+        const auto* address = &automatic.plain_root();
         auto values = automatic.root().values();
         for (int i = 0; i < 20'000; ++i) values.push_back(i);
-        assert(automatic.get_address() == address);
+        assert(&automatic.plain_root() == address);
         const auto wire = automatic.save_verified();
         const auto reclaimed = automatic.reclaim_tail_pages();
         assert(reclaimed.complete());

@@ -4,7 +4,7 @@
 // two versions (g2b takes fields from g2a's XSpare bytes), so its lineage entry
 // is g2b. Checked: values arrive by name, every version's image loads, XSpare
 // bytes are never copied (sizes may differ between generations), an image of
-// the working generation takes the plain load_verified path, an image of no
+// the working generation takes the plain verified load, an image of no
 // listed generation is rejected as before, capacity limits hold, and a peer of
 // another generation is refused at the handshake (nothing converts messages).
 #include "../xbuffer_evolution.hpp"
@@ -170,13 +170,13 @@ void every_version_loads() {
         CHECK(p.items[3].weight == 0);
         CHECK(all_spare_zero(p));
     }
-    // The working generation: the plain load_verified path, the same object.
+    // The working generation: the plain verified load, the same object.
     {
         auto cur = make_player<g3::Player>("three", 44, 2);
         cur.plain_root().items[1].weight = 5;
         const std::string w = cur.save_verified();
         auto now = evolve_load_verified<g3::Player>(w);
-        CHECK(now.save_verified() == XBuffer<g3::Player>::load_verified(w).save_verified());
+        CHECK(now.save_verified() == XBuffer<g3::Player>::load(w).save_verified());
         CHECK(now.plain_root().items[1].weight == 5);
     }
 }

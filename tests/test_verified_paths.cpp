@@ -122,15 +122,15 @@ struct Arm {
 };
 
 void into_exact_hot_and_oom() {
-    auto source=make();auto* base=source.get_address();auto epoch=source.epoch();auto handle=source.handle();
-    auto* root=&source.plain_root();const auto raw=source.copy_bytes();const auto logical=source.get_size();
+    auto source=make();auto* base=source.raw().get_address();auto epoch=source.raw().epoch();
+    auto* root=&source.plain_root();const auto raw=source.raw().copy_bytes();const auto logical=source.get_size();
     std::string out="original destination value";
     bool oom=false;
     {Arm arm;try{source.save_verified_into(out);}catch(const std::bad_alloc&){oom=true;}}
-    need(oom && out=="original destination value" && source.copy_bytes()==raw && source.get_size()==logical,
+    need(oom && out=="original destination value" && source.raw().copy_bytes()==raw && source.get_size()==logical,
          "new API output OOM changed value or source");
     source.save_verified_into(out);
-    need(out==source.save_verified() && source.get_address()==base && source.epoch()==epoch && handle.get()==root,
+    need(out==source.save_verified() && source.raw().get_address()==base && source.raw().epoch()==epoch && &source.plain_root()==root,
          "into differs from exact save_verified V2 bytes or moved owner");
     // Verified saves cut the wire at used_end and leave the logical length.
     need(source.get_size()==logical,"save_verified_into changed the logical length");
@@ -141,7 +141,7 @@ void into_exact_hot_and_oom() {
     // The owning save_verified leaves the logical length too, on output OOM
     // and after a successful save.
     auto old=make();const auto old_logical=old.get_size();
-    need(old_logical>old.arena()->used_end,"OOM fixture lacks spare extent");
+    need(old_logical>old.raw().arena()->used_end,"OOM fixture lacks spare extent");
     {Arm arm;bool failed=false;try{(void)old.save_verified();}catch(const std::bad_alloc&){failed=true;}
         need(failed && old.get_size()==old_logical,"save_verified output OOM changed the logical length");}
     need(old.save_verified()==out && old.get_size()==old_logical,"save_verified changed the logical length");
@@ -150,8 +150,8 @@ void into_exact_hot_and_oom() {
 void into_owner_callbacks() {
     for(unsigned action=0;action<5;++action) {
         auto source=make();xo::XBufferCore destination;auto other=make();
-        from=&source;typed=&source;to=action==1?static_cast<xo::XBufferCore*>(&other):&destination;
-        const auto base=source.get_address();const auto epoch=source.epoch();
+        from=&source.raw();typed=&source;to=action==1?static_cast<xo::XBufferCore*>(&other.raw()):&destination;
+        const auto base=source.raw().get_address();const auto epoch=source.raw().epoch();
         std::string out="unchanged";
         const auto expected=source.save_verified(); // compare valid normalized V2 bytes
         // Force a real empty output allocation, not a capacity hit.
@@ -166,13 +166,13 @@ void into_owner_callbacks() {
             auto loaded=xo::XUntypedBuffer::load_verified<PathsRoot>(out);check(loaded.root<PathsRoot>());
         }
         if(action==0 || action==1) need(to->get_address()==base,"record did not follow actual moved payload");
-        if(action==3) need(source.epoch()==epoch && source.get_address()==base,"in-place callback changed identity unexpectedly");
+        if(action==3) need(source.raw().epoch()==epoch && source.raw().get_address()==base,"in-place callback changed identity unexpectedly");
     }
 }
 
 void into_alias_and_unverified() {
     auto source=make();
-    auto* raw=source.arena()->allocate_aligned(sizeof(std::string),alignof(std::string));
+    auto* raw=source.raw().arena()->allocate_aligned(sizeof(std::string),alignof(std::string));
     auto* alias=std::construct_at(static_cast<std::string*>(raw),"alias");
     rejects([&]{source.save_verified_into(*alias);});need(*alias=="alias","alias rejected after output mutation");
     std::destroy_at(alias);
@@ -181,15 +181,15 @@ void into_alias_and_unverified() {
         // inside this arena while the string object itself remains external.
         // clear() retains capacity, so testing only size() would miss it.
         std::string external;
-        host::arena_allocation=source.arena()->allocate_aligned(2048,alignof(std::max_align_t));
+        host::arena_allocation=source.raw().arena()->allocate_aligned(2048,alignof(std::max_align_t));
         host::arena_bytes=2048;host::route_arena=true;external.reserve(1024);
         need(external.data()==host::arena_allocation,"custom arena string allocation not used");
         external.clear();need(external.empty() && external.capacity()>=1024,"empty retained-capacity fixture differs");
-        const auto before=source.copy_bytes();
+        const auto before=source.raw().copy_bytes();
         rejects([&]{source.save_verified_into(external);});
-        need(external.empty() && source.copy_bytes()==before,"capacity-only alias changed source/output");
+        need(external.empty() && source.raw().copy_bytes()==before,"capacity-only alias changed source/output");
     }
-    auto unverified=xo::XUntypedBuffer::load_unverified(source.bytes());std::string out="keep";
+    auto unverified=xo::XUntypedBuffer::load_unverified(source.raw().bytes());std::string out="keep";
     rejects([&]{unverified.save_verified_into<PathsRoot>(out);});need(out=="keep","unverified changed output");
 }
 
@@ -202,7 +202,7 @@ xo::XWireHeader header_of(const std::string& wire) {
 void hole_table_paths() {
     auto source=make();
     source.plain_root().name.reserve(64); // retires the 16-byte "verified paths" block
-    const auto blocks=source.free_block_count();const auto hole_bytes=source.free_block_bytes();
+    const auto blocks=source.raw().free_block_count();const auto hole_bytes=source.raw().free_block_bytes();
     need(blocks!=0&&hole_bytes!=0,"free block fixture has no free block");
     std::string into;source.save_verified_into(into);
     const auto saved=source.save_verified();
@@ -229,8 +229,8 @@ void hole_table_paths() {
     need(header_of(dense_saved).extent_count==0,"dense emission is not dense");
     // The 8 KiB block, less the free directory at its end; the emission
     // sends the block's link word.
-    std::uint32_t freed=0;large.for_each_free_block([&](xo::XBufferCore::WireHole h){freed=std::max(freed,h.bytes);});
-    need(freed+large.free_directory().bytes>=8192&&header_of(runs).extent_count==2&&
+    std::uint32_t freed=0;large.raw().for_each_free_block([&](xo::XBufferCore::WireHole h){freed=std::max(freed,h.bytes);});
+    need(freed+large.raw().free_directory().bytes>=8192&&header_of(runs).extent_count==2&&
          runs.size()==dense_saved.size()-(freed-8)+16,
          "free-run emission did not skip the 8 KiB free block's body");
     std::string runs_into;large.save_verified_into(runs_into,free_runs);

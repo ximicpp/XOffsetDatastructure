@@ -170,7 +170,7 @@ void admit_matches_full() {
             need(same_free_table(admitted, verified), "admit free table differs from verified");
             need(checksum(admitted) == checksum(verified), "admit root reads differ");
             need(admitted.save_verified<RxRoot>() == verified.save_verified<RxRoot>(), "admit re-save differs");
-            auto loaded = rx.load<RxRoot>(wire);
+            auto loaded = rx.load_untyped<RxRoot>(wire);
             need(loaded.has_value(), "admit load of a valid wire");
             if (loaded) {
                 need(used_bytes_equal(*loaded, verified), "admit load payload differs");
@@ -198,7 +198,7 @@ void admit_rejects_framing() {
         auto st = rx.reload<RxRoot>(dst, w);
         need(!st && st.code() == code, what);
         need(!dst.has_root<RxRoot>(), "rejected admit left a root");
-        auto ld = rx.load<RxRoot>(w);
+        auto ld = rx.load_untyped<RxRoot>(w);
         need(!ld && ld.code() == code, what);
         need(rx.reload<RxRoot>(dst, wire).has_value(), "admit after a rejection");
     };
@@ -246,7 +246,7 @@ void admit_rejects_framing() {
     // A wire larger than the receiver's limit: load refuses before reserving.
     XReceiver<XLink::server_peer> tight(XUntypedBuffer::maximum_capacity(4096));
     auto big = make_source(9, 20000);
-    auto st = tight.load<RxRoot>(big.save_verified<RxRoot>());
+    auto st = tight.load_untyped<RxRoot>(big.save_verified<RxRoot>());
     need(!st && st.code() == XErrc::capacity_exceeded, "load over the receiver's maximum capacity");
     // reload is bounded by the destination's own maximum capacity.
     auto small = XUntypedBuffer::create<RxRoot>(4096, XUntypedBuffer::maximum_capacity(8192));
@@ -333,10 +333,10 @@ void admit_skips_graph() {
     need(peer.reload<RxRoot>(dst, bad).has_value(), "admit walks the graph");
     need(!peer.reload<RxRoot, XCheck::full>(dst, bad), "explicit full on a trusted link accepted a bad graph");
     need(!client.reload<RxRoot, XCheck::full>(dst, bad), "client uplink (full) accepted a bad graph");
-    need(!client.load<RxRoot, XCheck::full>(bad), "client uplink load (full) accepted a bad graph");
+    need(!client.load_untyped<RxRoot, XCheck::full>(bad), "client uplink load (full) accepted a bad graph");
     // The link's default: the full check with XBUFFER_CHECK_UPLINK, admit without.
     need(client.reload<RxRoot>(dst, bad).has_value() == !XBUFFER_CHECK_UPLINK, "client uplink default reload");
-    need(client.load<RxRoot>(bad).has_value() == !XBUFFER_CHECK_UPLINK, "client uplink default load");
+    need(client.load_untyped<RxRoot>(bad).has_value() == !XBUFFER_CHECK_UPLINK, "client uplink default load");
 #if !XBUFFER_CHECK_UPLINK
     need(client.reload<RxRoot, XCheck::admit>(dst, bad).has_value(), "client uplink named admit");
 #endif
@@ -352,9 +352,9 @@ void typed_and_links() {
     need(rx.reload(typed, wire).has_value(), "typed admit reload");
     need(rx.reload<XCheck::full>(typed, bytes_of(wire)).has_value(), "typed full reload");
     auto expect = XUntypedBuffer::load_verified<RxRoot>(wire, cap());
-    need(used_bytes_equal(typed, expect), "typed admit payload");
-    auto loaded = rx.load_typed<RxRoot>(wire);
-    need(loaded.has_value() && checksum(*loaded) == checksum(expect), "load_typed admit");
+    need(used_bytes_equal(typed.raw(), expect), "typed admit payload");
+    auto loaded = rx.load<RxRoot>(wire);
+    need(loaded.has_value() && checksum(loaded->raw()) == checksum(expect), "typed load admit");
     // Mutate in place after admit, as after a verified load.
     if (loaded) {
         loaded->plain_root().values.push_back(99);

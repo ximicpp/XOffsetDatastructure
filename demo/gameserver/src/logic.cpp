@@ -379,7 +379,7 @@ private:
     std::size_t detached_ = 0;                                 // players with detached_us set
     XBuffer<game::ConfigTable> config_ = XBuffer<game::ConfigTable>::create(512, grow_to(kConfigLimit));
     XReceiver<XLink::server_peer> peer_rx_{grow_to(kAllianceLimit)};                      // Redis, other nodes
-    XReceiver<XLink::from_client> client_rx_{XUntypedBuffer::maximum_capacity(kCommandLimit)};  // client commands
+    XReceiver<XLink::from_client> client_rx_{maximum_capacity(kCommandLimit)};  // client commands
     std::vector<std::uint64_t> aligned_;  // a command wire that arrived misaligned, copied (not expected)
     std::string frame_;                   // a small frame body being built
 };
@@ -2036,7 +2036,7 @@ std::string Node::metrics() {
             double(loop_.open_connections()), node_label);
     // The library's slot storage, process-wide: its chunks stay mapped and free slots are kept for
     // reuse, so a node's memory after its first intake of migrated players is a high-water mark.
-    const XSlotStorageStats slots = XUntypedBuffer::slot_storage_stats();
+    const XSlotStorageStats slots = slot_storage_stats();
     m.gauge("gs_slot_chunks", "4 MiB chunks mapped by the library's slot storage (never unmapped).",
             double(slots.chunks), node_label);
     m.gauge("gs_slot_carved_bytes", "Bytes of those chunks handed out as slots so far.", double(slots.carved_bytes),
@@ -2120,7 +2120,7 @@ AdminResponse Node::admin_reload_config() {
     std::string wire, error;
     if (!read_file(opt_.config_file, wire, error)) return AdminResponse{500, error + "\n"};
     XReceiver<XLink::server_peer> rx{grow_to(kConfigLimit)};
-    auto table = rx.load_typed<game::ConfigTable>(wire);
+    auto table = rx.load<game::ConfigTable>(wire);
     if (!table) return AdminResponse{400, "the receiver refused the table\n"};
     const std::uint32_t version = table->read([](const game::ConfigTable& c) { return c.version; });
     for (std::size_t i = 0; i < shards_.size(); ++i) {

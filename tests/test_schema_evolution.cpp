@@ -248,14 +248,14 @@ template <typename T>
 XBuffer<T> reload(XBuffer<T>& b) {
     // Defense in depth: the converted object saves to a compact wire that its
     // own version verifies.
-    return XBuffer<T>::load_verified(b.save_compact());
+    return XBuffer<T>::load(b.save_compact());
 }
 
 void upgrade_rules() {
     auto src = XBuffer<v1::Player>::create(1 << 14);
     fill_v1(src.plain_root());
     auto wire = src.save_compact();
-    auto received = XBuffer<v1::Player>::load_verified(wire);  // the old version, fully verified
+    auto received = XBuffer<v1::Player>::load(wire);  // the old version, fully verified
 
     auto up = evolve<v2::Player>(received);
     auto checked = reload(up);
@@ -466,7 +466,7 @@ void variant_fields() {
         CHECK(r.wide.get_if<std::uint16_t>() && *r.wide.get_if<std::uint16_t>() == 500);
     }
     // The converted object verifies as its own version, and converts back.
-    auto saved = XBuffer<var_b::Hero>::load_verified(b.save_verified(), cap);
+    auto saved = XBuffer<var_b::Hero>::load(b.save_verified(), cap);
     CHECK(saved.plain_root().ev.holds<var_b::Hit>());
     CHECK(evolve<var_a::Hero>(b).save_compact() == evolve<var_a::Hero>(a).save_compact());
 

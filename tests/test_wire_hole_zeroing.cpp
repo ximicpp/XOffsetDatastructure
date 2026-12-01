@@ -179,8 +179,8 @@ void emitted_holes_are_zero() {
         const auto wire = b.save_verified(options);
         if ((parse(wire).header.extent_count != 0) != (sparse && emission != xo::XWireEmission::dense))
             fail("unexpected dense/sparse emission");
-        const char* arena = static_cast<const char*>(b.get_address());
-        if (std::string_view(arena, b.arena()->used_end).find(kSecret.substr(0, 12)) != std::string_view::npos)
+        const char* arena = static_cast<const char*>(b.raw().get_address());
+        if (std::string_view(arena, b.raw().arena()->used_end).find(kSecret.substr(0, 12)) != std::string_view::npos)
             fail("the retired secret is still in the arena");
         check_emitted(wire, arena, sparse ? "save_verified sparse" : "save_verified dense");
 
@@ -216,8 +216,8 @@ void loaded_holes_keep_sender_bytes() {
     r.secret = std::string(300, 'y');           // the receiver retires the secret's block
     const auto again = loaded.save_verified(image);
     if (again.find(kSecret.substr(0, 12)) != std::string::npos) fail("receiver-freed contents reached the wire");
-    const char* arena = static_cast<const char*>(loaded.get_address());
-    if (std::string_view(arena, loaded.arena()->used_end).find(kSecret.substr(0, 12)) != std::string_view::npos)
+    const char* arena = static_cast<const char*>(loaded.raw().get_address());
+    if (std::string_view(arena, loaded.raw().arena()->used_end).find(kSecret.substr(0, 12)) != std::string_view::npos)
         fail("receiver-retired secret is still in the arena");
 }
 
@@ -291,7 +291,7 @@ void declared_size_limits() {
     auto loaded = Buffer::load(ok);
     const auto resent = loaded.save_verified(xo::XSaveOptions{.emission = xo::XWireEmission::free_runs});
     // The resent wire also carries the free block's link word.
-    if (resent.size() > ok.size() + 64 || Buffer::load(resent).arena()->used_end != (32u << 20))
+    if (resent.size() > ok.size() + 64 || Buffer::load(resent).raw().arena()->used_end != (32u << 20))
         fail("a 32 MiB sparse claim did not round-trip sparsely");
     // The default (automatic) emission sends it compact: no free block at all.
     const auto automatic = loaded.save_verified();
@@ -299,7 +299,7 @@ void declared_size_limits() {
         fail("the default emission of a 32 MiB free claim is not compact");
     // An explicit limit admits larger wires.
     auto large = Buffer::load(inflate_sparse(base, 96u << 20), xo::XUntypedBuffer::maximum_capacity(128u << 20));
-    if (large.arena()->used_end != (96u << 20)) fail("explicit limit did not admit 96 MiB");
+    if (large.raw().arena()->used_end != (96u << 20)) fail("explicit limit did not admit 96 MiB");
 }
 } // namespace
 

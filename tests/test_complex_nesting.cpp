@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cstring>
 #include "../xbuffer.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 using namespace xbuffer;
 
@@ -385,33 +386,34 @@ bool test_vector_of_container_only() {
     return true;
 }
 
-bool test_xhandle_deep_nesting() {
-    fprintf(stderr, "\n[TEST] XHandle with deep nesting + grow()\n");
+bool test_proxy_deep_nesting() {
+    fprintf(stderr, "\n[TEST] Root proxy with deep nesting + grow()\n");
 
     XUntypedBuffer xbuf(65536);
-    auto h = xbuf.make_handle<World>();
-    h->world_id = 99;
-    h->world_name = "HandleWorld";
+    (void)xbuf.make<World>();
+    auto h = xbuf.ref<World>();
+    h.get_ptr()->world_id = 99;
+    h.get_ptr()->world_name = "HandleWorld";
 
-    h->guilds.emplace_back();
-    h->guilds[0].guild_id = 1;
-    h->guilds[0].guild_name = "HandleGuild";
-    h->guilds[0].members.emplace_back();
-    h->guilds[0].members[0].char_id = 42;
-    h->guilds[0].members[0].name = "HandleHero";
-    h->guilds[0].members[0].skills.emplace_back();
-    h->guilds[0].members[0].skills[0].name = "Fireball";
+    h.get_ptr()->guilds.emplace_back();
+    h.get_ptr()->guilds[0].guild_id = 1;
+    h.get_ptr()->guilds[0].guild_name = "HandleGuild";
+    h.get_ptr()->guilds[0].members.emplace_back();
+    h.get_ptr()->guilds[0].members[0].char_id = 42;
+    h.get_ptr()->guilds[0].members[0].name = "HandleHero";
+    h.get_ptr()->guilds[0].members[0].skills.emplace_back();
+    h.get_ptr()->guilds[0].members[0].skills[0].name = "Fireball";
 
     // Grow buffer — all raw pointers invalidated
     xbuf.grow(65536);
 
-    // XHandle should still work
-    assert(h->world_name == "HandleWorld");
-    assert(h->guilds[0].guild_name == "HandleGuild");
-    assert(h->guilds[0].members[0].name == "HandleHero");
-    assert(h->guilds[0].members[0].skills[0].name == "Fireball");
+    // The proxy re-resolves the root
+    assert(h.get_ptr()->world_name == "HandleWorld");
+    assert(h.get_ptr()->guilds[0].guild_name == "HandleGuild");
+    assert(h.get_ptr()->guilds[0].members[0].name == "HandleHero");
+    assert(h.get_ptr()->guilds[0].members[0].skills[0].name == "Fireball");
 
-    fprintf(stderr, "  XHandle + grow() on 4-level nesting [OK]\n");
+    fprintf(stderr, "  Root proxy + grow() on 4-level nesting [OK]\n");
     return true;
 }
 
@@ -565,7 +567,7 @@ int main() {
     run("container_only", test_container_only_struct);
     run("pod_only", test_pod_only_struct);
     run("vector_of_container_only", test_vector_of_container_only);
-    run("xhandle_deep", test_xhandle_deep_nesting);
+    run("proxy_deep", test_proxy_deep_nesting);
     run("direct_composite_member", test_direct_composite_member);
     run("vector_of_direct_composite", test_vector_of_direct_composite);
 

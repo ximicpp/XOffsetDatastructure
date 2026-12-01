@@ -57,7 +57,9 @@ fi
 flags() {   # <checkout> <language flags...>
     local dir=$1
     shift
-    printf -- '-I%s' "$dir"
+    # tests/support (the compaction oracle) after the library directory: a tree from
+    # before 2.0.0 finds its own xbuffer_compactor.hpp first.
+    printf -- '-I%s -I%s/tests/support' "$dir" "$head"
     case " $* " in *" -std=c++26 "*) printf -- ' -isystem %s/external/typelayout/include' "$head" ;; esac
     for lib in container core config throw_exception static_assert container_hash type_traits winapi intrusive predef; do
         printf -- ' -isystem %s/external/boost/libs/%s/include' "$head" "$lib"

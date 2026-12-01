@@ -100,6 +100,11 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> holes_of(const xo::XUntyped
     std::sort(out.begin(), out.end());
     return out;
 }
+// The typed buffers of these targets reach the payload through raw().
+template <class T> std::string payload_of(const xo::XBuffer<T>& b) { return payload_of(b.raw()); }
+template <class T> std::vector<std::pair<std::uint32_t, std::uint32_t>> holes_of(const xo::XBuffer<T>& b) {
+    return holes_of(b.raw());
+}
 
 std::string dump(const dfz::View& v) {
     std::string s = std::to_string(v.tick) + "|" + std::to_string(v.live) + "|";
@@ -118,7 +123,7 @@ std::string dump(const dfz::View& v) {
 }
 
 template <class Root>
-bool has_state(xo::XBuffer<Root>& b) { return b.arena() && b.has_root(); }
+bool has_state(xo::XBuffer<Root>& b) { return b.raw().arena() && b.has_root(); }
 
 template <class Root>
 std::string dump_of(xo::XBuffer<Root>& b) { return has_state(b) ? dump(b.plain_root()) : std::string("<none>"); }
@@ -151,11 +156,11 @@ xo::XStatus apply_checked(xo::XBuffer<Root>& rep, const std::string& d, xo::XDel
 
     std::optional<xo::XBuffer<Root>> twin;
     if (had) twin.emplace(rep.clone());
-    else twin.emplace(xo::XBuffer<Root>(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)));
+    else twin.emplace(xo::XBuffer<Root>(xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))));
     auto twin_cursor = cur;
     std::optional<xo::XError> thrown;
     try {
-        twin->apply_delta_verified(d, twin_cursor);
+        twin->raw().template apply_delta_verified<Root>(d, twin_cursor);
     } catch (const xo::XException& e) {
         thrown = xo::XError{e.code(), e.what()};
     }
@@ -163,19 +168,19 @@ xo::XStatus apply_checked(xo::XBuffer<Root>& rep, const std::string& d, xo::XDel
     // Trust tier admit on another clone, before the replica changes.
     std::optional<xo::XBuffer<Root>> admitted;
     if (had) admitted.emplace(rep.clone());
-    else admitted.emplace(xo::XBuffer<Root>(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)));
+    else admitted.emplace(xo::XBuffer<Root>(xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))));
     auto admit_cursor = cur;
     static xo::XReceiver<xo::XLink::from_server> rx(xo::XUntypedBuffer::maximum_capacity(kLimit));
     static_assert(!xo::detail::force_full_check, "the harness needs the real admit");
     const xo::XStatus a = rx.apply_delta(*admitted, d, admit_cursor);
 
-    auto r = rep.try_apply_delta_verified(d, cur);
+    auto r = rep.raw().template try_apply_delta_verified<Root>(d, cur);
     if (r) ++g_stats.accepted[std::size_t(cur.last_check()) & 3];
     else ++g_stats.rejected;
     if (!r) need(r.code() != xo::XErrc::ok && !r.error().message.empty(), where + ": rejected without a code and message");
     {
         const char* what = "";
-        need(xo::detail::DeltaAccess::checks_agree<Root>(cur, rep, what),
+        need(xo::detail::DeltaAccess::checks_agree<Root>(cur, rep.raw(), what),
              where + ": receiver map differs from a fresh one: " + what);
     }
     need(bool(thrown) != bool(r), where + ": try_apply_delta_verified " +
@@ -371,7 +376,7 @@ struct Fixture {
     Fixture(std::uint8_t seed, unsigned warm)
         : src(xo::XBuffer<Root>::create(4096, xo::XUntypedBuffer::maximum_capacity(kLimit).with_growth(xo::XGrowPolicy::Automatic))),
           base(0x5eedull * 2 + 1 + seed * 2ull),
-          rep(4096, xo::XUntypedBuffer::maximum_capacity(kLimit)),
+          rep(xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))),
           rng(0xde17a000ull + seed) {
         fill(src.plain_root(), rng);
         for (unsigned step = 0; step <= warm; ++step) {
@@ -379,7 +384,7 @@ struct Fixture {
             std::string d;
             const auto stats = src.save_delta_into(d, base);
             if (stats.empty) continue;
-            auto r = rep.try_apply_delta_verified(d, cur);
+            auto r = rep.raw().template try_apply_delta_verified<Root>(d, cur);
             if (!r) fail("delta: fixture delta rejected: " + r.error().message);
         }
         if (payload_of(src) != payload_of(rep)) fail("delta: fixture replica differs from the sender");
@@ -409,7 +414,7 @@ std::string header_for(Fixture<Root>& f, In& in, std::uint8_t flags, bool key) {
     if (flags & 2u) h.append(reinterpret_cast<const char*>(&version), 4);
     else h += varint(version);
     if (flags & 8u) {
-        const auto* sm = f.rep.arena();
+        const auto* sm = f.rep.raw().arena();
         std::uint64_t used = sm ? (sm->used_end - xo::XWIRE_PAYLOAD_BEGIN) / 8 : 0;
         const std::uint8_t e = in.u8();
         if (e & 1) used = in.u16();
@@ -446,7 +451,7 @@ void run_key(std::uint8_t seed, In& in) {
     std::string d = header_for(f, in, flags, true);
     d += in.rest();
     apply_checked(f.rep, d, f.cur, "key onto replica");
-    xo::XBuffer<Root> empty(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    xo::XBuffer<Root> empty{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor ec;
     apply_checked(empty, d, ec, "key onto empty");
 }
@@ -456,7 +461,7 @@ void run_bare(std::uint8_t seed, In& in) {
     Fixture<Root> f(seed, in.u8() % 3);
     const std::string d = in.rest();
     apply_checked(f.rep, d, f.cur, "bare onto replica");
-    xo::XBuffer<Root> empty(4096, xo::XUntypedBuffer::maximum_capacity(kLimit));
+    xo::XBuffer<Root> empty{xo::XUntypedBuffer(4096, xo::XUntypedBuffer::maximum_capacity(kLimit))};
     xo::XDeltaCursor ec;
     apply_checked(empty, d, ec, "bare onto empty");
 }

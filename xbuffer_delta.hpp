@@ -3922,8 +3922,8 @@ namespace xbuffer {
                 if (check == XDeltaCheck::full ||
                     (check == XDeltaCheck::in_place && (structural || !cursor.moves_.empty())))
                     core.take_loaded_free_state();
-                // A new epoch: element pointers and XHandles of the previous
-                // content re-resolve.
+                // A new epoch: element pointers into the previous content are
+                // invalid; proxies re-resolve.
                 core.advance_epoch();
                 if (relay) {
                     touch_written(*relay, parsed);

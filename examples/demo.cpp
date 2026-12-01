@@ -58,63 +58,69 @@ void demo_basic_usage() {
     print_section("1. Basic Usage - Creating and Accessing Data");
     
     // Create buffer
-    print_subsection("Creating XUntypedBuffer with 4KB");
-    XUntypedBuffer xbuf(4096);
-    print_check("Buffer created");
+    print_subsection("Creating XBuffer<GameData> with 4KB");
+    auto buffer = XBuffer<GameData>::create(4096);
+    print_check("Buffer created with a GameData root");
     
-    // Create game data
+    // Write the game data in a pin scope: plain references at plain speed.
+    // expected_growth makes room first, so the batch below needs no move.
     print_subsection("Creating Game Data");
-    auto* game = xbuf.make<GameData>();
+    buffer.edit([](GameData& game) {
+        game.player_name = "Hero";
+        game.player_id = 12345;
+        game.level = 42;
+        game.health = 100.0f;
+        
+        // Add items — reflection auto-injects allocator for each member
+        for (int i = 0; i < 5; i++) {
+            game.items.emplace_back();
+            auto& item = game.items.back();
+            item.item_id = i + 1;
+            item.item_type = i % 3;  // 0=Potion, 1=Weapon, 2=Armor
+            item.quantity = (i + 1) * 10;
+            std::string item_name = "Potion " + std::to_string(i+1);
+            item.name = item_name.c_str();
+        }
+        
+        // Add achievements (using integers)
+        std::vector<int> achievements = {1, 5, 10, 25, 50, 100};  // Achievement IDs
+        for (int ach_id : achievements) {
+            game.achievements.insert(ach_id);
+        }
+        
+        // Add quest progress — string keys auto-constructed via wrapper operator[]
+        game.quest_progress["Main Quest"] = 75;
+        game.quest_progress["Side Quest A"] = 100;
+        game.quest_progress["Side Quest B"] = 50;
+    }, 4096);
+    if (!buffer.ok()) throw XBadAlloc();
     
-    // Set player data
-    game->player_name = "Hero";
-    game->player_id = 12345;
-    game->level = 42;
-    game->health = 100.0f;
-    
-    print_check("Player created: " + std::string(game->player_name.c_str()));
-    print_info("Player ID", std::to_string(game->player_id));
-    print_info("Level", std::to_string(game->level));
-    print_info("Health", std::to_string(game->health));
-    
-    // Add items — reflection auto-injects allocator for each member
-    print_subsection("Adding Items to Inventory");
-    for (int i = 0; i < 5; i++) {
-        game->items.emplace_back();
-        auto& item = game->items.back();
-        item.item_id = i + 1;
-        item.item_type = i % 3;  // 0=Potion, 1=Weapon, 2=Armor
-        item.quantity = (i + 1) * 10;
-        std::string item_name = "Potion " + std::to_string(i+1);
-        item.name = item_name.c_str();
-    }
-    print_check("Added " + std::to_string(game->items.size()) + " items");
-    
-    // Add achievements (using integers)
-    print_subsection("Unlocking Achievements");
-    std::vector<int> achievements = {1, 5, 10, 25, 50, 100};  // Achievement IDs
-    for (int ach_id : achievements) {
-        game->achievements.insert(ach_id);
-    }
-    print_check("Unlocked " + std::to_string(game->achievements.size()) + " achievements");
-    
-    // Add quest progress — string keys auto-constructed via wrapper operator[]
-    print_subsection("Quest Progress");
-    game->quest_progress["Main Quest"] = 75;
-    game->quest_progress["Side Quest A"] = 100;
-    game->quest_progress["Side Quest B"] = 50;
-    print_check("Tracking " + std::to_string(game->quest_progress.size()) + " quests");
-    
-    // Display inventory
-    print_subsection("Inventory Details");
-    const char* item_types[] = {"Potion", "Weapon", "Armor"};
-    for (size_t i = 0; i < game->items.size(); i++) {
-        const auto& item = game->items[i];
-        std::cout << "  [" << item.item_id << "] " 
-                  << std::left << std::setw(15) << item.name.c_str()
-                  << " x" << std::setw(3) << item.quantity
-                  << " (Type: " << item_types[item.item_type] << ")\n";
-    }
+    buffer.read([](const GameData& game) {
+        print_check("Player created: " + std::string(game.player_name.c_str()));
+        print_info("Player ID", std::to_string(game.player_id));
+        print_info("Level", std::to_string(game.level));
+        print_info("Health", std::to_string(game.health));
+        
+        print_subsection("Adding Items to Inventory");
+        print_check("Added " + std::to_string(game.items.size()) + " items");
+        
+        print_subsection("Unlocking Achievements");
+        print_check("Unlocked " + std::to_string(game.achievements.size()) + " achievements");
+        
+        print_subsection("Quest Progress");
+        print_check("Tracking " + std::to_string(game.quest_progress.size()) + " quests");
+        
+        // Display inventory
+        print_subsection("Inventory Details");
+        const char* item_types[] = {"Potion", "Weapon", "Armor"};
+        for (size_t i = 0; i < game.items.size(); i++) {
+            const auto& item = game.items[i];
+            std::cout << "  [" << item.item_id << "] " 
+                      << std::left << std::setw(15) << item.name.c_str()
+                      << " x" << std::setw(3) << item.quantity
+                      << " (Type: " << item_types[item.item_type] << ")\n";
+        }
+    });
 }
 
 // ============================================================================
@@ -127,79 +133,66 @@ void demo_memory_management() {
     print_subsection("Initial Buffer");
     // Pinned (VM) storage: grow() keeps the root address. A default small
     // buffer starts on a movable slot, where grow() may move it.
-    XUntypedBuffer xbuf(1024, XUntypedBuffer::maximum_capacity(XUntypedBuffer::DEFAULT_MAXIMUM_CAPACITY)
+    auto xbuf = XBuffer<GameData>::create(1024, maximum_capacity(64 * 1024 * 1024)
         .with_storage(XStorage::Pinned));
-    auto stats = xbuf.stats();
-    print_info("Total Size", std::to_string(stats.total_size) + " bytes");
-    print_info("Free Size", std::to_string(stats.free_size) + " bytes");
-    print_info("Usage", std::to_string(static_cast<int>(stats.usage_percent())) + "%");
+    print_info("Logical Size", std::to_string(xbuf.get_size()) + " bytes");
+    print_info("Address Stable", xbuf.address_stable() ? "yes" : "no");
     
     print_subsection("Adding Data");
-    auto* game = xbuf.make<GameData>();
+    // Pinned storage never moves, so a plain reference stays valid.
+    GameData* game = &xbuf.plain_root();
     game->player_name = "TestPlayer";
     // The allocator exposes the logical extent, so grow before this batch.
     if (!xbuf.grow(8192)) throw XBadAlloc();
     for (int i = 0; i < 100; i++) {
         game->achievements.insert(i);  // Add achievement IDs
     }
-    
-    stats = xbuf.stats();
-    print_info("After Adding Data", std::to_string(stats.used_size) + " bytes used");
-    print_info("Usage", std::to_string(static_cast<int>(stats.usage_percent())) + "%");
+    print_info("After Adding Data", std::to_string(xbuf.get_size()) + " bytes logical");
     
     // VM growth preserves the arena base and this independently allocated root.
     // Container reserve/insert/erase may still invalidate element pointers.
     print_subsection("Growing Buffer (Stable Root Address)");
     const auto* root_before_grow = game;
     if (!xbuf.grow(4096)) throw XBadAlloc();
-    assert(game == root_before_grow && game == &xbuf.root<GameData>());
+    assert(game == root_before_grow && game == &xbuf.plain_root());
     print_check("Root pointer preserved after grow()");
-    stats = xbuf.stats();
-    print_info("New Total Size", std::to_string(stats.total_size) + " bytes");
-    print_info("Usage", std::to_string(static_cast<int>(stats.usage_percent())) + "%");
+    print_info("New Logical Size", std::to_string(xbuf.get_size()) + " bytes");
     print_check("Buffer grown successfully");
     
     print_subsection("Shrinking to Fit");
     xbuf.shrink_to_fit();
     // Logical shrink retains the reservation and enabled pages.
-    assert(game == &xbuf.root<GameData>());
-    stats = xbuf.stats();
-    print_info("After Shrink", std::to_string(stats.total_size) + " bytes");
-    print_info("Usage", std::to_string(static_cast<int>(stats.usage_percent())) + "%");
+    assert(game == &xbuf.plain_root());
+    print_info("After Shrink", std::to_string(xbuf.get_size()) + " bytes");
     print_check("Logical payload trimmed; enabled pages retained");
     
-    // ── XHandle: Epoch-Cached Safe Handle ──
-    // XHandle<T> caches the pointer + buffer epoch. On dereference it checks
-    // if the epoch changed (O(1) integer comparison). If not, it returns the
-    // cached pointer directly. If yes, it re-finds the root object once.
-    print_subsection("XHandle - Safe Pointer Access");
+    // ── The root() proxy: safe access on storage that moves ──
+    // root() returns an XRef<GameData>: it remembers the buffer and the
+    // root's offset, and stays valid when grow() or shrink_to_fit() moves
+    // the payload. Without field lists (this demo uses C++26 reflection
+    // only) a field is reached with field<&GameData::member>().
+    print_subsection("root() Proxy - Safe Access When the Buffer Moves");
     
-    XUntypedBuffer hbuf(2048);
-    hbuf.make<GameData>();
+    auto pbuf = XBuffer<GameData>::create(2048);
+    auto player = pbuf.root();
+    player.field<&GameData::player_name>() = "ProxyHero";
+    player.field<&GameData::level>() = 77;
+    print_check("Proxy written, level = " + std::to_string(player.field<&GameData::level>().get()));
     
-    // Create a handle — no manual pointer management needed
-    auto h = hbuf.handle<GameData>();
-    h->player_name = "HandleHero";
-    h->level = 77;
-    print_check("XHandle created, player_name = " + std::string(h->player_name.c_str()));
+    // pbuf is on a movable slot: grow() may move it, and the proxy re-resolves.
+    if (!pbuf.grow(4096)) throw XBadAlloc();
+    assert(player.field<&GameData::level>().get() == 77);
+    print_info("After grow()", std::string("level = ") + std::to_string(player.field<&GameData::level>().get()));
+    print_check("Proxy followed the root through grow()");
     
-    // hbuf is on a movable slot: grow() may move it, and the handle re-resolves.
-    if (!hbuf.grow(4096)) throw XBadAlloc();
-    print_info("After grow()", std::string("level = ") + std::to_string(h->level));
-    print_check("XHandle followed the root through grow()");
-    
-    // The handle also follows the root through a shrink.
-    hbuf.shrink_to_fit();
-    print_info("After shrink()", std::string("player_name = ") + std::string(h->player_name.c_str()));
-    print_check("XHandle survived shrink_to_fit()");
-    
-    // make_handle() — create + handle in one call
-    XUntypedBuffer hbuf2(1024);
-    auto h2 = hbuf2.make_handle<GameData>();
-    h2->player_name = "OneCall";
-    h2->level = 42;
-    print_check("make_handle() — create + handle in one step");
-    print_info("Result", std::string(h2->player_name.c_str()) + " (Level " + std::to_string(h2->level) + ")");
+    // The proxy also follows the root through a shrink.
+    pbuf.shrink_to_fit();
+    const bool same_name = pbuf.read([](const GameData& g) {
+        return std::string(g.player_name.c_str()) == "ProxyHero";
+    });
+    assert(same_name && player.field<&GameData::level>().get() == 77);
+    print_info("After shrink()", std::string("level = ") + std::to_string(player.field<&GameData::level>().get()));
+    print_check("Proxy survived shrink_to_fit()");
 }
 
 // ============================================================================
@@ -210,38 +203,42 @@ void demo_serialization() {
     print_section("3. Serialization - Save and Load");
     
     print_subsection("Creating Source Data");
-    XUntypedBuffer src_buf(2048);
-    auto* src_game = src_buf.make<GameData>();
-    src_game->player_name = "SavedHero";
-    src_game->player_id = 99999;
-    src_game->level = 99;
-    src_game->health = 100.0f;
+    auto src_buf = XBuffer<GameData>::create(2048);
+    src_buf.edit([](GameData& src_game) {
+        src_game.player_name = "SavedHero";
+        src_game.player_id = 99999;
+        src_game.level = 99;
+        src_game.health = 100.0f;
+    });
     
     print_check("Created game state");
-    print_info("Player", std::string(src_game->player_name.c_str()));
-    print_info("Player ID", std::to_string(src_game->player_id));
-    print_info("Level", std::to_string(src_game->level));
+    src_buf.read([](const GameData& src_game) {
+        print_info("Player", std::string(src_game.player_name.c_str()));
+        print_info("Player ID", std::to_string(src_game.player_id));
+        print_info("Level", std::to_string(src_game.level));
+    });
     
     print_subsection("Serializing to Binary");
-    std::string binary_data = src_buf.save_verified<GameData>();
+    std::string binary_data = src_buf.save_verified();
     print_check("Serialized to " + std::to_string(binary_data.size()) + " bytes");
     
     print_subsection("Deserializing from Binary");
-    XUntypedBuffer dst_buf = XUntypedBuffer::load_verified<GameData>(binary_data);
+    // load() checks the whole wire and throws on a bad one; try_load()
+    // returns the failure instead.
+    auto dst_buf = XBuffer<GameData>::load(binary_data);
     
-    if (dst_buf.has_root<GameData>()) {
-        auto& dst_game = dst_buf.root<GameData>();
+    if (dst_buf.has_root()) {
         print_check("Deserialization successful!");
-        print_info("Player", std::string(dst_game.player_name.c_str()));
-        print_info("Player ID", std::to_string(dst_game.player_id));
-        print_info("Level", std::to_string(dst_game.level));
-        
-        // Verify integrity
-        bool integrity_ok = (
-            std::string(dst_game.player_name.c_str()) == "SavedHero" &&
-            dst_game.player_id == 99999 &&
-            dst_game.level == 99
-        );
+        const bool integrity_ok = dst_buf.read([](const GameData& dst_game) {
+            print_info("Player", std::string(dst_game.player_name.c_str()));
+            print_info("Player ID", std::to_string(dst_game.player_id));
+            print_info("Level", std::to_string(dst_game.level));
+            
+            // Verify integrity
+            return std::string(dst_game.player_name.c_str()) == "SavedHero" &&
+                   dst_game.player_id == 99999 &&
+                   dst_game.level == 99;
+        });
         
         if (integrity_ok) {
             print_check("Data integrity verified");
@@ -293,100 +290,91 @@ void demo_type_signatures() {
 }
 
 // ============================================================================
-// Demo 5: Automatic Memory Compaction (C++26 Reflection)
+// Demo 5: Compact Wires and Relayout
 // ============================================================================
 
-void demo_automatic_compaction() {
-    print_section("5. Automatic Memory Compaction (C++26 Reflection)");
+void demo_compaction() {
+    print_section("5. Compact Wires and Relayout");
     
     print_subsection("Creating Fragmented Buffer");
-    XUntypedBuffer xbuf(8192);  // 8KB buffer
+    auto xbuf = XBuffer<GameData>::create(8192);  // 8KB buffer
     
-    // Create game data with items
-    auto* game = xbuf.make<GameData>();
-    game->player_name = "FragmentedHero";
-    game->player_id = 77777;
-    game->level = 50;
-    game->health = 85.5f;
-    
-    // Add items — reflection auto-injects allocator
-    for (int i = 0; i < 20; i++) {
-        game->items.emplace_back();
-        auto& item = game->items.back();
-        item.item_id = i;
-        item.item_type = i % 3;
-        item.quantity = i * 5;
-        std::string item_name = "Item_" + std::to_string(i);
-        item.name = item_name.c_str();
-    }
-    
-    // Add achievements
-    for (int i = 0; i < 50; i++) {
-        game->achievements.insert(i);
-    }
-    
-    auto stats_before = xbuf.stats();
-    print_info("Total Size", std::to_string(stats_before.total_size) + " bytes");
-    print_info("Used Size", std::to_string(stats_before.used_size) + " bytes");
-    print_info("Free Size", std::to_string(stats_before.free_size) + " bytes");
-    print_info("Usage", std::to_string(static_cast<int>(stats_before.usage_percent())) + "%");
+    xbuf.edit([](GameData& game) {
+        game.player_name = "FragmentedHero";
+        game.player_id = 77777;
+        game.level = 50;
+        game.health = 85.5f;
+        
+        // Add items — reflection auto-injects allocator
+        for (int i = 0; i < 20; i++) {
+            game.items.emplace_back();
+            auto& item = game.items.back();
+            item.item_id = i;
+            item.item_type = i % 3;
+            item.quantity = i * 5;
+            std::string item_name = "Item_" + std::to_string(i);
+            item.name = item_name.c_str();
+        }
+        
+        // Add achievements
+        for (int i = 0; i < 50; i++) {
+            game.achievements.insert(i);
+        }
+    }, 8192);
+    if (!xbuf.ok()) throw XBadAlloc();
+    print_info("Logical Size", std::to_string(xbuf.get_size()) + " bytes");
     
     print_subsection("Creating Fragmentation");
     // Remove some items to create holes
-    game->items.pop_back();
-    game->items.pop_back();
-    game->items.pop_back();
+    xbuf.edit([](GameData& game) {
+        game.items.pop_back();
+        game.items.pop_back();
+        game.items.pop_back();
+    });
+    print_check("Buffer now holds freed blocks");
     
-    auto stats_frag = xbuf.stats();
-    print_info("After Deletions", std::to_string(stats_frag.used_size) + " bytes used");
-    print_info("Fragmented Space", std::to_string(stats_frag.free_size) + " bytes free");
-    print_check("Buffer is now fragmented");
+    print_subsection("A Compact Wire: save_compact()");
+    // save_verified() copies the arena as it is; save_compact() writes the
+    // live objects only, so a fragmented buffer sends fewer bytes.
+    const std::string verbatim = xbuf.save_verified();
+    const std::string compact = xbuf.save_compact();
+    print_info("save_verified()", std::to_string(verbatim.size()) + " bytes");
+    print_info("save_compact()", std::to_string(compact.size()) + " bytes");
     
-    print_subsection("Automatic Compaction (C++26 Reflection)");
-    std::cout << "  Using XCompactor::compact<GameData>()\n\n";
-    
-    // Compact using C++26 reflection — returns XUntypedBuffer directly
-    XUntypedBuffer compacted = XCompactor::compact<GameData>(xbuf);
-    
-    auto stats_after = compacted.stats();
-    long long size_delta =
-        static_cast<long long>(stats_before.total_size) -
-        static_cast<long long>(stats_after.total_size);
-    print_info("Compacted Size", std::to_string(stats_after.total_size) + " bytes");
-    print_info("Used Size", std::to_string(stats_after.used_size) + " bytes");
-    print_info("Efficiency", std::to_string(static_cast<int>(stats_after.usage_percent())) + "%");
-    if (size_delta >= 0) {
-        print_info("Saved Memory", std::to_string(size_delta) + " bytes");
-    } else {
-        print_info("Size Change", "+" + std::to_string(-size_delta) + " bytes");
-    }
-    print_check("Memory compacted successfully!");
+    print_subsection("Relayout in Place: relayout()");
+    // relayout() rewrites the content into a dense layout in this buffer;
+    // the root() proxy and the content stay the same.
+    const auto size_before = xbuf.get_size();
+    if (!xbuf.relayout()) throw XBadAlloc();
+    print_info("Before relayout()", std::to_string(size_before) + " bytes logical");
+    print_info("After relayout()", std::to_string(xbuf.get_size()) + " bytes logical");
+    print_info("save_verified() now", std::to_string(xbuf.save_verified().size()) + " bytes");
+    print_check("Buffer relaid out successfully!");
     
     print_subsection("Data Integrity Verification");
-    if (compacted.has_root<GameData>()) {
-        auto& compacted_game = compacted.root<GameData>();
-        bool integrity_ok = (
-            std::string(compacted_game.player_name.c_str()) == "FragmentedHero" &&
-            compacted_game.player_id == 77777 &&
-            compacted_game.level == 50 &&
-            compacted_game.items.size() == 17 &&  // 20 - 3 removed
-            compacted_game.achievements.size() == 50
-        );
-        
-        if (integrity_ok) {
-            print_check("All data verified after compaction");
-            print_info("Player Name", std::string(compacted_game.player_name.c_str()));
-            print_info("Items Count", std::to_string(compacted_game.items.size()));
-            print_info("Achievements", std::to_string(compacted_game.achievements.size()));
-        } else {
-            std::cout << "  [FAIL] Data integrity check failed\n";
-        }
+    auto received = XBuffer<GameData>::load(compact);
+    const auto check = [](const GameData& game) {
+        return std::string(game.player_name.c_str()) == "FragmentedHero" &&
+               game.player_id == 77777 &&
+               game.level == 50 &&
+               game.items.size() == 17 &&  // 20 - 3 removed
+               game.achievements.size() == 50;
+    };
+    if (xbuf.read(check) && received.read(check)) {
+        print_check("All data verified after relayout and after a compact round trip");
+        received.read([](const GameData& game) {
+            print_info("Player Name", std::string(game.player_name.c_str()));
+            print_info("Items Count", std::to_string(game.items.size()));
+            print_info("Achievements", std::to_string(game.achievements.size()));
+        });
+    } else {
+        std::cout << "  [FAIL] Data integrity check failed\n";
     }
     
     print_subsection("How It Works (C++26 Reflection)");
     print_check("std::meta::members_of - Iterate all fields at compile-time");
     print_check("std::meta::type_of - Detect field types (POD, containers, nested)");
-    print_check("Automatic recursive migration - No manual migrate() needed");
+    print_check("Automatic recursive copy - No manual migrate() needed");
     print_check("Type-safe - Compiler ensures correctness");
     print_check("Zero runtime discovery - All done at compile-time");
 }
@@ -414,24 +402,26 @@ void demo_performance() {
     print_info("Compatibility", "x86-64, ARM64");
     
     print_subsection("Benchmarking Example");
-    XUntypedBuffer xbuf(65536);  // 64KB buffer for 1000 items
+    auto xbuf = XBuffer<GameData>::create(65536);  // 64KB buffer for 1000 items
     
 #if HAS_CHRONO
     auto start = std::chrono::high_resolution_clock::now();
 #endif
     
     // Insert 1000 items — reflection auto-injects allocator
-    auto* game = xbuf.make<GameData>();
-    game->items.reserve(1000);
-    for (int i = 0; i < 1000; i++) {
-        game->items.emplace_back();
-        auto& item = game->items.back();
-        item.item_id = i;
-        item.item_type = i % 3;
-        item.quantity = i;
-        std::string item_name = "Item_" + std::to_string(i);
-        item.name = item_name.c_str();
-    }
+    xbuf.edit([](GameData& game) {
+        game.items.reserve(1000);
+        for (int i = 0; i < 1000; i++) {
+            game.items.emplace_back();
+            auto& item = game.items.back();
+            item.item_id = i;
+            item.item_type = i % 3;
+            item.quantity = i;
+            std::string item_name = "Item_" + std::to_string(i);
+            item.name = item_name.c_str();
+        }
+    }, 65536);
+    if (!xbuf.ok()) throw XBadAlloc();
     
 #if HAS_CHRONO
     auto end = std::chrono::high_resolution_clock::now();
@@ -476,7 +466,7 @@ void demo_advanced_features() {
     print_subsection("Memory Features");
     print_check("Dynamic buffer growth");
     print_check("Shrink-to-fit optimization");
-    print_check("Memory usage statistics");
+    print_check("Compact wires and relayout in place");
     print_check("Zero-decode loading into a copied, validated VM payload");
     
     print_subsection("C++26 Reflection Features (Active)");
@@ -512,7 +502,7 @@ int main() {
         demo_memory_management();
         demo_serialization();
         demo_type_signatures();
-        demo_automatic_compaction();
+        demo_compaction();
         demo_performance();
         demo_advanced_features();
         

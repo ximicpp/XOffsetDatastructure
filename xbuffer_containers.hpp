@@ -13,7 +13,7 @@ namespace xbuffer {
     // ========================================================================
     namespace detail {
 
-        // Container concepts -- used by XCompactor for migration dispatch.
+        // Container concepts (the tests' XCompactor oracle dispatches on them).
         template<typename T>
         concept SetLikeContainer = requires(T t) {
             { t.begin() } -> std::input_or_output_iterator;

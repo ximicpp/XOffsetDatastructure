@@ -91,7 +91,7 @@ bool prefers_compact(Buffer& b) {
 // `expected`.
 void check_entries(Buffer& b, const std::string& expected, const std::string& where) {
     need(b.save_verified() == expected, where + ": save_verified");
-    need(b.XUntypedBuffer::save_verified<ae::Root>() == expected, where + ": XUntypedBuffer::save_verified");
+    need(b.raw().save_verified<ae::Root>() == expected, where + ": XUntypedBuffer::save_verified");
     std::string fresh;
     b.save_verified_into(fresh);
     need(fresh == expected, where + ": save_verified_into (empty output)");
@@ -123,7 +123,7 @@ void expect_compact(Buffer& b, const std::string& where) {
          where + ": not a compact wire");
     check_entries(b, compact, where);
     auto loaded = Buffer::load(compact);
-    need(loaded.free_block_bytes() == 0 && loaded.plain_root().id == b.plain_root().id &&
+    need(loaded.raw().free_block_bytes() == 0 && loaded.plain_root().id == b.plain_root().id &&
              loaded.plain_root().blobs.size() == b.plain_root().blobs.size(),
          where + ": compact wire loads different contents");
     need(loaded.save_verified() == compact, where + ": a loaded compact wire does not re-save itself");
@@ -149,7 +149,7 @@ int main() {
     }
     {
         auto b = make({64, 64, 64}, {0, 1});
-        need(b.free_block_bytes() != 0, "few small blocks: no free block");
+        need(b.raw().free_block_bytes() != 0, "few small blocks: no free block");
         expect_image(b, "few small free blocks");
     }
     {   // 2 KiB free in an image of about 41 KiB.

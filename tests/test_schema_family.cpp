@@ -252,10 +252,10 @@ void whole_wires_pair() {
             wires.push_back(src.save_verified(XSaveOptions{e}));
         wires.push_back(src.save_compact());
         for (const auto& wire : wires) {
-            auto full = XBuffer<R>::try_load_verified(wire, cap());
+            auto full = XBuffer<R>::try_load(wire, cap());
             CHECK(full.has_value());
             if (full) CHECK(check(full->plain_root(), seed, version_of<W>));
-            auto admitted = peer.load<R>(wire);
+            auto admitted = peer.load_untyped<R>(wire);
             CHECK(admitted.has_value());
             if (admitted) CHECK(check(admitted->template root<R>(), seed, version_of<W>));
             auto typed = XBuffer<R>::create(4096, cap());
@@ -324,7 +324,7 @@ template <class Old, class New>
 void older_edits_and_resends() {
     const std::uint32_t seed = 5;
     auto src = make<New>(seed);
-    auto old = XBuffer<Old>::load_verified(src.save_verified(), cap());
+    auto old = XBuffer<Old>::load(src.save_verified(), cap());
     for (std::uint32_t round = 1; round <= 3; ++round) {
         edit_common(old.plain_root(), round);
         std::vector<std::string> sends = {old.save_verified(), old.save_compact()};
@@ -333,7 +333,7 @@ void older_edits_and_resends() {
             sends.push_back(old.save_verified());
         }
         for (const auto& wire : sends) {
-            auto back = XBuffer<New>::try_load_verified(wire, cap());
+            auto back = XBuffer<New>::try_load(wire, cap());
             CHECK(back.has_value());
             if (!back) continue;
             CHECK(edited_keeps_newer(back->plain_root(), seed, round));
@@ -349,11 +349,11 @@ template <class A, class B>
 void deltas_pair() {
     const std::uint32_t seed = 9;
     const std::string wire = make<V3>(seed).save_verified();
-    auto a = XBuffer<A>::load_verified(wire, cap());
-    auto b = XBuffer<B>::load_verified(wire, cap());
+    auto a = XBuffer<A>::load(wire, cap());
+    auto b = XBuffer<B>::load(wire, cap());
     XDeltaBaseline ba(77), bb(77);   // one stream id: the same delta bytes
-    XBuffer<B> rx_b(4096, cap());   // receives A's deltas
-    XBuffer<A> rx_a(4096, cap());   // receives B's deltas
+    XBuffer<B> rx_b{XUntypedBuffer(4096, cap())};   // receives A's deltas
+    XBuffer<A> rx_a{XUntypedBuffer(4096, cap())};   // receives B's deltas
     XDeltaCursor ca, cb;
     std::string da, db;
     for (std::uint32_t round = 0; round <= 4; ++round) {
@@ -364,8 +364,8 @@ void deltas_pair() {
         (void)a.save_delta_into(da, ba);
         (void)b.save_delta_into(db, bb);
         CHECK(da == db);
-        CHECK(bool(rx_b.try_apply_delta_verified(da, ca)));
-        CHECK(bool(rx_a.try_apply_delta_verified(db, cb)));
+        CHECK(bool(rx_b.raw().template try_apply_delta_verified<B>(da, ca)));
+        CHECK(bool(rx_a.raw().template try_apply_delta_verified<A>(db, cb)));
         CHECK(rx_b.save_verified() == a.save_verified());
         CHECK(rx_a.save_verified() == b.save_verified());
     }
@@ -378,20 +378,20 @@ template <class Old, class New>
 void saved_images() {
     // An older save, loaded by the newer version: its fields read 0.
     const std::string old_save = make<Old>(11).save_compact();
-    auto loaded = XBuffer<New>::try_load_verified(old_save, cap());
+    auto loaded = XBuffer<New>::try_load(old_save, cap());
     CHECK(loaded.has_value());
     if (loaded) CHECK(check(loaded->plain_root(), 11, version_of<Old>));
 
     // A newer save, edited and saved again by the older version, then
     // loaded by the newer one: its fields are there.
     const std::string new_save = make<New>(12).save_compact();
-    auto by_old = XBuffer<Old>::try_load_verified(new_save, cap());
+    auto by_old = XBuffer<Old>::try_load(new_save, cap());
     CHECK(by_old.has_value());
     if (!by_old) return;
     CHECK(check(by_old->plain_root(), 12, version_of<Old>));
     edit_common(by_old->plain_root(), 1);
     const std::string again = by_old->save_compact();
-    auto back = XBuffer<New>::try_load_verified(again, cap());
+    auto back = XBuffer<New>::try_load(again, cap());
     CHECK(back.has_value());
     if (back) CHECK(edited_keeps_newer(back->plain_root(), 12, 1));
 }
@@ -413,7 +413,7 @@ XSchemaVerdict verdict() {
 void handshake() {
     // The hello lists the earlier versions of the family as known entries.
     const std::string hello = make_schema_hello<V3>("v3");
-    auto h = XBuffer<XSchemaHello>::load_verified(hello, XUntypedBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
+    auto h = XBuffer<XSchemaHello>::load(hello, XUntypedBuffer::maximum_capacity(XSCHEMA_HELLO_MAX_BYTES));
     const auto& m = h.plain_root();
     CHECK(m.entries.size() == 3);
     if (m.entries.size() == 3) {
@@ -423,7 +423,7 @@ void handshake() {
         for (const auto& e : m.entries)
             CHECK(e.root_type_id == wire_root_type_id_v<V1>() && e.schema_hash == wire_schema_hash_v<V1>());
     }
-    CHECK(XBuffer<XSchemaHello>::load_verified(make_schema_hello<V1>("v1")).plain_root().entries.size() == 1);
+    CHECK(XBuffer<XSchemaHello>::load(make_schema_hello<V1>("v1")).plain_root().entries.size() == 1);
 
     // Earlier and later versions accept each other.
     CHECK((verdict<V1, V3>() == XSchemaVerdict::same));

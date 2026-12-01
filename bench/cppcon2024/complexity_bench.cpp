@@ -1352,11 +1352,11 @@ static void run_flat_workload(const char* tag, size_t k, std::mt19937_64& rng) {
       return touch_flat(held.plain_root());
     }));
     put(tag, "checked_reuse", "XBuffer", time_op([&](size_t) {
-      src.save_verified_into(w); held.reload_verified(w); if (!held.ok()) throw std::runtime_error("xof");
+      src.save_verified_into(w); held.raw().reload_verified<C>(w); if (!held.ok()) throw std::runtime_error("xof");
       return touch_flat(held.plain_root());
     }));
     put(tag, "fresh_trusted", "XBuffer", time_op([&](size_t) {
-      std::string wf = src.save_verified(); auto r = rx.load<C>(wf); return touch_flat(r->root<C>());
+      std::string wf = src.save_verified(); auto r = rx.load_untyped<C>(wf); return touch_flat(r->root<C>());
     }));
     put(tag, "fresh_checked", "XBuffer", time_op([&](size_t) {
       std::string wf = src.save_verified(); auto r = XBuffer<C>::load(wf, cap); return touch_flat(r.plain_root());
@@ -1571,7 +1571,7 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
         return touch_rich(held.plain_root());
       }));
       put(tag, "recv_checked", label, time_op([&](size_t) {
-        held.reload_verified(w0); if (!held.ok()) throw std::runtime_error("xo rf");
+        held.raw().reload_verified<C>(w0); if (!held.ok()) throw std::runtime_error("xo rf");
         return touch_rich(held.plain_root());
       }));
       put(tag, "trusted_reuse", label, time_op([&](size_t) {
@@ -1579,11 +1579,11 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
         return touch_rich(held.plain_root());
       }));
       put(tag, "checked_reuse", label, time_op([&](size_t) {
-        src.save_verified_into(w); held.reload_verified(w); if (!held.ok()) throw std::runtime_error("xo srf");
+        src.save_verified_into(w); held.raw().reload_verified<C>(w); if (!held.ok()) throw std::runtime_error("xo srf");
         return touch_rich(held.plain_root());
       }));
       put(tag, "fresh_trusted", label, time_op([&](size_t) {
-        std::string wf = src.save_verified(); auto r = rx.load<C>(wf); return touch_rich(r->root<C>());
+        std::string wf = src.save_verified(); auto r = rx.load_untyped<C>(wf); return touch_rich(r->root<C>());
       }));
       put(tag, "fresh_checked", label, time_op([&](size_t) {
         std::string wf = src.save_verified(); auto r = XBuffer<C>::load(wf, cap); return touch_rich(r.plain_root());
@@ -1617,12 +1617,12 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
       }));
       put(tag, "varied_checked", label, time_op([&](size_t i) {
         vxo[i & (kVaried - 1)].save_verified_into(w);
-        held.reload_verified(w); if (!held.ok()) throw std::runtime_error("xo vf");
+        held.raw().reload_verified<C>(w); if (!held.ok()) throw std::runtime_error("xo vf");
         return touch_rich(held.plain_root());
       }));
       // Server-to-server hop: receive varied player -> gameplay mutate -> send on
       {
-        auto held_hop = XBuffer<C>(64 * 1024, cap.with_growth(XGrowPolicy::Automatic));
+        auto held_hop = XBuffer<C>(XUntypedBuffer(64 * 1024, cap.with_growth(XGrowPolicy::Automatic)));
         std::string w_out;
         if (!rx.reload(held_hop, vwires[0])) throw std::runtime_error("xo hop check");
         held_hop.edit([&](C& r) { mutate_rich_hop(r, 0, erase_keys[0]); });
@@ -1642,7 +1642,7 @@ static void run_rich_workload(const char* tag, const RichProfile& prof, std::mt1
         }));
         put(tag, "hop_checked", label, time_op([&](size_t i) {
           const size_t k = i & (kVaried - 1);
-          held_hop.reload_verified(vwires[k]);
+          held_hop.raw().reload_verified<C>(vwires[k]);
           if (!held_hop.ok()) throw std::runtime_error("xo hc");
           held_hop.edit([&](C& r) { mutate_rich_hop(r, i, erase_keys[k]); });
           if (!held_hop.ok()) throw std::runtime_error("xo hce");

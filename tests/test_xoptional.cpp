@@ -242,12 +242,13 @@ bool world_ok(const World& g) {
 std::size_t offset_in(const XUntypedBuffer& b, const void* field) {
     return static_cast<std::size_t>(static_cast<const char*>(field) - static_cast<const char*>(b.get_address()));
 }
+template <class T> std::size_t offset_in(const XBuffer<T>& b, const void* field) { return offset_in(b.raw(), field); }
 
 void round_trip_and_tiers() {
     auto w = world();
     w.read([](const World& g) { CHECK(world_ok(g)); });
     const std::string wire = w.save_verified();
-    auto full = XBuffer<World>::try_load_verified(wire, cap());
+    auto full = XBuffer<World>::try_load(wire, cap());
     CHECK(full.has_value());
     if (full) CHECK(world_ok(full->plain_root()));
     XReceiver<XLink::from_client> client(cap());
@@ -255,7 +256,7 @@ void round_trip_and_tiers() {
     CHECK(view.has_value());
     if (view) CHECK(world_ok(view->root()));
     XReceiver<XLink::server_peer> peer(cap());
-    auto admitted = peer.load<World>(wire);
+    auto admitted = peer.load_untyped<World>(wire);
     CHECK(admitted.has_value());
     if (admitted) CHECK(world_ok(admitted->root<World>()));
 
@@ -266,7 +267,7 @@ void round_trip_and_tiers() {
         b.plain_root().units[1].hp.head_[0] = XOptionalState{2};
         b.plain_root().list.head_[0] = XOptionalState{255};
         const std::string odd = b.save_verified();
-        auto got = XBuffer<World>::try_load_verified(odd, cap());
+        auto got = XBuffer<World>::try_load(odd, cap());
         CHECK(got.has_value());
         if (got) {
             const World& g = got->plain_root();
@@ -275,7 +276,7 @@ void round_trip_and_tiers() {
         auto v = client.view<World>(odd);
         CHECK(v.has_value());
         if (v) CHECK(!v->root().units[1].hp);
-        CHECK(peer.load<World>(odd).has_value());
+        CHECK(peer.load_untyped<World>(odd).has_value());
     }
     // A corrupted bool or container inside the value is rejected as usual,
     // whatever the state.
@@ -284,17 +285,17 @@ void round_trip_and_tiers() {
         const std::string good = b.save_verified(XSaveOptions{XWireEmission::dense});
         std::string bad = good;
         bad[offset_in(b, &b.plain_root().flag.value_)] = char(2);
-        CHECK(!XBuffer<World>::try_load_verified(bad, cap()).has_value());
+        CHECK(!XBuffer<World>::try_load(bad, cap()).has_value());
         CHECK(!client.view<World>(bad).has_value());
         b.plain_root().flag.reset();   // absent: the bool byte is still checked
         std::string bad2 = b.save_verified(XSaveOptions{XWireEmission::dense});
         bad2[offset_in(b, &b.plain_root().flag.value_)] = char(3);
-        CHECK(!XBuffer<World>::try_load_verified(bad2, cap()).has_value());
+        CHECK(!XBuffer<World>::try_load(bad2, cap()).has_value());
         std::string bad3 = good;
         const std::size_t size_at = offset_in(b, &b.plain_root().list.value_) + 4;   // size_ of the vector head
         const std::uint32_t huge = 1u << 30;
         std::memcpy(&bad3[size_at], &huge, sizeof huge);
-        CHECK(!XBuffer<World>::try_load_verified(bad3, cap()).has_value());
+        CHECK(!XBuffer<World>::try_load(bad3, cap()).has_value());
         CHECK(!client.view<World>(bad3).has_value());
     }
 }
@@ -314,7 +315,7 @@ void shift_paths() {
               *v.units[2].hp == 101 && v.units[3].id == 3 && v.units[3].nick->view() == kLong &&
               v.units[5].nick->view() == kLong && v.units[4].stat->hp == 5);
     });
-    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load(w.save_verified(), cap()).has_value());
 }
 
 // A reset() frees a container's block: the compact image shrinks. Delta sync
@@ -354,7 +355,7 @@ void reset_delta_compact_clone_relayout() {
     CHECK(bool(rx.apply_delta<World>(held, delta, cur)));
     CHECK(held.root<World>().units[3].nick->view() == kLong && held.root<World>().list->size() == 1);
 
-    auto compact = XBuffer<World>::try_load_verified(w.save_compact(), cap());
+    auto compact = XBuffer<World>::try_load(w.save_compact(), cap());
     CHECK(compact.has_value());
     if (compact) CHECK(compact->plain_root().units[3].nick->view() == kLong && !compact->plain_root().boss);
 
@@ -366,7 +367,7 @@ void reset_delta_compact_clone_relayout() {
         CHECK(v.units[3].nick->view() == kLong && *v.units[0].hp == 5 && !v.boss && v.list->size() == 1 &&
               v.units[2].stat->hp == 77);
     });
-    CHECK(XBuffer<World>::try_load_verified(w.save_verified(), cap()).has_value());
+    CHECK(XBuffer<World>::try_load(w.save_verified(), cap()).has_value());
 }
 
 void fixed_message_and_shared_delta() {
@@ -406,7 +407,7 @@ void family() {
         r.uid = 9;
         r.heroes.emplace_back().id = 1;
     });
-    auto b2 = XBuffer<xopt::v2::Root>::try_load_verified(a.save_verified(), cap());
+    auto b2 = XBuffer<xopt::v2::Root>::try_load(a.save_verified(), cap());
     CHECK(b2.has_value());
     if (b2) CHECK(b2->plain_root().uid == 9 && !b2->plain_root().vip && !b2->plain_root().heroes[0].star);
     auto c = XBuffer<xopt::v2::Root>::create(4096, cap());
@@ -416,12 +417,12 @@ void family() {
         r.heroes.emplace_back().star = 5;
     });
     const std::string w2 = c.save_verified();
-    auto b1 = XBuffer<xopt::v1::Root>::try_load_verified(w2, cap());
+    auto b1 = XBuffer<xopt::v1::Root>::try_load(w2, cap());
     CHECK(b1.has_value());
     if (b1) {
         CHECK(b1->plain_root().uid == 8 && b1->plain_root().heroes.size() == 1);
         // The older version keeps the newer fields' bytes and sends them on.
-        auto back = XBuffer<xopt::v2::Root>::try_load_verified(b1->save_verified(), cap());
+        auto back = XBuffer<xopt::v2::Root>::try_load(b1->save_verified(), cap());
         CHECK(back.has_value());
         if (back) CHECK(*back->plain_root().vip == 3 && *back->plain_root().heroes[0].star == 5);
     }
@@ -429,7 +430,7 @@ void family() {
 
 void proxies_and_json() {
     auto w = world();
-    auto root = w.ref<World>();
+    auto root = w.raw().ref<World>();
     auto boss = root.boss();
     CHECK(boss.has_value() && bool(boss) && boss.value().get() == 42);
     auto u0 = root.units()[0];

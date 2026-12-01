@@ -30,10 +30,10 @@ XUntypedBuffer::MaximumCapacity growable() {
     return XUntypedBuffer::maximum_capacity(std::size_t(32) << 20).with_growth(XGrowPolicy::Automatic);
 }
 
-std::size_t used_end(Buffer& buffer) { return buffer.arena()->used_end; }
+std::size_t used_end(Buffer& buffer) { return buffer.raw().arena()->used_end; }
 
 bool tail_zero(Buffer& buffer) {
-    const auto* bytes = static_cast<const unsigned char*>(buffer.get_address());
+    const auto* bytes = static_cast<const unsigned char*>(buffer.raw().get_address());
     for (std::size_t i = used_end(buffer); i < buffer.get_size(); ++i)
         if (bytes[i] != 0) return false;
     return true;
@@ -55,8 +55,8 @@ int main() {
         s.plain_root().values.push_back(7);
         small = s.save_verified();
     }
-    a.reload_verified(small);
-    auto b = Buffer::load_verified(small, growable());
+    a.raw().reload_verified<RegrowRoot>(small);
+    auto b = Buffer::load(small, growable());
     assert(a.get_size() < high);
     assert(a.save_verified() == b.save_verified());
 
@@ -104,9 +104,9 @@ int main() {
     {
         auto c = Buffer::create(4096, growable());
         for (std::uint64_t i = 0; i < (std::uint64_t(1) << 20) / 8; ++i) c.plain_root().values.push_back(~i);
-        c.reload_verified(small);
-        c.reload_verified(small);
-        auto d = Buffer::load_verified(small, growable());
+        c.raw().reload_verified<RegrowRoot>(small);
+        c.raw().reload_verified<RegrowRoot>(small);
+        auto d = Buffer::load(small, growable());
         for (std::uint64_t i = 0; i < (std::uint64_t(2) << 20) / 8; ++i) {
             const std::size_t before = c.get_size();
             c.plain_root().other.push_back(i);
@@ -125,8 +125,8 @@ int main() {
         for (std::uint64_t i = 0; i < (std::uint64_t(1) << 20) / 8; ++i) e.plain_root().values.push_back(~i);
         (void)e.reset();
         e.plain_root().values.push_back(1);
-        e.reload_verified(small);
-        auto f = Buffer::load_verified(small, growable());
+        e.raw().reload_verified<RegrowRoot>(small);
+        auto f = Buffer::load(small, growable());
         assert(tail_zero(e));
         for (std::uint64_t i = 0; i < (std::uint64_t(2) << 20) / 8; ++i) {
             const std::size_t before = e.get_size();

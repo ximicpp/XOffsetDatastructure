@@ -11,6 +11,7 @@
 #include <cstring>
 #include <vector>
 #include "test_allocator_ctors.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 using namespace xbuffer;
 

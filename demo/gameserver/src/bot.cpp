@@ -223,7 +223,7 @@ private:
 };
 
 std::string command_wire(std::uint64_t player, game::CommandKind kind) {
-    auto b = XBuffer<game::Command>::create(256, XUntypedBuffer::maximum_capacity(kCommandLimit));
+    auto b = XBuffer<game::Command>::create(256, maximum_capacity(kCommandLimit));
     b.root().player_id() = player;
     b.root().kind() = std::uint32_t(kind);
     return b.save_verified(XSaveOptions{.emission = XWireEmission::dense});
@@ -832,7 +832,7 @@ void Runner::verify() {
     }
     // Saves are the servers' own data: an operator tool reads them at the
     // trusted tier.
-    XReceiver<XLink::server_peer> rx(XUntypedBuffer::maximum_capacity(kPlayerLimit));
+    XReceiver<XLink::server_peer> rx(maximum_capacity(kPlayerLimit));
     // A random sample over all bots, so every node and shard is in it.
     std::vector<std::size_t> order(bots_.size());
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -851,8 +851,8 @@ void Runner::verify() {
             std::fprintf(stderr, "bot: no save of %llu in redis\n", ull(b.player()));
             continue;
         }
-        auto ps = rx.load_typed<game::Player>(*pbytes);
-        auto cs = rx.load_typed<game::City>(*cbytes);
+        auto ps = rx.load<game::Player>(*pbytes);
+        auto cs = rx.load<game::City>(*cbytes);
         if (!ps || !cs) {
             std::fprintf(stderr, "bot: save of %llu refused by the receiver\n", ull(b.player()));
             continue;
@@ -874,7 +874,7 @@ void Runner::verify() {
 // A player replica (wire) of release P against the save.
 template <typename P>
 bool replica_matches(XReceiver<XLink::server_peer>& rx, const std::string& wire, XBuffer<game::Player>& save) {
-    auto v = rx.load_typed<P>(wire);
+    auto v = rx.load<P>(wire);
     return v && save.read([&](const game::Player& s) { return v->read([&](const P& r) { return same_player(s, r); }); });
 }
 
@@ -904,14 +904,14 @@ int check_replica(const Options& o) {
     }
     auto ps_bytes = redis.get(player_key(o.first_player));
     auto cs_bytes = redis.get(city_key(o.first_player));
-    XReceiver<XLink::server_peer> rx(XUntypedBuffer::maximum_capacity(kPlayerLimit));
+    XReceiver<XLink::server_peer> rx(maximum_capacity(kPlayerLimit));
     if (!ps_bytes || !cs_bytes) {
         std::printf("no save of %llu in redis\nFAILED\n", ull(o.first_player));
         return 1;
     }
-    auto ps = rx.load_typed<game::Player>(*ps_bytes);
-    auto cs = rx.load_typed<game::City>(*cs_bytes);
-    auto city = rx.load_typed<game::City>(rc);
+    auto ps = rx.load<game::Player>(*ps_bytes);
+    auto cs = rx.load<game::City>(*cs_bytes);
+    auto city = rx.load<game::City>(rc);
     if (!ps || !cs || !city) {
         std::printf("a save or the city replica was refused by the receiver\nFAILED\n");
         return 1;

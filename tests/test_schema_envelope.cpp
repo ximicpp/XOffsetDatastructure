@@ -213,14 +213,14 @@ bool test_v1_wire_rejected() {
 bool test_typed_buffer_verified_api() {
     std::cout << "\n[TEST] XBuffer verified API\n";
 
-    XBuffer<EnvelopeData> xbuf(4096);
-    auto* obj = xbuf.make();
+    XBuffer<EnvelopeData> xbuf{XUntypedBuffer(4096)};
+    auto* obj = xbuf.raw().make<EnvelopeData>();
     obj->id = 123;
     obj->name = "Typed";
     obj->items.push_back(5);
 
     std::string data = xbuf.save_verified();
-    auto loaded = XBuffer<EnvelopeData>::load_verified(data);
+    auto loaded = XBuffer<EnvelopeData>::load(data);
     auto& root = loaded.plain_root();
 
     assert(root.id == 123);
@@ -234,8 +234,8 @@ bool test_typed_buffer_verified_api() {
 bool test_verified_span_api() {
     std::cout << "\n[TEST] verified span API\n";
 
-    XBuffer<EnvelopeData> xbuf(4096);
-    auto* obj = xbuf.make();
+    XBuffer<EnvelopeData> xbuf{XUntypedBuffer(4096)};
+    auto* obj = xbuf.raw().make<EnvelopeData>();
     obj->id = 321;
     obj->name = "Span";
     obj->items.push_back(9);
@@ -243,7 +243,7 @@ bool test_verified_span_api() {
     std::string data = xbuf.save_verified();
     auto bytes = std::span<const std::byte>(
         reinterpret_cast<const std::byte*>(data.data()), data.size());
-    auto loaded = XBuffer<EnvelopeData>::load_verified(bytes);
+    auto loaded = XBuffer<EnvelopeData>::load(bytes);
     auto& root = loaded.plain_root();
 
     assert(root.id == 321);
@@ -257,8 +257,8 @@ bool test_verified_span_api() {
 bool test_typed_load_defaults_to_verified() {
     std::cout << "\n[TEST] XBuffer load() defaults to verified\n";
 
-    XBuffer<EnvelopeData> xbuf(4096);
-    auto* obj = xbuf.make();
+    XBuffer<EnvelopeData> xbuf{XUntypedBuffer(4096)};
+    auto* obj = xbuf.raw().make<EnvelopeData>();
     obj->id = 456;
     obj->name = "DefaultLoad";
     obj->items.push_back(42);
@@ -287,15 +287,15 @@ bool test_typed_load_defaults_to_verified() {
 bool test_verified_save_is_normalized_transport() {
     std::cout << "\n[TEST] verified save normalizes buffer slack but preserves mutation\n";
 
-    XBuffer<EnvelopeData> xbuf(4096);
-    auto* obj = xbuf.make();
+    XBuffer<EnvelopeData> xbuf{XUntypedBuffer(4096)};
+    auto* obj = xbuf.raw().make<EnvelopeData>();
     obj->id = 777;
     obj->name = "Normalized";
     obj->items.reserve(8);
     obj->items.push_back(1);
     obj->items.push_back(2);
 
-    auto before = xbuf.stats();
+    auto before = xbuf.raw().stats();
     assert(before.total_size == 4096);
     assert(before.free_size > 0);
     assert(obj->items.capacity() == 8);
@@ -304,8 +304,8 @@ bool test_verified_save_is_normalized_transport() {
     XWireHeader header{};
     std::memcpy(&header, data.data(), sizeof(header));
 
-    auto loaded = XBuffer<EnvelopeData>::load_verified(data);
-    auto after = loaded.stats();
+    auto loaded = XBuffer<EnvelopeData>::load(data);
+    auto after = loaded.raw().stats();
     auto& root = loaded.plain_root();
 
     assert(after.total_size == header.used_bytes);

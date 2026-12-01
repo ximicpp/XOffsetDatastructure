@@ -9,6 +9,7 @@
 #include <iostream>
 
 #include "../xbuffer.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 using namespace xbuffer;
 
@@ -73,7 +74,7 @@ static bool dense_wire(const std::string& data) {
 template <typename Root>
 bool verified_load_rejects(const std::string& data) {
     try {
-        (void)XBuffer<Root>::load_verified(data);
+        (void)XBuffer<Root>::load(data);
     } catch (const XException&) {
         return true;
     }
@@ -141,7 +142,7 @@ bool test_verified_round_trip() {
 
     std::string data = xbuf.save_verified<FixedRoot>();
     root = &xbuf.root<FixedRoot>();
-    auto loaded = XBuffer<FixedRoot>::load_verified(data);
+    auto loaded = XBuffer<FixedRoot>::load(data);
     auto& restored = loaded.plain_root();
 
     assert(restored.id == 99);
@@ -156,18 +157,19 @@ bool test_grow_survival() {
     std::cout << "\n[TEST] fixed containers survive grow()\n";
 
     XUntypedBuffer xbuf(1024);
-    auto h = xbuf.make_handle<FixedRoot>();
-    h->id = 500;
-    h->name = "Grow";
-    for (int i = 0; i < 16; ++i) h->values.push_back(i);
+    (void)xbuf.make<FixedRoot>();
+    auto h = xbuf.ref<FixedRoot>();
+    h.get_ptr()->id = 500;
+    h.get_ptr()->name = "Grow";
+    for (int i = 0; i < 16; ++i) h.get_ptr()->values.push_back(i);
 
     bool grew = xbuf.grow(8192);
     assert(grew);
 
-    assert(h->id == 500);
-    assert(h->name == "Grow");
-    assert(h->values.size() == 16);
-    assert(h->values[15] == 15);
+    assert(h.get_ptr()->id == 500);
+    assert(h.get_ptr()->name == "Grow");
+    assert(h.get_ptr()->values.size() == 16);
+    assert(h.get_ptr()->values[15] == 15);
     std::cout << "  [OK]\n";
     return true;
 }
@@ -210,7 +212,7 @@ bool test_nested_record_round_trip() {
 
     std::string data = xbuf.save_verified<FixedNestedRoot>();
     root = &xbuf.root<FixedNestedRoot>();
-    auto loaded = XBuffer<FixedNestedRoot>::load_verified(data);
+    auto loaded = XBuffer<FixedNestedRoot>::load(data);
     auto& restored = loaded.plain_root();
 
     assert(restored.owner == "RoundTripNested");
@@ -268,7 +270,7 @@ bool test_verified_rejects_corrupt_fixed_string() {
 
     bool threw = false;
     try {
-        (void)XBuffer<FixedRoot>::load_verified(data);
+        (void)XBuffer<FixedRoot>::load(data);
     } catch (const XException&) {
         threw = true;
     }
@@ -309,7 +311,7 @@ bool test_verified_rejects_corrupt_nested_record() {
 
     bool threw = false;
     try {
-        (void)XBuffer<FixedNestedRoot>::load_verified(data);
+        (void)XBuffer<FixedNestedRoot>::load(data);
     } catch (const XException&) {
         threw = true;
     }
@@ -396,7 +398,7 @@ bool test_fixed_flat_set_map_round_trip() {
     root->by_name["echo"] = 5;
 
     std::string data = xbuf.save_verified<FixedAssocRoot>();
-    auto loaded = XBuffer<FixedAssocRoot>::load_verified(data);
+    auto loaded = XBuffer<FixedAssocRoot>::load(data);
     auto& restored = loaded.plain_root();
 
     assert(restored.ids.size() == 6);
@@ -438,7 +440,7 @@ bool test_verified_rejects_corrupt_fixed_flat_map() {
 
     bool threw = false;
     try {
-        (void)XBuffer<FixedAssocRoot>::load_verified(data);
+        (void)XBuffer<FixedAssocRoot>::load(data);
     } catch (const XException&) {
         threw = true;
     }

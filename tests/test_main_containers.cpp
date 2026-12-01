@@ -10,6 +10,7 @@
 #include <string>
 
 #include "test_allocator_ctors.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 using namespace xbuffer;
 
@@ -198,7 +199,7 @@ bool test_main_containers_round_trip() {
     XUntypedBuffer raw_loaded = XUntypedBuffer::load_unverified(xbuf.save());
     assert_base_shape(raw_loaded.unsafe_root<BridgeRoot>());
 
-    auto verified_loaded = XBuffer<BridgeRoot>::load_verified(
+    auto verified_loaded = XBuffer<BridgeRoot>::load(
         xbuf.save_verified<BridgeRoot>());
     assert_base_shape(verified_loaded.plain_root());
 
@@ -254,7 +255,7 @@ bool test_main_containers_assoc_round_trip_and_compaction() {
     auto* root = xbuf.make<BridgeAssocRoot>();
     populate_assoc_root(*root);
 
-    auto verified_loaded = XBuffer<BridgeAssocRoot>::load_verified(
+    auto verified_loaded = XBuffer<BridgeAssocRoot>::load(
         xbuf.save_verified<BridgeAssocRoot>());
     assert_assoc_shape(verified_loaded.plain_root());
 
@@ -287,7 +288,7 @@ bool test_main_containers_assoc_rejects_corrupt_map() {
 
     bool threw = false;
     try {
-        (void)XBuffer<BridgeAssocRoot>::load_verified(data);
+        (void)XBuffer<BridgeAssocRoot>::load(data);
     } catch (const XException&) {
         threw = true;
     }
@@ -303,7 +304,7 @@ bool test_main_containers_assoc_rejects_corrupt_map() {
             static_cast<char>(0x80 | (XString::inline_max + 1));
         bool inline_threw = false;
         try {
-            (void)XBuffer<BridgeAssocRoot>::load_verified(inline_data);
+            (void)XBuffer<BridgeAssocRoot>::load(inline_data);
         } catch (const XException&) {
             inline_threw = true;
         }

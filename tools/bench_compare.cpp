@@ -1,4 +1,5 @@
 #include "xbuffer.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 
 #include <algorithm>
 #include <array>

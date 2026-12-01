@@ -3,6 +3,7 @@
 #include <iostream>
 #include <limits>
 #include "../xbuffer.hpp"
+#include "xbuffer_compactor.hpp"   // the tests' oracle (tests/support)
 using namespace xbuffer;
 
 struct RuntimeRoot {
@@ -41,15 +42,14 @@ void free_block_sizes() {
 void move_ownership() {
     auto source = XUntypedBuffer::create<RuntimeRoot>(4096);
     source.root<RuntimeRoot>().id = 7;
-    auto source_handle = source.handle<RuntimeRoot>();
     XUntypedBuffer moved(std::move(source));
-    assert(!source_handle);
+    assert(source.get_size() == 0);   // the moved-from buffer holds nothing
     moved.root<RuntimeRoot>().name = "moved";
     auto target = XUntypedBuffer::create<RuntimeRoot>(4096);
-    auto handle = target.handle<RuntimeRoot>();
     target = std::move(moved);
-    assert(handle->id == 7);
-    handle->first.push_back(123);
+    auto& moved_root = target.root<RuntimeRoot>();
+    assert(moved_root.id == 7 && moved_root.name == "moved");
+    moved_root.first.push_back(123);
     assert(target.root<RuntimeRoot>().first[0] == 123);
     const auto bytes = target.save_verified<RuntimeRoot>();
     auto loaded = XBuffer<RuntimeRoot>::load(bytes);
@@ -138,7 +138,7 @@ void limits_and_schema() {
     const auto size = buf.get_size();
     bool grew = buf.grow(SIZE_MAX);
     assert(!grew && buf.get_size() == size);
-    must_reject([&] { (void)buf.handle<OtherRoot>(); });
+    must_reject([&] { (void)buf.root<OtherRoot>(); });
     must_reject([&] { (void)buf.save_verified<OtherRoot>(); });
     must_reject([&] { (void)buf.make<OtherRoot>(); });
     assert(buf.matches_schema<RuntimeRoot>());
