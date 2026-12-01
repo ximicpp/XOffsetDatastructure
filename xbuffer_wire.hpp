@@ -797,13 +797,13 @@ namespace xbuffer {
         // The full check of a loaded image's free state, after the graph
         // walk registered the live blocks, each region registered in ctx's
         // bitmaps as the walk reaches it: the directory and every stack hold
-        // what the allocator relies on (blocks inside the image, aligned,
-        // each stack of one size, the sizes ascending, the unused entries
-        // unused, a second word of zero in every free block, the free bytes
-        // the header names), and no region overlaps a live block or another
-        // region (a stack that loops comes back to a marked block, so every
-        // walk ends). The coverage check then requires that they tile the
-        // image with the live blocks.
+        // what the allocator relies on (at least two entries, blocks inside
+        // the image, aligned, each stack of one size, the sizes ascending,
+        // the unused entries unused, a second word of zero in every free
+        // block, the free bytes the header names), and no region overlaps a
+        // live block or another region (a stack that loops comes back to a
+        // marked block, so every walk ends). The coverage check then requires
+        // that they tile the image with the live blocks.
         XBUFFER_DETAIL_NOINLINE inline vstatus register_inband_free_regions_slow(
             const XBufferCore& xbuf, WireValidationContext& ctx, const char* who) {
             const auto* const sm = xbuf.arena();
@@ -816,7 +816,8 @@ namespace xbuffer {
                 return reject_free_blocks(who);
             const std::uint32_t n = word(dir), cap = word(dir + 4u);
             const std::uint64_t dir_bytes = 8u + 8u * std::uint64_t(cap);  // not inband_dir_bytes: no wrap
-            if (n >= cap || dir + dir_bytes > used) [[unlikely]] return reject_free_blocks(who);
+            if (cap < XBufferCore::inband_dir_cap_min || n >= cap || dir + dir_bytes > used) [[unlikely]]
+                return reject_free_blocks(who);
             auto& index = ctx.general();
             if (!index.mark_free_disjoint(dir / 8u, (dir + dir_bytes) / 8u)) [[unlikely]] return reject_free_blocks(who);
             std::uint64_t total = 0;

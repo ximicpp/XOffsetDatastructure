@@ -1595,7 +1595,8 @@ namespace xbuffer {
         //   u32 n, u32 cap, cap entries {u32 bytes, u32 head}
         // Entries [0, n) are in use; every other one is {inband_end, 0}, and
         // n < cap, so a scan for the first entry of at least a size needs no
-        // bound. A size whose stack emptied keeps its entry (head 0). The
+        // bound. A directory has at least two entries (inband_dir_cap_min).
+        // A size whose stack emptied keeps its entry (head 0). The
         // image header holds the directory's offset (free_dir, at 32; 0:
         // no directory, so no free block) and the bytes of all free blocks
         // (at 36, the directory not counted). The first retirement makes the
@@ -1615,6 +1616,14 @@ namespace xbuffer {
         static constexpr std::uint32_t inband_first_cap = 8;        // a directory at the end
         static constexpr std::uint32_t inband_hosted_cap_min = 4;   // one inside a retired block
         static constexpr std::uint32_t inband_hosted_cap_max = 8;
+        // The fewest entries of a directory. inband_add_class keeps an unused
+        // entry after each insertion only from two entries up: a full
+        // directory of one entry holds no block (n = 0), so compacting it
+        // frees nothing and the insertion leaves n = cap. Every directory
+        // the library makes has at least this many; every check of a
+        // received one requires it.
+        static constexpr std::uint32_t inband_dir_cap_min = 2;
+        static_assert(inband_first_cap >= inband_dir_cap_min && inband_hosted_cap_min >= inband_dir_cap_min);
         static constexpr std::uint32_t inband_dir_bytes(std::uint32_t cap) noexcept { return 8u + 8u * cap; }
         // A loaded directory's cap matches its block (no 32-bit wrap: the
         // entries the check reads lie inside the block).
@@ -1922,8 +1931,8 @@ namespace xbuffer {
         // whose second word is not zero (a free block's is zero; a
         // directory's is its capacity): kept, the blocks recorded anew (a
         // table without one: inband_rebuild), or rejected by `check` (one
-        // directory at most, holding exactly the other entries, in stack
-        // order), nothing changed.
+        // directory at most, of at least inband_dir_cap_min entries, holding
+        // exactly the other entries, in stack order), nothing changed.
         enum class inband_adopted { kept, rebuilt, rejected };
         inband_adopted inband_adopt_table(const void* holes, std::size_t count, bool check) noexcept {
             char* const base = buffer_.data();
@@ -1975,7 +1984,7 @@ namespace xbuffer {
             if (check) {
                 const auto* const d = reinterpret_cast<const std::uint32_t*>(base + directory.offset);
                 const std::uint32_t n = d[0], cap = d[1];
-                if (n >= cap || !inband_dir_spans(cap, directory.bytes)) return fail();
+                if (cap < inband_dir_cap_min || n >= cap || !inband_dir_spans(cap, directory.bytes)) return fail();
                 std::uint32_t last = 0;
                 for (std::uint32_t k = 0; k < n; ++k) {
                     const std::uint32_t size = d[2u + 2u * k];
@@ -2059,7 +2068,7 @@ namespace xbuffer {
             // size of its own, and one entry stays unused.
             const std::uint32_t want = (std::max)(sizes + 2u, inband_first_cap);
             std::uint32_t at = 0, cap = 0, rest = 0;
-            if (host_bytes >= inband_dir_bytes(2)) {
+            if (host_bytes >= inband_dir_bytes(inband_dir_cap_min)) {
                 const auto bytes = static_cast<std::uint32_t>(host_bytes);
                 cap = (std::min)((bytes - 8u) / 8u, want);
                 rest = bytes - inband_dir_bytes(cap);

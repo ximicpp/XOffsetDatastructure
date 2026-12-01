@@ -358,6 +358,9 @@ endforeach()
 # they hold in a build that turns it off globally).
 add_xbuffer_test(test_receiver reflection)
 add_xbuffer_test(test_receiver_forced reflection)
+# A received free directory has at least two entries: every check of one
+# refuses a smaller one (docs/WIRE_FORMAT.md sections 4 and 5).
+add_xbuffer_test(test_free_directory_size reflection)
 # 2.0.0-preview.3 fast fresh load / save paths against the general paths.
 add_xbuffer_test(test_fresh_fast_paths reflection)
 add_executable(receiver_from_client_admit_fail EXCLUDE_FROM_ALL receiver/from_client_admit_fail.cpp)
@@ -504,6 +507,7 @@ set(NO_EXCEPTIONS_TESTS
     test_fixed_message
     test_receiver
     test_receiver_forced
+    test_free_directory_size
     test_fresh_fast_paths
     test_receiver_view
     test_shared_delta
@@ -562,6 +566,7 @@ set(HARDENED_TESTS
     test_regrow_used_range
     test_slot_storage
     test_relayout
+    test_free_directory_size
 )
 if(NOT XBUFFER_HARDENED)
     foreach(test_name ${HARDENED_TESTS})

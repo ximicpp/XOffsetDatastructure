@@ -3408,11 +3408,11 @@ namespace xbuffer {
             }
             // Calls fn(offset, bytes) for the image's free directory, then
             // for each block of its stacks, checked as the whole verification
-            // checks them (register_inband_free_regions): each inside
-            // [40, used) and aligned, the stacks' sizes ascending, the unused
-            // entries unused, a free block's second word zero, the header's
-            // free bytes their total. False at the first that fails, or when
-            // fn returns false.
+            // checks them (register_inband_free_regions): the directory of at
+            // least two entries, each block inside [40, used) and aligned,
+            // the stacks' sizes ascending, the unused entries unused, a free
+            // block's second word zero, the header's free bytes their total.
+            // False at the first that fails, or when fn returns false.
             template <typename Fn>
             static bool walk_free_regions(const char* base, std::size_t used, Fn&& fn) noexcept {
                 const auto word = [&](std::uint64_t at) noexcept { return XBufferCore::inband_word(base + at); };
@@ -3421,7 +3421,9 @@ namespace xbuffer {
                 if ((dir & 7u) != 0 || dir < XBufferCore::root_at || std::uint64_t(dir) + 8u > used) return false;
                 const std::uint32_t n = word(dir), cap = word(dir + 4u);
                 const std::uint64_t dir_bytes = 8u + 8u * std::uint64_t(cap);
-                if (n >= cap || dir + dir_bytes > used || !fn(std::uint64_t(dir), dir_bytes)) return false;
+                if (cap < XBufferCore::inband_dir_cap_min || n >= cap || dir + dir_bytes > used ||
+                    !fn(std::uint64_t(dir), dir_bytes))
+                    return false;
                 std::uint64_t total = 0;
                 std::uint32_t previous = 0;
                 for (std::uint32_t i = 0; i < cap; ++i) {
