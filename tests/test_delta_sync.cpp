@@ -1615,7 +1615,7 @@ void thread_scratch_case() {
 #if XBUFFER_THREAD_CACHES
             at_exit.run = [&l] { l.applied = bool(l.rep->raw().try_apply_delta_verified<dz::View>(l.key, l.cur)); };
 #else
-            l.applied = bool(l.rep->try_apply_delta_verified(l.key, l.cur));
+            l.applied = bool(l.rep->raw().try_apply_delta_verified<dz::View>(l.key, l.cur));
 #endif
         });
     for (auto& th : pool) th.join();
