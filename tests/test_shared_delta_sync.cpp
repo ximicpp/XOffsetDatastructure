@@ -9,7 +9,9 @@
 // no key yet or a version gap (delta_base_mismatch), head errors, sections
 // on the root or on unknown tables, kinds a table does not take, ids not held
 // or already held, an entry twice in a message, sections cut short, bodies
-// that do not check, and the cursor after a partly applied admit.
+// that do not check, and the cursor after a partly applied admit. Last, a
+// target whose tables are all fixed, without enter<K> and leave<K>, under
+// both checks.
 //
 // Built with XBUFFER_FORCE_FULL_CHECK=0 so admit is the real admit path. No
 // exception of its own: also built as test_shared_delta_sync_noexc.
@@ -216,6 +218,63 @@ void rules() {
     }
 }
 
+// A target whose tables are all fixed has no enter<K> or leave<K>
+// (docs/SHARED_DELTA.md: those are for keyed tables). Both checks take it;
+// admit did not compile for it with Clang or MSVC before 2.0.0.
+struct FixedTarget {
+    using tables = std::tuple<Head, Cell>;
+    template <unsigned K> static constexpr bool keyed = false;
+    Head head;
+    Cell cells[kCells];
+    template <unsigned K> std::int64_t find(std::uint32_t id) {
+        if constexpr (K == 0) return id == 0 ? 0 : -1;
+        else return id < kCells ? std::int64_t(id) : -1;
+    }
+    template <unsigned K> auto& record(std::int64_t h) {
+        if constexpr (K == 0) return head;
+        else return cells[std::size_t(h)];
+    }
+};
+
+void fixed_only() {
+    for (const bool admit : {true, false}) {
+        const char* const what = admit ? "fixed-only target (admit)" : "fixed-only target (full)";
+        FixedTarget t;
+        xs::XSyncCursor cur;
+        auto apply = [&](std::string_view m) {
+            return admit ? receiver().apply_sync<xo::XCheck::admit>(m, cur, t)
+                         : receiver().apply_sync<xo::XCheck::full>(m, cur, t);
+        };
+        xs::XSyncOut key;
+        {
+            xs::XSyncWriter w(key, Head{5, 1, false}, 1, 0x99);
+            w.begin(1, xs::enter);
+            for (std::uint32_t i = 0; i < kCells; ++i) w.whole(i, Cell{std::int32_t(i), std::int64_t(10 + i), i % 2 == 0});
+            w.end();
+            w.finish();
+        }
+        expect(apply(key.view()), XErrc::ok, what, -1);
+        xs::XSyncOut delta;
+        {
+            xs::XSyncWriter w(delta, Head{6, 2, true}, 2);
+            w.begin(1, xs::change);
+            w.change(4, Cell{-4, 99, false}, 0b011);   // terrain and owner
+            w.end();
+            w.finish();
+        }
+        expect(apply(delta.view()), XErrc::ok, what, -1);
+        if (t.head.tick != 6 || t.head.seq != 2 || !t.head.paused || cur.version() != 2) fail(what, -1);
+        for (std::uint32_t i = 0; i < kCells; ++i) {
+            const Cell& c = t.cells[i];
+            const Cell want = i == 4 ? Cell{-4, 99, true} : Cell{std::int32_t(i), std::int64_t(10 + i), i % 2 == 0};
+            if (c.terrain != want.terrain || c.owner != want.owner || c.lit != want.lit) fail(what, int(i));
+        }
+        // A fixed table takes no leave.
+        expect(apply(std::string("XS\x02\x00", 4) + u32(3) + root(Head{}) + section(1, xs::leave, 1) + u32(0)),
+               XErrc::invalid_payload, what, -1);
+    }
+}
+
 std::string corrupt(std::string m, std::mt19937& rng, const std::string& other) {
     switch (rng() % 4) {
     case 0: for (unsigned i = 0, n = 1 + unsigned(rng() % 3); i < n; ++i) m[4 + rng() % (m.size() - 4)] ^= char(1u << (rng() % 8)); break;
@@ -229,6 +288,7 @@ std::string corrupt(std::string m, std::mt19937& rng, const std::string& other) 
 
 int main() {
     rules();
+    fixed_only();
     std::mt19937 rng(20261110);
     auto pick = [&](unsigned n) { return unsigned(rng() % n); };
     Server s;

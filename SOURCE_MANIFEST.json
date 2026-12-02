@@ -32,9 +32,9 @@
       "sha256": "f1f7f98c21afb92057a18d0917892d568ff5b4ede2586bbcac0bdfc97d523ba6"
     },
     "CHANGELOG.md": {
-      "bytes": 98274,
+      "bytes": 98739,
       "mode": 420,
-      "sha256": "1a9767f0d14bc8ecc393e73df5139208ea512195843798122685d92226ce179b"
+      "sha256": "18575d90f84dfd120ca6839c72289741a11be542ff700fe74b6201f8ccde53be"
     },
     "CMakeLists.txt": {
       "bytes": 9760,
@@ -5632,9 +5632,9 @@
       "sha256": "8c4ee0d7f8c3868a31f0eb806d7e8f5ce2e527e365ca81a2d50fa533f12adf33"
     },
     "tests/test_shared_delta_sync.cpp": {
-      "bytes": 16644,
+      "bytes": 19240,
       "mode": 420,
-      "sha256": "efe06f894a7de8c67b4db59186c2715b64a62f392a1800183784d457e2a76604"
+      "sha256": "74be761964491eb590d25e58fd146c3e6a9c5f4ce05b46746f1369f386aa8783"
     },
     "tests/test_shift_relocate.cpp": {
       "bytes": 16325,
@@ -6122,9 +6122,9 @@
       "sha256": "a420a8dc5a6870725cc887a28fdaf153d936c040a8be28705553b16215b0c044"
     },
     "xbuffer_shared_delta.hpp": {
-      "bytes": 103412,
+      "bytes": 104106,
       "mode": 420,
-      "sha256": "f54c346776588152d129da1003f0671749b542fd67d696419301cbed6f4503c8"
+      "sha256": "c42ad9d03dced55d8db91bbb7b2ab211bb196ae836383573029c23314fd31f60"
     },
     "xbuffer_shared_publisher.hpp": {
       "bytes": 51964,
