@@ -1596,6 +1596,12 @@ namespace xbuffer::xsync {
         XBUFFER_DETAIL_INLINE void sync_applied(Target& t, std::uint32_t id, std::int64_t h) {
             if constexpr (requires { t.template applied<K>(id, h); }) t.template applied<K>(id, h);
         }
+        // The target's type, written so that it depends on the table number K. In a generic lambda
+        // over K inside a template over Target, `t` has its type before K is known, and Clang and
+        // MSVC look a member of it up in an `if constexpr` branch that is not discarded yet: a
+        // target whose tables are all fixed has no enter<K> or leave<K>, and the code is refused.
+        // Through a type that depends on K, the lookup waits until K is known.
+        template <unsigned K, class Target> struct sync_target { using type = Target; };
 
         // The head, as read.
         struct SyncHead {
@@ -1714,7 +1720,7 @@ namespace xbuffer::xsync {
                                     const std::uint32_t id = load<std::uint32_t>(p);
                                     std::int64_t hd;
                                     if constexpr (Target::template keyed<K>) {
-                                        hd = t.template enter<K>(id);
+                                        hd = static_cast<typename sync_target<K, Target>::type&>(t).template enter<K>(id);
                                         if (hd < 0) [[unlikely]] return kRefused;
                                     } else {
                                         hd = t.template find<K>(id);
@@ -1733,7 +1739,7 @@ namespace xbuffer::xsync {
                                         p += 4;
                                         const std::int64_t hd = t.template find<K>(id);
                                         if (hd < 0) [[unlikely]] return kNotHeld;
-                                        t.template leave<K>(id, hd);
+                                        static_cast<typename sync_target<K, Target>::type&>(t).template leave<K>(id, hd);
                                     }
                                     return nullptr;
                                 }

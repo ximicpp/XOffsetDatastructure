@@ -5,6 +5,12 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Fixed: a shared-delta target whose tables are all fixed (no `enter<K>` or `leave<K>`, which only
+  keyed tables need) did not compile with Clang or MSVC in `NDEBUG` builds when
+  `XReceiver::apply_sync` used the default check, `XCheck::admit` ("no member named 'enter'",
+  error C2039 in `xbuffer_shared_delta.hpp`). GCC compiled it, and so did debug builds, where the
+  full check replaces admit. A compile error only: the wire and the behaviour are unchanged.
+
 ## 2.0.0-preview.9: renamed to XBuffer, one public buffer class, received free directories checked
 
 Ninth preview of 2.0.0 and the first under the name XBuffer: the repository is now
