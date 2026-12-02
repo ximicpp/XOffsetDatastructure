@@ -30,12 +30,12 @@ maintainer after validation and the release PR pass (pushing tags from automated
 versions**: a minor release could change the wire format or rename public API (`internal-4.2.0` did both),
 and both ends of a link upgraded together.
 
-**2.0.0 previews** (`2.0.0-preview.N`; the first one was published on 2026-11-25) come before the
-final 2.0.0. They are for evaluation: the public API, the wire format and the delta format may change
-between previews and in the final 2.0.0, so both ends of a link use the same preview. Each preview
-installs with `exact-full-version-only` matching.
+**2.0.0 previews** (`2.0.0-preview.1` to `2.0.0-preview.9`, published from 2026-11-25 to 2026-12-02)
+came before 2.0.0, released in December 2026. They were for evaluation: the public API, the wire format
+and the delta format could change between previews and in 2.0.0, so both ends of a link used the same
+preview. Each preview installs with `exact-full-version-only` matching.
 
-**From the final 2.0.0, the first public stable release of XBuffer V2 meant for adoption by outside projects**,
+**From 2.0.0, the first public stable release of XBuffer V2 meant for adoption by outside projects**,
 versions follow Semantic Versioning, with the wire format part of the contract:
 
 - **Major** (`X.0.0`): the only releases that may make an incompatible change: a wire or delta format
@@ -54,7 +54,7 @@ versions follow Semantic Versioning, with the wire format part of the contract:
   `detail` namespaces, interfaces marked experimental in [USER_GUIDE.md](USER_GUIDE.md) (such as
   `XBufferPool`), performance numbers, the text of error messages and diagnostic output, and the
   minimum compiler and platform versions, which a minor release may raise.
-- Stable releases (the final `2.0.0` and later) accept CMake `find_package` requests for any compatible version
+- Stable releases (`2.0.0` and later) accept CMake `find_package` requests for any compatible version
   of the same major version (`SameMajorVersion`); prereleases remain `exact-full-version-only`.
 
 ## 2. Before release: Ir gates

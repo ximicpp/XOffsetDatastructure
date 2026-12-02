@@ -1,9 +1,10 @@
-# 2.0.0-preview.9 compatibility and input boundaries
+# 2.0.0 compatibility and input boundaries
 
-(The file name dates from the alpha period and is kept for link stability.) This release is the first
-public preview of XBuffer V2: Semantic Versioning starts with the final 2.0.0, and until then the API
-and the wire format may still change (`docs/RELEASING.md` section 1.1; the `internal-3.x` and
-`internal-4.x` tags are pre-public internal iterations). Teams pin their compiler,
+(The file name dates from the alpha period and is kept for link stability.) 2.0.0 is the first
+public stable release of XBuffer V2: versions follow Semantic Versioning, with the wire format part of
+the contract, so incompatible wire, delta or public API changes come only in a new major version
+(`docs/RELEASING.md` section 1.1; the 2.0.0 previews and the pre-public `internal-3.x` and
+`internal-4.x` iterations before it promised no compatibility). Teams pin their compiler,
 schemas and wire format 3.0 (`docs/WIRE_FORMAT.md`) and run release acceptance tests for their
 target platforms. The core guarantees K0–K9 are defined in `docs/STABILITY_TESTS.md`; wire format
 3.0 is the current fixed wire contract (older 1.x / 2.0 / 2.1 wires are not read). Cross-version
@@ -13,24 +14,25 @@ claimed.
 ## Version and toolchain
 
 `XBUFFER_VERSION` at the source root (`share/XBuffer/VERSION` after install) is the single
-text source of the full version `2.0.0-preview.9`; the CMake project's numeric version is `2.0.0`.
-Installed consumers of stable releases (from the final 2.0.0) can request any compatible version of the same major version:
+text source of the full version `2.0.0`; the CMake project's numeric version is `2.0.0`.
+Installed consumers request any compatible version of the same major version:
 
 ```cmake
 find_package(XBuffer 2.0 CONFIG REQUIRED COMPONENTS full)
 ```
 
-Or discover unversioned and assert an exact identifier (required for prereleases):
+A prerelease accepts only unversioned discovery; assert its exact identifier (here a release
+candidate `2.1.0-rc.1`):
 
 ```cmake
 find_package(XBuffer CONFIG REQUIRED COMPONENTS full)
-if(NOT XBuffer_VERSION STREQUAL "2.0.0-preview.9")
-    message(FATAL_ERROR "This consumer requires XBuffer 2.0.0-preview.9")
+if(NOT XBuffer_VERSION STREQUAL "2.1.0-rc.1")
+    message(FATAL_ERROR "This consumer requires XBuffer 2.1.0-rc.1")
 endif()
 ```
 
 Storage consumers use `COMPONENTS storage` and `XBuffer::storage` instead. Stable releases use
-`SameMajorVersion` compatibility; prereleases (`-(alpha|beta|preview|rc).N`, such as this preview) reject numeric, `EXACT` and
+`SameMajorVersion` compatibility; prereleases (`-(alpha|beta|preview|rc).N`) reject numeric, `EXACT` and
 version-range lookups so a prerelease is never taken for a stable version. In source builds the full
 version variable is `XBUFFER_VERSION_FULL`.
 

@@ -1,7 +1,6 @@
 # XBuffer
 
-**2.0.0-preview.9** · C++20 / C++26 · header-only · 64-bit little-endian
-(preview: API and wire format may change before 2.0.0)
+**2.0.0** · C++20 / C++26 · header-only · 64-bit little-endian
 
 C++ structs, strings, vectors and maps live in one buffer that uses relative offsets.
 **The buffer is the message:** change the data in place, send the bytes, and the receiver
@@ -68,7 +67,7 @@ widens to **12x–39x** and `FlatBuffers` to **46x–57x**.
 ```cmake
 include(FetchContent)
 FetchContent_Declare(xbuffer
-    URL https://github.com/ximicpp/XBuffer/archive/refs/tags/v2.0.0-preview.9.tar.gz)
+    URL https://github.com/ximicpp/XBuffer/archive/refs/tags/v2.0.0.tar.gz)
 set(XBUFFER_CXX_STANDARD 20 CACHE STRING "" FORCE) # zero external deps: GCC 13+, Clang 18+, Apple Clang 21+, MSVC 19.44+
 FetchContent_MakeAvailable(xbuffer)
 target_link_libraries(my_app PRIVATE XBuffer::xbuffer)
@@ -76,7 +75,7 @@ target_link_libraries(my_app PRIVATE XBuffer::xbuffer)
 
 C++20 / C++23 uses only the C++ standard library (`XBUFFER_RECORD` per struct). For C++26
 reflection (GCC 16+ or P2996 Clang, no `XBUFFER_RECORD` required), use the release archive
-([xbuffer-2.0.0-preview.9.tar.gz](https://github.com/ximicpp/XBuffer/releases/download/v2.0.0-preview.9/xbuffer-2.0.0-preview.9.tar.gz),
+([xbuffer-2.0.0.tar.gz](https://github.com/ximicpp/XBuffer/releases/download/v2.0.0/xbuffer-2.0.0.tar.gz),
 which bundles pinned dependencies) with `XBUFFER_CXX_STANDARD=26`.
 
 Next: [GETTING_STARTED.md](docs/GETTING_STARTED.md) ·
