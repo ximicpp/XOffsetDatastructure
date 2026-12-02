@@ -1,0 +1,11 @@
+FREEZE.json written: /Users/ximi/workspace/xo-queue/queue/122-c1-423/out/c1/formal
+  base   33f3c720c38055a5f5713351c84644fb518843067919057880cd887a17f9dd3e
+  head   51e80c9a3f40ce80bbd9d1e77ca5b0d5d1ef1a6c39976e8764cb117f682b6613
+  hdaa   51e80c9a3f40ce80bbd9d1e77ca5b0d5d1ef1a6c39976e8764cb117f682b6613
+== formal-1 start 2026-12-02T09:27:21+00:00 {'waited_s': 241.0, 'load1': 1.75, 'quiet_s': 240.9, 'screen': {'WindowServer': 1.4, 'UURemoteServer': 0.0, 'parsecd': 0.0}, 'remote_active': [], 'screen_over': [], 'screen_gated': True}
+formal-1 done, cpu {'samples': 67, 'other_busy_samples': 1, 'compile_samples': 0, 'other_busy_top': {'spindump': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 2.09}  (run diag-analyze)
+== formal-2 start 2026-12-02T09:33:38+00:00 {'waited_s': 240.9, 'load1': 1.57, 'quiet_s': 240.9, 'screen': {'WindowServer': 1.3, 'UURemoteServer': 0.0, 'parsecd': 0.0}, 'remote_active': [], 'screen_over': [], 'screen_gated': True}
+formal-2 done, cpu {'samples': 63, 'other_busy_samples': 0, 'compile_samples': 0, 'other_busy_top': {}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 1.78}  (run diag-analyze)
+DIAG_RESULT.json / DIAG_RESULT.md written: /Users/ximi/workspace/xo-queue/queue/122-c1-423/out/c1/formal
+/Users/ximi/workspace/xo-queue/queue/122-c1-423/run.sh: line 19:  5875 Terminated: 15          sleep 5
+bin/mac_queue.sh: line 172: 97632 Terminated: 15          XOQ_NAME=$name XOQ_DIR=$d XOQ_OUT=$d/out lockf -k "$LOCK" caffeinate -i /bin/bash "$d/run.sh"
