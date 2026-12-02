@@ -5632,9 +5632,9 @@
       "sha256": "8c4ee0d7f8c3868a31f0eb806d7e8f5ce2e527e365ca81a2d50fa533f12adf33"
     },
     "tests/test_shared_delta_sync.cpp": {
-      "bytes": 19240,
+      "bytes": 19494,
       "mode": 420,
-      "sha256": "74be761964491eb590d25e58fd146c3e6a9c5f4ce05b46746f1369f386aa8783"
+      "sha256": "9e76a561d57dbeecb57440b0d876b369a27d9e738d4487e8724cbd74f068a308"
     },
     "tests/test_shift_relocate.cpp": {
       "bytes": 16325,

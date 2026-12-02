@@ -257,6 +257,9 @@ void fixed_only() {
         xs::XSyncOut delta;
         {
             xs::XSyncWriter w(delta, Head{6, 2, true}, 2);
+            w.begin(1, xs::enter);   // a fixed table's enter writes the whole record
+            w.whole(2, Cell{-2, 77, false});
+            w.end();
             w.begin(1, xs::change);
             w.change(4, Cell{-4, 99, false}, 0b011);   // terrain and owner
             w.end();
@@ -266,7 +269,9 @@ void fixed_only() {
         if (t.head.tick != 6 || t.head.seq != 2 || !t.head.paused || cur.version() != 2) fail(what, -1);
         for (std::uint32_t i = 0; i < kCells; ++i) {
             const Cell& c = t.cells[i];
-            const Cell want = i == 4 ? Cell{-4, 99, true} : Cell{std::int32_t(i), std::int64_t(10 + i), i % 2 == 0};
+            const Cell want = i == 2   ? Cell{-2, 77, false}
+                              : i == 4 ? Cell{-4, 99, true}
+                                       : Cell{std::int32_t(i), std::int64_t(10 + i), i % 2 == 0};
             if (c.terrain != want.terrain || c.owner != want.owner || c.lit != want.lit) fail(what, int(i));
         }
         // A fixed table takes no leave.
