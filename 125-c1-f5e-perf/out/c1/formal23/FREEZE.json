@@ -1,0 +1,53 @@
+{
+ "schema": "xoffset-perf-gate-l2-v1-diag",
+ "name": "formal23",
+ "note": "C1 (#423) Mac, Apple clang 21 C++23 Release, report only; bench/formal identical in both trees",
+ "labels": [
+  "base",
+  "hdaa",
+  "head"
+ ],
+ "reference": "base",
+ "aa": {
+  "hdaa": "head"
+ },
+ "desc": {
+  "base": "aab21a50, Apple clang C++23",
+  "head": "f5e12da2, Apple clang C++23"
+ },
+ "binaries": {
+  "base": "954521a373a7a49fe103051ae0bd93e259a47aa139061ccc1e04cdab814ab512",
+  "head": "ef0ef9bfa82a8b2690bf47365236f5972159e1b258ceb361e7ab0a9f755bee20",
+  "hdaa": "ef0ef9bfa82a8b2690bf47365236f5972159e1b258ceb361e7ab0a9f755bee20"
+ },
+ "input_wires": {
+  "base": "8ee8ff53ad48274fe10932e549f016bfd8399faa2f0ab4e1a3f975a62c529084",
+  "head": "8ee8ff53ad48274fe10932e549f016bfd8399faa2f0ab4e1a3f975a62c529084",
+  "hdaa": "8ee8ff53ad48274fe10932e549f016bfd8399faa2f0ab4e1a3f975a62c529084"
+ },
+ "trace": "/Volumes/XOffsetCS/mac-validation/prepared-v1/M/trace.bin",
+ "trace_sha256": "a7751706365dfb48ff9e1570773a5f6e1bdd62b06982c39ae4466c477527533a",
+ "rules": {
+  "cycles": 65,
+  "rounds_per_cycle": 3,
+  "warmup_cycles": 1,
+  "copies": 3,
+  "child_timeout_s": 30,
+  "seed": "random.Random(20261023 + 1000 * (batch - 1) + round).shuffle(labels)",
+  "phases": [
+   "read_sum",
+   "mutate",
+   "emit_after",
+   "load",
+   "reload",
+   "total"
+  ],
+  "interval": "per-cycle mean log ratio (formal_r3.py), batches pooled and per batch; two-sided 95%, Bonferroni k = (compared labels) x 3 gate phases, the same q for the other phases and for every A/A pair; plus the median of the per-round ratios (robust to outlier rounds); report only, no verdict",
+  "copy_rule": "every binary and wire is stored as `copies` separate files <label><i>; round r runs copy r % copies",
+  "quiet": "same start conditions as the gate batches"
+ },
+ "mac_gate_py_sha256": "fad50bd8854112ed351b2d21816d18e5e8553d1eca353afeb9dcc4481da212d5",
+ "xc_ab_py_sha256": "a95160a635e4d59f61cfaa66fdcbd31366a41a2ba645b1f9ddaf6164942abc60",
+ "host": "macOS-27.2.1-arm64-arm-64bit",
+ "frozen_utc": "2026-12-02T11:11:19+00:00"
+}

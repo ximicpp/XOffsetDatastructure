@@ -1,0 +1,180 @@
+{"t": 1796210257.445, "load1": 1.66, "busy": [], "compilers": []}
+{"t": 1796210259.498, "load1": 1.61, "busy": [], "compilers": []}
+{"t": 1796210261.552, "load1": 1.61, "busy": [], "compilers": []}
+{"t": 1796210263.599, "load1": 1.64, "busy": [], "compilers": []}
+{"t": 1796210265.644, "load1": 1.64, "busy": [], "compilers": []}
+{"t": 1796210267.699, "load1": 1.64, "busy": [], "compilers": []}
+{"t": 1796210269.75, "load1": 1.59, "busy": [], "compilers": []}
+{"t": 1796210271.798, "load1": 1.59, "busy": [], "compilers": []}
+{"t": 1796210273.844, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210275.899, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210277.954, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210280.0, "load1": 1.58, "busy": [], "compilers": []}
+{"t": 1796210282.051, "load1": 1.58, "busy": [], "compilers": []}
+{"t": 1796210284.1, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210286.15, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210288.206, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210290.246, "load1": 1.49, "busy": [], "compilers": []}
+{"t": 1796210292.302, "load1": 1.49, "busy": [], "compilers": []}
+{"t": 1796210294.35, "load1": 1.45, "busy": [], "compilers": []}
+{"t": 1796210296.399, "load1": 1.45, "busy": [{"pid": 21325, "pcpu": 104.3, "comm": "/System/Library/Frameworks/Contacts.framework/Support/contactsd"}], "compilers": []}
+{"t": 1796210298.45, "load1": 1.57, "busy": [], "compilers": []}
+{"t": 1796210300.488, "load1": 1.57, "busy": [], "compilers": []}
+{"t": 1796210302.535, "load1": 1.57, "busy": [], "compilers": []}
+{"t": 1796210304.584, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210306.634, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210308.68, "load1": 1.4, "busy": [], "compilers": []}
+{"t": 1796210310.726, "load1": 1.4, "busy": [{"pid": 13025, "pcpu": 35.8, "comm": "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.89/Helpers/Codex (Aperitif Renderer).app/Contents/MacOS/Codex (Aperitif Renderer)"}], "compilers": []}
+{"t": 1796210312.783, "load1": 1.4, "busy": [], "compilers": []}
+{"t": 1796210314.833, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210316.886, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210318.933, "load1": 1.41, "busy": [], "compilers": []}
+{"t": 1796210320.985, "load1": 1.41, "busy": [], "compilers": []}
+{"t": 1796210323.033, "load1": 1.41, "busy": [], "compilers": []}
+{"t": 1796210325.083, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210327.133, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210329.183, "load1": 1.57, "busy": [], "compilers": []}
+{"t": 1796210331.236, "load1": 1.57, "busy": [], "compilers": []}
+{"t": 1796210333.283, "load1": 1.57, "busy": [], "compilers": []}
+{"t": 1796210335.335, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210337.385, "load1": 1.53, "busy": [], "compilers": []}
+{"t": 1796210339.431, "load1": 1.48, "busy": [], "compilers": []}
+{"t": 1796210341.487, "load1": 1.48, "busy": [], "compilers": []}
+{"t": 1796210343.533, "load1": 1.48, "busy": [], "compilers": []}
+{"t": 1796210345.581, "load1": 1.61, "busy": [], "compilers": []}
+{"t": 1796210347.628, "load1": 1.61, "busy": [], "compilers": []}
+{"t": 1796210349.672, "load1": 1.56, "busy": [], "compilers": []}
+{"t": 1796210351.728, "load1": 1.56, "busy": [], "compilers": []}
+{"t": 1796210353.776, "load1": 1.56, "busy": [], "compilers": []}
+{"t": 1796210355.823, "load1": 1.51, "busy": [], "compilers": []}
+{"t": 1796210357.873, "load1": 1.51, "busy": [], "compilers": []}
+{"t": 1796210359.924, "load1": 1.71, "busy": [], "compilers": []}
+{"t": 1796210361.977, "load1": 1.71, "busy": [], "compilers": []}
+{"t": 1796210364.031, "load1": 1.71, "busy": [], "compilers": []}
+{"t": 1796210366.077, "load1": 1.65, "busy": [], "compilers": []}
+{"t": 1796210368.125, "load1": 1.65, "busy": [], "compilers": []}
+{"t": 1796210370.171, "load1": 1.6, "busy": [], "compilers": []}
+{"t": 1796210372.218, "load1": 1.6, "busy": [], "compilers": []}
+{"t": 1796210374.261, "load1": 1.6, "busy": [], "compilers": []}
+{"t": 1796210376.309, "load1": 1.71, "busy": [], "compilers": []}
+{"t": 1796210378.356, "load1": 1.71, "busy": [], "compilers": []}
+{"t": 1796210380.402, "load1": 1.66, "busy": [], "compilers": []}
+{"t": 1796210382.458, "load1": 1.66, "busy": [], "compilers": []}
+{"t": 1796210384.51, "load1": 1.66, "busy": [], "compilers": []}
+{"t": 1796210386.566, "load1": 1.76, "busy": [], "compilers": []}
+{"t": 1796210388.618, "load1": 1.76, "busy": [], "compilers": []}
+{"t": 1796210390.665, "load1": 1.7, "busy": [], "compilers": []}
+{"t": 1796210392.712, "load1": 1.7, "busy": [], "compilers": []}
+{"t": 1796210394.759, "load1": 1.65, "busy": [], "compilers": []}
+{"t": 1796210396.804, "load1": 1.65, "busy": [], "compilers": []}
+{"t": 1796210398.852, "load1": 1.65, "busy": [], "compilers": []}
+{"t": 1796210400.906, "load1": 1.59, "busy": [], "compilers": []}
+{"t": 1796210402.957, "load1": 1.59, "busy": [], "compilers": []}
+{"t": 1796210405.01, "load1": 1.55, "busy": [], "compilers": []}
+{"t": 1796210407.058, "load1": 1.55, "busy": [], "compilers": []}
+{"t": 1796210409.105, "load1": 1.55, "busy": [], "compilers": []}
+{"t": 1796210411.152, "load1": 1.5, "busy": [], "compilers": []}
+{"t": 1796210413.2, "load1": 1.5, "busy": [], "compilers": []}
+{"t": 1796210415.25, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210417.306, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210419.353, "load1": 1.54, "busy": [], "compilers": []}
+{"t": 1796210421.4, "load1": 1.42, "busy": [], "compilers": []}
+{"t": 1796210423.45, "load1": 1.42, "busy": [], "compilers": []}
+{"t": 1796210425.5, "load1": 1.46, "busy": [], "compilers": []}
+{"t": 1796210427.549, "load1": 1.46, "busy": [], "compilers": []}
+{"t": 1796210429.603, "load1": 1.46, "busy": [], "compilers": []}
+{"t": 1796210431.651, "load1": 1.43, "busy": [], "compilers": []}
+{"t": 1796210433.689, "load1": 1.43, "busy": [], "compilers": []}
+{"t": 1796210435.724, "load1": 1.47, "busy": [], "compilers": []}
+{"t": 1796210437.779, "load1": 1.47, "busy": [], "compilers": []}
+{"t": 1796210439.835, "load1": 1.47, "busy": [], "compilers": []}
+{"t": 1796210441.888, "load1": 1.43, "busy": [], "compilers": []}
+{"t": 1796210443.941, "load1": 1.43, "busy": [], "compilers": []}
+{"t": 1796210445.987, "load1": 1.4, "busy": [], "compilers": []}
+{"t": 1796210448.034, "load1": 1.4, "busy": [], "compilers": []}
+{"t": 1796210450.08, "load1": 1.4, "busy": [], "compilers": []}
+{"t": 1796210452.125, "load1": 1.37, "busy": [{"pid": 1, "pcpu": 40.4, "comm": "/sbin/launchd"}], "compilers": []}
+{"t": 1796210454.171, "load1": 1.37, "busy": [], "compilers": []}
+{"t": 1796210456.218, "load1": 1.34, "busy": [], "compilers": []}
+{"t": 1796210458.27, "load1": 1.34, "busy": [], "compilers": []}
+{"t": 1796210460.325, "load1": 1.34, "busy": [], "compilers": []}
+{"t": 1796210462.381, "load1": 1.31, "busy": [], "compilers": []}
+{"t": 1796210464.435, "load1": 1.31, "busy": [], "compilers": []}
+{"t": 1796210466.491, "load1": 1.28, "busy": [], "compilers": []}
+{"t": 1796210468.538, "load1": 1.28, "busy": [], "compilers": []}
+{"t": 1796210470.591, "load1": 1.28, "busy": [], "compilers": []}
+{"t": 1796210472.637, "load1": 1.26, "busy": [], "compilers": []}
+{"t": 1796210474.694, "load1": 1.26, "busy": [], "compilers": []}
+{"t": 1796210476.749, "load1": 1.24, "busy": [], "compilers": []}
+{"t": 1796210478.803, "load1": 1.24, "busy": [], "compilers": []}
+{"t": 1796210480.85, "load1": 1.22, "busy": [], "compilers": []}
+{"t": 1796210482.9, "load1": 1.22, "busy": [], "compilers": []}
+{"t": 1796210484.955, "load1": 1.22, "busy": [], "compilers": []}
+{"t": 1796210487.001, "load1": 1.2, "busy": [], "compilers": []}
+{"t": 1796210489.048, "load1": 1.2, "busy": [], "compilers": []}
+{"t": 1796210491.095, "load1": 1.19, "busy": [], "compilers": []}
+{"t": 1796210493.142, "load1": 1.19, "busy": [], "compilers": []}
+{"t": 1796210495.19, "load1": 1.19, "busy": [], "compilers": []}
+{"t": 1796210497.215, "load1": 1.25, "busy": [], "compilers": []}
+{"t": 1796210499.242, "load1": 1.25, "busy": [{"pid": 44540, "pcpu": 36.1, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/head1"}], "compilers": []}
+{"t": 1796210501.268, "load1": 1.23, "busy": [], "compilers": []}
+{"t": 1796210503.285, "load1": 1.23, "busy": [{"pid": 44574, "pcpu": 36.1, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/hdaa1"}], "compilers": []}
+{"t": 1796210505.312, "load1": 1.23, "busy": [{"pid": 44584, "pcpu": 42.6, "comm": "(base1)"}], "compilers": []}
+{"t": 1796210507.337, "load1": 1.21, "busy": [], "compilers": []}
+{"t": 1796210509.362, "load1": 1.21, "busy": [], "compilers": []}
+{"t": 1796210511.387, "load1": 1.28, "busy": [], "compilers": []}
+{"t": 1796210513.413, "load1": 1.28, "busy": [{"pid": 44639, "pcpu": 45.4, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/base2"}], "compilers": []}
+{"t": 1796210515.439, "load1": 1.28, "busy": [], "compilers": []}
+{"t": 1796210517.464, "load1": 1.33, "busy": [{"pid": 44673, "pcpu": 41.7, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/base2"}], "compilers": []}
+{"t": 1796210519.485, "load1": 1.33, "busy": [], "compilers": []}
+{"t": 1796210521.51, "load1": 1.31, "busy": [], "compilers": []}
+{"t": 1796210523.536, "load1": 1.31, "busy": [], "compilers": []}
+{"t": 1796210525.561, "load1": 1.31, "busy": [], "compilers": []}
+{"t": 1796210527.586, "load1": 1.28, "busy": [], "compilers": []}
+{"t": 1796210529.612, "load1": 1.28, "busy": [{"pid": 44774, "pcpu": 46.5, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/base0"}], "compilers": []}
+{"t": 1796210531.635, "load1": 1.34, "busy": [], "compilers": []}
+{"t": 1796210533.66, "load1": 1.34, "busy": [{"pid": 44795, "pcpu": 33.1, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/head0"}], "compilers": []}
+{"t": 1796210535.685, "load1": 1.34, "busy": [{"pid": 44818, "pcpu": 33.9, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/hdaa0"}], "compilers": []}
+{"t": 1796210537.712, "load1": 1.95, "busy": [{"pid": 44828, "pcpu": 43.0, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/hdaa0"}], "compilers": []}
+{"t": 1796210539.738, "load1": 1.95, "busy": [], "compilers": []}
+{"t": 1796210541.763, "load1": 1.96, "busy": [], "compilers": []}
+{"t": 1796210543.788, "load1": 1.96, "busy": [], "compilers": []}
+{"t": 1796210545.813, "load1": 1.96, "busy": [], "compilers": []}
+{"t": 1796210547.839, "load1": 1.96, "busy": [{"pid": 44907, "pcpu": 46.6, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/head1"}], "compilers": []}
+{"t": 1796210549.864, "load1": 1.96, "busy": [], "compilers": []}
+{"t": 1796210551.89, "load1": 1.88, "busy": [], "compilers": []}
+{"t": 1796210553.915, "load1": 1.88, "busy": [], "compilers": []}
+{"t": 1796210555.942, "load1": 1.88, "busy": [], "compilers": []}
+{"t": 1796210557.972, "load1": 2.05, "busy": [], "compilers": []}
+{"t": 1796210559.998, "load1": 2.05, "busy": [], "compilers": []}
+{"t": 1796210562.023, "load1": 2.05, "busy": [], "compilers": []}
+{"t": 1796210564.048, "load1": 2.05, "busy": [], "compilers": []}
+{"t": 1796210566.075, "load1": 2.05, "busy": [{"pid": 45043, "pcpu": 49.2, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/base2"}], "compilers": []}
+{"t": 1796210568.099, "load1": 2.04, "busy": [], "compilers": []}
+{"t": 1796210570.119, "load1": 2.04, "busy": [], "compilers": []}
+{"t": 1796210572.145, "load1": 2.04, "busy": [{"pid": 1, "pcpu": 35.9, "comm": "/sbin/launchd"}, {"pid": 45096, "pcpu": 30.1, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/hdaa2"}], "compilers": []}
+{"t": 1796210574.169, "load1": 2.04, "busy": [], "compilers": []}
+{"t": 1796210576.194, "load1": 2.04, "busy": [], "compilers": []}
+{"t": 1796210578.22, "load1": 2.2, "busy": [], "compilers": []}
+{"t": 1796210580.245, "load1": 2.2, "busy": [], "compilers": []}
+{"t": 1796210582.271, "load1": 2.18, "busy": [], "compilers": []}
+{"t": 1796210584.297, "load1": 2.18, "busy": [{"pid": 45188, "pcpu": 34.5, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/head0"}], "compilers": []}
+{"t": 1796210586.32, "load1": 2.18, "busy": [], "compilers": []}
+{"t": 1796210588.346, "load1": 2.17, "busy": [], "compilers": []}
+{"t": 1796210590.369, "load1": 2.17, "busy": [], "compilers": []}
+{"t": 1796210592.395, "load1": 2.15, "busy": [], "compilers": []}
+{"t": 1796210594.418, "load1": 2.15, "busy": [], "compilers": []}
+{"t": 1796210596.445, "load1": 2.15, "busy": [], "compilers": []}
+{"t": 1796210598.47, "load1": 2.14, "busy": [], "compilers": []}
+{"t": 1796210600.496, "load1": 2.14, "busy": [], "compilers": []}
+{"t": 1796210602.519, "load1": 2.13, "busy": [{"pid": 45321, "pcpu": 33.1, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/base0"}], "compilers": []}
+{"t": 1796210604.545, "load1": 2.13, "busy": [], "compilers": []}
+{"t": 1796210606.571, "load1": 2.13, "busy": [], "compilers": []}
+{"t": 1796210608.596, "load1": 2.12, "busy": [], "compilers": []}
+{"t": 1796210610.622, "load1": 2.12, "busy": [], "compilers": []}
+{"t": 1796210612.647, "load1": 2.11, "busy": [], "compilers": []}
+{"t": 1796210614.674, "load1": 2.11, "busy": [], "compilers": []}
+{"t": 1796210616.7, "load1": 2.18, "busy": [], "compilers": []}
+{"t": 1796210618.725, "load1": 2.18, "busy": [{"pid": 45442, "pcpu": 33.1, "comm": "/Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23/bin/hdaa1"}], "compilers": []}
+{"t": 1796210620.751, "load1": 2.18, "busy": [], "compilers": []}
+{"t": 1796210622.769, "load1": 2.08, "busy": [], "compilers": []}

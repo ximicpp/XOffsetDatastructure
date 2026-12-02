@@ -1,0 +1,28 @@
+{
+ "batch": 2,
+ "cycles": 65,
+ "smoke": false,
+ "start_utc": "2026-12-02T11:21:36+00:00",
+ "load_start": [
+  1.25146484375,
+  1.4462890625,
+  2.64697265625
+ ],
+ "end_utc": "2026-12-02T11:23:43+00:00",
+ "load_end": [
+  2.08447265625,
+  1.7138671875,
+  2.58447265625
+ ],
+ "cpu": {
+  "samples": 63,
+  "other_busy_samples": 1,
+  "compile_samples": 0,
+  "other_busy_top": {
+   "launchd": 1
+  },
+  "chrome_busy_mean": 0,
+  "chrome_busy_max": 0,
+  "load1_max": 2.2
+ }
+}

@@ -1,0 +1,106 @@
+FREEZE.json written: /Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal20
+  base   b1d76f358ffe244a13ec4abf3ddfcfb1591f1bd0d2c3d37a774727978f143e10
+  head   00b0db80dac84e3d1e22bd5e6a2c7aaf31d0e0faf3f46bb05db2584ed72aaf0a
+  hdaa   00b0db80dac84e3d1e22bd5e6a2c7aaf31d0e0faf3f46bb05db2584ed72aaf0a
+== formal-1 start 2026-12-02T10:10:41+00:00 {'waited_s': 1056.1, 'load1': 1.47, 'quiet_s': 756.0, 'screen': {'WindowServer': 1.1, 'UURemoteServer': 0.0, 'parsecd': 0.0}, 'remote_active': [], 'screen_over': [], 'screen_gated': True}
+formal-1 done, cpu {'samples': 66, 'other_busy_samples': 2, 'compile_samples': 0, 'other_busy_top': {'Codex (Aperitif Renderer)': 1, 'UURemote': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 2.58}  (run diag-analyze)
+== formal-2 start 2026-12-02T10:30:32+00:00 {'waited_s': 240.9, 'load1': 1.42, 'quiet_s': 240.9, 'screen': {'WindowServer': 1.2, 'UURemoteServer': 0.0, 'parsecd': 0.0}, 'remote_active': [], 'screen_over': [], 'screen_gated': True}
+formal-2 done, cpu {'samples': 63, 'other_busy_samples': 1, 'compile_samples': 0, 'other_busy_top': {'Claude Helper (Renderer)': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 1.95}  (run diag-analyze)
+DIAG_RESULT.json / DIAG_RESULT.md written: /Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal20
+FREEZE.json written: /Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23
+  base   954521a373a7a49fe103051ae0bd93e259a47aa139061ccc1e04cdab814ab512
+  head   ef0ef9bfa82a8b2690bf47365236f5972159e1b258ceb361e7ab0a9f755bee20
+  hdaa   ef0ef9bfa82a8b2690bf47365236f5972159e1b258ceb361e7ab0a9f755bee20
+== formal-1 start 2026-12-02T11:11:20+00:00 {'waited_s': 240.9, 'load1': 1.2, 'quiet_s': 240.9, 'screen': {'WindowServer': 1.3, 'UURemoteServer': 0.2, 'parsecd': 0.0}, 'remote_active': [], 'screen_over': [], 'screen_gated': True}
+formal-1 done, cpu {'samples': 66, 'other_busy_samples': 1, 'compile_samples': 0, 'other_busy_top': {'Codex (Aperitif Renderer)': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 1.84}  (run diag-analyze)
+== formal-2 start 2026-12-02T11:17:35+00:00 {'waited_s': 240.9, 'load1': 1.25, 'quiet_s': 240.9, 'screen': {'WindowServer': 1.3, 'UURemoteServer': 0.0, 'parsecd': 0.0}, 'remote_active': [], 'screen_over': [], 'screen_gated': True}
+formal-2 done, cpu {'samples': 63, 'other_busy_samples': 1, 'compile_samples': 0, 'other_busy_top': {'launchd': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 2.2}  (run diag-analyze)
+DIAG_RESULT.json / DIAG_RESULT.md written: /Users/ximi/workspace/xo-queue/queue/125-c1-f5e-perf/out/c1/formal23
+# C++20
+# 诊断批次 formal20
+
+- C1 (#423) Mac, Apple clang 21 C++20 Release, report only; bench/formal identical in both trees
+- base = aab21a50, Apple clang C++20 `b1d76f358ffe244a…`；head = f5e12da2, Apple clang C++20 `00b0db80dac84e3d…`
+- A/A：hdaa 是 head 的另一份；每个二进制 3 份文件轮换
+- 只报，不判定。区间：逐周期 log 比值，双侧 95%，Bonferroni k=3；"轮中位数"是逐轮比值的中位数（不受离群轮影响）
+- FREEZE.json sha256 `794fc2ae0f5915579425c5c2797490df4ca62f06e0e501c88c0a8aebb6499677`；mac_gate.py `fad50bd8854112ed351b2d21816d18e5e8553d1eca353afeb9dcc4481da212d5`
+
+## 合并 2 批
+
+| 比值 | read_sum | mutate | emit_after | load | reload | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| head/base | 0.9985 [0.9915, 1.0055] 轮中位数 0.9988 | 1.0004 [0.9950, 1.0058] 轮中位数 1.0007 | 0.9687 [0.9621, 0.9754] 轮中位数 0.9690 | 0.9923 [0.9860, 0.9986] 轮中位数 0.9955 | 0.9821 [0.9760, 0.9883] 轮中位数 0.9848 | 0.9941 [0.9891, 0.9992] 轮中位数 0.9953 |
+| hdaa/head（A/A） | 0.9983 [0.9918, 1.0048] 轮中位数 1.0005 | 0.9996 [0.9935, 1.0056] 轮中位数 1.0002 | 0.9958 [0.9888, 1.0029] 轮中位数 0.9985 | 1.0012 [0.9950, 1.0075] 轮中位数 1.0013 | 0.9980 [0.9923, 1.0038] 轮中位数 0.9971 | 0.9986 [0.9935, 1.0037] 轮中位数 1.0002 |
+
+## formal-1
+
+| 比值 | read_sum | mutate | emit_after | load | reload | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| head/base | 1.0011 [0.9908, 1.0114] 轮中位数 0.9992 | 1.0012 [0.9937, 1.0087] 轮中位数 0.9999 | 0.9723 [0.9635, 0.9811] 轮中位数 0.9716 | 0.9909 [0.9828, 0.9990] 轮中位数 0.9920 | 0.9853 [0.9775, 0.9932] 轮中位数 0.9879 | 0.9962 [0.9888, 1.0036] 轮中位数 0.9944 |
+| hdaa/head（A/A） | 1.0000 [0.9907, 1.0094] 轮中位数 1.0012 | 1.0005 [0.9921, 1.0090] 轮中位数 1.0009 | 0.9951 [0.9860, 1.0043] 轮中位数 0.9973 | 1.0022 [0.9925, 1.0121] 轮中位数 1.0009 | 0.9959 [0.9892, 1.0026] 轮中位数 0.9979 | 0.9994 [0.9924, 1.0065] 轮中位数 1.0005 |
+
+## formal-2
+
+| 比值 | read_sum | mutate | emit_after | load | reload | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| head/base | 0.9959 [0.9862, 1.0057] 轮中位数 0.9975 | 0.9996 [0.9917, 1.0076] 轮中位数 1.0016 | 0.9652 [0.9551, 0.9755] 轮中位数 0.9672 | 0.9937 [0.9837, 1.0038] 轮中位数 0.9976 | 0.9789 [0.9693, 0.9887] 轮中位数 0.9830 | 0.9920 [0.9850, 0.9991] 轮中位数 0.9954 |
+| hdaa/head（A/A） | 0.9966 [0.9874, 1.0059] 轮中位数 0.9990 | 0.9986 [0.9896, 1.0076] 轮中位数 0.9984 | 0.9965 [0.9855, 1.0077] 轮中位数 0.9990 | 1.0002 [0.9922, 1.0082] 轮中位数 1.0015 | 1.0001 [0.9906, 1.0097] 轮中位数 0.9969 | 0.9978 [0.9903, 1.0055] 轮中位数 0.9987 |
+
+## 环境
+
+- 开跑条件 formal-1：utc=2026-12-02T10:10:41+00:00, ok=True, quiet_s_required=180.0, waited_s=1056.1, load1=1.47, quiet_s=756.0, screen={'WindowServer': 1.1, 'UURemoteServer': 0.0, 'parsecd': 0.0}, remote_active=[], screen_over=[], screen_gated=True
+- 开跑条件 formal-2：utc=2026-12-02T10:30:32+00:00, ok=True, quiet_s_required=180.0, waited_s=240.9, load1=1.42, quiet_s=240.9, screen={'WindowServer': 1.2, 'UURemoteServer': 0.0, 'parsecd': 0.0}, remote_active=[], screen_over=[], screen_gated=True
+- formal-1：2026-12-02T10:28:17+00:00 → 2026-12-02T10:30:32+00:00，CPU 采样 {'samples': 66, 'other_busy_samples': 2, 'compile_samples': 0, 'other_busy_top': {'Codex (Aperitif Renderer)': 1, 'UURemote': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 2.58}
+- formal-2：2026-12-02T10:34:33+00:00 → 2026-12-02T10:36:40+00:00，CPU 采样 {'samples': 63, 'other_busy_samples': 1, 'compile_samples': 0, 'other_busy_top': {'Claude Helper (Renderer)': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 1.95}
+| row | base µs/cycle | head µs/cycle | head ÷ base (95%, Bonferroni k=12) | A/A hdaa ÷ head |
+| --- | ---: | ---: | --- | --- |
+| slg.DP.pub | 11.0 | 11.2 | 1.0045 (0.9586–1.0525; batches 0.957–1.061) | 1.0071 (0.9531–1.0641; batches 0.941–1.076) |
+| slg.DC.pub | 181.5 | 181.1 | 1.0005 (0.9813–1.0200; batches 0.981–1.028) | 0.9939 (0.9776–1.0105; batches 0.968–1.003) |
+| slg.DS.pub | 543.4 | 542.9 | 1.0052 (0.9864–1.0242; batches 0.990–1.028) | 0.9950 (0.9733–1.0172; batches 0.975–1.015) |
+| slg.LN.diff | 189.9 | 172.1 | 0.9144 (0.8970–0.9321; batches 0.899–0.931) | 0.9956 (0.9829–1.0084; batches 0.983–1.014) |
+| slg.SN.diff | 333.4 | 298.4 | 0.8926 (0.8795–0.9058; batches 0.882–0.909) | 0.9949 (0.9698–1.0207; batches 0.962–1.018) |
+| slg.NB.diff | 33058.8 | 27857.8 | 0.8422 (0.8404–0.8440; batches 0.840–0.844) | 1.0012 (0.9991–1.0033; batches 1.000–1.004) |
+# C++23
+# 诊断批次 formal23
+
+- C1 (#423) Mac, Apple clang 21 C++23 Release, report only; bench/formal identical in both trees
+- base = aab21a50, Apple clang C++23 `954521a373a7a49f…`；head = f5e12da2, Apple clang C++23 `ef0ef9bfa82a8b26…`
+- A/A：hdaa 是 head 的另一份；每个二进制 3 份文件轮换
+- 只报，不判定。区间：逐周期 log 比值，双侧 95%，Bonferroni k=3；"轮中位数"是逐轮比值的中位数（不受离群轮影响）
+- FREEZE.json sha256 `1a025dd870a5cf17ca920c5ce7a66db178d41d071fc62b88af5e8caad2bed38e`；mac_gate.py `fad50bd8854112ed351b2d21816d18e5e8553d1eca353afeb9dcc4481da212d5`
+
+## 合并 2 批
+
+| 比值 | read_sum | mutate | emit_after | load | reload | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| head/base | 1.0035 [0.9960, 1.0110] 轮中位数 1.0053 | 1.0074 [1.0010, 1.0139] 轮中位数 1.0051 | 0.9909 [0.9834, 0.9985] 轮中位数 0.9881 | 1.0016 [0.9960, 1.0072] 轮中位数 0.9979 | 1.0000 [0.9943, 1.0057] 轮中位数 1.0016 | 1.0026 [0.9969, 1.0084] 轮中位数 1.0027 |
+| hdaa/head（A/A） | 0.9992 [0.9930, 1.0055] 轮中位数 1.0014 | 0.9963 [0.9905, 1.0021] 轮中位数 0.9993 | 0.9979 [0.9899, 1.0060] 轮中位数 0.9964 | 0.9981 [0.9910, 1.0052] 轮中位数 0.9957 | 1.0029 [0.9977, 1.0081] 轮中位数 1.0019 | 0.9989 [0.9939, 1.0039] 轮中位数 1.0003 |
+
+## formal-1
+
+| 比值 | read_sum | mutate | emit_after | load | reload | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| head/base | 1.0040 [0.9921, 1.0159] 轮中位数 1.0043 | 1.0087 [0.9994, 1.0181] 轮中位数 1.0056 | 0.9913 [0.9816, 1.0011] 轮中位数 0.9892 | 1.0016 [0.9939, 1.0095] 轮中位数 1.0016 | 0.9996 [0.9912, 1.0080] 轮中位数 0.9992 | 1.0032 [0.9941, 1.0124] 轮中位数 1.0028 |
+| hdaa/head（A/A） | 0.9994 [0.9899, 1.0090] 轮中位数 1.0022 | 0.9985 [0.9900, 1.0070] 轮中位数 1.0031 | 0.9976 [0.9869, 1.0084] 轮中位数 0.9960 | 0.9993 [0.9889, 1.0098] 轮中位数 0.9992 | 1.0055 [0.9980, 1.0130] 轮中位数 1.0046 | 1.0000 [0.9925, 1.0075] 轮中位数 1.0004 |
+
+## formal-2
+
+| 比值 | read_sum | mutate | emit_after | load | reload | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| head/base | 1.0030 [0.9935, 1.0125] 轮中位数 1.0061 | 1.0062 [0.9971, 1.0153] 轮中位数 1.0037 | 0.9905 [0.9787, 1.0024] 轮中位数 0.9868 | 1.0015 [0.9932, 1.0099] 轮中位数 0.9947 | 1.0004 [0.9925, 1.0084] 轮中位数 1.0027 | 1.0021 [0.9948, 1.0094] 轮中位数 1.0027 |
+| hdaa/head（A/A） | 0.9991 [0.9907, 1.0075] 轮中位数 0.9996 | 0.9942 [0.9860, 1.0024] 轮中位数 0.9967 | 0.9983 [0.9860, 1.0107] 轮中位数 0.9979 | 0.9968 [0.9869, 1.0068] 轮中位数 0.9946 | 1.0003 [0.9930, 1.0077] 轮中位数 0.9997 | 0.9978 [0.9911, 1.0046] 轮中位数 0.9996 |
+
+## 环境
+
+- 开跑条件 formal-1：utc=2026-12-02T11:11:20+00:00, ok=True, quiet_s_required=180.0, waited_s=240.9, load1=1.2, quiet_s=240.9, screen={'WindowServer': 1.3, 'UURemoteServer': 0.2, 'parsecd': 0.0}, remote_active=[], screen_over=[], screen_gated=True
+- 开跑条件 formal-2：utc=2026-12-02T11:17:35+00:00, ok=True, quiet_s_required=180.0, waited_s=240.9, load1=1.25, quiet_s=240.9, screen={'WindowServer': 1.3, 'UURemoteServer': 0.0, 'parsecd': 0.0}, remote_active=[], screen_over=[], screen_gated=True
+- formal-1：2026-12-02T11:15:20+00:00 → 2026-12-02T11:17:35+00:00，CPU 采样 {'samples': 66, 'other_busy_samples': 1, 'compile_samples': 0, 'other_busy_top': {'Codex (Aperitif Renderer)': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 1.84}
+- formal-2：2026-12-02T11:21:36+00:00 → 2026-12-02T11:23:43+00:00，CPU 采样 {'samples': 63, 'other_busy_samples': 1, 'compile_samples': 0, 'other_busy_top': {'launchd': 1}, 'chrome_busy_mean': 0, 'chrome_busy_max': 0, 'load1_max': 2.2}
+| row | base µs/cycle | head µs/cycle | head ÷ base (95%, Bonferroni k=12) | A/A hdaa ÷ head |
+| --- | ---: | ---: | --- | --- |
+| slg.DP.pub | 11.1 | 11.1 | 1.0258 (0.8920–1.1797; batches 0.968–1.293) | 1.3954 (0.3341–5.8284; batches 0.920–15.984) |
+| slg.DC.pub | 181.1 | 181.1 | 1.0196 (0.9584–1.0846; batches 0.991–1.131) | 1.1248 (0.6605–1.9153; batches 0.979–2.794) |
+| slg.DS.pub | 545.6 | 548.9 | 1.0406 (0.9369–1.1559; batches 0.997–1.232) | 1.1377 (0.6681–1.9372; batches 0.983–2.825) |
+| slg.LN.diff | 172.8 | 156.8 | 0.9015 (0.8813–0.9221; batches 0.877–0.925) | 1.1723 (0.7044–1.9511; batches 0.996–2.759) |
+| slg.SN.diff | 330.1 | 291.8 | 0.8873 (0.8668–0.9083; batches 0.869–0.905) | 1.1887 (0.6094–2.3190; batches 0.964–3.721) |
+| slg.NB.diff | 32863.8 | 27755.9 | 0.8485 (0.8362–0.8610; batches 0.844–0.870) | 1.1152 (0.7145–1.7406; batches 0.997–2.387) |

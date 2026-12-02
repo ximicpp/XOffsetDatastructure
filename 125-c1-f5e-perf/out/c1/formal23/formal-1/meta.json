@@ -1,0 +1,28 @@
+{
+ "batch": 1,
+ "cycles": 65,
+ "smoke": false,
+ "start_utc": "2026-12-02T11:15:20+00:00",
+ "load_start": [
+  1.20263671875,
+  1.439453125,
+  3.2958984375
+ ],
+ "end_utc": "2026-12-02T11:17:35+00:00",
+ "load_end": [
+  1.66015625,
+  1.56396484375,
+  3.0712890625
+ ],
+ "cpu": {
+  "samples": 66,
+  "other_busy_samples": 1,
+  "compile_samples": 0,
+  "other_busy_top": {
+   "Codex (Aperitif Renderer)": 1
+  },
+  "chrome_busy_mean": 0,
+  "chrome_busy_max": 0,
+  "load1_max": 1.84
+ }
+}

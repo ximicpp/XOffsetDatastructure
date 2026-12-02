@@ -1,0 +1,2 @@
+{"label": "formal-1", "utc": "2026-12-02T10:10:41+00:00", "ok": true, "quiet_s_required": 180.0, "waited_s": 1056.1, "load1": 1.47, "quiet_s": 756.0, "screen": {"WindowServer": 1.1, "UURemoteServer": 0.0, "parsecd": 0.0}, "remote_active": [], "screen_over": [], "screen_gated": true}
+{"label": "formal-2", "utc": "2026-12-02T10:30:32+00:00", "ok": true, "quiet_s_required": 180.0, "waited_s": 240.9, "load1": 1.42, "quiet_s": 240.9, "screen": {"WindowServer": 1.2, "UURemoteServer": 0.0, "parsecd": 0.0}, "remote_active": [], "screen_over": [], "screen_gated": true}

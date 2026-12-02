@@ -1,0 +1,28 @@
+{
+ "batch": 2,
+ "cycles": 65,
+ "smoke": false,
+ "start_utc": "2026-12-02T10:34:33+00:00",
+ "load_start": [
+  1.4228515625,
+  4.853515625,
+  31.7568359375
+ ],
+ "end_utc": "2026-12-02T10:36:40+00:00",
+ "load_end": [
+  1.81005859375,
+  3.841796875,
+  27.6748046875
+ ],
+ "cpu": {
+  "samples": 63,
+  "other_busy_samples": 1,
+  "compile_samples": 0,
+  "other_busy_top": {
+   "Claude Helper (Renderer)": 1
+  },
+  "chrome_busy_mean": 0,
+  "chrome_busy_max": 0,
+  "load1_max": 1.95
+ }
+}
