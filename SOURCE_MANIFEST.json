@@ -6122,9 +6122,9 @@
       "sha256": "a420a8dc5a6870725cc887a28fdaf153d936c040a8be28705553b16215b0c044"
     },
     "xbuffer_shared_delta.hpp": {
-      "bytes": 104106,
+      "bytes": 104081,
       "mode": 420,
-      "sha256": "c42ad9d03dced55d8db91bbb7b2ab211bb196ae836383573029c23314fd31f60"
+      "sha256": "af5c274ce5a85dd05397fdf98378a3f0bdec9b9efc6451bbcb49f63b2096c333"
     },
     "xbuffer_shared_publisher.hpp": {
       "bytes": 51964,

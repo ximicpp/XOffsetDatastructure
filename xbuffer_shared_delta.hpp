@@ -1596,18 +1596,12 @@ namespace xbuffer::xsync {
         XBUFFER_DETAIL_INLINE void sync_applied(Target& t, std::uint32_t id, std::int64_t h) {
             if constexpr (requires { t.template applied<K>(id, h); }) t.template applied<K>(id, h);
         }
-        // A keyed table's enter and leave, each in a template of its own: a target whose tables are
-        // all fixed has neither member, and Clang and MSVC look the names up in a generic lambda's
-        // discarded `if constexpr` branch when the target's type does not depend on the lambda's
-        // template parameter.
-        template <unsigned K, class Target>
-        XBUFFER_DETAIL_INLINE std::int64_t sync_enter(Target& t, std::uint32_t id) {
-            return t.template enter<K>(id);
-        }
-        template <unsigned K, class Target>
-        XBUFFER_DETAIL_INLINE void sync_leave(Target& t, std::uint32_t id, std::int64_t h) {
-            t.template leave<K>(id, h);
-        }
+        // The target's type, written so that it depends on the table number K. In a generic lambda
+        // over K inside a template over Target, `t` has its type before K is known, and Clang and
+        // MSVC look a member of it up in an `if constexpr` branch that is not discarded yet: a
+        // target whose tables are all fixed has no enter<K> or leave<K>, and the code is refused.
+        // Through a type that depends on K, the lookup waits until K is known.
+        template <unsigned K, class Target> struct sync_target { using type = Target; };
 
         // The head, as read.
         struct SyncHead {
@@ -1726,7 +1720,7 @@ namespace xbuffer::xsync {
                                     const std::uint32_t id = load<std::uint32_t>(p);
                                     std::int64_t hd;
                                     if constexpr (Target::template keyed<K>) {
-                                        hd = sync_enter<K>(t, id);
+                                        hd = static_cast<typename sync_target<K, Target>::type&>(t).template enter<K>(id);
                                         if (hd < 0) [[unlikely]] return kRefused;
                                     } else {
                                         hd = t.template find<K>(id);
@@ -1745,7 +1739,7 @@ namespace xbuffer::xsync {
                                         p += 4;
                                         const std::int64_t hd = t.template find<K>(id);
                                         if (hd < 0) [[unlikely]] return kNotHeld;
-                                        sync_leave<K>(t, id, hd);
+                                        static_cast<typename sync_target<K, Target>::type&>(t).template leave<K>(id, hd);
                                     }
                                     return nullptr;
                                 }
