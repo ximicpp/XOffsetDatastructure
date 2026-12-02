@@ -1,4 +1,4 @@
-# 2.0.0-preview.8 compatibility and input boundaries
+# 2.0.0-preview.9 compatibility and input boundaries
 
 (The file name dates from the alpha period and is kept for link stability.) This release is the first
 public preview of XBuffer V2: Semantic Versioning starts with the final 2.0.0, and until then the API
@@ -13,7 +13,7 @@ claimed.
 ## Version and toolchain
 
 `XBUFFER_VERSION` at the source root (`share/XBuffer/VERSION` after install) is the single
-text source of the full version `2.0.0-preview.8`; the CMake project's numeric version is `2.0.0`.
+text source of the full version `2.0.0-preview.9`; the CMake project's numeric version is `2.0.0`.
 Installed consumers of stable releases (from the final 2.0.0) can request any compatible version of the same major version:
 
 ```cmake
@@ -24,8 +24,8 @@ Or discover unversioned and assert an exact identifier (required for prereleases
 
 ```cmake
 find_package(XBuffer CONFIG REQUIRED COMPONENTS full)
-if(NOT XBuffer_VERSION STREQUAL "2.0.0-preview.8")
-    message(FATAL_ERROR "This consumer requires XBuffer 2.0.0-preview.8")
+if(NOT XBuffer_VERSION STREQUAL "2.0.0-preview.9")
+    message(FATAL_ERROR "This consumer requires XBuffer 2.0.0-preview.9")
 endif()
 ```
 

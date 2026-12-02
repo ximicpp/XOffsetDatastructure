@@ -5,6 +5,18 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+## 2.0.0-preview.9: renamed to XBuffer, one public buffer class, received free directories checked
+
+Ninth preview of 2.0.0 and the first under the name XBuffer: the repository is now
+https://github.com/ximicpp/XBuffer (the old URL redirects to it) and the release archive is
+`xbuffer-2.0.0-preview.9.tar.gz`. The API, the wire format and the delta format may still change until
+the final 2.0.0. Source code written against an earlier preview needs the renames and the migration
+below. Wire 3.0, Delta 2.0, shared delta 2.0 and every schema fingerprint are unchanged, so
+2.0.0-preview.9 exchanges data with the earlier previews; use the same schemas on both ends. Upgrade
+wherever data from untrusted senders is received with the full check (the first entry). Published
+without the full release gate and the fuzz run, as for every preview; GCC 16 and P2996 ran again on the
+release commit.
+
 - Fixed: the full check refuses a free directory of fewer than two entries (`invalid_payload`,
   "invalid free blocks"): `XBuffer<T>::load`, `XReceiver` `load`, `reload` and `apply_delta` with
   `XCheck::full` (the default on `XLink::from_client`), and the low-level `load_verified`,

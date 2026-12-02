@@ -1,4 +1,4 @@
-# Performance numbers (2.0.0-preview.8)
+# Performance numbers (2.0.0-preview.9)
 
 Current published numbers, how they were measured, and their limits. Ratios are XBuffer ÷ rival:
 **below 1 means XBuffer is faster**. Compression is never timed; sizes are after zstd level 3. Older
