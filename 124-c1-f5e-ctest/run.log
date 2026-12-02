@@ -1,0 +1,18 @@
+macos20: 100% tests passed out of 296 noexc=60 warnings=0
+Test #86: test_wire_populate ......................... Passed 0.44 sec
+Test #91: test_delta_sync ............................ Passed 1.05 sec
+Test #92: test_delta_small ........................... Passed 1.85 sec
+Test #170: test_wire_populate_noexc ................... Passed 0.01 sec
+Test #177: test_delta_sync_noexc ...................... Passed 0.16 sec
+macos23: 100% tests passed out of 296 noexc=60 warnings=0
+Test #86: test_wire_populate ......................... Passed 0.02 sec
+Test #91: test_delta_sync ............................ Passed 1.75 sec
+Test #92: test_delta_small ........................... Passed 2.61 sec
+Test #170: test_wire_populate_noexc ................... Passed 0.47 sec
+Test #177: test_delta_sync_noexc ...................... Passed 0.65 sec
+ios-sim20: 100% tests passed out of 296 noexc=60 warnings=0
+Test #86: test_wire_populate ......................... Passed 0.23 sec
+Test #91: test_delta_sync ............................ Passed 1.12 sec
+Test #92: test_delta_small ........................... Passed 1.33 sec
+Test #170: test_wire_populate_noexc ................... Passed 0.19 sec
+Test #177: test_delta_sync_noexc ...................... Passed 0.47 sec
