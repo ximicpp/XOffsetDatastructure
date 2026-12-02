@@ -1,6 +1,6 @@
 # Mac queue
 
-Updated 2026-12-02T10:10:24Z after 124-c1-f5e-ctest: done 0 2026-12-02T10:10:20Z
+Updated 2026-12-02T10:10:35Z after 125-c1-f5e-perf: running 2026-12-02T10:10:32Z
 
 ```
 runner: pid 94094 (version 2)
@@ -129,5 +129,5 @@ free: 23 GB on /Volumes/XOffsetCS, 24 GB on /Users/ximi
 122-c1-423                               done 143 2026-12-02T10:00:18Z
 123-c1-a3806de-ctest                     cancelled
 124-c1-f5e-ctest                         done 0 2026-12-02T10:10:20Z
-125-c1-f5e-perf                          queued
+125-c1-f5e-perf                          running 2026-12-02T10:10:32Z
 ```
