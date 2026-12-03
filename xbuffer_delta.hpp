@@ -2024,16 +2024,9 @@ namespace xbuffer {
                 } else {
                     const std::size_t stamped = std::min((below + delta_block - 1) / delta_block, log.stamps.size());
                     const std::uint32_t since = b.touch_stamp_;
-                    for (std::size_t i = 0; i < stamped;) {
-                        if (log.stamps[i] <= since) {
-                            ++i;
-                            continue;
-                        }
-                        std::size_t j = i + 1;
-                        while (j < stamped && log.stamps[j] > since) ++j;
-                        add(i * delta_block, j * delta_block, below);
-                        i = j;
-                    }
+                    log.for_each_stamped(stamped, since, [&](std::size_t first, std::size_t last) {
+                        add(first * delta_block, last * delta_block, below);
+                    });
                 }
                 if (used > base_used) {
                     // Past the receiver's used size its bytes are zero: the
@@ -2282,29 +2275,29 @@ namespace xbuffer {
                                 },
                                 options.whole_blocks);
                         } else {
-                            // Touched since the baseline's stamp (groups of 16
-                            // blocks untouched since are skipped whole).
-                            const std::uint32_t* stamps = log->stamps.data();
-                            const std::uint32_t* groups = log->groups.data();
-                            const std::uint32_t since = b.touch_stamp_;
-                            const std::size_t stamped = std::min(below, log->stamps.size());
+                            // The blocks stamped since the baseline's last
+                            // delta, as runs (first block, blocks) in the
+                            // scratch's run list, which a copy baseline does
+                            // not use otherwise.
+                            auto& runs = scratch.runs;
+                            runs.clear();
+                            log->for_each_stamped(std::min(below, log->stamps.size()), b.touch_stamp_,
+                                                  [&](std::size_t first, std::size_t last) {
+                                                      runs.push_back({static_cast<std::uint32_t>(first),
+                                                                      static_cast<std::uint32_t>(last - first)});
+                                                  });
+                            const DeltaTouchRun* const r = runs.data();
+                            const std::size_t n = runs.size();
+                            std::size_t k = 0;
                             totals = delta_scan<true>(
                                 cur, base.data(), delta_begin, used, blocks,
-                                [=](std::size_t i) {
+                                [=, &k](std::size_t i) {
                                     if (i >= grown) return std::pair<std::size_t, std::size_t>(i, SIZE_MAX);
-                                    while (i < stamped) {
-                                        if (i % DeltaTouchLog::group == 0 && groups[i / DeltaTouchLog::group] <= since) {
-                                            i += DeltaTouchLog::group;
-                                            continue;
-                                        }
-                                        if (stamps[i] > since) {
-                                            std::size_t j = i + 1;
-                                            while (j < stamped && stamps[j] > since) ++j;
-                                            return std::pair<std::size_t, std::size_t>(i, j);
-                                        }
-                                        ++i;
-                                    }
-                                    // From grown on (a skipped group may reach past it), every block.
+                                    while (k < n && std::size_t(r[k].at) + r[k].bytes <= i) ++k;
+                                    if (k < n)
+                                        return std::pair<std::size_t, std::size_t>(std::max<std::size_t>(r[k].at, i),
+                                                                                   std::size_t(r[k].at) + r[k].bytes);
+                                    // From grown on, every block.
                                     return std::pair<std::size_t, std::size_t>(grown, SIZE_MAX);
                                 },
                                 options.whole_blocks);

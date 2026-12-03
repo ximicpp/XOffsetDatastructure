@@ -101,13 +101,19 @@ updates the log;
 [user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer)).
 While one baseline pairs with the buffer, the log is a short list of
 the byte ranges touched since its last delta (up to 25 runs, adjacent ones
-merged; the baseline's lines of them are fetched into cache as they are
-touched). When the list is full, a run that starts less than a block past
+merged; the baseline's line of each touch is fetched into cache as it is
+touched, past the list too). When the list is full, a run that starts less than a block past
 the end of the one touched before it is joined to it (the untouched bytes
 between go with them); with a second baseline, or
 more runs than that leaves room for, it also stamps each touched 64-byte
 block with the delta it belongs to (four bytes per block), so a baseline that
-skipped deltas still finds its blocks.
+skipped deltas still finds its blocks. Above the stamps the log keeps, per
+1 KiB, per 64 KiB and per 4 MiB of payload, the latest stamp and which parts
+carry it: a baseline that took the previous delta finds the stamped blocks
+with a few compares per touched kilobyte and one per 4 MiB, so its cost
+follows what was touched, not the size of the buffer (a 30 MiB buffer costs
+what a 16 MiB one does); one that skipped deltas compares every kilobyte's
+stamp of each 64 KiB touched since.
 `touch_set(field, value)` assigns and touches only when the value differs.
 
 The rule: **touch everything you change, after you change it** (a container
@@ -469,7 +475,8 @@ without `NDEBUG` and under ASan or TSan) makes admit the full check.
 ## 6. Cost
 
 Sender, per delta: the comparison of the payload (or, with `touched_only`, of
-the touched blocks) against the baseline in 64-byte blocks, where each block
+the touched blocks, found in the list or through the stamps' levels) against
+the baseline in 64-byte blocks, where each block
 that differs is copied into the baseline, and the changed bytes gathered by
 their masks (one byte shuffle per 8-byte word: SSSE3 when the CPU has it,
 NEON on AArch64, byte by byte elsewhere); from a touches baseline, the
@@ -484,7 +491,8 @@ hash pass. The receiver's maps take 29 bytes per 64-byte block of payload
 (24 for the bits, 4 for the node index, 1 for the live blocks), plus about
 64 bytes per heap string, vector, set or map of plain elements; the sender's
 touch log 320 bytes plus, once two baselines pair with it or a period
-touches more than 25 runs, 4 bytes per block. The scratch a delta needs
+touches more than 25 runs, about 4.5 bytes per block (the stamps and the
+levels above them). The scratch a delta needs
 while it is applied (a copy of a small delta, the old bytes it overwrites,
 its block or run list) is shared by the cursors of one thread, so a receiver
 that holds many replicas keeps one copy, warm in cache, instead of one per
