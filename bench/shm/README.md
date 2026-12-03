@@ -83,4 +83,41 @@ Every run: no torn, stale or failed read; no publication skipped.
   within 49 ms on average and 109 ms at most (its 100 ms check runs between
   publications); none missed.
 
-CLOUD_SECTION
+## 2026-12-03, cloud x86_64 (Xeon 2.3 GHz VM, 4 vCPUs), P2996 d77eff1, -O2, libc++
+
+The L3 head with main `80881cc` merged (`c8aaa79`). `test_shm_publish`
+passed, and its thread case under ThreadSanitizer (GCC 13) with no warning.
+Five busy processes (the writer and four readers back to back) share four
+vCPUs in lease4, stress and the crash runs.
+
+Every run: no torn, stale or failed read.
+
+| run | publications | skipped | publish p50 / p99 / max | writer edit p50 | lease reads | lease first field p50 / p99 | copy reads | copy p50 / p99 |
+|---|---:|---:|---|---:|---:|---|---:|---|
+| alone | 6,009 | 0 | 2.78 / 5.33 / 17.5 ms | 0.87 ms | - | - | - | - |
+| lease4 | 5,903 | 1 | 2.39 / 8.49 / 26.7 ms | 0.84 ms | 4 x 0.82 M | 37 / 250 ns | - | - |
+| paced | 6,006 | 0 | 2.52 / 4.80 / 21.2 ms | 1.01 ms | 2 x 49 K | 240 / 1,150 ns | 2 x 20.7 K | 1.62 / 3.30 ms |
+| stress (600 s) | 58,747 | 0 | 2.56 / 10.57 / 39.2 ms | 0.94 ms | 2 x 8.15 M | 34 / 276 ns | 2 x 371 K | 1.30 / 5.58 ms |
+| writer | 278 (last writer) | 0 | 2.29 / 15.4 / 18.2 ms | 0.83 ms | 2 x 0.87 M | 34 / 237 ns | 2 x 39 K | 1.20 / 5.68 ms |
+| reader | 5,778 | 124 | 2.36 / 9.36 / 21.2 ms | 0.91 ms | 2 x 0.79 M | 36 / 278 ns | 2 x 36 K | 1.33 / 5.31 ms |
+
+- A lease read reaches its first field in 34 to 37 ns at the median and 240
+  to 300 ns at p99 when it reads back to back; a reader that sleeps 1 ms
+  between reads finds the region's lines out of its cache (240 ns, 1.15 us).
+  A copy read is one copy of the 17.3 MB wire, 1.2 to 1.6 ms.
+- Impact on the writer: its median publication does not grow with readers
+  (2.78 ms alone, 2.39 with four lease readers, 2.52 paced, 2.56 in the
+  stress run); its p99 does, from 5.3 ms alone (4.8 paced) to 8.5 to 10.6 ms
+  when five busy processes share four vCPUs, which is the scheduler, not the
+  region (the edit's p50 hardly moves).
+- No publication was skipped in the 600 s stress run. The others are the
+  K - 1 rule at K = 3 (two leases on older publications at once skip one):
+  in lease4 four lease readers held both older slots once; in the reader
+  run each holder keeps an older slot leased for 200 to 500 ms before it is
+  killed, and then until it is reaped, so one lease of another reader on the
+  remaining slot is enough.
+- Writer crashes: 73 kills, 37 in the middle of a write; `latest` was
+  complete after each, and the readers read on with no torn or older state.
+- Reader crashes: 69 lease holders killed; each entry cleared within 46 ms
+  on average and 113 ms at most (56 by the writer's 100 ms check, the rest
+  by the reap inside a publication that found no slot); none missed.
