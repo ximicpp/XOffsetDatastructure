@@ -275,15 +275,18 @@ def main():
         n_runs = max(sum(1 for r in rg if r["format"] == x) for x in {r["format"] for r in rg})
         md.append("## Hot path tail (V5): per-packet latency through a shared-memory ring\n")
         md.append(f"One publisher process, {rg[0]['readers']} reader processes, a packet every "
-                  f"{rg[0]['gap_ns']} ns, {rg[0]['packets']:,} packets; end to end = from the publisher's counter "
-                  "before encoding to the reader's after its last field; read = from the reader seeing the packet. "
-                  f"ns; each percentile the median over the readers of {n_runs} runs. vs raw: the p99 against "
-                  "the raw struct's.\n")
-        md.append("| format | bytes/packet | e2e p50 | p90 | p99 | p99.9 | max | e2e p99 vs raw | read p50 | read p99 | "
-                  "read p99 vs raw | publisher waits |")
-        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+                  f"{rg[0]['gap_ns']} ns, {rg[0]['packets']:,} packets. Round trip = on the publisher's counter, "
+                  "from before encoding to its seeing the reader's done for the packet (end to end plus the way "
+                  "back of one cache line); end to end = from the publisher's counter before encoding to the "
+                  "reader's after its last field (needs the cores' counters to agree: negative = samples below "
+                  "zero, counted as zero); read = from the reader seeing the packet. ns; each percentile the "
+                  f"median over the readers of {n_runs} runs. vs raw: the p99 against the raw struct's.\n")
+        md.append("| format | bytes/packet | round trip p50 | p90 | p99 | p99.9 | round trip p99 vs raw | "
+                  "e2e p50 | p99 | e2e p99 vs raw | negative | read p50 | read p99 | read p99 vs raw | "
+                  "publisher waits |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         def rcell(fmt, part, fld):
-            v = [b[part][fld] for r in rg if r["format"] == fmt for b in r["by_reader"]]
+            v = [b[part][fld] for r in rg if r["format"] == fmt for b in r["by_reader"] if part in b]
             return statistics.median(v) if v else None
         fmts = []
         for r in rg:
@@ -292,13 +295,16 @@ def main():
         for x in fmts:
             any_r = next(r for r in rg if r["format"] == x)
             waits = statistics.median(r["publisher_waits"] for r in rg if r["format"] == x)
+            neg = statistics.median(b["negative"] / b["e2e"]["n"] for r in rg if r["format"] == x
+                                    for b in r["by_reader"])
             rel = lambda part: f(rcell(x, part, "p99_ns") / rcell("raw", part, "p99_ns")
-                                 if rcell("raw", part, "p99_ns") else None, "{:.3f}x")
-            md.append(f"| {x} | {any_r['bytes_per_packet']:.1f} | {f(rcell(x, 'e2e', 'p50_ns'), '{:.0f}')} | "
-                      f"{f(rcell(x, 'e2e', 'p90_ns'), '{:.0f}')} | {f(rcell(x, 'e2e', 'p99_ns'), '{:.0f}')} | "
-                      f"{f(rcell(x, 'e2e', 'p999_ns'), '{:.0f}')} | {f(rcell(x, 'e2e', 'max_ns'), '{:.0f}')} | "
-                      f"{rel('e2e')} | {f(rcell(x, 'read', 'p50_ns'), '{:.0f}')} | "
-                      f"{f(rcell(x, 'read', 'p99_ns'), '{:.0f}')} | {rel('read')} | {waits:,.0f} |")
+                                 if rcell("raw", part, "p99_ns") and rcell(x, part, "p99_ns") is not None
+                                 else None, "{:.3f}x")
+            c = lambda part, fld: f(rcell(x, part, fld), "{:.0f}")
+            md.append(f"| {x} | {any_r['bytes_per_packet']:.1f} | {c('rtt', 'p50_ns')} | {c('rtt', 'p90_ns')} | "
+                      f"{c('rtt', 'p99_ns')} | {c('rtt', 'p999_ns')} | {rel('rtt')} | {c('e2e', 'p50_ns')} | "
+                      f"{c('e2e', 'p99_ns')} | {rel('e2e')} | {neg:.1%} | {c('read', 'p50_ns')} | "
+                      f"{c('read', 'p99_ns')} | {rel('read')} | {waits:,.0f} |")
         digs = {r["digest"] for r in rg}
         ok &= len(digs) == 1
         md.append(f"\nRing digests: {'equal' if len(digs) == 1 else 'MISMATCH'} ({', '.join(sorted(digs))}).\n")

@@ -3,7 +3,10 @@
 // processes (strategies) read every field of every update of every packet.
 // Each packet is timed on its own, from the publisher's counter read before
 // it encodes to the reader's after it has read the last field (end to end),
-// and from the reader seeing the packet to the end of its read (read).
+// from the reader seeing the packet to the end of its read (read), and on
+// the publisher's counter alone, from before it encodes to its seeing the
+// reader's "done" for that packet (round trip: end to end plus the way back
+// of one cache line; needs no agreement between the cores' counters).
 //
 //   --format raw|fixed|sbe|xo_view   the formats of case hot
 //   --packets N     the first N packets of the window (default 2,000,000)
@@ -18,7 +21,9 @@
 // The counters are the time-stamp counter (x86-64, invariant and shared by
 // the cores) or the virtual counter (arm64; 41.7 ns steps on Apple M4, so
 // only the tail is resolved there). A sample read below zero (cores whose
-// counters disagree) counts as zero and is reported.
+// counters disagree) counts as zero and is reported: on Apple M4 every
+// one-way sample did (the reader's counter behind the publisher's), so there
+// the round trip is the measure.
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -130,7 +135,22 @@ int ring_run(const Args& a, const Feed& feed) {
     }
     pin_cpu(cpu);
     Fmt fmt;
+    // Round trips: the publisher's own counter at publication, by slot, and
+    // the readers' progress it has seen.
+    std::vector<std::uint64_t> t_pub(RingShared::kSlots);
+    std::vector<LatHist> rtt(static_cast<std::size_t>(readers));
+    std::uint64_t seen[8] = {};
+    auto poll = [&] {
+        for (int r = 0; r < readers; ++r) {
+            const std::uint64_t d = sh->readers[r].done.load(std::memory_order_acquire);
+            if (d == seen[r]) continue;
+            const std::uint64_t now = ticks();
+            for (std::uint64_t q = seen[r]; q < d; ++q) rtt[std::size_t(r)].add(now - t_pub[q % RingShared::kSlots]);
+            seen[r] = d;
+        }
+    };
     while (sh->ready.load() != std::uint32_t(readers)) spin_pause();
+    for (auto& h : rtt) h.start();
     sh->go.store(1, std::memory_order_release);
     std::uint64_t bytes = 0, waited = 0;
     auto next = std::chrono::steady_clock::now();
@@ -144,16 +164,28 @@ int ring_run(const Args& a, const Feed& feed) {
                     spin_pause();
                 }
         }
+        poll();  // before t_pub of this slot is reused
         // Paced; a packet that is late (a wait above) goes at once, without
         // bunching the next ones behind it.
         next += gap;
         if (const auto now = std::chrono::steady_clock::now(); next < now) next = now;
-        while (std::chrono::steady_clock::now() < next) spin_pause();
-        s.t_pub = ticks();
+        while (std::chrono::steady_clock::now() < next) {
+            poll();
+            spin_pause();
+        }
+        const std::uint64_t t0 = ticks();
+        t_pub[p % RingShared::kSlots] = t0;
+        s.t_pub = t0;
         fmt.encode(s.slot, {up + feed.packet_begin[p], up + feed.packet_begin[p + 1]});
         s.seq.store(p + 1, std::memory_order_release);
         bytes += s.slot.size;
     }
+    for (bool more = true; more;) {
+        poll();
+        more = false;
+        for (int r = 0; r < readers; ++r) more |= seen[r] < packets;
+    }
+    for (auto& h : rtt) h.stop();
     bool ok = true;
     for (pid_t k : kids) {
         int st = 0;
@@ -161,7 +193,11 @@ int ring_run(const Args& a, const Feed& feed) {
         ok &= WIFEXITED(st) && WEXITSTATUS(st) == 0;
     }
     std::string rs;
-    for (int r = 0; r < readers; ++r) rs += (r ? "," : "") + std::string(sh->result[r]);
+    for (int r = 0; r < readers; ++r) {
+        std::string one(sh->result[r]);
+        one.insert(one.size() - 1, ",\"rtt\":" + rtt[std::size_t(r)].json());
+        rs += (r ? "," : "") + one;
+    }
     // The digest: reader 0's (every reader reads the same packets).
     const std::string d0 = std::string(sh->result[0]).substr(std::string(sh->result[0]).find("\"digest\":\"") + 10, 16);
     std::printf("{\"case\":\"ring\",\"format\":\"%s\",\"packets\":%zu,\"gap_ns\":%lld,\"readers\":%d,"
