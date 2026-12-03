@@ -164,3 +164,42 @@ Encode, us (p50 / p99, the two rounds):
 - The touches baseline is usable at 1 ms now (its delta is 44x the copy
   baseline's, as the P1 report found: what the replica cannot rebuild from
   a copy it gets byte by byte).
+
+## 2026-12-03, Apple M4 (16 GB, macOS 27.2.1), P2996 d77eff1, -O2, libc++ (record only)
+
+The same three builds on main 8f9eac62 with the P1 bench (`MAC_STEPS_L7.md`
+in the project files), alternating per configuration. Every replica run
+wrote the same delta bytes and digests (0302b7ed8d030a96) and every
+microbenchmark column the same hash, replicas equal.
+
+Trading replica, encode us (p50 / p99, the two rounds):
+
+| form | record | period | before | levels | + prefetch |
+|---|---|---:|---|---|---|
+| ext | copy | 1 ms | 15.08 / 27.0, 15.33 / 27.4 | 0.92 / 13.5, 0.92 / 13.4 | 0.88 / 12.8, 0.88 / 12.9 |
+| s19 | copy | 1 ms | 15.92 / 30.7, 16.38 / 31.1 | 1.00 / 15.0, 1.04 / 15.4 | 0.92 / 13.7, 0.96 / 14.0 |
+| kv20 | copy | 1 ms | 19.75 / 38.3, 20.08 / 38.6 | 1.04 / 17.0, 1.08 / 17.0 | 0.96 / 14.2, 0.96 / 14.5 |
+| s19 | touches | 1 ms | 165.71 / 186.4, 167.83 / 186.1 | 0.50 / 8.3, 0.50 / 8.3 | 0.50 / 8.2, 0.50 / 8.2 |
+| s19 | copy | 10 ms | 27.42 / 91.0, 27.29 / 90.0 | 11.00 / 71.2, 11.04 / 71.4 | 10.33 / 66.0, 10.42 / 66.7 |
+
+Microbenchmark, one baseline, encode p50 us (3000 periods; 1500 at 480
+touches):
+
+| baseline | MiB | touches | before | levels | + prefetch |
+|---|---:|---:|---:|---:|---:|
+| copy | 16 | 48 | 8.79 | 1.50 | 0.71 |
+| copy | 18 | 48 | 8.88 | 1.50 | 0.71 |
+| copy | 30 | 48 | 13.46 | 1.67 | 0.75 |
+| copy | 16 | 480 | 30.79 | 17.17 | 8.58 |
+| copy | 18 | 480 | 33.17 | 18.12 | 8.33 |
+| copy | 30 | 480 | 45.58 | 19.96 | 8.25 |
+| touches | 16 | 48 | 62.46 | 0.46 | 0.46 |
+| touches | 18 | 48 | 71.25 | 0.46 | 0.46 |
+| touches | 30 | 48 | 120.75 | 0.50 | 0.50 |
+
+- The trading plan's line for the s19 replica at 1 ms (encode p50 at most
+  3 us, the three sizes within 10%) holds: 0.92 / 0.96 us, and 0.88 to
+  0.96 us across ext, s19 and kv20.
+- As on the cloud VM, the cost now follows the touches, not the buffer: 48
+  touches take 0.71 to 0.75 us at 16 to 30 MiB, 12 to 18 times less than
+  before; the prefetch halves the 480-touch delta again.
