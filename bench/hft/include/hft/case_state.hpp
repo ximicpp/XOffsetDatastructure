@@ -2,13 +2,16 @@
 // the busiest instruments and the metrics row of every instrument, and
 // applies every update of the window in place.
 //
-//   xo     hft::State in one XUntypedBuffer (root pointer held)
+//   xo     hft::State in one XBuffer<State>, updated inside one edit() scope
 //   std    hft::StdState (std::vector), the form the encoding formats decode into
 //   cista  hft::cm::State (cista offset vectors)
 //   pool   hft::PoolState: the hand-written fixed-capacity pool
 //
 // Phases: "seed" (the orders resting when the window opens) and "apply" (the
-// window). Only "apply" is the result; both are measured.
+// window). Only "apply" is the result; both are measured. With --lat 1 every
+// update of the window is timed on its own (LatHist, measure.hpp) and the
+// line carries the latency percentiles; the total is then not comparable with
+// a run without --lat (the counter reads cost about as much as an update).
 #pragma once
 #include <cstdio>
 #include <string>
@@ -56,20 +59,32 @@ inline BookStats book_stats(const PoolState& p) {
     return st;
 }
 
-// Seed, then the window; `apply` is the model's whole per-update path.
+// Seed, then the window; `apply` is the model's whole per-update path. With
+// `lat`, each update of the window is timed on its own.
 template <class F>
-void drive(const Feed& feed, Region& seed, Region& win, F&& apply) {
+void drive(const Feed& feed, Region& seed, Region& win, LatHist* lat, F&& apply) {
     const Update* u = feed.updates.data();
     seed.begin();
     for (std::size_t i = 0; i < feed.seed_end; ++i) apply(u[i]);
     seed.end();
     win.begin();
-    for (std::size_t i = feed.seed_end; i < feed.updates.size(); ++i) apply(u[i]);
+    if (lat) {
+        lat->start();
+        for (std::size_t i = feed.seed_end; i < feed.updates.size(); ++i) {
+            const std::uint64_t t0 = ticks();
+            apply(u[i]);
+            lat->add(ticks() - t0);
+        }
+        lat->stop();
+    } else {
+        for (std::size_t i = feed.seed_end; i < feed.updates.size(); ++i) apply(u[i]);
+    }
     win.end();
 }
 
-inline XUntypedBuffer::MaximumCapacity state_capacity() {
-    return XUntypedBuffer::maximum_capacity(std::size_t(1) << 30).with_growth(XGrowPolicy::Automatic);
+// The state's limit: 1 GiB, growing on demand (VM storage: the payload never moves).
+inline MaximumCapacity state_capacity() {
+    return maximum_capacity(std::size_t(1) << 30).with_growth(XGrowPolicy::Automatic);
 }
 
 inline int run_state(const Args& a, const Feed& feed) {
@@ -77,31 +92,40 @@ inline int run_state(const Args& a, const Feed& feed) {
     const std::string ir = a.get("--ir", "apply");
     const auto books = busiest_instruments(feed, std::size_t(a.num("--books", 64)));
     Region seed{"seed", &ir}, win{"apply", &ir};
+    LatHist hist;
+    LatHist* lat = a.num("--lat", 0) != 0 ? &hist : nullptr;
     std::uint64_t digest = 0;
     std::size_t snapshot_bytes = 0;
     BookStats st;
     if (model == "xo") {
-        XUntypedBuffer buf = XUntypedBuffer::create<State>(std::size_t(16) << 20, state_capacity());
-        State* s = &buf.root<State>();
-        init_state(*s, feed.symbol, books);
+        auto buf = XBuffer<State>::create(std::size_t(16) << 20, state_capacity());
         Applier<State> ap;
-        ap.index(*s);
-        drive(feed, seed, win, [&](const Update& u) { ap.apply(*s, u); });
-        digest = digest_state(*s);
-        st = book_stats(*s);
-        snapshot_bytes = buf.save_compact<State>().size();  // what a late joiner gets (case join)
+        // One pin scope for the whole run: its plain reference cannot dangle.
+        const bool ok = buf.edit([&](State& s) {
+            init_state(s, feed.symbol, books);
+            ap.index(s);
+            drive(feed, seed, win, lat, [&](const Update& u) { ap.apply(s, u); });
+        });
+        if (!ok) std::abort();
+        buf.read([&](const State& s) {
+            digest = digest_state(s);
+            st = book_stats(s);
+        });
+        std::string wire;
+        buf.save_verified_into(wire);  // what a late joiner gets (case join)
+        snapshot_bytes = wire.size();
     } else if (model == "std") {
         StdState s;
         init_state(s, feed.symbol, books);
         Applier<StdState> ap;
         ap.index(s);
-        drive(feed, seed, win, [&](const Update& u) { ap.apply(s, u); });
+        drive(feed, seed, win, lat, [&](const Update& u) { ap.apply(s, u); });
         digest = digest_state(s);
         st = book_stats(s);
     } else if (model == "pool") {
         PoolState p;
         p.init(feed.symbol, books, kPoolOrders, kPoolLevels);
-        drive(feed, seed, win, [&](const Update& u) { p.apply(u); });
+        drive(feed, seed, win, lat, [&](const Update& u) { p.apply(u); });
         digest = p.digest();
         st = book_stats(p);
         std::string snap;
@@ -113,7 +137,7 @@ inline int run_state(const Args& a, const Feed& feed) {
         init_state(s, feed.symbol, books);
         Applier<cm::State> ap;
         ap.index(s);
-        drive(feed, seed, win, [&](const Update& u) { ap.apply(s, u); });
+        drive(feed, seed, win, lat, [&](const Update& u) { ap.apply(s, u); });
         digest = digest_state(s);
         st = book_stats(s);
         snapshot_bytes = cista::serialize<cista::mode::NONE>(s).size();
@@ -125,9 +149,9 @@ inline int run_state(const Args& a, const Feed& feed) {
     const std::size_t n = feed.updates.size() - feed.seed_end;
     std::printf("{\"case\":\"state\",\"model\":\"%s\",\"books\":%zu,\"seed\":%zu,\"updates\":%zu,"
                 "\"seed_ns\":%.0f,\"apply_ns\":%.0f,\"ns_per_update\":%.2f,\"levels\":%zu,\"orders\":%zu,"
-                "\"max_queue\":%zu,\"snapshot_bytes\":%zu,\"digest\":\"%016llx\"}\n",
+                "\"max_queue\":%zu,\"snapshot_bytes\":%zu,\"digest\":\"%016llx\",\"lat\":%s}\n",
                 model.c_str(), books.size(), feed.seed_end, n, seed.ns, win.ns, win.ns / double(n), st.levels,
-                st.orders, st.max_queue, snapshot_bytes, (unsigned long long)digest);
+                st.orders, st.max_queue, snapshot_bytes, (unsigned long long)digest, lat ? lat->json().c_str() : "null");
     return 0;
 }
 

@@ -237,7 +237,9 @@ struct PoolState {
         std::uint64_t head[3];
         get(head, sizeof head);
         seq = head[0];
-        books.assign(head[1], PoolBook{});
+        // A pool keeps its arrays: a restore into a pool that held a state
+        // reuses their capacity (resize, not assign).
+        books.resize(head[1]);
         for (PoolBook& b : books) {
             std::uint64_t bh[6];
             get(bh, sizeof bh);

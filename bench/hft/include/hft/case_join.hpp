@@ -9,9 +9,25 @@
 // state stays alive while the client gets ready, as in two processes: the
 // client cannot reuse the memory the server frees.
 //
+// --repeat N (default 1) takes the snapshot and gets ready N times. The first
+// time ("cold") writes into fresh memory on both ends, as a process that has
+// never held the state does: its first touch of each page is part of the
+// cost. The others ("warm") write into the same objects again: the wire
+// string, and the client state, which held a state of this size before (a
+// client that pre-allocates and pre-faults its memory at start-up, as
+// trading processes do); their median and 99th percentile are reported.
+// The encoding formats then decode into std::vectors that already have the
+// capacity, which favours them: a real client's warm state would differ in
+// shape from the snapshot.
+//
 // Formats (server state -> bytes -> client state):
-//   xo             XUntypedBuffer -> save() -> load_unverified + unsafe_root (trusted link)
-//   xo_verified    XUntypedBuffer -> save_compact -> load_verified
+//   xo             XBuffer<State> -> save_verified_into (the default emission:
+//                  the image, or the compact wire once an eighth of it is
+//                  dead bytes) -> XReceiver<XLink::from_server>::reload into
+//                  the client's XBuffer<State> (XCheck::admit, the link's
+//                  default: trusted)
+//   xo_compact     the same with save_compact_into (always the compact wire)
+//   xo_verified    save_compact_into -> reload<XCheck::full>
 //   cista          cista state -> serialize -> copy + deserialize mode::CAST (trusted)
 //   cista_checked  same, deserialize mode::DEEP_CHECK
 //   pool           pool -> array copy (pool.hpp) -> array copy + rebuild the order index
@@ -22,6 +38,7 @@
 // The encoding formats keep the std model on both ends, the form they decode
 // into; the in-place formats keep their own state on both ends.
 #pragma once
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -51,10 +68,27 @@ namespace hft {
 
 struct Join {
     std::string ir;
-    Region snapshot{"snapshot", &ir}, ready{"ready", &ir}, rest{"rest", &ir};
+    int repeat = 1;
+    // The first repetition (fresh memory on both ends) and the rest phase.
+    Region snapshot{"snapshot_cold", &ir}, ready{"ready_cold", &ir}, rest{"rest", &ir};
+    std::vector<double> warm_snapshot_ns, warm_ready_ns;  // repetitions 2..repeat
     std::size_t at = 0;  // first update the client applies
     std::size_t bytes = 0;
     std::uint64_t digest = 0;
+
+    // `take` writes the snapshot, `ready` gets the client ready from it.
+    template <class Take, class Ready>
+    void snapshot_and_ready(Take&& take, Ready&& ready) {
+        snapshot.time(take);
+        this->ready.time(ready);
+        for (int r = 1; r < repeat; ++r) {
+            Region s{"snapshot", &ir}, d{"ready", &ir};
+            s.time(take);
+            d.time(ready);
+            warm_snapshot_ns.push_back(s.ns);
+            warm_ready_ns.push_back(d.ns);
+        }
+    }
 };
 
 template <class F>
@@ -63,32 +97,38 @@ void apply_range(const Feed& feed, std::size_t from, std::size_t to, F&& apply) 
     for (std::size_t i = from; i < to; ++i) apply(u[i]);
 }
 
-// The in-place XBuffer state: one XUntypedBuffer on each end.
-template <bool Verified>
+// The in-place XBuffer state: an XBuffer<State> on each end, the client's
+// received through its link's XReceiver.
+template <XCheck Check, bool Compact>
 void join_xo(const Feed& feed, const std::vector<std::uint32_t>& books, Join& j) {
     std::string wire;
-    XUntypedBuffer server = XUntypedBuffer::create<State>(std::size_t(16) << 20, state_capacity());
-    {
-        State* s = &server.root<State>();
-        init_state(*s, feed.symbol, books);
-        Applier<State> ap;
-        ap.index(*s);
-        apply_range(feed, 0, j.at, [&](const Update& u) { ap.apply(*s, u); });
-        j.snapshot.begin();
-        if constexpr (Verified) server.save_compact_into<State>(wire);
-        else wire = server.save();
-        j.snapshot.end();
-    }
-    j.bytes = wire.size();
-    j.ready.begin();
-    XUntypedBuffer client = Verified ? XUntypedBuffer::load_verified<State>(bytes_of(wire), state_capacity())
-                              : XUntypedBuffer::load_unverified(bytes_of(wire), state_capacity());
-    State* c = Verified ? &client.root<State>() : &client.unsafe_root<State>();
+    auto server = XBuffer<State>::create(std::size_t(16) << 20, state_capacity());
+    Applier<State> sap;
+    if (!server.edit([&](State& s) {
+            init_state(s, feed.symbol, books);
+            sap.index(s);
+            apply_range(feed, 0, j.at, [&](const Update& u) { sap.apply(s, u); });
+        }))
+        std::abort();
+    XReceiver<XLink::from_server> rx(state_capacity());
+    XBuffer<State> client;  // no storage: the first reload gives it fresh memory
     Applier<State> ap;
-    ap.index(*c);
-    j.ready.end();
-    j.rest.time([&] { apply_range(feed, j.at, feed.updates.size(), [&](const Update& u) { ap.apply(*c, u); }); });
-    j.digest = digest_state(*c);
+    j.snapshot_and_ready([&] {
+                             if constexpr (Compact) server.save_compact_into(wire);
+                             else server.save_verified_into(wire);
+                         },
+                         [&] {
+                             if (!rx.reload<Check>(client, wire)) std::abort();
+                             client.read([&](const State& c) { ap.index(c); });
+                         });
+    j.bytes = wire.size();
+    j.rest.time([&] {
+        if (!client.edit([&](State& c) {
+                apply_range(feed, j.at, feed.updates.size(), [&](const Update& u) { ap.apply(c, u); });
+            }))
+            std::abort();
+    });
+    client.read([&](const State& c) { j.digest = digest_state(c); });
 }
 
 #if HFT_WITH_CISTA
@@ -101,18 +141,18 @@ void join_cista(const Feed& feed, const std::vector<std::uint32_t>& books, Join&
         Applier<cm::State> ap;
         ap.index(s);
         apply_range(feed, 0, j.at, [&](const Update& u) { ap.apply(s, u); });
-        j.snapshot.time([&] { wire = cista::serialize<Mode>(s); });
     }
-    j.bytes = wire.size();
     // The client copies the bytes into a buffer it owns and deserializes there.
     std::vector<std::uint8_t> held;
     cm::State* c = nullptr;
     Applier<cm::State> ap;
-    j.ready.time([&] {
-        held.assign(wire.begin(), wire.end());
-        c = cista::deserialize<cm::State, Mode>(held);
-        ap.index(*c);
-    });
+    j.snapshot_and_ready([&] { wire = cista::serialize<Mode>(s); },
+                         [&] {
+                             held.assign(wire.begin(), wire.end());
+                             c = cista::deserialize<cm::State, Mode>(held);
+                             ap.index(*c);
+                         });
+    j.bytes = wire.size();
     j.rest.time([&] { apply_range(feed, j.at, feed.updates.size(), [&](const Update& u) { ap.apply(*c, u); }); });
     j.digest = digest_state(*c);
 }
@@ -124,11 +164,10 @@ inline void join_pool(const Feed& feed, const std::vector<std::uint32_t>& books,
     {
         p.init(feed.symbol, books, kPoolOrders, kPoolLevels);
         apply_range(feed, 0, j.at, [&](const Update& u) { p.apply(u); });
-        j.snapshot.time([&] { p.snapshot(wire); });
     }
-    j.bytes = wire.size();
     PoolState c;
-    j.ready.time([&] { c.restore(wire, kPoolOrders, kPoolLevels); });
+    j.snapshot_and_ready([&] { p.snapshot(wire); }, [&] { c.restore(wire, kPoolOrders, kPoolLevels); });
+    j.bytes = wire.size();
     j.rest.time([&] { apply_range(feed, j.at, feed.updates.size(), [&](const Update& u) { c.apply(u); }); });
     j.digest = c.digest();
 }
@@ -144,15 +183,15 @@ void join_std(const Feed& feed, const std::vector<std::uint32_t>& books, Join& j
         Applier<StdState> ap;
         ap.index(s);
         apply_range(feed, 0, j.at, [&](const Update& u) { ap.apply(s, u); });
-        j.snapshot.time([&] { encode(s, wire); });
     }
-    j.bytes = wire.size();
     StdState c;
     Applier<StdState> ap;
-    j.ready.time([&] {
-        decode(std::span<const std::byte>(wire), c);
-        ap.index(c);
-    });
+    j.snapshot_and_ready([&] { encode(s, wire); },
+                         [&] {
+                             decode(std::span<const std::byte>(wire), c);
+                             ap.index(c);
+                         });
+    j.bytes = wire.size();
     j.rest.time([&] { apply_range(feed, j.at, feed.updates.size(), [&](const Update& u) { ap.apply(c, u); }); });
     j.digest = digest_state(c);
 }
@@ -326,9 +365,11 @@ inline int run_join(const Args& a, const Feed& feed) {
     const auto books = busiest_instruments(feed, std::size_t(a.num("--books", 64)));
     Join j;
     j.ir = a.get("--ir", "ready");
+    j.repeat = std::max(1, int(a.num("--repeat", 1)));
     j.at = feed.seed_end + std::size_t(double(feed.updates.size() - feed.seed_end) * a.num("--at", 0.5));
-    if (f == "xo") join_xo<false>(feed, books, j);
-    else if (f == "xo_verified") join_xo<true>(feed, books, j);
+    if (f == "xo") join_xo<XCheck::admit, false>(feed, books, j);
+    else if (f == "xo_compact") join_xo<XCheck::admit, true>(feed, books, j);
+    else if (f == "xo_verified") join_xo<XCheck::full, true>(feed, books, j);
     else if (f == "pool") join_pool(feed, books, j);
 #if HFT_WITH_CISTA
     else if (f == "cista") join_cista<cista::mode::CAST>(feed, books, j);
@@ -363,10 +404,19 @@ inline int run_join(const Args& a, const Feed& feed) {
         std::fprintf(stderr, "unknown format %s\n", f.c_str());
         return 2;
     }
-    std::printf("{\"case\":\"join\",\"format\":\"%s\",\"at\":%zu,\"rest_updates\":%zu,\"bytes\":%zu,\"snapshot_ns\":%.0f,"
-                "\"ready_ns\":%.0f,\"rest_ns_per_update\":%.2f,\"digest\":\"%016llx\"}\n",
-                f.c_str(), j.at, feed.updates.size() - j.at, j.bytes, j.snapshot.ns, j.ready.ns,
-                j.rest.ns / double(feed.updates.size() - j.at), (unsigned long long)j.digest);
+    std::vector<double> warm_join;  // snapshot + ready of each warm repetition
+    for (std::size_t i = 0; i < j.warm_ready_ns.size(); ++i) warm_join.push_back(j.warm_snapshot_ns[i] + j.warm_ready_ns[i]);
+    const auto q = [](const std::vector<double>& v, double p) { return sample_quantile(v, p); };
+    std::string samples;
+    for (double v : warm_join) samples += (samples.empty() ? "" : ",") + std::to_string(std::llround(v));
+    std::printf("{\"case\":\"join\",\"format\":\"%s\",\"at\":%zu,\"rest_updates\":%zu,\"bytes\":%zu,\"repeat\":%d,"
+                "\"snapshot_ns\":%.0f,\"ready_ns\":%.0f,\"warm_snapshot_p50_ns\":%.0f,\"warm_snapshot_p99_ns\":%.0f,"
+                "\"warm_ready_p50_ns\":%.0f,\"warm_ready_p99_ns\":%.0f,\"warm_join_p50_ns\":%.0f,\"warm_join_p99_ns\":%.0f,"
+                "\"rest_ns_per_update\":%.2f,\"digest\":\"%016llx\",\"warm_join_ns\":[%s]}\n",
+                f.c_str(), j.at, feed.updates.size() - j.at, j.bytes, j.repeat, j.snapshot.ns, j.ready.ns,
+                q(j.warm_snapshot_ns, 0.5), q(j.warm_snapshot_ns, 0.99), q(j.warm_ready_ns, 0.5), q(j.warm_ready_ns, 0.99),
+                q(warm_join, 0.5), q(warm_join, 0.99), j.rest.ns / double(feed.updates.size() - j.at),
+                (unsigned long long)j.digest, samples.c_str());
     return 0;
 }
 
