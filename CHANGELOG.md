@@ -29,6 +29,14 @@ of this file and in the pull requests.
   (before: every interface), and the script waits until each node listens before it starts the
   gateway. Tested by `gameserver_run_demo_startup` (`tools/test_run_demo.sh`) and a unit test.
 - `demo/mapstate`: the schema lock tool `mapdemo_schema_freeze` is built only with C++26 reflection.
+- C++20 builds (no `std::string::resize_and_overwrite`): `save_verified()` and `save_verified_into()`
+  copy a dense image straight into the output string instead of zero-filling the string first.
+- `XWireEmission::zero_runs` (experimental): a sparse image of at least 4 KiB is written into a string
+  of its stored size instead of one of the image's size. A new string starts from a sampled
+  reservation; the encoder measures the whole image and reserves once more at the measured size if
+  the sample was short. A reused string that holds the wire keeps its capacity; in C++20 builds one
+  with room for the image grows only as far as the extent table needs. A failed reservation leaves
+  the previous output as it was.
 
 ## 2.0.0: first stable release
 

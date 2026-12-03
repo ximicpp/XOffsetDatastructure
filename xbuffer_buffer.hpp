@@ -58,6 +58,7 @@ namespace xbuffer {
             template<class T, bool Band> static bool save_small_into(XBufferCore&, std::string&, XWireEmission);
             template<class T> static void save_into_general(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_general_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static vstatus save_zero_into_v(XBufferCore&, std::string&, bool);
             template<class T> static bool save_watched_into(XBufferCore&, std::string&);
             template<class T> static vstatus save_watched_into_v(XBufferCore&, std::string&, bool&);
             template<class T> static bool save_root_spare_into(XBufferCore&, std::string&);
@@ -861,6 +862,13 @@ namespace xbuffer {
             if (!root_ptr) {
                 XBUFFER_THROW(XException(XErrc::no_root, "save_verified<T>(): no root object of requested type"));
             }
+            // A large zero-run save writes a staged string of the stored size.
+            if (options.emission == XWireEmission::zero_runs &&
+                this->arena()->used_end >= detail::wire_zero_scan_min_payload) {
+                std::string out;
+                XBUFFER_VREQUIRE(detail::VerifiedPathsAccess::save_zero_into_v<T>(*this, out, false));
+                return out;
+            }
             ensure_hole_table(*root_ptr);
             const char* base = static_cast<const char*>(this->get_address());
             const auto header = image_wire_header<T>();
@@ -887,8 +895,7 @@ namespace xbuffer {
                 return detail::write_wire(output, header, base, options.emission, gaps);
             });
 #else
-            out.resize(output_size);
-            out.resize(detail::write_wire(out.data(), header, base, options.emission, gaps));
+            detail::write_wire_string_cxx20(out, output_size, header, base, options.emission, gaps);
 #endif
             return out;
         }
