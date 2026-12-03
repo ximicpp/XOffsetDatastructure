@@ -110,8 +110,9 @@
 #                  gold per level instead of 100) is written and POST
 #                  /reload-config sent to both nodes: the bots see the new
 #                  price in every upgrade after it and the old one in every
-#                  upgrade before it, p99 of the window with the reload under
-#                  twice normal (the median of the windows around it)
+#                  upgrade before it, every shard takes the table (one job
+#                  of its loop) in under 10 ms; the p99 of each 3-second
+#                  window is reported
 #   windows-client gs_client, the console client on the client core, next to
 #                  200 bots: login, 100 commands, the connection dropped with
 #                  a command in flight and the session resumed, logout; every
@@ -1184,6 +1185,13 @@ sc_config_reload() {
     versions=$(nodes_sum gs_node_config_version)
     check "POST /reload-config: every shard of both nodes uses version 2" \
         "$([[ $ok == 1 && $versions == $((2 * NODES * SHARDS)) ]] && echo 1 || echo 0)" "$bodies"
+    # Each shard takes the table in one job of its loop, between its other
+    # jobs: that job's time (set before the shard answers the node) is what
+    # the reload adds to the wait of the frames behind it.
+    local took
+    took=$(for i in 0 1; do
+        curl -s "http://127.0.0.1:$(node_admin $i)/metrics" | awk '$1 ~ /^gs_node_shard_config_reload_seconds/ {print $2}'
+    done | sort -g | tail -n 1)
     wait_bots
     check_bots
     local before after p
@@ -1195,14 +1203,18 @@ print(" ".join("%d..%d" % (x["price_min"], x["price_max"]) for x in s))' "$SC_DI
         "windows 0-1: $p0, $p1"
     check "upgrades after the reload cost 60 gold per level" \
         "$([[ $p3 == 60..60 && $p4 == 60..60 && $p5 == 60..60 ]] && echo 1 || echo 0)" "windows 3-5: $p3, $p4, $p5 (the reload's window: $p2)"
-    local reload normal
-    read -r reload normal <<< "$(python3 -c 'import json, statistics, sys
+    check "every shard takes the table in under 10 ms" \
+        "$([[ -n $took ]] && lt "$took" 0.01 && echo 1 || echo 0)" "the slowest shard ${took:-NA} s"
+    # Report only: the p99 of one 3-second window is a histogram bucket and
+    # moves by 2x from window to window on a loaded machine (the reload's
+    # window was often below the others), so it cannot tell what the reload
+    # costs from noise; the time each shard took above can.
+    local windows reload normal
+    read -r windows reload normal <<< "$(python3 -c 'import json, statistics, sys
 s = json.load(open(sys.argv[1]))["segments"]
 p = [x["p99"] for x in s]
-print(p[2], statistics.median([p[1], p[3], p[4]]))' "$SC_DIR/bots.json" 2>/dev/null)"
-    check "p99 of the window with the reload stays under twice normal" \
-        "$([[ -n $reload && -n $normal ]] && ! lt "$((2 * ${normal%.*}))" "$reload" && echo 1 || echo 0)" \
-        "$reload us, normal $normal us"
+print("/".join(map(str, p)), p[2], statistics.median([p[1], p[3], p[4]]))' "$SC_DIR/bots.json" 2>/dev/null)"
+    note "p99 per window ${windows:-NA} us; the reload's window ${reload:-NA} us, normal (median of windows 1, 3, 4) ${normal:-NA} us"
 }
 
 # A path as the client sees it: a Windows path under wine.
