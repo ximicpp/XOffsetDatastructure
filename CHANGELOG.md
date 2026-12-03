@@ -56,6 +56,34 @@ of this file and in the pull requests.
   of a walk over the mask. `XBasicSyncSlots::clear()` on a key message no longer rebuilds the free
   list (slots are given out again in the same order, and no leave allocates until the index grows
   past its previous size), and `reserve(n)` grows the index in one step.
+- Viewport publisher (experimental, `xbuffer_shared_publisher.hpp`):
+  - `XSyncSparse` indexes image tables by any 32-bit entity ID (sharded IDs, large gaps). Storage
+    follows the peak number of images; `erase(id)` reclaims a despawned entity's slot, under the
+    precondition stated in [SHARED_DELTA.md](docs/SHARED_DELTA.md). Fixed tables send the same ID in
+    key and change messages.
+  - `XSyncConn<>` serves root-only and fixed-table subscriptions: a 4-byte version and an 8-byte
+    stream ID per connection.
+  - Changes and messages before the first `begin_tick` are refused; checks builds also refuse a
+    message finished in a later tick, a root-only one included.
+  - A dirty table writes its change bodies in `publish`, once per tick, and `changes(m, index, slot)`
+    copies them without reading the game world. The form that takes a source ignores it and is
+    deprecated. Empty and sparse views reserve output as bodies are written.
+  - A publication whose source read or body allocation throws can be retried, or given up with
+    `abandon_publication(pub)`: the publisher is ready again, the entities not yet captured are
+    carried with their dirty bits owed to their holders, and the table's next `publish` sends them
+    without being told: first the carried entities that never failed, then its range, then the
+    entities whose own work threw, one by one. An entity whose source keeps failing holds back no
+    other. The call returns the carried indices, the one that threw last at the end.
+    `XSyncPublisher::interrupted()` tells this state from a `publish` that threw while copying its
+    range (`std::bad_alloc`, or the range's own iteration): then the table took nothing, the source
+    is unread, the publisher is ready and the range is passed again; `abandon_publication` does not
+    apply. A retry that throws may not have taken its range (the pending indices go first), so a
+    range is kept until `publish` returns and passed again with the table's next call; passing a
+    range again is always allowed.
+  - `XSyncTrackedDirtyTable::published_changes(pub)` lists the distinct held entities that produced
+    a change body this tick, for an interest manager. The slot-aware
+    `release(pub, cold, i, slot)` keeps the delivery checks exact when a client closes or re-keys
+    before or after receiving a change.
 
 ## 2.0.0: first stable release
 

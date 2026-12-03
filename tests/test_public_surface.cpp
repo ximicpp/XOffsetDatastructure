@@ -2,8 +2,8 @@
 // Compile time only (C++20 requires-expressions):
 //   - every member of the public list exists on XBuffer<T>, with the documented
 //     result types;
-//   - the storage-tuning group and the shared-delta worker receive group
-//     (both experimental) exist as their own groups;
+//   - the storage-tuning group, the shared-delta worker receive group and the
+//     viewport publisher additions (all experimental) exist as their own groups;
 //   - low-level names of XUntypedBuffer / XBufferCore are not reachable on
 //     XBuffer<T> (each is checked on XUntypedBuffer too, so a misspelt name
 //     cannot pass as "absent");
@@ -22,6 +22,7 @@
 
 #include "../xbuffer.hpp"
 #include "../xbuffer_receiver.hpp"
+#include "../xbuffer_shared_publisher.hpp"
 
 using namespace xbuffer;
 
@@ -32,6 +33,12 @@ struct SurfaceRoot {
 };
 XBUFFER_RECORD(SurfaceRoot, id, name, values)
 XBUFFER_REGISTER_SCHEMA_NAME(SurfaceRoot, "test.SurfaceRoot")
+
+struct SurfaceEntity {
+    std::int32_t id{};
+    std::int32_t x{};
+};
+XBUFFER_RECORD(SurfaceEntity, id, x)
 
 namespace {
 
@@ -194,6 +201,28 @@ static_assert(requires(Rx& rx, xsync::XSyncStreamState& state, xsync::XSyncScrat
     { cursor.try_reserve_operations(std::size_t{64}) } -> std::same_as<XStatus>;
 });
 static_assert(noexcept(std::declval<xsync::XSyncStreamState&>().unbind()));
+
+// ---- Viewport publisher additions (experimental, its own group) ----------------------------------
+// Sparse 32-bit ids in image tables, the tracked dirty table, the fixed-table
+// connection, the slot-aware release, and a publication's retry or abandon.
+using SparseKeyed = xsync::XSyncImageTable<1, SurfaceEntity, xsync::XSyncSparse, true>;
+using SparseFixed = xsync::XSyncImageTable<2, SurfaceEntity, xsync::XSyncSparse, false>;
+using Dirty = xsync::XSyncDirtyTable<3, SurfaceEntity>;
+using Tracked = xsync::XSyncTrackedDirtyTable<4, SurfaceEntity>;
+static_assert(sizeof(xsync::XSyncConn<>) == sizeof(std::uint32_t) &&
+              sizeof(xsync::XSyncConn<>::cold_type) == sizeof(std::uint64_t));
+using DirtyConn = xsync::XSyncConn<xsync::XSyncFreeSlots<3, 4>>;
+static_assert(requires(SparseKeyed& keyed, SparseFixed& fixed, Dirty& dirty, Tracked& tracked,
+                       xsync::XSyncPublisher& pub, DirtyConn::cold_type& cold) {
+    dirty.release(pub, cold, std::uint32_t{}, std::uint32_t{});
+    { keyed.erase(std::uint32_t{}) } -> std::same_as<bool>;
+    { fixed.erase(std::uint32_t{}) } -> std::same_as<bool>;
+    { dirty.abandon_publication(pub) } -> std::same_as<std::span<const std::uint32_t>>;
+    { tracked.abandon_publication(pub) } -> std::same_as<std::span<const std::uint32_t>>;
+    { tracked.published_changes(pub) } -> std::same_as<std::span<const std::uint32_t>>;
+    { std::as_const(pub).interrupted() } -> std::same_as<bool>;
+});
+static_assert(noexcept(std::declval<const xsync::XSyncPublisher&>().interrupted()));
 
 // ---- No conversion to the low-level classes ------------------------------------------------------
 static_assert(!std::is_convertible_v<B&, U&>);

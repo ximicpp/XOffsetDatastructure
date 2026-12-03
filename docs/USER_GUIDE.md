@@ -1063,11 +1063,22 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
 | Shared-delta receive on a worker | `xsync::XSyncStreamState`, `xsync::XSyncScratch`, `XReceiver::apply_sync(msg, state, target, scratch)`, `try_reserve_operations` (also on an `XSyncCursor`), `XSyncStreamState::unbind()` | [SHARED_DELTA.md](SHARED_DELTA.md) section 1 |
+| Viewport publisher additions | `xsync::XSyncSparse` with `erase(id)`, `xsync::XSyncTrackedDirtyTable` (`published_changes`), `xsync::XSyncConn<>`, the slot-aware `release(pub, cold, i, slot)`, a publication's retry and `abandon_publication(pub)`, `XSyncPublisher::interrupted()` | [SHARED_DELTA.md](SHARED_DELTA.md) |
 
 **Viewport publisher.** The server encodes each changed entity once per tick and every connection
 that sees it gets the same bytes; receiving them (`XReceiver::apply_sync`, section 4.3) is stable.
 Usage and the target interface: [SHARED_DELTA.md](SHARED_DELTA.md); a complete loop:
 `examples/shared_delta.cpp`.
+
+**Viewport publisher additions.** Image tables take any 32-bit entity ID with `XSyncSparse`
+(`erase(id)` reclaims a despawned entity's storage, under the precondition stated on the page);
+`XSyncConn<>` serves root-only and fixed-table subscriptions; `XSyncTrackedDirtyTable` lists the
+entities that produced a change body this tick for an interest manager. A dirty table's publication
+that throws is retried, or given up with `abandon_publication(pub)`: the entities not yet sent go
+out with the table's next publish, and an entity whose source keeps failing holds back no other.
+`XSyncPublisher::interrupted()` says whether a publish that threw left such a publication; when it
+did not (the copy of the range threw), the range is passed again. Keep a range until `publish`
+returns: a retry that threw may not have taken it.
 
 **Shared-delta receive on a worker.** A receiver that applies many streams keeps one
 `XSyncStreamState` per replica and one `XSyncScratch` per worker, and passes both to the
