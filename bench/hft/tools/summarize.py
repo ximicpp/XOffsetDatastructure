@@ -196,17 +196,20 @@ def main():
                   "updates touched (`touched_only`); the replica applies it (admit). The alternative sends the "
                   "period's updates (48-byte fixed messages) and the replica applies them. Bytes per second over "
                   "the window (peak: the busiest second); zstd-3 not timed. Times per period, µs; deltas that "
-                  "carry the digest (every 1000th) apart. Digests: primary, replica and event replica equal.\n")
+                  "carry the digest (every 1000th) apart. Digests: primary, replica and event replica equal. "
+                  "(touches): the baseline keeps no copy of the payload (`XDeltaRecord::touches`) and the delta "
+                  "carries every touched byte, compared with nothing.\n")
         md.append("| form | period ms | deltas | delta B/s | zstd | peak B/s | event B/s | zstd | peak B/s | "
                   "encode p50 µs | p99 | p99.9 | replica apply p50 µs | p99 | event apply p50 µs | p99 | "
                   "primary ns/update | digest delta encode p50 µs | digests equal |")
         md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
         us = lambda v: f(v / 1e3 if v is not None else None, "{:.1f}")
+        label = lambda r: r["form"] + (" (touches)" if r.get("record") == "touches" else "")
         for r in rep:
             w = r["window_s"]
             eq = r["digest"] == r["replica_digest"] == r["event_digest"]
             ok &= eq
-            md.append(f"| {r['form']} | {r['period_ms']:g} | {r['deltas']} | {r['delta_bytes_per_s']:,.0f} | "
+            md.append(f"| {label(r)} | {r['period_ms']:g} | {r['deltas']} | {r['delta_bytes_per_s']:,.0f} | "
                       f"{r['delta_zstd'] / w:,.0f} | {r['delta_peak_bytes_per_s']:,} | {r['event_bytes_per_s']:,.0f} | "
                       f"{r['event_zstd'] / w:,.0f} | {r['event_peak_bytes_per_s']:,} | {us(r['encode_ns']['p50'])} | "
                       f"{us(r['encode_ns']['p99'])} | {us(r['encode_ns']['p999'])} | {us(r['apply_ns']['p50'])} | "
@@ -229,7 +232,7 @@ def main():
             return "yes" if eq else "NO"
 
         for r in rep:
-            md.append(f"| {r['form']} | {r['period_ms']:g} | {r['key_bytes']:,} | {r['key_zstd']:,} | "
+            md.append(f"| {label(r)} | {r['period_ms']:g} | {r['key_bytes']:,} | {r['key_zstd']:,} | "
                       f"{msv(r['key_encode_ns'])} | {msv(r['key_apply_ns'])} | {msv(r['clone_ns'])} | "
                       f"{msv(r['promote_index_ns'])} | {r['promote_key_bytes']:,} | {msv(r['promote_key_encode_ns'])} | "
                       f"{msv(r['promote_key_apply_ns'])} | {takeover(r)} |")
