@@ -123,6 +123,17 @@ as `*_cold`). The trading plan's cases are opt-in:
   a ring in shared memory, a packet every 2 us; each packet is timed from
   the publisher's counter before encoding to the reader's after its last
   field.
+- `--l6` (L6, `pretouch.hpp`): every page of the state's buffer made
+  resident before the open, against not doing it. The state case for `s19`
+  and `kv20` with and without (`--pretouch 1`), every update timed, REPS
+  runs, then one traced run each (`--faults 1`: the page faults and the
+  state's capacities read around every update, which says what each slow
+  update was); the takeover of the replica case into a new buffer
+  (`clone()`), a standby buffer made at the open (`--standby 1`,
+  `clone_into()`) and a pre-touched standby, REPS runs. On Linux also a
+  build with `XBUFFER_RETIRE_DISCARD_BYTES=0` (retired blocks keep their
+  pages). `--l6` alone needs no codecs; with `--ir` it counts only its two
+  state rows.
 
 Byte counts after zstd level 3 (never timed) need zstd (`ZSTD_ROOT`).
 

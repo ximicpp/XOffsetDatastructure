@@ -3,7 +3,7 @@
 #
 #   bench/hft/run.sh --feed FILE [--out DIR] [--time] [--lat] [--ir] [--reps N]
 #                    [--repeat N] [--max-updates N] [--jobs N] [--cpu N]
-#                    [--replica] [--ckpt] [--ring]
+#                    [--replica] [--ckpt] [--ring] [--l6]
 #
 # FILE is a window cut by tools/itch_extract (.itch) or its cache (.feed,
 # written next to the outputs on the first run). --time (default) runs the
@@ -15,7 +15,13 @@
 # callgrind, JOBS processes at a time. The trading plan's cases are opt-in:
 # --replica (V2: deltas to a replica against the event stream, 1 and 10 ms),
 # --ckpt (V3: replay checkpoints), --ring (V5: per-packet latency through a
-# shared-memory ring, REPS runs per format). All write JSON lines to DIR;
+# shared-memory ring, REPS runs per format), --l6 (pre-touching the buffer
+# before the open: the state case's slowest updates and page faults with and
+# without, REPS runs, plus one traced run each; the takeover into a new
+# buffer, a standby buffer and a pre-touched one, REPS runs; on Linux also
+# a build that keeps retired blocks' pages, XBUFFER_RETIRE_DISCARD_BYTES=0;
+# with --ir, the state's instructions with and without; --l6 with --ir and
+# no other case counts only those). All write JSON lines to DIR;
 # tools/summarize.py turns them into tables and checks that every model and
 # format reaches the same digest. Record only; not a gate.
 #
@@ -38,7 +44,7 @@ ZPP_BITS_INCLUDE=${ZPP_BITS_INCLUDE:-$DEPS/zpp_bits}
 FLATBUFFERS_ROOT=${FLATBUFFERS_ROOT:-$DEPS/flatbuffers}
 FLATC=${FLATC:-$FLATBUFFERS_ROOT/build/flatc}
 SBE_JAR=${SBE_JAR:-$DEPS/sbe-all-1.41.0.jar}
-OUT=build/hft FEED="" TIME=0 LAT=0 IR=0 REPS=3 REPEAT=21 CUT="" JOBS=4 CPU=2 REPLICA=0 CKPT=0 RING=0
+OUT=build/hft FEED="" TIME=0 LAT=0 IR=0 REPS=3 REPEAT=21 CUT="" JOBS=4 CPU=2 REPLICA=0 CKPT=0 RING=0 L6=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --feed) FEED=$2; shift 2 ;;
@@ -54,11 +60,15 @@ while [ $# -gt 0 ]; do
     --replica) REPLICA=1; shift ;;
     --ckpt) CKPT=1; shift ;;
     --ring) RING=1; shift ;;
-    *) sed -n '2,28p' "$0" >&2; exit 2 ;;
+    --l6) L6=1; shift ;;
+    *) sed -n '2,34p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$FEED" ] || { echo "--feed is required" >&2; exit 2; }
-[ "$TIME$LAT$IR$REPLICA$CKPT$RING" = 000000 ] && TIME=1
+[ "$TIME$LAT$IR$REPLICA$CKPT$RING$L6" = 0000000 ] && TIME=1
+# --l6 alone (with or without --ir) runs only pool forms: no codecs needed.
+L6_ONLY=0
+[ "$L6" = 1 ] && [ "$TIME$LAT$REPLICA$CKPT$RING" = 00000 ] && L6_ONLY=1
 mkdir -p "$OUT/gen"
 
 # Generated code (not committed): FlatBuffers and SBE codecs. Without flatc
@@ -70,8 +80,10 @@ if [ -f "$SBE_JAR" ] && command -v java > /dev/null; then
   java -Dsbe.output.dir="$OUT/gen" -Dsbe.target.language=Cpp -Dsbe.validation.stop.on.error=true \
     -jar "$SBE_JAR" bench/hft/schema/hft-sbe.xml 2>&1 | grep -v '^Picked up' || true
 fi
-[ -f "$OUT/gen/hft_generated.h" ] || { echo "no FlatBuffers code in $OUT/gen (set FLATC)" >&2; exit 1; }
-[ -f "$OUT/gen/hft_sbe/Snapshot.h" ] || { echo "no SBE code in $OUT/gen (set SBE_JAR, needs java)" >&2; exit 1; }
+if [ "$L6_ONLY" = 0 ]; then
+  [ -f "$OUT/gen/hft_generated.h" ] || { echo "no FlatBuffers code in $OUT/gen (set FLATC)" >&2; exit 1; }
+  [ -f "$OUT/gen/hft_sbe/Snapshot.h" ] || { echo "no SBE code in $OUT/gen (set SBE_JAR, needs java)" >&2; exit 1; }
+fi
 
 BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
 SYSROOT=""
@@ -96,6 +108,12 @@ TRIPLE_RPATH=""
 [ -d "$P2996_ROOT/lib/aarch64-unknown-linux-gnu" ] && TRIPLE_RPATH="-Wl,-rpath,$P2996_ROOT/lib/aarch64-unknown-linux-gnu"
 build "$OUT/hft_bench"
 [ "$IR" = 1 ] && build "$OUT/hft_bench_ir" -DHFT_IR -g
+# L6: retired blocks keep their pages (only Linux gives them back).
+KEEP=""
+if [ "$L6" = 1 ] && [ "$(uname)" = Linux ]; then
+  build "$OUT/hft_bench_keep" -DXBUFFER_RETIRE_DISCARD_BYTES=0
+  KEEP="$OUT/hft_bench_keep"
+fi
 
 # The normalized window, cached.
 case "$FEED" in
@@ -167,6 +185,35 @@ if [ "$RING" = 1 ]; then
   done
 fi
 
+if [ "$L6" = 1 ]; then
+  : > "$OUT/l6.jsonl"
+  L6_FORMS="xo_pool_s19 xo_pool_kv20"
+  for r in $(seq "$REPS"); do
+    for m in $L6_FORMS; do
+      for p in 0 1; do
+        $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case state --model "$m" --lat 1 --pretouch "$p" >> "$OUT/l6.jsonl"
+      done
+    done
+  done
+  # Traced: the fault count and the capacities around every update (slower).
+  for b in "$OUT/hft_bench" $KEEP; do
+    for m in $L6_FORMS; do
+      for p in 0 1; do
+        $PIN "$b" --feed "$FEED" $CUT --case state --model "$m" --faults 1 --pretouch "$p" >> "$OUT/l6.jsonl"
+      done
+    done
+  done
+  # The takeover: clone() into a new buffer; clone_into() a standby buffer
+  # made at the open; the same with the primary and the standby pre-touched.
+  for r in $(seq "$REPS"); do
+    for sp in "0 0" "1 0" "1 1"; do
+      set -- $sp
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form xo_pool_s19 --period-ms 1 \
+        --standby "$1" --pretouch "$2" >> "$OUT/l6.jsonl"
+    done
+  done
+fi
+
 if [ "$IR" = 1 ]; then
   # One callgrind process per (case, name, phase); join counts its three
   # phases in one process (--ir all dumps each region on its own).
@@ -193,9 +240,14 @@ if [ "$IR" = 1 ]; then
   export -f cg
   export OUT FEED CUT
   {
-    for m in $STATE; do echo "state $m apply --case state --model $m"; done
-    for f in $HOT; do echo "hot $f encode --case hot --format $f"; echo "hot $f read --case hot --format $f"; done
-    for f in $JOIN; do echo "join $f all --case join --format $f --repeat 2"; done
+    if [ "$L6_ONLY" = 0 ]; then
+      for m in $STATE; do echo "state $m apply --case state --model $m"; done
+      for f in $HOT; do echo "hot $f encode --case hot --format $f"; echo "hot $f read --case hot --format $f"; done
+      for f in $JOIN; do echo "join $f all --case join --format $f --repeat 2"; done
+    fi
+    if [ "$L6" = 1 ]; then
+      for p in 0 1; do echo "l6 xo_pool_s19.pretouch$p apply --case state --model xo_pool_s19 --pretouch $p"; done
+    fi
   } | xargs -P "$JOBS" -L 1 bash -c 'cg "$@"' _ > "$OUT/ir.jsonl"
 fi
 

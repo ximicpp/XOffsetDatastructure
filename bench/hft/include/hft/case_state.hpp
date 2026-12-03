@@ -16,11 +16,23 @@
 // update of the window is timed on its own (LatHist, measure.hpp) and the
 // line carries the latency percentiles; the total is then not comparable with
 // a run without --lat (the counter reads cost about as much as an update).
+//
+// Trading plan L6 (the xo_pool forms only): --pretouch 1 touches every page
+// of the buffer after the state is sized and before the seed, as a process
+// would before the open (pretouch.hpp). The line then carries the window's
+// page faults and preemptions, the buffer's size and the peak resident size,
+// and with --lat the slowest updates (StallTrace). --faults 1 (implies --lat)
+// also reads the fault count around every update, outside the timed reads,
+// and notes whether the update changed a capacity of the state (a pool or
+// level array, or the index, grew or moved): it says what each stall was.
+// The extra reads slow the run down, so its percentiles are not the result.
 #pragma once
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "hft/apply.hpp"
 #include "hft/args.hpp"
@@ -28,6 +40,7 @@
 #include "hft/measure.hpp"
 #include "hft/model.hpp"
 #include "hft/pool.hpp"
+#include "hft/pretouch.hpp"
 #include "hft/xpool.hpp"
 #if __has_include(<cista/serialization.h>)
 #include <cista/serialization.h>
@@ -109,27 +122,136 @@ bool with_xpool(const XPoolKind& k, F&& f) {
     return true;
 }
 
+// The window's slowest updates and what they cost the process (trading plan
+// L6). `per_update` (--faults 1) reads the fault count and the state's
+// capacity signature around every update, outside the timed reads.
+struct Stall {
+    std::uint64_t ticks = 0;
+    std::size_t index = 0;  // the update's number in the window
+    char action = 0;
+    long faults = -1;  // -1: not traced
+    bool grew = false;  // a capacity of the state changed (traced only)
+};
+struct StallTrace {
+    static constexpr std::size_t kTop = 16;
+    bool per_update = false;
+    std::function<std::uint64_t(const Update&)> capacity;  // per_update: the capacities the update can change
+    std::vector<Stall> top;  // the kTop slowest
+    std::uint64_t floor = 0;  // the smallest in `top` once it is full
+    Usage window;  // during the window: faults, preemptions
+    std::uint64_t faulted = 0, grown = 0;  // per_update: updates that faulted, that changed a capacity
+    std::uint64_t faulted_grown = 0;      // per_update: updates that did both
+    long faults_grown = 0;                // per_update: the faults of the updates that changed a capacity
+    LatHist clean, faulty, grown_lat;  // per_update: updates without a fault, with one, that changed a capacity
+
+    void note(std::uint64_t d, std::size_t i, char action, long faults = -1, bool grew = false) {
+        if (top.size() == kTop && d <= floor) return;
+        const Stall st{d, i, action, faults, grew};
+        if (top.size() < kTop) {
+            top.push_back(st);
+        } else {
+            *std::min_element(top.begin(), top.end(), [](const Stall& x, const Stall& y) { return x.ticks < y.ticks; }) = st;
+        }
+        if (top.size() == kTop)
+            floor = std::min_element(top.begin(), top.end(), [](const Stall& x, const Stall& y) { return x.ticks < y.ticks; })->ticks;
+    }
+    std::string json(double ns_per_tick) const {
+        std::vector<Stall> s = top;
+        std::sort(s.begin(), s.end(), [](const Stall& x, const Stall& y) { return x.ticks > y.ticks; });
+        std::string out = "[";
+        char b[160];
+        for (const Stall& st : s) {
+            std::snprintf(b, sizeof b, "%s{\"ns\":%.0f,\"i\":%zu,\"action\":\"%c\",\"faults\":%ld,\"grew\":%s}",
+                          out.size() > 1 ? "," : "", double(st.ticks) * ns_per_tick, st.index, st.action, st.faults,
+                          st.grew ? "true" : "false");
+            out += b;
+        }
+        return out + "]";
+    }
+};
+
 // Seed, then the window; `apply` is the model's whole per-update path. With
-// `lat`, each update of the window is timed on its own.
+// `lat`, each update of the window is timed on its own; with `tr`, the
+// slowest are kept and the window's usage counted.
 template <class F>
-void drive(const Feed& feed, Region& seed, Region& win, LatHist* lat, F&& apply) {
+void drive(const Feed& feed, Region& seed, Region& win, LatHist* lat, F&& apply, StallTrace* tr = nullptr) {
     const Update* u = feed.updates.data();
+    const std::size_t w0 = feed.seed_end;
     seed.begin();
     for (std::size_t i = 0; i < feed.seed_end; ++i) apply(u[i]);
     seed.end();
+    const Usage u0 = tr ? Usage::now() : Usage{};
     win.begin();
-    if (lat) {
+    if (lat && tr && tr->per_update) {
         lat->start();
-        for (std::size_t i = feed.seed_end; i < feed.updates.size(); ++i) {
+        tr->clean.start();
+        tr->faulty.start();
+        tr->grown_lat.start();
+        long f0 = Usage::now().minflt;
+        for (std::size_t i = w0; i < feed.updates.size(); ++i) {
+            const std::uint64_t c0 = tr->capacity(u[i]);
+            const std::uint64_t t0 = ticks();
+            apply(u[i]);
+            const std::uint64_t d = ticks() - t0;
+            const long f1 = Usage::now().minflt;
+            const bool grew = tr->capacity(u[i]) != c0;
+            lat->add(d);
+            (f1 != f0 ? tr->faulty : tr->clean).add(d);
+            if (grew) tr->grown_lat.add(d);
+            tr->faulted += f1 != f0;
+            tr->grown += grew;
+            tr->faulted_grown += grew && f1 != f0;
+            if (grew) tr->faults_grown += f1 - f0;
+            tr->note(d, i - w0, u[i].action, f1 - f0, grew);
+            f0 = f1;
+        }
+        tr->grown_lat.stop();
+        tr->faulty.stop();
+        tr->clean.stop();
+        lat->stop();
+    } else if (lat && tr) {
+        lat->start();
+        for (std::size_t i = w0; i < feed.updates.size(); ++i) {
+            const std::uint64_t t0 = ticks();
+            apply(u[i]);
+            const std::uint64_t d = ticks() - t0;
+            lat->add(d);
+            tr->note(d, i - w0, u[i].action);
+        }
+        lat->stop();
+    } else if (lat) {
+        lat->start();
+        for (std::size_t i = w0; i < feed.updates.size(); ++i) {
             const std::uint64_t t0 = ticks();
             apply(u[i]);
             lat->add(ticks() - t0);
         }
         lat->stop();
     } else {
-        for (std::size_t i = feed.seed_end; i < feed.updates.size(); ++i) apply(u[i]);
+        for (std::size_t i = w0; i < feed.updates.size(); ++i) apply(u[i]);
     }
     win.end();
+    if (tr) {
+        const Usage u1 = Usage::now();
+        tr->window = {u1.minflt - u0.minflt, u1.nivcsw - u0.nivcsw, u1.maxrss};
+    }
+}
+
+// What an update of the pool forms can grow or move: its book's pool and
+// level arrays, the books array, the index (--faults 1).
+template <class S, class Ix>
+std::uint64_t xpool_capacity_sig(const S& s, const XPoolApplier<S, Ix>& ap, const Update& u) {
+    auto addr = [](const void* p) { return std::uint64_t(reinterpret_cast<std::uintptr_t>(p)); };
+    std::uint64_t h = mix(1469598103934665603ull, addr(s.books.data()));
+    if constexpr (requires { s.index.mask; }) h = mix(h, s.index.mask);
+    const std::int32_t bi = ap.book_of[u.instrument];
+    if (bi >= 0) {
+        const XPoolBook& b = s.books[std::size_t(bi)];
+        h = mix(mix(h, addr(b.pool.data())), b.pool.capacity());
+        h = mix(mix(h, addr(b.bids.data())), b.bids.capacity());
+        h = mix(mix(h, addr(b.asks.data())), b.asks.capacity());
+    }
+    return h;
 }
 
 // The state's limit: 1 GiB, growing on demand (VM storage: the payload never moves).
@@ -148,15 +270,25 @@ inline int run_state(const Args& a, const Feed& feed) {
     std::size_t snapshot_bytes = 0;
     BookStats st;
     XPoolKind xk;
+    std::string l6;  // the L6 fields (pool forms)
     if (xpool_kind(model, xk)) {
+        const bool pre = a.num("--pretouch", 0) != 0;
+        StallTrace tr;
+        tr.per_update = a.num("--faults", 0) != 0;
+        if (tr.per_update) lat = &hist;
+        PretouchResult pt;
+        std::size_t buffer_bytes = 0;
         with_xpool(xk, [&]<class S, class Ix>() {
             auto buf = XBuffer<S>::create(std::size_t(64) << 20, state_capacity());
             XPoolApplier<S, Ix> ap;
             if (!buf.edit([&](S& s) {
                     ap.init(s, feed.symbol, books, xk.slots);
-                    drive(feed, seed, win, lat, [&](const Update& u) { ap.apply(s, u); });
+                    if (pre) pt = pretouch(buf);  // before the open: the state is sized, the seed not loaded
+                    if (tr.per_update) tr.capacity = [&](const Update& u) { return xpool_capacity_sig(s, ap, u); };
+                    drive(feed, seed, win, lat, [&](const Update& u) { ap.apply(s, u); }, &tr);
                 }))
                 std::abort();
+            buffer_bytes = buf.raw().get_size();
             buf.read([&](const S& s) {
                 digest = digest_xpool(s);
                 st = book_stats_xpool(s);
@@ -165,6 +297,27 @@ inline int run_state(const Args& a, const Feed& feed) {
             buf.save_compact_into(wire);  // what a late joiner gets (case join)
             snapshot_bytes = wire.size();
         });
+        const double k = lat ? lat->ns_per_tick() : 1.0;
+        char b[512];
+        std::snprintf(b, sizeof b,
+                      ",\"pretouch\":%s,\"pretouch_method\":\"%s\",\"pretouch_bytes\":%zu,\"pretouch_pages\":%zu,\"page_bytes\":%zu,"
+                      "\"pretouch_ns\":%.0f,\"pretouch_faults\":%ld,\"window_faults\":%ld,\"window_preemptions\":%ld,"
+                      "\"buffer_bytes\":%zu,\"peak_rss_bytes\":%ld,\"retire_discard_bytes\":%zu,\"traced\":%s",
+                      pre ? "true" : "false", pt.method, pt.bytes, pt.pages, pt.page, pt.ns, pt.faults, tr.window.minflt,
+                      tr.window.nivcsw, buffer_bytes, peak_rss_bytes(), retire_discard_bytes,
+                      tr.per_update ? "true" : "false");
+        l6 = b;
+        if (lat) l6 += ",\"stalls\":" + tr.json(k);
+        if (tr.per_update) {
+            std::snprintf(b, sizeof b,
+                          ",\"faulted_updates\":%llu,\"grown_updates\":%llu,\"faulted_grown_updates\":%llu,"
+                          "\"faults_in_grown\":%ld",
+                          (unsigned long long)tr.faulted, (unsigned long long)tr.grown,
+                          (unsigned long long)tr.faulted_grown, tr.faults_grown);
+            l6 += b;
+            l6 += ",\"lat_clean\":" + tr.clean.json() + ",\"lat_faulted\":" + tr.faulty.json() +
+                  ",\"lat_grown\":" + tr.grown_lat.json();
+        }
     } else if (model == "xo") {
         auto buf = XBuffer<State>::create(std::size_t(16) << 20, state_capacity());
         Applier<State> ap;
@@ -217,9 +370,10 @@ inline int run_state(const Args& a, const Feed& feed) {
     const std::size_t n = feed.updates.size() - feed.seed_end;
     std::printf("{\"case\":\"state\",\"model\":\"%s\",\"books\":%zu,\"seed\":%zu,\"updates\":%zu,"
                 "\"seed_ns\":%.0f,\"apply_ns\":%.0f,\"ns_per_update\":%.2f,\"levels\":%zu,\"orders\":%zu,"
-                "\"max_queue\":%zu,\"snapshot_bytes\":%zu,\"digest\":\"%016llx\",\"lat\":%s}\n",
+                "\"max_queue\":%zu,\"snapshot_bytes\":%zu,\"digest\":\"%016llx\",\"lat\":%s%s}\n",
                 model.c_str(), books.size(), feed.seed_end, n, seed.ns, win.ns, win.ns / double(n), st.levels,
-                st.orders, st.max_queue, snapshot_bytes, (unsigned long long)digest, lat ? lat->json().c_str() : "null");
+                st.orders, st.max_queue, snapshot_bytes, (unsigned long long)digest, lat ? lat->json().c_str() : "null",
+                l6.c_str());
     return 0;
 }
 
