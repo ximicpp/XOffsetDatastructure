@@ -196,6 +196,7 @@ set(REFLECTION_TESTS
     test_delta_capacity
     test_shared_delta
     test_shared_delta_sync
+    test_shared_delta_scratch
     test_shared_delta_format
     test_shared_delta_slots
     test_shared_delta_publisher

@@ -37,6 +37,25 @@ of this file and in the pull requests.
   the sample was short. A reused string that holds the wire keeps its capacity; in C++20 builds one
   with room for the image grows only as far as the extent table needs. A failed reservation leaves
   the previous output as it was.
+- Shared-delta receive on a worker (experimental): `xsync::XSyncStreamState` holds one replica's
+  stream position and `xsync::XSyncScratch` the full check's working storage, so one worker applies
+  many streams with one scratch through the new `XReceiver::apply_sync(msg, state, target, scratch)`
+  (string view or byte span). `try_reserve_operations(n)` on a scratch or on an `XSyncCursor`
+  prepares the full check for messages of up to `n` operations, so the first such message allocates
+  nothing; `XSyncScratch::release()` returns the memory. The full check's working storage is sized
+  by what a message's bytes can hold, not by the operation count it declares. The existing
+  `apply_sync(msg, cursor, target)` accepts and rejects the same messages as before, with its target
+  at any address. With `XBUFFER_SYNC_CHECKS` (on without `NDEBUG`) an `XSyncStreamState` used with
+  another target than the one its stream was applied to, and a full apply nested in another on the
+  same scratch or cursor, are refused and change nothing. A state copied, moved or swapped together
+  with its target needs no call; `XSyncStreamState::unbind()` lets a state whose target moved on its
+  own bind to it again.
+- Shared-delta receivers: short messages keep their checked operations on the stack, consecutive
+  operations of one table and kind share one dispatch, and the changed-body size of a record made
+  of four to six 4- and 8-byte fields (at least two of each, no `bool`) comes from a table instead
+  of a walk over the mask. `XBasicSyncSlots::clear()` on a key message no longer rebuilds the free
+  list (slots are given out again in the same order, and no leave allocates until the index grows
+  past its previous size), and `reserve(n)` grows the index in one step.
 
 ## 2.0.0: first stable release
 

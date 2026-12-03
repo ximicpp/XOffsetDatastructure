@@ -2,7 +2,8 @@
 // Compile time only (C++20 requires-expressions):
 //   - every member of the public list exists on XBuffer<T>, with the documented
 //     result types;
-//   - the storage-tuning group (experimental) exists as its own group;
+//   - the storage-tuning group and the shared-delta worker receive group
+//     (both experimental) exist as their own groups;
 //   - low-level names of XUntypedBuffer / XBufferCore are not reachable on
 //     XBuffer<T> (each is checked on XUntypedBuffer too, so a misspelt name
 //     cannot pass as "absent");
@@ -15,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -169,6 +171,29 @@ static_assert(requires(Rx& rx, B& b, const std::string& wire, XDeltaCursor& curs
     { rx.apply_delta(b, wire, cursor) } -> std::same_as<XStatus>;
     { rx.template load_untyped<SurfaceRoot>(wire) } -> std::same_as<XResult<U>>;
 });
+
+// ---- Shared-delta receive on a worker (experimental, its own group) ------------------------------
+// Only the declarations are checked: the target type is not instantiated.
+struct SyncTargetProbe {};
+static_assert(std::is_nothrow_copy_constructible_v<xsync::XSyncStreamState> &&
+              std::is_nothrow_copy_assignable_v<xsync::XSyncStreamState>);
+static_assert(std::is_default_constructible_v<xsync::XSyncScratch>);
+static_assert(requires(Rx& rx, xsync::XSyncStreamState& state, xsync::XSyncScratch& scratch,
+                       xsync::XSyncCursor& cursor, SyncTargetProbe& target, std::string_view msg,
+                       std::span<const std::byte> bytes) {
+    { rx.apply_sync(msg, state, target, scratch) } -> std::same_as<XStatus>;
+    { rx.template apply_sync<XCheck::full>(msg, state, target, scratch) } -> std::same_as<XStatus>;
+    { rx.template apply_sync<XCheck::full>(bytes, state, target, scratch) } -> std::same_as<XStatus>;
+    { state.empty() } -> std::same_as<bool>;
+    { state.stream() } -> std::same_as<std::uint64_t>;
+    { state.version() } -> std::same_as<std::uint32_t>;
+    state.clear();
+    state.unbind();
+    { scratch.try_reserve_operations(std::size_t{64}) } -> std::same_as<XStatus>;
+    scratch.release();
+    { cursor.try_reserve_operations(std::size_t{64}) } -> std::same_as<XStatus>;
+});
+static_assert(noexcept(std::declval<xsync::XSyncStreamState&>().unbind()));
 
 // ---- No conversion to the low-level classes ------------------------------------------------------
 static_assert(!std::is_convertible_v<B&, U&>);

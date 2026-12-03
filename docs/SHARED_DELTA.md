@@ -206,6 +206,62 @@ server does not read a client's uplink as a shared delta). The tier follows
 the link (admit by default, section 3); `apply_sync<XCheck::full>` checks
 every body first.
 
+### Receiving many streams on a worker (experimental)
+
+Keep one `xs::XSyncStreamState` with each replica and one `xs::XSyncScratch` on each
+worker that runs full checks. Route each message to its own replica and position.
+These classes and the four-argument `apply_sync` are experimental ([USER_GUIDE.md](USER_GUIDE.md)
+section 9); the three-argument form above is the stable one.
+
+```cpp
+xs::XSyncScratch scratch;
+if (auto result = scratch.try_reserve_operations(max_ops_per_tick); !result) return result;
+for (auto& delivery : ready) {
+    auto& client = clients[delivery.client_id];
+    auto result = rx.apply_sync<XCheck::full>(delivery.wire, client.state, client.target, scratch);
+    if (!result) request_key(client);
+}
+```
+
+The worker can reuse its scratch after each call, including calls that return an error.
+A stream can use another worker's scratch for its next message. Keep exclusive access
+to the target and state throughout an apply. A scratch serves one full apply at a time:
+overlapping applies, and an apply nested in another one (started from a target callback,
+for example), need their own scratch. Each active worker retains room for its largest
+full check; a message's operations are counted by what its bytes can hold, so a message
+that declares more takes no more. A message, accepted or rejected, leaves at most 14 times
+its size; the most is left by a message of only leaves (a 24-byte checked operation and up
+to 32 bytes of duplicate index per 4-byte leave). `scratch.release()` returns that memory
+without clearing any stream. The three-argument overload with `XSyncCursor` keeps a
+position and scratch together for a single replica. Both forms accept a string view or a
+byte span and use the same wire and checks.
+
+In the four-argument form, a state that holds a stream is used with the target its
+messages were applied to. The binding is the target's address. A state that is empty
+(after `clear()`, or after a message that leaves it empty: below, under streams and key
+messages), a copied or moved state, and a state after `unbind()` bind to the target of the
+next message they apply. So a replica that keeps its target and its state together can be
+copied, moved by a growing `std::vector` or swapped with no call; after a target moves
+without its state, call `state.unbind()`, which keeps the stream. With
+`XBUFFER_SYNC_CHECKS` (on by default without `NDEBUG`) a state used with another target is
+refused with `XErrc::invalid_argument`, and a full apply on a scratch that is in use with
+`XErrc::invalid_state`; neither changes the target or the stream. Release builds do not
+check either precondition. A cursor is not bound to a target: the three-argument form
+takes its target at any address for each message, in every build (a replica moved by a
+growing `std::vector` while its cursor stays elsewhere, or an adapter made for each
+message). A full apply nested in another on the same cursor uses a scratch in use and is
+refused with the checks.
+
+Call `try_reserve_operations(n)` on the scratch or on the owning cursor during
+setup to prepare for messages with up to `n` non-root operations across all
+sections. Count each enter, change and leave once. A successful reservation
+covers the receiver's temporary allocations even on the first full check.
+Target storage, including record containers and application callbacks, is managed
+separately. Larger messages can grow the scratch during receive. Repeating a
+smaller reservation keeps its capacity. A reservation that returns an error
+leaves stream positions intact and can be retried. See section 6.2 of the [user guide](USER_GUIDE.md)
+for host allocation failure behavior in no-exceptions builds.
+
 ### The target
 
 | Member | Called | Contract |

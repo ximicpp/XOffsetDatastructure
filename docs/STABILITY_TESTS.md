@@ -73,8 +73,20 @@ Viewport deltas use shared deltas (XS 2.0 since 4.0, `XReceiver::apply_sync`, si
 `test_shared_delta` (record encoding: changed bodies, whole bodies, tampered bodies, boolean and mask out of
 range, writer bytes), `test_shared_delta_sync` (a random stream of 1500 messages, with full and admit
 clients both compared with the server model after every message; rejection cases, tampered messages,
-duplicate entries; including no-exception builds), `test_shared_delta_format` (byte-exact golden files for
-XS 2.0, the sender and both receive tiers), `fuzz_shared_delta` (pre-release ASan fuzz),
+duplicate entries; including no-exception builds; one experimental `XSyncScratch` shared by several streams
+and handed between workers, and with `XBUFFER_SYNC_CHECKS` a nested apply on a scratch in use and a stream
+state used with another target refused without changes, while replicas moved by a growing vector or swapped
+with their positions, copies and `unbind()` work with no refusal; the three-argument form with a cursor takes
+its target at any address: replicas in a growing vector with their cursors elsewhere, an adapter made for each
+message, a replica moved while its cursor stays), `test_shared_delta_format` (byte-exact golden files for
+XS 2.0, the sender and both receive tiers; change masks of a record that takes the field-mask table: an
+empty mask, bits past its fields, a truncated body), `test_shared_delta_scratch` (experimental: a scratch or
+cursor reserved with `try_reserve_operations` receives its first in-range message without allocating, a
+failed reservation leaves the stream and can be retried, a large section grows the scratch at most twice,
+a section that declares more operations than its bytes hold is rejected with at most six times the
+message in scratch, and a message of only leaves, accepted or rejected at its last byte, keeps at most
+fourteen times), `test_shared_delta_slots` (after `clear()` the reset slots are given out again in order
+and no leave allocates), `fuzz_shared_delta` (pre-release ASan fuzz),
 `receiver_from_client_sync_fail` (`apply_sync` on `from_client` does not compile); the publisher (since
 4.0, `xbuffer_shared_publisher.hpp`): `test_shared_delta_publisher` (a random world runs several ticks,
 each message is received by full and admit clients and compared with the server; slot allocation order, no
