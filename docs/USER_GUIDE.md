@@ -1118,7 +1118,11 @@ so a reserved-bytes limit of exactly n x `cap_bytes` keeps only n - 1 mappings.
 **Sender options.** `XSaveOptions{.emission = XWireEmission::zero_runs}` (also for
 `save_verified_into`) skips all-zero runs of at least 64 bytes (container slack, holes, zero
 fields); the receiver fills zeros at the original offsets and the loaded payload is byte-identical
-to a dense wire. It costs one extra scan when sending, falls back to dense under 4 KiB or when the
+to a dense wire. The output string has the stored size, not the image's: a new string starts from
+a sampled reservation, the encoder measures the whole image and reserves once more at the measured
+size if the sample was short, and a reused string that holds the wire keeps its capacity. If the
+reservation fails, the previous content of the output is left as it was. It costs one extra scan
+when sending, falls back to dense under 4 KiB or when the
 saving is less than max(256 B, 1/16 of the payload), and never compacts a churned buffer: after
 churn, send plus trusted receive took 1.0–9.5 times zpp::bits's time where the default took
 0.32–0.60, and its wire was up to 8 times the default's

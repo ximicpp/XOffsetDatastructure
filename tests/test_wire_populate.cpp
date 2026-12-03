@@ -32,6 +32,7 @@ inline int madvise(void* addr, std::size_t length, int advice) {
 
 #include "xbuffer.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -43,9 +44,7 @@ namespace xo = xbuffer;
 #if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
 #define XBUFFER_TEST_FRESH_OUTPUT 1
 #else
-// Without resize_and_overwrite (C++20) save_verified() sizes its output with
-// resize(), which zeroes it: the output is resident before the copy and is
-// never populated. The build-matrix report measures that cost.
+// A known dense C++20 output uses string::assign and requests no prefetch.
 #define XBUFFER_TEST_FRESH_OUTPUT 0
 #endif
 
@@ -84,11 +83,119 @@ std::string resident_copy(Buffer& b, std::size_t size_hint) {
     b.save_verified_into(out);
     return out;
 }
+// Exercise both owning overloads and both reusable-output overloads while a
+// caller retains a previous snapshot of the same large, subsequently edited image.
+void check_independent_outputs(Buffer& source) {
+    const xo::XSaveOptions options{.emission = xo::XWireEmission::dense};
+    auto& values = source.plain_root().data;
+    const auto last = values.size() - 1;
+    const auto original = values[last];
+    const auto first = source.save_verified(options);
+    auto checked = source.try_save_verified(options);
+    need(checked && *checked == first, "owning dense outputs disagree");
+    values[last] ^= 1u;
+    std::string next;
+    source.save_verified_into(next, options);
+    auto capacity = next.capacity();
+    auto result = source.try_save_verified_into(next, options);
+    need(result && next.capacity() == capacity && next != first, "reused dense output differs");
+    need(Buffer::load(first).plain_root().data[last] == original &&
+         Buffer::load(next).plain_root().data[last] == values[last], "independent dense values changed");
+    values[last] = original;
+}
+// Keep two independent wires from a large zero-filled array. Exercise both a
+// stale destination table and more entries than fit in the encoder's local table.
+void check_zero_outputs() {
+    auto buffer = make(1u << 17);
+    auto& values = buffer.plain_root().data;
+    std::fill(values.begin(), values.end(), 0);
+    const xo::XSaveOptions options{.emission = xo::XWireEmission::zero_runs};
+    auto zero = buffer.save_verified(options);
+    auto checked = buffer.try_save_verified(options);
+    need(checked && *checked == zero && zero.size() < 256 && zero.capacity() < 4096 &&
+         checked->capacity() < 4096, "tiny zero wire retained the full image");
+    std::string reused, reference;
+    reference.reserve(buffer.raw().arena()->used_end);
+    for (unsigned parity : {0u, 1u}) {
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = (i / 16u) % 2u == parity ? i + 1u : 0u;
+        buffer.save_verified_into(reference, options);
+        auto written = buffer.try_save_verified_into(reused, options);
+        need(written && reused == reference && buffer.save_verified(options) == reference,
+             "changed zero-run table or owning output differs");
+        const auto capacity = reused.capacity();
+        buffer.save_verified_into(reused, options);
+        need(reused == reference && reused.capacity() == capacity, "hot zero-run output changed");
+    }
+    auto old = Buffer::load(zero);
+    const auto& cells = old.plain_root().data;
+    need(cells.size() == values.size() && std::all_of(cells.begin(), cells.end(), [](auto v) { return v == 0; }),
+         "subsequent edits changed the held zero snapshot");
+}
+// Reuse the same dense-capacity string as the extent table grows from a
+// cleared string or a tiny wire, then moves without changing payload size.
+void check_highwater_zero_outputs() {
+    auto buffer = make(1u << 15);
+    auto& values = buffer.plain_root().data;
+    const xo::XSaveOptions options{.emission = xo::XWireEmission::zero_runs};
+    auto out = buffer.save_verified({.emission = xo::XWireEmission::dense});
+    const auto capacity = out.capacity();
+    out.clear();
+    std::string first;
+    for (unsigned phase : {0u, 1u, 2u, 0u, 3u}) {
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = phase != 0u && (i / 16u) % 4u == phase ? i + 1u : 0u;
+        auto expected = buffer.save_verified(options);
+        auto status = buffer.try_save_verified_into(out, options);
+        need(status && out.size() >= sizeof(xo::XWireHeader) && out == expected &&
+             out.capacity() == capacity && out.c_str()[out.size()] == '\0',
+             "high-water zero-run output or capacity differs");
+        xo::XWireHeader header{};
+        std::memcpy(&header, out.data(), sizeof(header));
+        need(phase == 0u ? out.size() < 256 : header.extent_count > 64u,
+             "high-water fixture did not exercise a tiny wire or a large extent table");
+        if (first.empty()) first = out;
+    }
+    auto received = Buffer::load(out);
+    auto original = Buffer::load(first);
+    const auto& current = received.plain_root().data;
+    const auto& before = original.plain_root().data;
+    need(std::equal(values.begin(), values.end(), current.begin(), current.end()) &&
+         before.size() == values.size() && std::all_of(before.begin(), before.end(), [](auto v) { return v == 0; }),
+         "high-water snapshots did not survive source edits");
+}
+// The zero-run encoder given a string whose capacity is below the 40-byte
+// header records no extent: nothing is written past that capacity, the
+// string is left empty and the size the wire needs is returned.
+void check_reserved_below_header() {
+    auto buffer = make(1u << 12);
+    auto& values = buffer.plain_root().data;
+    for (std::size_t i = 0; i < values.size(); ++i) values[i] = (i / 16u) % 2u ? i + 1u : 0u;
+    const auto expected = buffer.save_verified({.emission = xo::XWireEmission::zero_runs});
+    xo::XWireHeader header{};
+    std::memcpy(&header, expected.data(), sizeof(header));
+    need(header.extent_count > 1, "below-header fixture has no zero run");
+    struct Guarded {
+        std::string out;
+        unsigned char guard[4096];
+    } g{};
+    std::memset(g.guard, 0xa5, sizeof(g.guard));
+    need(g.out.capacity() < sizeof(xo::XWireHeader), "the string's inline capacity is not below the header");
+    const auto needed = xo::detail::write_zero_wire_reserved(
+        g.out, header, static_cast<const char*>(buffer.raw().get_address()));
+    need(needed == expected.size() && g.out.empty() &&
+         std::all_of(std::begin(g.guard), std::end(g.guard), [](unsigned char c) { return c == 0xa5; }),
+         "zero-run encoder wrote past a capacity below the header");
+}
 } // namespace
 
 int main() {
     auto big = make(3u << 17);  // 3 MiB of payload
     auto small = make(1u << 15); // 256 KiB
+    check_independent_outputs(big);
+    check_zero_outputs();
+    check_highwater_zero_outputs();
+    check_reserved_below_header();
 #if defined(__linux__)
     // Every output of at least 1 MiB is a fresh mapping: glibc without its
     // dynamic threshold; sanitizer allocators map large blocks anyway (and
@@ -113,10 +220,10 @@ int main() {
         need(loaded.save_verified() == wire, "populated wire does not round-trip");
     }
 #else
-    {   // A zeroed (resident) output: not populated, same bytes.
+    {   // C++20 copies dense source characters directly.
         h::calls = 0;
         const auto wire = big.save_verified();
-        need(wire == reference && h::calls == 0, "zeroed output populated or different");
+        need(wire == reference && h::calls == 0, "direct string copy requested prefetch or differed");
         auto loaded = Buffer::load(wire);
         need(loaded.save_verified() == wire, "wire does not round-trip");
     }
@@ -149,7 +256,7 @@ int main() {
     }
 #endif
     std::cout << "test_wire_populate: " << (XBUFFER_TEST_FRESH_OUTPUT ? 4 : 3) << " groups passed (" << big_size << " B wire"
-              << (XBUFFER_TEST_FRESH_OUTPUT ? "" : ", zeroed outputs") << ")\n";
+              << (XBUFFER_TEST_FRESH_OUTPUT ? "" : ", direct string copies") << ")\n";
 #else
     const auto wire = big.save_verified();
     need(wire == resident_copy(big, wire.size()), "output differs");
