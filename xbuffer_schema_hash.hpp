@@ -305,6 +305,11 @@ namespace xbuffer {
                        ft::FixedString{"]<"} +
                        wire_abi_signature<typename U::value_type>() +
                        ft::FixedString{">"};
+            } else if constexpr (is_xid_index_v<U>) {
+                // A record (its fields as any record's) under the name of its
+                // hash function: a table built with another one is another
+                // type, whatever its layout.
+                return ft::FixedString{"xidindex[h:fib64]"} + wire_record_signature<U>();
             } else if constexpr (is_fixed_string_v<U>) {
                 return fixed_sequence_header_signature<U>(ft::FixedString{"xstring"}) +
                        ft::FixedString{"{inline:10}"};

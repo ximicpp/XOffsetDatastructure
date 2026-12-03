@@ -5,6 +5,29 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Added (experimental, section 9 of the user guide): shared memory publication
+  (`xbuffer_shm_publish.hpp`, not part of `xbuffer.hpp`; Linux and Apple systems). One writer process
+  (`XShmPublisher<T>`) saves a buffer's compact wire into one of K slots of a POSIX shared memory region
+  and points `latest` at it; readers on the same machine (`XShmReader<T>`) read the latest complete
+  publication in place under a lease, or copy it. The writer never waits for a reader (a publication
+  that finds every other slot leased is skipped and counted), a writer that dies mid-write leaves the
+  previous publication readable and a new writer can take the region over, a reader that dies holding a
+  lease is reaped, and a reader of another root type or schema is refused at open
+  (`bench/shm/README.md`).
+- Added (experimental, section 9 of the user guide): `XIdIndex` (`xbuffer_id_index.hpp`, part of
+  `xbuffer.hpp`), an index from 64-bit ids to positions in a pool, kept in the buffer next to the pool
+  so that a replica, a late joiner and a clone have it without a rebuild. It holds positions only (4
+  bytes an entry; the id is read from the pool record), probes linearly and erases by backward shift,
+  is safe to use on any bytes, and touches what it writes for `touched_only` deltas. Several books can
+  share one: `find` filters through its `key_of` (`XIdIndex::no_id` for another book's position) and
+  `erase` through `holds(pos, id)`. The wire signature names its hash function (`xidindex[h:fib64]`).
+- Performance: a `touched_only` delta now costs what the touches since its baseline cost, not what
+  the buffer's size costs. The touch log keeps levels above its 64-byte stamps (per 1 KiB, 64 KiB and
+  4 MiB: the latest stamp and which parts carry it), and the delta follows them down to the touched
+  blocks; the baseline's line of each touch is fetched as the touch is logged. A 1 ms delta of the
+  trading replica (bench/hft) went from 15 to 20 us to under 1 us on Apple M4 (24 to 31 us to under 2
+  us on the cloud VM), the same bytes; a stamped touch costs 4 to 6% more instructions
+  (`bench/delta/README.md`).
 - Fixed: `save_delta_into(std::span<char>, ...)` and `try_save_delta_into(std::span<char>, ...)` on a
   buffer with a recorded failure copied out a delta queued by an earlier call (one that did not fit)
   instead of refusing. Both now refuse like the string overloads and write nothing; the baseline keeps
@@ -29,6 +52,106 @@ of this file and in the pull requests.
   (before: every interface), and the script waits until each node listens before it starts the
   gateway. Tested by `gameserver_run_demo_startup` (`tools/test_run_demo.sh`) and a unit test.
 - `demo/mapstate`: the schema lock tool `mapdemo_schema_freeze` is built only with C++26 reflection.
+- C++20 builds (no `std::string::resize_and_overwrite`): `save_verified()` and `save_verified_into()`
+  copy a dense image straight into the output string instead of zero-filling the string first.
+- `XWireEmission::zero_runs` (experimental): a sparse image of at least 4 KiB is written into a string
+  of its stored size instead of one of the image's size. A new string starts from a sampled
+  reservation; the encoder measures the whole image and reserves once more at the measured size if
+  the sample was short. A reused string that holds the wire keeps its capacity; in C++20 builds one
+  with room for the image grows only as far as the extent table needs. A failed reservation leaves
+  the previous output as it was.
+- Shared-delta receive on a worker (experimental): `xsync::XSyncStreamState` holds one replica's
+  stream position and `xsync::XSyncScratch` the full check's working storage, so one worker applies
+  many streams with one scratch through the new `XReceiver::apply_sync(msg, state, target, scratch)`
+  (string view or byte span). `try_reserve_operations(n)` on a scratch or on an `XSyncCursor`
+  prepares the full check for messages of up to `n` operations, so the first such message allocates
+  nothing; `XSyncScratch::release()` returns the memory. The full check's working storage is sized
+  by what a message's bytes can hold, not by the operation count it declares. The existing
+  `apply_sync(msg, cursor, target)` accepts and rejects the same messages as before, with its target
+  at any address. With `XBUFFER_SYNC_CHECKS` (on without `NDEBUG`) an `XSyncStreamState` used with
+  another target than the one its stream was applied to, and a full apply nested in another on the
+  same scratch or cursor, are refused and change nothing. A state copied, moved or swapped together
+  with its target needs no call; `XSyncStreamState::unbind()` lets a state whose target moved on its
+  own bind to it again.
+- Shared-delta receivers: short messages keep their checked operations on the stack, consecutive
+  operations of one table and kind share one dispatch, and the changed-body size of a record made
+  of four to six 4- and 8-byte fields (at least two of each, no `bool`) comes from a table instead
+  of a walk over the mask. `XBasicSyncSlots::clear()` on a key message no longer rebuilds the free
+  list (slots are given out again in the same order, and no leave allocates until the index grows
+  past its previous size), and `reserve(n)` grows the index in one step.
+- Viewport publisher (experimental, `xbuffer_shared_publisher.hpp`):
+  - `XSyncSparse` indexes image tables by any 32-bit entity ID (sharded IDs, large gaps). Storage
+    follows the peak number of images; `erase(id)` reclaims a despawned entity's slot, under the
+    precondition stated in [SHARED_DELTA.md](docs/SHARED_DELTA.md). Fixed tables send the same ID in
+    key and change messages.
+  - `XSyncConn<>` serves root-only and fixed-table subscriptions: a 4-byte version and an 8-byte
+    stream ID per connection.
+  - Changes and messages before the first `begin_tick` are refused; checks builds also refuse a
+    message finished in a later tick, a root-only one included.
+  - A dirty table writes its change bodies in `publish`, once per tick, and `changes(m, index, slot)`
+    copies them without reading the game world. The form that takes a source ignores it and is
+    deprecated. Empty and sparse views reserve output as bodies are written.
+  - A publication whose source read or body allocation throws can be retried, or given up with
+    `abandon_publication(pub)`: the publisher is ready again, the entities not yet captured are
+    carried with their dirty bits owed to their holders, and the table's next `publish` sends them
+    without being told: first the carried entities that never failed, then its range, then the
+    entities whose own work threw, one by one. An entity whose source keeps failing holds back no
+    other. The call returns the carried indices, the one that threw last at the end.
+    `XSyncPublisher::interrupted()` tells this state from a `publish` that threw while copying its
+    range (`std::bad_alloc`, or the range's own iteration): then the table took nothing, the source
+    is unread, the publisher is ready and the range is passed again; `abandon_publication` does not
+    apply. A retry that throws may not have taken its range (the pending indices go first), so a
+    range is kept until `publish` returns and passed again with the table's next call; passing a
+    range again is always allowed.
+  - `XSyncTrackedDirtyTable::published_changes(pub)` lists the distinct held entities that produced
+    a change body this tick, for an interest manager. The slot-aware
+    `release(pub, cold, i, slot)` keeps the delivery checks exact when a client closes or re-keys
+    before or after receiving a change.
+- Compact wires into caller storage (experimental): `save_compact_into(std::span<char>, options,
+  xassign(...)...)` writes the compact wire into a caller's packet slot and returns its length; a wire
+  longer than the span leaves the span as it was and returns the length it needs, and an empty span
+  asks for it. `save_compact_at(out, offset, ...)` writes the wire after the bytes a string already
+  holds (a transport header or queued messages), reads its inputs before the string grows, and after
+  a failure keeps the bytes before `offset` with no partial wire after them. Both have `try_` forms
+  and write the bytes the string form writes after the same assignments; an output that meets the
+  draft, an assignment descriptor or a source is refused with `invalid_state` and left as it was, and
+  an assignment without a source or a target is refused with `invalid_argument`. With
+  `XBUFFER_SAVE_SELF_CHECK` (part of `XBUFFER_HARDENED`) the composing string form also checks its
+  output against the assignments and their sources and reads its inputs before the output grows. The
+  existing string forms are unchanged in other builds.
+- Scoped checkpoints (experimental; builds with pin quarantine, `XBUFFER_HARDENED`): inside an
+  `edit()`, `read()` or `build()` scope, where the ordinary save, delta and clone calls refuse with
+  `borrowed`, `XSaveOptions::scoped_checkpoint`, `XDeltaOptions::scoped_checkpoint`,
+  `try_checkpoint()` and `try_checkpoint_into(dst)` save, send or copy the buffer as the scope will
+  leave it: the blocks the scope freed so far are free in the output, while the buffer keeps them
+  untouched until the scope closes. A dense image is written straight into a reused output when its
+  free directory needs neither to move nor to grow; otherwise a temporary copy is saved, and a delta
+  taken while blocks are held is encoded from such a copy (the baseline's next delta then compares
+  the whole payload; from a `touches` baseline it is a key delta). Every failure is returned by the
+  `try_` forms, without exceptions too. In other builds the option changes nothing and the two calls
+  copy as `try_clone()` and `try_clone_into(dst)`.
+- Fixed, builds with pin quarantine (`XBUFFER_HARDENED`): replacing a buffer's content inside its own
+  `edit()` scope (`clone_into`, `reload`, `reset`) while the scope held freed blocks let those blocks
+  be freed into the new content when the scope closed; they are now dropped with the old content. A
+  freed block that could not be listed (host allocation failure) is now recovered by the next image
+  instead of being left neither live nor free, and `save_compact` inside a scope no longer recomputes
+  the free directory, which made the scope's freed blocks reusable before the scope closed.
+- Fixed: `try_save_verified`, `try_save_verified_into` and `try_save_delta_into` on a buffer whose free
+  state had to be recomputed with no room left for its directory called the fatal handler in builds
+  without exceptions; they now return `capacity_exceeded`.
+- `demo/gameserver`: after a migration the gateway drops downlinks that arrive on the former owner's
+  link (sent before the move; counted in `gs_gateway_former_owner_downlinks_total`), and the new
+  owner's key deltas replace them. Results from that link still go through. The client core ends the
+  commands acknowledged on such deltas when a key delta on the live session carries their seq
+  (sequence rule 3; counted as `handled_on_key`): before, they waited until their timeout. The bot's
+  save check is tested (`gameserver_bot_save_check`, `tools/test_bot_save_check.sh`): a Redis the
+  check cannot reach fails the run, and `gs_bot --verify 0` no longer contacts Redis. `gs_bot --bounce
+  N` sends migrated players straight back to their source and reports downlink gaps after each move.
+  Three new required fault scenarios: `migrate-bounce`, `migrate-redis-refuses` (Redis refuses writes
+  while both nodes migrate players) and `migrate-lagging-link` (node 0's link to the gateway 50 ms
+  late, through `tools/delay_link.py`, so the gateway drops former owners' downlinks).
+- ARM64: the delta encoder compares 64-byte blocks with NEON (key deltas, and scans against a saved
+  copy), as it already did with SSE2 on x86-64.
 
 ## 2.0.0: first stable release
 

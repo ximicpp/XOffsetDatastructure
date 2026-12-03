@@ -28,6 +28,66 @@ for (...) {
 The receiver's link decides the check (`XReceiver`, USER_GUIDE section 8); `rx.reload<XCheck::full>(in,
 wire)` asks for the full check on any link.
 
+## Writing a compact wire into a packet (experimental)
+
+A sender with a writable packet slot can write the compact wire after its transport header.
+`save_compact_into(std::span<char>)` and `try_save_compact_into(std::span<char>)` (USER_GUIDE
+section 9) return the exact wire length, the XBuffer header included. A wire longer than the span
+leaves every byte of the span as it was and returns the length it needs, so check that it fits
+before publishing the slot:
+
+```cpp
+auto payload = std::span<char>(packet).subspan(transport_header_bytes);
+auto n = player.try_save_compact_into(payload);
+if (n && *n <= payload.size())
+    send_packet(packet.data(), transport_header_bytes + *n);
+```
+
+An empty span asks for the length. A retry writes the source as it is then. Tight and default
+slack and the composing assignments (`xassign`, USER_GUIDE section 9) are supported: the bytes are
+those `save_compact_into(std::string&, ...)` writes after the same assignments. Bytes of the span
+after the wire stay as they were. The span must not meet the draft, an assignment descriptor or a
+source the assignments read (the source object or a block read through it); a span that does is
+refused with `XErrc::invalid_state` and left as it was, also when it is short.
+
+## Appending to a transport queue (experimental)
+
+`save_compact_at(queue, offset, ...)` and `try_save_compact_at` write the compact wire at a byte
+offset of a string, after the bytes already there, and return the wire's length; the string then
+ends with the wire. An offset equal to the string's size appends. A typed buffer knows its root
+type; an untyped one takes `save_compact_at<Msg>`.
+
+```cpp
+const auto start = queue.size();
+queue.append(5, '\0');  // four little-endian length bytes and a message type
+const auto body = queue.size();
+auto n = battle.try_save_compact_at(queue, body, XCompactOptions{.slack_div = 0},
+    xassign(battle.plain_root().attacker, player.plain_root().army));
+if (!n) {
+    queue.resize(start);  // drop this header and keep the queued messages
+    return n.error();
+}
+const auto length = static_cast<std::uint32_t>(*n);
+for (unsigned i = 0; i != 4; ++i)
+    queue[start + i] = static_cast<char>(length >> (8 * i));
+queue[start + 4] = battle_message_type;
+```
+
+The draft and every source are read before the string grows, so the wire holds them as they were
+when the call began; what an allocation callback changes while the string grows belongs to a later
+message. An offset past the end, or a string object or character allocation that meets the draft,
+an assignment descriptor or a source, leaves the whole string as it was (`invalid_argument`,
+`invalid_state`). Any other failure cuts the string to `offset`, so no partial wire follows the kept
+bytes. A queue with room for the wire takes it without an allocation; when it must grow, it keeps
+an eighth of the wire as headroom, so the next wire of about this size fits. A transport header may
+have any length. On receive, `view` needs the wire on an 8-byte boundary (USER_GUIDE section 8); a
+verified load takes an unaligned byte range.
+
+The composing `save_compact_into(std::string&, options, xassign(...)...)` has the same
+precondition on its output. Builds with `XBUFFER_SAVE_SELF_CHECK` (part of `XBUFFER_HARDENED`)
+check all of it and read the inputs before the string grows, as the offset form always does; other
+builds check the output against the draft only.
+
 ## Receiving directly into a reused slot (low-level interface)
 
 A reload needs one contiguous wire first, and the library then copies the payload into the buffer. A
@@ -140,6 +200,17 @@ Failure:
   failed reload); afterwards `clone_into`, a reload or `reset()` can be called again.
 - A failed `clone()` only throws; the source is unchanged.
 - `try_clone()` and `try_clone_into(dst)` return the same failures as `XResult` / `XStatus`.
+
+Inside a pin scope (`edit`, `read`, `build`) of a build with pin quarantine (`XBUFFER_HARDENED=1`),
+`clone` and `clone_into` refuse with `borrowed`. `try_checkpoint()` and `try_checkpoint_into(dst)`
+(experimental, USER_GUIDE section 9) copy there: the copy is the source as the scope will leave it,
+the blocks the scope freed so far free in the copy's directory (the copy can reuse them at once),
+while the source keeps them untouched until its outermost scope closes. A later edit of the source
+leaves the copy as it was. They return every failure, without exceptions too. In other builds they
+copy as `try_clone()` and `try_clone_into(dst)`. The same holds for a reused output of
+`save_verified_into` with `{.scoped_checkpoint = true}`: when its capacity holds the image and the
+free directory needs neither to move nor to grow, the dense image is written into it directly, with
+no temporary copy.
 
 ## Memory
 

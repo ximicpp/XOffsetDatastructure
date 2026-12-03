@@ -120,7 +120,7 @@ public:
             }
         }
         const auto n = [&](Outcome o) { return ull(outcomes_[std::size_t(o)]); };
-        std::printf("gs_client: %u commands: applied %llu, accepted %llu, duplicate %llu, ran before the resume %llu, "
+        std::printf("gs_client: %u commands: applied %llu, accepted %llu, duplicate %llu, ran (settled by last_seq) %llu, "
                     "refused %llu, timed out %llu; resent with the same seq %llu, with a new seq %llu; retry_later %llu\n",
                     o_.commands, n(Outcome::applied), n(Outcome::accepted), n(Outcome::duplicate), n(Outcome::handled),
                     n(Outcome::refused), n(Outcome::timed_out), ull(counters_.resent_same_seq), ull(counters_.resends),

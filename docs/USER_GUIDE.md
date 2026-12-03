@@ -586,8 +586,9 @@ touch log.
   empty. An exception that leaves `f` is recorded by `edit()` like any failure inside the scope
   (section 3.5), so catch it
   there or, better, save after the scope returns; a delta stream simply continues with the next
-  call. `save_compact` writes a new layout and works inside a scope. Default builds are not
-  affected.
+  call. `save_compact` writes a new layout and works inside a scope. A save, delta or copy that is
+  needed inside the scope can be asked for as a scoped checkpoint (experimental, section 9). Default
+  builds are not affected.
 
 Several threads reading one buffer at the same time is not supported in 2.0.0.
 
@@ -1088,11 +1089,36 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | JSON diagnostics | `xbuffer_dump.hpp` | below |
 | Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
+| Compact wires into caller storage | `save_compact_into(std::span<char>, options, xassign(...)...)`, `save_compact_at(out, offset, options, xassign(...)...)` and their `try_` forms | below, [BUFFER_REUSE.md](BUFFER_REUSE.md) |
+| Scoped checkpoints (builds with pin quarantine) | `XSaveOptions::scoped_checkpoint`, `XDeltaOptions::scoped_checkpoint`, `try_checkpoint()`, `try_checkpoint_into(dst)` | below, [DELTA_SYNC.md](DELTA_SYNC.md), [BUFFER_REUSE.md](BUFFER_REUSE.md) |
+| Shared-delta receive on a worker | `xsync::XSyncStreamState`, `xsync::XSyncScratch`, `XReceiver::apply_sync(msg, state, target, scratch)`, `try_reserve_operations` (also on an `XSyncCursor`), `XSyncStreamState::unbind()` | [SHARED_DELTA.md](SHARED_DELTA.md) section 1 |
+| Viewport publisher additions | `xsync::XSyncSparse` with `erase(id)`, `xsync::XSyncTrackedDirtyTable` (`published_changes`), `xsync::XSyncConn<>`, the slot-aware `release(pub, cold, i, slot)`, a publication's retry and `abandon_publication(pub)`, `XSyncPublisher::interrupted()` | [SHARED_DELTA.md](SHARED_DELTA.md) |
+| Id index: 64-bit ids to pool positions, in the buffer | `XIdIndex` (`xbuffer_id_index.hpp`, part of `xbuffer.hpp`) | below |
+| Shared memory publication: one writer process, readers on the same machine | `XShmPublisher`, `XShmReader` (`xbuffer_shm_publish.hpp`, Linux and Apple systems) | below |
 
 **Viewport publisher.** The server encodes each changed entity once per tick and every connection
 that sees it gets the same bytes; receiving them (`XReceiver::apply_sync`, section 4.3) is stable.
 Usage and the target interface: [SHARED_DELTA.md](SHARED_DELTA.md); a complete loop:
 `examples/shared_delta.cpp`.
+
+**Viewport publisher additions.** Image tables take any 32-bit entity ID with `XSyncSparse`
+(`erase(id)` reclaims a despawned entity's storage, under the precondition stated on the page);
+`XSyncConn<>` serves root-only and fixed-table subscriptions; `XSyncTrackedDirtyTable` lists the
+entities that produced a change body this tick for an interest manager. A dirty table's publication
+that throws is retried, or given up with `abandon_publication(pub)`: the entities not yet sent go
+out with the table's next publish, and an entity whose source keeps failing holds back no other.
+`XSyncPublisher::interrupted()` says whether a publish that threw left such a publication; when it
+did not (the copy of the range threw), the range is passed again. Keep a range until `publish`
+returns: a retry that threw may not have taken it.
+
+**Shared-delta receive on a worker.** A receiver that applies many streams keeps one
+`XSyncStreamState` per replica and one `XSyncScratch` per worker, and passes both to the
+four-argument `apply_sync`; `try_reserve_operations(n)` prepares the full check for messages of up
+to `n` operations before the first one arrives. The three-argument form with `XSyncCursor` stays
+the stable one and takes its target at any address. With `XBUFFER_SYNC_CHECKS` (on without `NDEBUG`)
+the four-argument form refuses a state used with a target other than the one its stream was applied
+to (a state copied or moved with its target needs nothing; `unbind()` covers a target moved on its
+own): [SHARED_DELTA.md](SHARED_DELTA.md), "Receiving many streams on a worker".
 
 **Stored data of older generations.** Add-only versions of one family need no conversion (K10).
 Data saved by an older generation converts once on load through a lineage, and the freeze tool
@@ -1144,7 +1170,11 @@ so a reserved-bytes limit of exactly n x `cap_bytes` keeps only n - 1 mappings.
 **Sender options.** `XSaveOptions{.emission = XWireEmission::zero_runs}` (also for
 `save_verified_into`) skips all-zero runs of at least 64 bytes (container slack, holes, zero
 fields); the receiver fills zeros at the original offsets and the loaded payload is byte-identical
-to a dense wire. It costs one extra scan when sending, falls back to dense under 4 KiB or when the
+to a dense wire. The output string has the stored size, not the image's: a new string starts from
+a sampled reservation, the encoder measures the whole image and reserves once more at the measured
+size if the sample was short, and a reused string that holds the wire keeps its capacity. If the
+reservation fails, the previous content of the output is left as it was. It costs one extra scan
+when sending, falls back to dense under 4 KiB or when the
 saving is less than max(256 B, 1/16 of the payload), and never compacts a churned buffer: after
 churn, send plus trusted receive took 1.0–9.5 times zpp::bits's time where the default took
 0.32–0.60, and its wire was up to 8 times the default's
@@ -1167,8 +1197,177 @@ object (any depth, scalars allowed), not an element inside a container; targets 
 source has the same type as its target and may live in any buffer, or be another part of the draft
 (all sources are read with their values from before the call); a source containing containers must
 be a valid object in some buffer, which the sender does not validate. Implicit padding bytes of a
-target are written as 0. Breaking a rule or exceeding the wire limit throws `XException` and leaves
-`out` empty.
+target are written as 0. An assignment needs both a source and a target. Breaking a rule or
+exceeding the wire limit throws `XException` (`invalid_argument` for a rule) and leaves `out` empty.
+The string object and its characters must not meet the draft, an assignment descriptor or a source;
+builds with `XBUFFER_SAVE_SELF_CHECK` (part of `XBUFFER_HARDENED`) refuse such an output with
+`invalid_state` and leave it as it was, other builds check it against the draft only.
+
+**Compact wires into caller storage.** `save_compact_into(std::span<char>, options, assignments...)`
+writes the compact wire into a caller's packet slot and returns its length: a wire longer than the
+span leaves the span as it was and returns the length it needs (an empty span asks for it).
+`save_compact_at(out, offset, options, assignments...)` writes it at `offset` of a string, after the
+bytes already there (`offset == out.size()` appends), reads its inputs before the string grows,
+and returns its length. Both write the bytes the string form writes after the same assignments,
+under the same rules; an output that meets the draft, an assignment descriptor or a source is
+refused (`invalid_state`) and left as it was, and a failed offset form keeps the bytes before
+`offset` and leaves no partial wire after it. The `try_` forms return the error in every build. An
+untyped buffer names the root (`save_compact_at<Msg>`). Usage: [BUFFER_REUSE.md](BUFFER_REUSE.md).
+
+**Scoped checkpoints.** With `XBUFFER_HARDENED=1` or `XBUFFER_PIN_QUARANTINE=1` the save, delta and
+clone calls refuse inside a pin scope (section 3.6). A checkpoint is allowed there: pass
+`{.scoped_checkpoint = true}` in `XSaveOptions` to `save_verified`, `save_verified_into` or their
+`try_` forms, or in `XDeltaOptions` to `save_delta` / `save_delta_into` (both overloads), or call
+`try_checkpoint()` / `try_checkpoint_into(dst)` for an independent buffer. The output is the buffer
+as the scope will leave it: the blocks the scope freed so far are free in it (exactly as they will
+be after the scope closes), while the buffer itself keeps them untouched until then, and the edit
+goes on. A dense or otherwise unchanged image whose free directory needs neither to move nor to grow
+is written straight into a reused output that holds it; anything else (a new or larger directory, a
+sparse or compact emission, an output too small) is saved from a temporary copy of the buffer, and a
+delta encodes from such a copy whenever blocks are held (its cost: [DELTA_SYNC.md](DELTA_SYNC.md)
+section 5). The
+buffer is not changed by any of them. Every failure is returned by the `try_` forms, without
+exceptions too: no room for the free directory the image needs (`capacity_exceeded`, as the same
+save after the scope would report), the copy's storage or an owner record the save registers
+(`out_of_storage`). In builds without pin
+quarantine the option changes nothing and `try_checkpoint` / `try_checkpoint_into` copy as
+`try_clone` / `try_clone_into`. `save_compact` needs no option: it walks the live objects.
+
+**Id index.** `XIdIndex` maps 64-bit ids (an exchange's order numbers) to positions in a pool
+the record keeps (an `XVector` of orders, or positions the program packs itself, such as
+`book << 24 | slot`). It lives in the buffer next to the pool, so a replica, a late joiner and a
+clone have it as they arrive, with no rebuild:
+
+```cpp
+struct Order { std::uint64_t id; std::int64_t price; std::uint32_t qty; std::uint32_t flags; };
+struct Book  { XVector<Order> pool; XIdIndex index; };
+XBUFFER_RECORD(Order, id, price, qty, flags)
+XBUFFER_RECORD(Book, pool, index)
+
+buf.edit([&](Book& b) {
+    // The id stored at a position; any position must be safe (see below).
+    auto key_of = [&](std::uint32_t pos) { return pos < b.pool.size() ? b.pool[pos].id : XIdIndex::no_id; };
+    b.index.reserve(300'000, key_of);                // before the open: no growth during the day
+    b.index.insert(id, pos, key_of);                 // the id must be absent
+    std::uint32_t at = b.index.find(id, key_of);     // XIdIndex::npos when absent
+    std::uint32_t was = b.index.erase(id, key_of);   // its position, or npos
+});
+```
+
+Several books can share one index, with positions the program packs (`book << 24 | slot`). A
+lookup that knows its book filters the others out: find's `key_of` returns `XIdIndex::no_id` (an
+id the index never holds) for another book's position, and erase searches through `holds(pos, id)`.
+Erase's own `key_of` still reads every book, since the entries it moves back can be any book's:
+
+```cpp
+struct Shelf { XVector<Order> pool; /* the book's levels */ };
+struct Market { XVector<Shelf> books; XIdIndex index; };
+
+buf.edit([&](Market& m) {
+    auto key_of = [&](std::uint32_t r) {                 // any book (erase moves entries of all)
+        return m.books[r >> 24].pool[r & 0xffffff].id;   // checks of r left out: see below
+    };
+    auto key_in = [&](std::uint32_t book) {              // one book: one comparison for the others
+        return [&, book](std::uint32_t r) { return (r >> 24) == book ? key_of(r) : XIdIndex::no_id; };
+    };
+    std::uint32_t at = m.index.find(id, key_in(book));
+    std::uint32_t was = m.index.erase(id, key_of, [&](std::uint32_t r, std::uint64_t x) {
+        return (r >> 24) == book && key_of(r) == x;
+    });
+});
+```
+
+- **What it holds.** Positions only (4 bytes an entry): a probe compares the id through
+  `key_of(pos)`, which reads it from the pool record. Open addressing with linear probing and
+  backward-shift deletion (no tombstones): an insert writes one entry, an erase a run of them.
+  `size()` is the ids held, `capacity()` the table length.
+- **Size it before the busy hours.** `reserve(n, key_of)` makes the table at least
+  `bit_ceil(ceil(n / 0.6))` entries, so n ids stay at or below 0.6 load (283,000 ids take 2^19
+  entries, 2 MiB); the ids it holds are placed again (`key_of` is not called on an empty index).
+  Past 7/8 load an `insert` doubles the table and places every id again, a stall of milliseconds
+  for a large table; `try_insert` never grows and returns false instead.
+- **`key_of` takes any position.** The index trusts nothing of its bytes: the table length comes
+  from the vector (a length that is not a power of two uses the largest power of two below it, and
+  a table of fewer than 2 entries holds nothing), a probe takes at most that many steps, and the
+  counter is never used as an index. So any received bytes are safe to use, but an entry may name
+  any position, and `key_of` must answer for it (`pos < b.pool.size() ? ... : XIdIndex::no_id`; a
+  program whose content is its own may leave the checks out). Content from a link that is not
+  trusted is rebuilt locally: `rebuild(pool_size, key_of, live)` places every position for which
+  `live(pos)` holds.
+- **`no_id`.** The id `~0ull` (`XIdIndex::no_id`) cannot be an id of yours (an order number): the
+  index never holds it, `find` of it returns `npos`, and `insert` asserts (in debug builds) that the
+  id is not it. That makes it the filter's answer for a position that cannot hold the id. Only
+  `find`'s `key_of` and erase's `holds` may filter; erase's `key_of` must not, since it places the
+  entries that move back by their ids (a filtered one corrupts the table).
+- **Deltas.** The index touches what it writes (one entry and the counter for an insert, the run
+  that moved for an erase, the whole table for a growth), so `touched_only` deltas
+  ([DELTA_SYNC.md](DELTA_SYNC.md)) carry it without touches of yours; the pool records you change
+  are yours to touch as always. Compact saves keep the whole table (its length is the table size).
+- **The hash is part of the wire.** The home entry of an id is the top bits of
+  `id * 0x9e3779b97f4a7c15`; both ends must use the same function or every lookup misses. The
+  wire signature names it (`xidindex[h:fib64]`), so a record of the same layout is another type,
+  and a later hash function will be another type (`XIdIndex2`), which the handshake refuses.
+- **Not included.** Ids other than 64-bit integers, stored keys or values, and access from more
+  than one thread (the buffer's rule, section 3.6). Use it from `edit()` or `plain_root()`: a
+  field proxy (section 3.5) reaches its fields, not its operations.
+
+**Shared memory publication.** `xbuffer_shm_publish.hpp` (not part of `xbuffer.hpp`) lets one
+writer process publish a buffer's state to reader processes on the same machine, such as the
+strategy, risk and monitoring processes that read the order book a replica keeps. The writer saves
+the state's compact wire into one of K slots of a shared memory region and then points the
+region's `latest` at it. A reader reads the latest complete publication in place, with no copy,
+while it holds a lease on it, or copies it into a buffer of its own. Linux and Apple systems (POSIX
+shared memory): `XBUFFER_SHM_PUBLISH` is 1 there, and 0 elsewhere (Windows, Android), where the
+header declares nothing else.
+
+```cpp
+#include "xbuffer_shm_publish.hpp"
+
+// The writer, one per region: a replica, after the deltas of each period (10 ms or more).
+auto pub = XShmPublisher<Book>::create("book", XShmOptions{.slots = 3, .readers = 64,
+                                                           .slot_capacity = 32u << 20});
+XResult<XShmPublication> p = pub->publish(buf);  // p->published is false when skipped
+pub->reap();                                     // on a timer (100 ms): readers that died
+
+// A reader, in another process.
+auto rd = XShmReader<Book>::open("book");        // refused if Book's type or schema differs
+rd->read([&](const XView<Book>& v) { use(v->pool.size()); });  // in place, under a lease
+rd->copy_into(mine);                             // the latest into an XBuffer<Book> of its own
+```
+
+- **The writer never waits.** A publication takes a slot that is not the latest and whose
+  generation no reader leases. When readers lease every other slot, it is skipped
+  (`published` false, counted by `skipped()`) and the next one tries again. With K slots, K - 1
+  leases on older publications held at once make a skip, so a lease read should read what it
+  needs and return; a reader that keeps a state for long copies it.
+- **What each side costs.** A publication is one compact save of the whole state into the slot
+  (`save_compact_into`), so it suits periods of 10 ms or more: bench/shm/README.md has the numbers
+  for a 17 MB order book. A lease read checks the wire's framing (`XCheck::admit`, no walk of the
+  object graph) and reads the bytes where they are; a copy read copies the whole wire, and copies
+  again when the writer took the slot meanwhile (the slot's generation changed).
+- **Checks.** Opening compares the region's magic, layout version, root type id and schema hash
+  with T's, as the handshake does: a reader, or a writer that takes over, of another type or
+  another schema of the same root is refused. Reads check the framing only, for the processes of
+  one machine that trust the writer; the bytes a slot holds are clamped to its capacity.
+- **Failures.** A writer that dies in the middle of a write leaves that slot's generation odd and
+  `latest` on the previous complete publication, which readers go on reading. A new writer takes
+  the region over with `XShmPublisher<T>::open(name)` once the old writer's process is gone
+  (refused while it runs) and goes on from the publication count in the region; the state it
+  publishes is its own (a replica's, or the latest publication copied with `copy_into`). A reader
+  that dies holding a lease is cleared by `reap()`, which the writer also calls when it finds no
+  slot; the next reader that opens reuses a dead reader's entry. A process is dead when
+  `kill(pid, 0)` says so: a pid that another process takes within the check period counts as
+  alive until that process exits. Only an entry's owner writes its lease, so a dead reader's
+  lease keeps its slot until the entry is freed or taken.
+- **One thread, one process, one PID namespace.** An `XShmReader` is used by one thread at a time,
+  and only in the process that opened it: a child forked with it would write the parent's lease.
+  The writer and its readers run in one PID namespace (one container), since a reader's life is
+  judged by its pid.
+- **Limits.** One writer per region; the slot capacity is fixed at `create` (a larger state is
+  `capacity_exceeded`); a name is at most 30 characters on macOS; the region stays until
+  `XShmPublisher<T>::remove(name)` (`shm_unlink`), and `create` refuses a name that exists.
+  Each slot holds the whole state: a slot that takes only the deltas since its last publication
+  is not done yet.
 
 ## 10. Performance numbers
 

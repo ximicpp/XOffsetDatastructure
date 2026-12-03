@@ -235,7 +235,9 @@
 //                            its old bytes. Inside any pin scope the image,
 //                            delta and clone entries refuse with borrowed
 //                            (XBufferCore::refuse_pinned_emit); save_compact
-//                            is allowed.
+//                            and the scoped checkpoints (try_checkpoint,
+//                            XSaveOptions / XDeltaOptions::scoped_checkpoint)
+//                            are allowed.
 //   XBUFFER_SAVE_SELF_CHECK  save_verified(_into) re-checks the arena header
 //                            and that the output does not overlap the source.
 //   XBUFFER_SCRUB_RESET      reset() zeroes the payload it discards. Off: the
@@ -297,7 +299,9 @@
 
 // ---- Debug checks -------------------------------------------------------------
 // On by default in builds without NDEBUG.
-//   XBUFFER_SYNC_CHECKS           the shared publisher's internal consistency checks.
+//   XBUFFER_SYNC_CHECKS           the shared publisher's internal consistency checks,
+//                                 and on the receiver a stream state used with
+//                                 another target or a scratch used by two applies.
 //   XBUFFER_MOVE_OWNERSHIP_CHECKS a move assignment that steals a container's
 //                                 tree first excludes that either head lies
 //                                 inside the other's tree; release builds rely

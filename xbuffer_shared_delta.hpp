@@ -20,9 +20,11 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <new>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -572,6 +574,15 @@ namespace xbuffer::xsync {
                 }(std::make_index_sequence<N>{});
                 return m;
             }();
+            static constexpr std::uint64_t plain_bool_mask = [] {
+                std::uint64_t mask = 0;
+                if constexpr (Info<T>::bool_count != 0) {
+                    [&]<std::size_t... K>(std::index_sequence<K...>) {
+                        ((mask |= kind<K> == kMemberPlain && bools<K>.size() != 0 ? std::uint64_t(1) << K : 0), ...);
+                    }(std::make_index_sequence<N>{});
+                }
+                return mask;
+            }();
             static constexpr std::uint64_t all = low_bits<N>;
             static constexpr std::uint64_t container_mask = all & ~plain_mask;
             static constexpr std::size_t container_member_count = std::size_t(std::popcount(container_mask));
@@ -688,12 +699,6 @@ namespace xbuffer::xsync {
                 }
             }
 
-            // f.template operator()<K>() for member k (k < N).
-            template <class F> XBUFFER_DETAIL_INLINE static void member(unsigned k, F&& f) {
-                [&]<std::size_t... K>(std::index_sequence<K...>) XBUFFER_DETAIL_LAMBDA_INLINE {
-                    (void)((k == K ? (f.template operator()<K>(), true) : false) || ...);
-                }(std::make_index_sequence<N>{});
-            }
             // f.template operator()<K>() for container member k (bit k in container_mask).
             template <class F> XBUFFER_DETAIL_INLINE static void container_member(unsigned k, F&& f) {
                 [&]<std::size_t... K>(std::index_sequence<K...>) XBUFFER_DETAIL_LAMBDA_INLINE {
@@ -760,16 +765,7 @@ namespace xbuffer::xsync {
                 // reservation while keeping reservation headroom tiny (<= 256 B).
                 n += M::plain_max_bytes;
             } else {
-                n += plain_size_room<1>(mask) + plain_size_room<2>(mask)
-                   + plain_size_room<4>(mask) + plain_size_room<8>(mask);
-                if constexpr (M::plain_other_mask != 0) {
-                    if (mask & M::plain_other_mask) {
-                        [&]<std::size_t... K>(std::index_sequence<K...>) XBUFFER_DETAIL_LAMBDA_INLINE {
-                            (((((M::plain_other_mask >> K) & 1u) && ((mask >> K) & 1u))
-                                  ? (void)(n += M::template size<K>) : (void)0), ...);
-                        }(std::make_index_sequence<M::N>{});
-                    }
-                }
+                n += plain_change_bytes(mask);
             }
             if constexpr (M::container_mask != 0) {
                 if (const std::uint64_t cm = mask & M::container_mask) {
@@ -895,14 +891,21 @@ namespace xbuffer::xsync {
             const std::uint64_t mask = sd_detail::load<typename M::Mask>(p);
             p += sizeof(typename M::Mask);
             if (mask & ~M::all) return nullptr;
-            bool ok = true;
-            [&]<std::size_t... K>(std::index_sequence<K...>) {
-                ((ok = ok && (M::template kind<K> != sd_detail::kMemberPlain || !(mask >> K & 1u) || check_plain<K>(p, end))), ...);
-            }(std::make_index_sequence<M::N>{});
-            if (!ok) return nullptr;
+            if (mask & M::plain_bool_mask) {
+                bool ok = true;
+                [&]<std::size_t... K>(std::index_sequence<K...>) {
+                    ((ok = ok && (M::template kind<K> != sd_detail::kMemberPlain || !(mask >> K & 1u) || check_plain<K>(p, end))), ...);
+                }(std::make_index_sequence<M::N>{});
+                if (!ok) return nullptr;
+            } else {
+                // All named plain fields can be checked as one packed span.
+                const std::size_t bytes = plain_change_bytes(mask);
+                if (std::size_t(end - p) < bytes) return nullptr;
+                p += bytes;
+            }
             if constexpr (M::container_mask != 0) {
                 for (std::uint64_t m = mask & M::container_mask; m && p; m &= m - 1)
-                    M::member(unsigned(std::countr_zero(m)), [&]<std::size_t K>() { p = check_member<K>(p, end); });
+                    M::container_member(unsigned(std::countr_zero(m)), [&]<std::size_t K>() { p = check_member<K>(p, end); });
             }
             return p;
         }
@@ -1001,6 +1004,33 @@ namespace xbuffer::xsync {
                 const std::uint64_t m = mask & sm;
                 return m ? std::size_t(fast_popcount32(std::uint32_t(m)) + fast_popcount32(std::uint32_t(m >> 32))) * S : 0;
             }
+        }
+        XBUFFER_DETAIL_INLINE static std::size_t plain_change_bytes(std::uint64_t mask) noexcept {
+            using M = members;
+            constexpr auto four_byte = M::template plain_size_mask<4>;
+            constexpr auto eight_byte = M::template plain_size_mask<8>;
+            // Several 4- and 8-byte fields need two independent selected-field counts.
+            if constexpr (M::N <= 6 && M::plain_bool_mask == 0 && (four_byte | eight_byte) == M::all &&
+                          std::popcount(four_byte) >= 2 && std::popcount(eight_byte) >= 2) {
+                static constexpr auto layout = [] {
+                    std::array<std::uint8_t, std::size_t(1) << M::N> table{};
+                    for (std::size_t i = 1; i != table.size(); ++i) {
+                        table[i] = static_cast<std::uint8_t>(table[i & (i - 1)] + M::sizes[std::countr_zero(i)]);
+                    }
+                    return table;
+                }();
+                return layout[mask & M::all];
+            }
+            std::size_t bytes = plain_size_room<1>(mask) + plain_size_room<2>(mask)
+                              + plain_size_room<4>(mask) + plain_size_room<8>(mask);
+            if constexpr (M::plain_other_mask != 0) {
+                if (mask & M::plain_other_mask) {
+                    [&]<std::size_t... K>(std::index_sequence<K...>) XBUFFER_DETAIL_LAMBDA_INLINE {
+                        (((M::plain_other_mask >> K & 1u) && (mask >> K & 1u) ? (void)(bytes += M::template size<K>) : (void)0), ...);
+                    }(std::make_index_sequence<M::N>{});
+                }
+            }
+            return bytes;
         }
         template <std::size_t Lo, std::size_t Len>
         XBUFFER_DETAIL_INLINE static void put_plain_chunk(char*& d, const char* s, std::uint64_t mask) noexcept {
@@ -1300,9 +1330,12 @@ namespace xbuffer::xsync {
         XBUFFER_DETAIL_INLINE char* need(std::size_t n) {
             if (std::size_t(end_ - q_) < n) [[unlikely]] {
                 char* const old = out_->data();
-                const Span sp = grow(*out_, std::size_t(q_ - old), n);
-                if (sec_) sec_ = sp.base + (sec_ - old);
-                q_ = sp.base + (q_ - old);
+                const auto used = std::size_t(q_ - old);
+                // Sections follow the header, so offset zero represents no section.
+                const auto section = sec_ ? std::size_t(sec_ - old) : 0;
+                const Span sp = grow(*out_, used, n);
+                sec_ = section ? sp.base + section : nullptr;
+                q_ = sp.base + used;
                 end_ = sp.end;
             }
             return q_;
@@ -1326,6 +1359,12 @@ namespace xbuffer::xsync {
     class XSyncCursor;
     namespace sd_detail {
         struct SyncAccess;
+        inline constexpr std::size_t kLocalOps = 16;
+        inline constexpr std::size_t kFilterOps = 64;
+        // Called above the short filter limit, with a representable doubled count.
+        inline constexpr std::size_t seen_capacity(std::size_t operations) noexcept {
+            return std::bit_ceil(2 * operations);
+        }
         // One op of a message under the full check: where its body starts and
         // the handle its check found.
         struct SyncOp {
@@ -1336,20 +1375,85 @@ namespace xbuffer::xsync {
         };
     } // namespace sd_detail
 
-    /// Receiver side of one XS stream: the stream and version of the last
-    /// message applied, and the scratch the full check uses (kept, so applying
-    /// messages does not allocate once it has grown). One cursor per stream,
-    /// next to the records it keeps.
-    class XSyncCursor {
+    /// Position of one replica in its XS stream (experimental). Keep one per
+    /// target when several replicas take turns using the same XSyncScratch: a
+    /// state that holds a stream is used with the target its messages were
+    /// applied to (with XBUFFER_SYNC_CHECKS the four-argument apply_sync
+    /// refuses another target; an XSyncCursor is not bound). An
+    /// empty state (clear(), or a message that empties it), a copy, a moved
+    /// state and an unbind() state bind to the target of the next message
+    /// they apply, so a replica moved or swapped together with its state
+    /// needs no call.
+    class XSyncStreamState {
     public:
-        /// No key message applied yet, or the last message failed while it
-        /// was being applied: only a key message applies.
+        XSyncStreamState() = default;
+        /// A copy holds the same stream and is bound to no target yet: a
+        /// replica copied with its target applies its next message to either.
+        XSyncStreamState(const XSyncStreamState& other) noexcept
+            : stream_(other.stream_), version_(other.version_), keyed_(other.keyed_) {}
+        XSyncStreamState& operator=(const XSyncStreamState& other) noexcept {
+            stream_ = other.stream_;
+            version_ = other.version_;
+            keyed_ = other.keyed_;
+            target_ = nullptr;
+            return *this;
+        }
         bool empty() const noexcept { return !keyed_; }
         std::uint64_t stream() const noexcept { return stream_; }
         std::uint32_t version() const noexcept { return version_; }
-        /// Forget the state: only a key message applies next.
-        void clear() noexcept { stream_ = 0; version_ = 0; keyed_ = false; }
-        void release_scratch() noexcept {
+        /// Forget the stream. A key message is required to resume.
+        void clear() noexcept { stream_ = 0; version_ = 0; keyed_ = false; target_ = nullptr; }
+        /// Keep the stream and let the next message bind the state to its
+        /// target: call it after the target moved without its state. Without
+        /// XBUFFER_SYNC_CHECKS no apply reads the binding.
+        void unbind() noexcept { target_ = nullptr; }
+
+    private:
+        friend struct sd_detail::SyncAccess;
+        std::uint64_t stream_ = 0;
+        std::uint32_t version_ = 0;
+        bool keyed_ = false;
+        const void* target_ = nullptr;   // set and checked with XBUFFER_SYNC_CHECKS
+    };
+
+    /// Temporary storage for one full apply (experimental). Reuse it across streams and
+    /// record types after the preceding apply returns. Concurrent or nested
+    /// calls need separate scratch (with XBUFFER_SYNC_CHECKS a nested apply on
+    /// a scratch in use is refused). It holds no replica or stream position.
+    class XSyncScratch {
+    public:
+        XSyncScratch() = default;
+        /// A copy (of a cursor, say, made inside a target's callback) is not
+        /// in use, whatever the original is doing.
+        XSyncScratch(const XSyncScratch& other) : stamp_(other.stamp_), ops_(other.ops_), seen_(other.seen_) {}
+        XSyncScratch& operator=(const XSyncScratch& other) {
+            if (this != &other) { ops_ = other.ops_; seen_ = other.seen_; stamp_ = other.stamp_; }
+            return *this;
+        }
+        XSyncScratch(XSyncScratch&& other) noexcept
+            : stamp_(other.stamp_), ops_(std::move(other.ops_)), seen_(std::move(other.seen_)) {}
+        XSyncScratch& operator=(XSyncScratch&& other) noexcept {
+            if (this != &other) { ops_ = std::move(other.ops_); seen_ = std::move(other.seen_); stamp_ = other.stamp_; }
+            return *this;
+        }
+
+        /// Prepare full-check storage for up to max_ops non-root operations per
+        /// message. Smaller reservations keep the existing storage. Larger
+        /// messages still grow it on demand. The target manages its own memory.
+        [[nodiscard]] XStatus try_reserve_operations(std::size_t max_ops) {
+            return ::xbuffer::detail::try_v([&]() -> ::xbuffer::detail::vstatus {
+                if (max_ops > ops_.max_size() || max_ops > std::bit_floor(seen_.max_size()) / 2)
+                    XBUFFER_VFAIL_STD(std::length_error, XErrc::length_error, "xsync: too many operations to reserve");
+                if (max_ops > sd_detail::kLocalOps && ops_.size() < max_ops) ops_.resize(max_ops);
+                if (max_ops > sd_detail::kFilterOps) {
+                    const auto cells = sd_detail::seen_capacity(max_ops);
+                    if (seen_.size() < cells) seen_.resize(cells);
+                }
+                return ::xbuffer::detail::vok();
+            });
+        }
+
+        void release() noexcept {
             std::vector<sd_detail::SyncOp>().swap(ops_);
             std::vector<std::uint64_t>().swap(seen_);
             stamp_ = 0;
@@ -1357,12 +1461,35 @@ namespace xbuffer::xsync {
 
     private:
         friend struct sd_detail::SyncAccess;
-        std::uint64_t stream_ = 0;
-        std::uint32_t version_ = 0;
-        bool keyed_ = false;
-        std::uint32_t stamp_ = 0;               // this message's mark in seen_
+        std::uint32_t stamp_ = 0;
+        bool in_use_ = false;                  // set and checked with XBUFFER_SYNC_CHECKS
         std::vector<sd_detail::SyncOp> ops_;
-        std::vector<std::uint64_t> seen_;      // (stamp << 38) | (table << 32 | id)
+        std::vector<std::uint64_t> seen_;      // (stamp << 38) | (table << 32) | id
+    };
+
+    /// Receiver side of one XS stream: the stream and version of the last
+    /// message applied, and the scratch the full check uses (kept, so applying
+    /// messages does not allocate once it has grown). One cursor per stream,
+    /// next to the records it keeps. A cursor is not bound to a target: the
+    /// target passed with it may be at another address for each message (a
+    /// replica moved by a growing std::vector, an adapter made per message).
+    class XSyncCursor {
+    public:
+        /// No key message applied yet, or the last message failed while it
+        /// was being applied: only a key message applies.
+        bool empty() const noexcept { return state_.empty(); }
+        std::uint64_t stream() const noexcept { return state_.stream(); }
+        std::uint32_t version() const noexcept { return state_.version(); }
+        /// Forget the state: only a key message applies next.
+        void clear() noexcept { state_.clear(); }
+        /// Experimental: XSyncScratch::try_reserve_operations on this cursor's scratch.
+        [[nodiscard]] XStatus try_reserve_operations(std::size_t max_ops) { return scratch_.try_reserve_operations(max_ops); }
+        void release_scratch() noexcept { scratch_.release(); }
+
+    private:
+        friend struct sd_detail::SyncAccess;
+        XSyncStreamState state_;
+        XSyncScratch scratch_;
     };
 
     /// Whether msg is a key message: an XS 2.0 head with the KEY flag. A
@@ -1433,7 +1560,14 @@ namespace xbuffer::xsync {
         /// (then added is true): one lookup either way.
         template <class Grow>
         XBUFFER_DETAIL_INLINE std::int64_t take(std::uint32_t id, Grow&& grow, bool& added) {
-            if (2 * (count_ + 1) > cells_.size()) [[unlikely]] rehash();
+            if (count_ >= cells_.size() / 2) [[unlikely]] {
+                const std::int64_t held = find(id);
+                if (held >= 0) {
+                    added = false;
+                    return held;
+                }
+                rehash(count_ + 1);
+            }
             Cell& c = cells_[probe(id)];
             if (c.slot >= 0) {
                 added = false;
@@ -1445,9 +1579,13 @@ namespace xbuffer::xsync {
                     std::pop_heap(free_.begin(), free_.begin() + std::ptrdiff_t(nfree_), std::greater<>{});
                 s = free_[--nfree_];
             } else {
-                s = used_;
-                grow(std::int64_t(s));   // may throw: then nothing is given out
-                ++used_;
+                // With no explicit holes, slots [0, count_) are held. A key
+                // reset leaves the caller's storage up to used_ available.
+                s = std::int32_t(count_);
+                if (count_ == used_) {
+                    grow(std::int64_t(s));   // may throw: then nothing is given out
+                    ++used_;
+                }
             }
             c = Cell{id, s};
             ++count_;
@@ -1458,8 +1596,8 @@ namespace xbuffer::xsync {
         /// Removes id, which holds slot (from find or enter); the slot becomes
         /// free. The caller clears or reuses its record as it likes.
         XBUFFER_DETAIL_INLINE void leave(std::uint32_t id, std::int64_t slot) {
-            erase(id);
             if (nfree_ == free_.size()) [[unlikely]] grow_free();
+            erase(id);
             free_[nfree_++] = std::int32_t(slot);
             if constexpr (Reuse == XSlotReuse::lowest)
                 std::push_heap(free_.begin(), free_.begin() + std::ptrdiff_t(nfree_), std::greater<>{});
@@ -1469,20 +1607,19 @@ namespace xbuffer::xsync {
         /// is free, size() is unchanged and grow is only called past it again.
         /// The caller clears the records of the slots that were held.
         void clear() {
-            for (Cell& c : cells_) c.slot = -1;
+            if (count_ != 0)
+                for (Cell& c : cells_) c.slot = -1;
+            // Room to free every slot given out, so no leave before the next
+            // growth allocates (as after reserve()).
             if (free_.size() < std::size_t(used_)) free_.resize(std::size_t(used_));
-            // The next enter takes slot 0 either way: lowest is a min-heap
-            // (ascending is one), last pops from the back.
-            nfree_ = std::size_t(used_);
-            for (std::int32_t s = 0; s < used_; ++s)
-                free_[std::size_t(s)] = Reuse == XSlotReuse::lowest ? s : used_ - 1 - s;
+            nfree_ = 0;
             count_ = 0;
         }
 
         /// Room for n ids held and n free slots without growing (a client
         /// that knows its view's size calls this before the first message).
         void reserve(std::size_t n) {
-            while (cells_.size() < 2 * n) rehash();
+            if (n > cells_.size() / 2) rehash(n);
             if (free_.size() < n) free_.resize(n);
         }
 
@@ -1507,7 +1644,7 @@ namespace xbuffer::xsync {
         std::vector<std::int32_t> free_;
         std::size_t nfree_ = 0;
         std::size_t count_ = 0;
-        std::int32_t used_ = 0;
+        std::uint32_t used_ = 0;  // high-water mark of the caller's record storage
         unsigned shift_ = 32;
 
         XBUFFER_DETAIL_INLINE std::size_t home(std::uint32_t id) const noexcept { return std::size_t((id * 0x9E3779B1u) >> shift_); }
@@ -1525,11 +1662,16 @@ namespace xbuffer::xsync {
             std::copy(free_.begin(), free_.end(), next.begin());
             free_.swap(next);
         }
-        XBUFFER_DETAIL_NOINLINE void rehash() {
-            std::vector<Cell> old(cells_.empty() ? 32 : cells_.size() * 2, Cell{0, -1});
+        XBUFFER_DETAIL_NOINLINE void rehash(std::size_t ids) {
+            // Cells use nonnegative int32 slots and a power-of-two table at
+            // most half full. Check both limits before doubling or rounding.
+            constexpr std::size_t max_slots = std::size_t(std::numeric_limits<std::int32_t>::max()) + 1;
+            if (ids > max_slots || ids > std::bit_floor(cells_.max_size()) / 2)
+                XBUFFER_THROW(std::length_error("xsync: too many slot ids"));
+            const std::size_t n = std::max<std::size_t>(32, std::bit_ceil(2 * ids));
+            std::vector<Cell> old(n, Cell{0, -1});
             old.swap(cells_);
-            shift_ = 32;
-            for (std::size_t n = cells_.size(); n > 1; n >>= 1) --shift_;
+            shift_ = 32 - unsigned(std::countr_zero(n));
             for (const Cell& c : old)
                 if (c.slot >= 0) cells_[probe(c.id)] = c;
         }
@@ -1613,6 +1755,27 @@ namespace xbuffer::xsync {
         struct SyncAccess {
             using vstatus = ::xbuffer::detail::vstatus;
 
+            static XSyncStreamState& state(XSyncCursor& cur) noexcept { return cur.state_; }
+            static XSyncScratch& scratch(XSyncCursor& cur) noexcept { return cur.scratch_; }
+
+#if XBUFFER_SYNC_CHECKS
+            // A state that holds a stream belongs to the target its messages
+            // were applied to.
+            static bool other_target(const XSyncStreamState& cur, const void* t) noexcept {
+                return cur.keyed_ && cur.target_ && cur.target_ != t;
+            }
+            // Marks a scratch in use for one full apply.
+            struct ScratchUse {
+                XSyncScratch& s;
+                explicit ScratchUse(XSyncScratch& scratch) noexcept : s(scratch) { s.in_use_ = true; }
+                ~ScratchUse() { s.in_use_ = false; }
+                ScratchUse(const ScratchUse&) = delete;
+                ScratchUse& operator=(const ScratchUse&) = delete;
+            };
+            static constexpr const char* kOtherTarget =
+                "shared delta: the stream state holds a stream of another target (after moving a target without its state, call unbind())";
+#endif
+
             XBUFFER_DETAIL_COLD static vstatus fail(XErrc code, const char* why) {
                 XBUFFER_VFAIL(XException, code, why);
             }
@@ -1629,7 +1792,7 @@ namespace xbuffer::xsync {
             // The head and the stream and version rules against cur, with
             // room for the root (root bytes): where the root starts, or
             // nullptr (head_error() says why).
-            XBUFFER_DETAIL_INLINE static const char* head(const char* p, const char* end, const XSyncCursor& cur, SyncHead& h,
+            XBUFFER_DETAIL_INLINE static const char* head(const char* p, const char* end, const XSyncStreamState& cur, SyncHead& h,
                                                         std::size_t root) noexcept {
                 if (std::size_t(end - p) < kSyncHead + root || p[0] != 'X' || p[1] != 'S' ||
                     static_cast<unsigned char>(p[2]) != kFormat) return nullptr;
@@ -1644,7 +1807,7 @@ namespace xbuffer::xsync {
                 } else if (!cur.keyed_ || h.version != std::uint32_t(cur.version_ + 1)) return nullptr;
                 return p;
             }
-            XBUFFER_DETAIL_COLD static vstatus head_error(const char* p, const char* end, const XSyncCursor& cur, std::size_t root) {
+            XBUFFER_DETAIL_COLD static vstatus head_error(const char* p, const char* end, const XSyncStreamState& cur, std::size_t root) {
                 const std::size_t n = std::size_t(end - p);
                 if ((n >= 1 && p[0] != 'X') || (n >= 2 && p[1] != 'S'))
                     return fail(XErrc::bad_magic, "shared delta: not an XS message");
@@ -1662,7 +1825,7 @@ namespace xbuffer::xsync {
                 return fail(XErrc::truncated, "shared delta: message ends inside its head or root record");
             }
 
-            static void done(XSyncCursor& cur, const SyncHead& h) noexcept {
+            static void done(XSyncStreamState& cur, const SyncHead& h) noexcept {
                 cur.stream_ = h.stream;
                 cur.version_ = h.version;
                 cur.keyed_ = true;
@@ -1678,9 +1841,15 @@ namespace xbuffer::xsync {
             // of a keyed table asks enter()), each op's id within the message.
             // Bodies are the sender's. A message rejected after its head may
             // be partly applied: the cursor is then empty (ask for a key).
-            template <class Target>
-            static vstatus admit(const char* const begin, const char* const end, XSyncCursor& cur, Target& t) {
+            // Bound: cur is an XSyncStreamState of the four-argument form,
+            // bound to its target with XBUFFER_SYNC_CHECKS (a cursor is not).
+            template <bool Bound, class Target>
+            static vstatus admit(const char* const begin, const char* const end, XSyncStreamState& cur, Target& t) {
                 check_target<Target>();
+#if XBUFFER_SYNC_CHECKS
+                if constexpr (Bound)
+                    if (other_target(cur, &t)) [[unlikely]] return fail(XErrc::invalid_argument, kOtherTarget);
+#endif
                 using R0 = sync_record_t<Target, 0>;
                 constexpr std::size_t root = XRecordBody<R0>::whole_body::fixed;
                 SyncHead h;
@@ -1749,6 +1918,9 @@ namespace xbuffer::xsync {
                     });
                     if (e) [[unlikely]] return fail_op(e);
                 }
+#if XBUFFER_SYNC_CHECKS
+                if constexpr (Bound) cur.target_ = &t;
+#endif
                 done(cur, h);
                 return ::xbuffer::detail::vok();
             }
@@ -1756,7 +1928,7 @@ namespace xbuffer::xsync {
             // Entries seen in this message. The first 64 ops: a 256-bit
             // filter on the stack, and an op whose bit is set is compared with
             // the ops before it. Past them: open addressing over (table, id)
-            // in the cursor, marked with the message's stamp (no clearing per
+            // in the scratch, marked with the message's stamp (no clearing per
             // message).
             struct Seen {
                 std::uint64_t filter[4] = {0, 0, 0, 0};
@@ -1777,25 +1949,36 @@ namespace xbuffer::xsync {
                 }
             }
             // The table for ops 0..n-1 (n >= 64) and their keys in it.
-            XBUFFER_DETAIL_NOINLINE static void seen_grow(XSyncCursor& cur, Seen& s, const SyncOp* ops, std::size_t n) {
+            // section_end: the ops this message can hold up to the end of the
+            // current section (its count, bounded by its bytes); bytes: the
+            // message's size.
+            XBUFFER_DETAIL_NOINLINE static void seen_grow(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n,
+                                                         std::size_t section_end, std::size_t bytes) {
                 if (s.size == 0) {
                     // This message's first use: a new stamp.
-                    if (++cur.stamp_ == (1u << 26)) {
-                        cur.stamp_ = 1;
-                        std::fill(cur.seen_.begin(), cur.seen_.end(), std::uint64_t(0));
+                    if (++scratch.stamp_ == (1u << 26)) {
+                        scratch.stamp_ = 1;
+                        std::fill(scratch.seen_.begin(), scratch.seen_.end(), std::uint64_t(0));
                     }
-                    s.mark = std::uint64_t(cur.stamp_) << 38;
+                    s.mark = std::uint64_t(scratch.stamp_) << 38;
                 }
-                std::size_t size = std::max<std::size_t>(cur.seen_.size(), 256);
+                // Room for the ops checked so far (at most half full). When
+                // the rest of the section fits in cells of at most twice the
+                // message's bytes, one allocation takes it all; otherwise the
+                // table grows with the ops checked, so a section that declares
+                // more ops than it holds does not size it.
+                std::size_t size = std::max<std::size_t>(scratch.seen_.size(), 256);
                 while (size < 2 * (n + 1)) size *= 2;
-                if (cur.seen_.size() < size) cur.seen_.assign(size, 0);
-                s.cells = cur.seen_.data();
-                s.size = cur.seen_.size();
+                if (const std::size_t whole = seen_capacity(section_end); whole > size && whole <= bytes / 4) size = whole;
+                if (scratch.seen_.size() < size) scratch.seen_.assign(size, 0);
+                s.cells = scratch.seen_.data();
+                s.size = scratch.seen_.size();
                 for (std::size_t k = 0; k < n; ++k) (void)seen_add(s, op_key(ops[k]));
             }
             // Whether entry key, op n's, is one of ops 0..n-1's; notes it.
-            XBUFFER_DETAIL_INLINE static bool seen_before(XSyncCursor& cur, Seen& s, const SyncOp* ops, std::size_t n, std::uint64_t key) {
-                if (n < 64) {
+            XBUFFER_DETAIL_INLINE static bool seen_before(XSyncScratch& scratch, Seen& s, const SyncOp* ops, std::size_t n,
+                                                           std::uint64_t key, std::size_t section_end, std::size_t bytes) {
+                if (n < kFilterOps) {
                     const unsigned bit = unsigned((key * 0x9E3779B97F4A7C15ull) >> 56);
                     const std::uint64_t m = std::uint64_t(1) << (bit & 63u);
                     if (s.filter[bit >> 6] & m) [[unlikely]] {
@@ -1805,30 +1988,36 @@ namespace xbuffer::xsync {
                     s.filter[bit >> 6] |= m;
                     return false;
                 }
-                if (s.size < 2 * (n + 1)) [[unlikely]] seen_grow(cur, s, ops, n);
+                if (s.size < 2 * (n + 1)) [[unlikely]] seen_grow(scratch, s, ops, n, section_end, bytes);
                 return !seen_add(s, key);
             }
 
-            // Applies one op checked by full(). h: find's result (a keyed
-            // enter asks enter() instead).
+            // Apply consecutive checked operations of one table and kind, even across section boundaries.
             template <unsigned K, class Target>
-            XBUFFER_DETAIL_INLINE static const char* apply_op(Target& t, const SyncOp& o) {
+            XBUFFER_DETAIL_INLINE static const char* apply_run(Target& t, const SyncOp*& first, const SyncOp* last,
+                                                              std::uint8_t code) {
                 using R = sync_record_t<Target, K>;
-                const unsigned kind = o.code & 3u;
-                std::int64_t h = o.handle;
+                const unsigned kind = code & 3u;
                 if (kind == XSyncKind::change) {
-                    XRecordBody<R>::apply_change(o.body, t.template record<K>(h));
+                    do {
+                        XRecordBody<R>::apply_change(first->body, t.template record<K>(first->handle));
+                        sync_applied<K>(t, first->id, first->handle);
+                    } while (++first != last && first->code == code);
                 } else if (kind == XSyncKind::enter) {
-                    if constexpr (Target::template keyed<K>) {
-                        h = t.template enter<K>(o.id);
-                        if (h < 0) [[unlikely]] return kRefused;
-                    }
-                    XRecordBody<R>::apply_whole(o.body, t.template record<K>(h));
-                } else {
-                    if constexpr (Target::template keyed<K>) t.template leave<K>(o.id, h);
-                    return nullptr;
-                }
-                sync_applied<K>(t, o.id, h);
+                    do {
+                        std::int64_t h = first->handle;
+                        if constexpr (Target::template keyed<K>) {
+                            h = t.template enter<K>(first->id);
+                            if (h < 0) [[unlikely]] return kRefused;
+                        }
+                        XRecordBody<R>::apply_whole(first->body, t.template record<K>(h));
+                        sync_applied<K>(t, first->id, h);
+                    } while (++first != last && first->code == code);
+                } else if constexpr (Target::template keyed<K>) {
+                    do {
+                        t.template leave<K>(first->id, first->handle);
+                    } while (++first != last && first->code == code);
+                } else return kBadKind;
                 return nullptr;
             }
 
@@ -1839,9 +2028,16 @@ namespace xbuffer::xsync {
             // rejected message changes nothing. A failure while the checked
             // ops apply (the receiver could not add an entry, out of storage)
             // leaves the ops before it applied and the cursor empty.
-            template <class Target>
-            static vstatus full(const char* const begin, const char* const end, XSyncCursor& cur, Target& t) {
+            template <bool Bound, class Target>
+            static vstatus full(const char* const begin, const char* const end, XSyncStreamState& cur, Target& t, XSyncScratch& scratch) {
                 check_target<Target>();
+#if XBUFFER_SYNC_CHECKS
+                if constexpr (Bound)
+                    if (other_target(cur, &t)) [[unlikely]] return fail(XErrc::invalid_argument, kOtherTarget);
+                if (scratch.in_use_) [[unlikely]]
+                    return fail(XErrc::invalid_state, "shared delta: the XSyncScratch is in use by another apply (a nested apply needs its own)");
+                const ScratchUse in_use(scratch);
+#endif
                 using R0 = sync_record_t<Target, 0>;
                 constexpr std::size_t root = XRecordBody<R0>::whole_body::fixed;
                 SyncHead h;
@@ -1852,6 +2048,11 @@ namespace xbuffer::xsync {
                 const char* const root_body = p;
                 p = XRecordBody<R0>::check_whole(p, end);
                 if (!p) [[unlikely]] return fail(XErrc::invalid_payload, kBadBody);
+                // Short deltas need no per-stream scratch access. If a later
+                // section spills, keep the checked handles for the apply pass.
+                SyncOp local[kLocalOps];
+                SyncOp* ops = local;
+                std::size_t capacity = kLocalOps;
                 Seen seen;
                 std::size_t n = 0;
                 while (p != end) {
@@ -1862,19 +2063,32 @@ namespace xbuffer::xsync {
                     const std::uint32_t count = w >> 8;
                     // Every op takes at least four bytes.
                     if (std::size_t(end - p) / 4 < count) [[unlikely]] return fail_op(kCut);
-                    if (cur.ops_.size() < n + count) cur.ops_.resize(std::max(n + count, 2 * cur.ops_.size()));
-                    SyncOp* const ops = cur.ops_.data();
                     const char* e = sync_switch<sync_tables<Target>>(table, [&]<unsigned K>() XBUFFER_DETAIL_LAMBDA_INLINE -> const char* {
                         if constexpr (K == 0) return kBadKind;
                         else {
                             using R = sync_record_t<Target, K>;
                             if (kind > last_kind<K, Target>) [[unlikely]] return kBadKind;
                             const std::uint8_t code = std::uint8_t(K << 2 | kind);
+                            // An op is kept only after its body checks, so the
+                            // section keeps at most what its bytes can hold:
+                            // its id and the shortest body of its kind.
+                            const std::size_t least = 4 + (kind == XSyncKind::change ? sizeof(typename XRecordBody<R>::members::Mask)
+                                                         : kind == XSyncKind::enter ? XRecordBody<R>::whole_body::fixed : 0);
+                            const std::size_t section_end = n + std::min<std::size_t>(count, std::size_t(end - p) / least);
+                            if (section_end > capacity) [[unlikely]] {
+                                if (scratch.ops_.size() < section_end)
+                                    scratch.ops_.resize(std::max(section_end, std::min(2 * scratch.ops_.size(),
+                                                                                       n + std::size_t(end - p) / 4)));
+                                if (capacity == kLocalOps) std::copy_n(local, n, scratch.ops_.data());
+                                ops = scratch.ops_.data();
+                                capacity = scratch.ops_.size();
+                            }
                             for (std::uint32_t i = 0; i < count; ++i, ++n) {
                                 if (end - p < 4) [[unlikely]] return kCut;
                                 const std::uint32_t id = load<std::uint32_t>(p);
                                 p += 4;
-                                if (seen_before(cur, seen, ops, n, std::uint64_t(K) << 32 | id)) [[unlikely]] return kTwice;
+                                if (seen_before(scratch, seen, ops, n, std::uint64_t(K) << 32 | id, section_end,
+                                                std::size_t(end - begin))) [[unlikely]] return kTwice;
                                 const std::int64_t hd = t.template find<K>(id);
                                 const char* const body = p;
                                 if (kind == XSyncKind::change) {
@@ -1896,14 +2110,19 @@ namespace xbuffer::xsync {
                 cur.keyed_ = false;
                 XRecordBody<R0>::apply_whole(root_body, t.template record<0>(rh));
                 sync_applied<0>(t, 0, rh);
-                const SyncOp* const ops = cur.ops_.data();
-                for (std::size_t i = 0; i < n; ++i) {
-                    const char* e = sync_switch<sync_tables<Target>>(unsigned(ops[i].code >> 2), [&]<unsigned K>() XBUFFER_DETAIL_LAMBDA_INLINE -> const char* {
+                const SyncOp* first = ops;
+                const SyncOp* const last = ops + n;
+                while (first != last) {
+                    const std::uint8_t code = first->code;
+                    const char* e = sync_switch<sync_tables<Target>>(code >> 2, [&]<unsigned K>() XBUFFER_DETAIL_LAMBDA_INLINE -> const char* {
                         if constexpr (K == 0) return kBadKind;
-                        else return apply_op<K>(t, ops[i]);
+                        else return apply_run<K>(t, first, last, code);
                     });
                     if (e) [[unlikely]] return fail(XErrc::invalid_payload, e);
                 }
+#if XBUFFER_SYNC_CHECKS
+                if constexpr (Bound) cur.target_ = &t;
+#endif
                 done(cur, h);
                 return ::xbuffer::detail::vok();
             }

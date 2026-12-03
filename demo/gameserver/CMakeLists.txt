@@ -108,6 +108,13 @@ if(XBUFFER_BUILD_TESTS AND GS_REDIS_SERVER AND GS_REDIS_CLI)
                      GATEWAY_PORT=7195 NODE_PORT=7295 RECONNECTS=5 MIGRATIONS=5
                      bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_demo.sh $<TARGET_FILE_DIR:gs_bot> 100 5 10 2 2)
     set_tests_properties(gameserver_demo PROPERTIES LABELS "demo" TIMEOUT 120)
+    # The bot's save check: a Redis it cannot reach fails a requested check,
+    # --verify 0 never contacts Redis. Serial: run_demo.sh's Redis port range.
+    add_test(NAME gameserver_bot_save_check
+             COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_CLI=${GS_REDIS_CLI}
+                     GATEWAY_PORT=7197 NODE_PORT=7297
+                     bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_bot_save_check.sh $<TARGET_FILE_DIR:gs_bot>)
+    set_tests_properties(gameserver_bot_save_check PROPERTIES LABELS "demo" TIMEOUT 120 RUN_SERIAL TRUE)
     add_test(NAME gameserver_faults
              COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_CLI=${GS_REDIS_CLI}
                      GS_FAULTS_PORT=17000 OUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/faults

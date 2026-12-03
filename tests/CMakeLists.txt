@@ -157,6 +157,7 @@ set(REFLECTION_TESTS
     test_relocating_storage
     test_proxy_scopes
     test_pin_scope_emit
+    test_scoped_checkpoint
     test_retire_discard
     test_proxy_fuzz
     test_ordinary_records
@@ -192,14 +193,18 @@ set(REFLECTION_TESTS
     test_relayout
     test_delta_sync
     test_delta_small
+    test_delta_touch_levels
+    test_id_index
     test_delta_format
     test_delta_capacity
     test_shared_delta
     test_shared_delta_sync
+    test_shared_delta_scratch
     test_shared_delta_format
     test_shared_delta_slots
     test_shared_delta_publisher
     test_shared_delta_publisher_errors
+    test_shared_delta_publisher_abandon
     test_dump
     test_engine_macros
     test_xoptional
@@ -509,6 +514,8 @@ set(NO_EXCEPTIONS_TESTS
     test_delta_sync
     test_delta_format
     test_delta_small
+    test_delta_touch_levels
+    test_id_index
     test_relayout
     test_fixed_message
     test_receiver
@@ -521,9 +528,11 @@ set(NO_EXCEPTIONS_TESTS
     test_shared_delta_format
     test_shared_delta_slots
     test_shared_delta_publisher
+    test_shared_delta_publisher_abandon
     test_relocating_storage
     test_proxy_scopes
     test_pin_scope_emit
+    test_scoped_checkpoint
     test_retire_discard
     test_proxy_fuzz
     test_dump
@@ -543,6 +552,28 @@ foreach(test_name ${NO_EXCEPTIONS_TESTS})
     add_test(NAME ${test_name}_noexc COMMAND ${test_name}_noexc)
     set_tests_properties(${test_name}_noexc PROPERTIES LABELS "reflection;no-exceptions")
 endforeach()
+# Shared memory publication (xbuffer_shm_publish.hpp): Linux and macOS only
+# (POSIX shared memory, fork). A writer and readers in processes and in
+# threads; the thread case is the one the tsan step checks.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    foreach(variant "" "_noexc")
+        set(shm_test test_shm_publish${variant})
+        add_executable(${shm_test} test_shm_publish.cpp)
+        configure_xbuffer_target(${shm_test})
+        xbuffer_enable_test_assertions(${shm_test})
+        target_link_libraries(${shm_test} PRIVATE Threads::Threads)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_link_libraries(${shm_test} PRIVATE rt)
+        endif()
+        add_test(NAME ${shm_test} COMMAND ${shm_test})
+        if(variant STREQUAL "_noexc")
+            xbuffer_disable_exceptions(${shm_test})
+            set_tests_properties(${shm_test} PROPERTIES LABELS "reflection;no-exceptions")
+        else()
+            set_tests_properties(${shm_test} PROPERTIES LABELS "reflection")
+        endif()
+    endforeach()
+endif()
 # Hardening switches (docs/V2_THREAT_MODEL.md 4.1) are off by default. The tests
 # of what the switches guarantee (zeroed spare capacity and padding, the pin
 # scope quarantine, a reset that zeroes) and of the paths they change are
@@ -556,11 +587,13 @@ set(HARDENED_TESTS
     test_assign_range
     test_proxy_scopes
     test_pin_scope_emit
+    test_scoped_checkpoint
     test_runtime_regressions
     test_resize_growth
     test_string_append
     test_xstring_direct_assign
     test_save_composed
+    test_verified_paths
     test_vector
     test_map_set
     test_main_containers
@@ -588,18 +621,20 @@ if(NOT XBUFFER_HARDENED)
         set_tests_properties(${test_name}_hardened PROPERTIES LABELS "reflection;hardened")
     endforeach()
 endif()
-# The try_* entries' refusal inside a pin scope with the pin quarantine and
-# without exceptions (a build configured with XBUFFER_HARDENED=ON has it as
-# test_pin_scope_emit_noexc already).
-if(NOT XBUFFER_HARDENED AND TARGET test_pin_scope_emit_hardened)
-    add_executable(test_pin_scope_emit_hardened_noexc test_pin_scope_emit.cpp)
-    configure_xbuffer_target(test_pin_scope_emit_hardened_noexc)
-    xbuffer_enable_test_assertions(test_pin_scope_emit_hardened_noexc)
-    xbuffer_disable_exceptions(test_pin_scope_emit_hardened_noexc)
-    target_compile_definitions(test_pin_scope_emit_hardened_noexc PRIVATE XBUFFER_HARDENED=1)
-    add_test(NAME test_pin_scope_emit_hardened_noexc COMMAND test_pin_scope_emit_hardened_noexc)
-    set_tests_properties(test_pin_scope_emit_hardened_noexc PROPERTIES LABELS "reflection;hardened;no-exceptions")
-endif()
+# The try_* entries' refusal inside a pin scope, and the scoped checkpoints'
+# returned failures, with the pin quarantine and without exceptions (a build
+# configured with XBUFFER_HARDENED=ON has them as <name>_noexc already).
+foreach(test_name test_pin_scope_emit test_scoped_checkpoint)
+    if(NOT XBUFFER_HARDENED AND TARGET ${test_name}_hardened)
+        add_executable(${test_name}_hardened_noexc ${test_name}.cpp)
+        configure_xbuffer_target(${test_name}_hardened_noexc)
+        xbuffer_enable_test_assertions(${test_name}_hardened_noexc)
+        xbuffer_disable_exceptions(${test_name}_hardened_noexc)
+        target_compile_definitions(${test_name}_hardened_noexc PRIVATE XBUFFER_HARDENED=1)
+        add_test(NAME ${test_name}_hardened_noexc COMMAND ${test_name}_hardened_noexc)
+        set_tests_properties(${test_name}_hardened_noexc PROPERTIES LABELS "reflection;hardened;no-exceptions")
+    endif()
+endforeach()
 # xbuffer_version.hpp against the version CMake read from XBUFFER_VERSION.
 add_xbuffer_test(test_version basic)
 if(TARGET test_version)
@@ -627,6 +662,9 @@ if(TARGET test_public_headers_warnings)
         target_compile_options(test_public_headers_warnings PRIVATE -Wall -Wextra)
     endif()
     set_target_properties(test_public_headers_warnings PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(test_public_headers_warnings PRIVATE rt)  # shm_open before glibc 2.34
+    endif()
 endif()
 # GCC 13 at -O3 reported -Wstringop-overflow inside XSyncMessage::give only
 # where this test's pinned() inlines it (the guard above does not reach that
@@ -658,7 +696,7 @@ set_tests_properties(test_no_exceptions_noexc_fatal_default PROPERTIES
 #   fuzz_<target>_replay_corpus   replays the harness's own seed corpus, written
 #                                 by fuzz_<target>_replay_seeds
 # Names start with the target name so tools/validate_vm.py --targets selects all three.
-set(XBUFFER_REPLAY_TARGETS v2_wire wire_schemas delta_sync shared_delta schema_family)
+set(XBUFFER_REPLAY_TARGETS v2_wire wire_schemas delta_sync shared_delta schema_family id_index)
 if(XBUFFER_TESTS_REFLECTION)
     list(APPEND XBUFFER_REPLAY_TARGETS schema_evolution)  # server side, reflection only
 else()

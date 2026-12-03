@@ -355,6 +355,25 @@ namespace xbuffer {
                                         (std::uint64_t(std::uint32_t(_mm_movemask_epi8(e2))) << 32) |
                                         (std::uint64_t(std::uint32_t(_mm_movemask_epi8(e3))) << 48);
             return ~equal;
+#elif defined(XBUFFER_DELTA_SHUFFLE_NEON)
+            // Four 16-byte loads of each side: exactly the block's 64 bytes.
+            const auto load = [](const char* p) { return vld1q_u8(reinterpret_cast<const std::uint8_t*>(p)); };
+            const uint8x16_t e0 = vceqq_u8(load(a), load(b));
+            const uint8x16_t e1 = vceqq_u8(load(a + 16), load(b + 16));
+            const uint8x16_t e2 = vceqq_u8(load(a + 32), load(b + 32));
+            const uint8x16_t e3 = vceqq_u8(load(a + 48), load(b + 48));
+            if (vminvq_u8(vandq_u8(vandq_u8(e0, e1), vandq_u8(e2, e3))) == 0xFF) return 0;
+            // Each equal byte keeps its bit weight within its group of eight;
+            // three pairwise additions sum each group into one byte, and the
+            // first eight bytes are then the 64-bit equality mask.
+            alignas(16) static constexpr std::uint8_t weights[16] = {1, 2, 4, 8, 16, 32, 64, 128,
+                                                                     1, 2, 4, 8, 16, 32, 64, 128};
+            const uint8x16_t w = vld1q_u8(weights);
+            const uint8x16_t pairs01 = vpaddq_u8(vandq_u8(e0, w), vandq_u8(e1, w));
+            const uint8x16_t pairs23 = vpaddq_u8(vandq_u8(e2, w), vandq_u8(e3, w));
+            const uint8x16_t quads = vpaddq_u8(pairs01, pairs23);
+            const uint8x16_t octets = vpaddq_u8(quads, quads);
+            return ~vgetq_lane_u64(vreinterpretq_u64_u8(octets), 0);
 #else
             return delta_block_mask_words(a, b);
 #endif
@@ -1920,13 +1939,14 @@ namespace xbuffer {
             // back to (an aggregate argument is built in memory by some
             // compilers, ahead of the short path).
             XBUFFER_DETAIL_INLINE static std::uint32_t options_word(XDeltaOptions o) noexcept {
-                return std::uint32_t(o.digest) | std::uint32_t(o.touched_only) << 1 | std::uint32_t(o.whole_blocks) << 2;
+                return std::uint32_t(o.digest) | std::uint32_t(o.touched_only) << 1 | std::uint32_t(o.whole_blocks) << 2 |
+                       std::uint32_t(o.scoped_checkpoint) << 3;
             }
             template <typename T>
             XBUFFER_DETAIL_NOINLINE static vstatus save_into_span_v(XUntypedBuffer& xbuf, std::span<char> out,
                                                                     XDeltaBaseline& b, std::uint32_t word,
                                                                     std::size_t& out_size) {
-                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0};
+                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0, (word & 8u) != 0};
                 std::string& delta = b.pending_;
                 if (delta.empty()) {
                     XDeltaStats stats{};
@@ -1957,7 +1977,7 @@ namespace xbuffer {
             template <typename T>
             XBUFFER_DETAIL_NOINLINE static std::size_t save_into_span(XUntypedBuffer& xbuf, std::span<char> out,
                                                                       XDeltaBaseline& b, std::uint32_t word) {
-                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0};
+                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0, (word & 8u) != 0};
                 std::string& delta = b.pending_;
                 if (delta.empty()) {
                     b.pending_stats_ = xbuf.template save_delta_into<T>(delta, b, options);
@@ -2004,16 +2024,9 @@ namespace xbuffer {
                 } else {
                     const std::size_t stamped = std::min((below + delta_block - 1) / delta_block, log.stamps.size());
                     const std::uint32_t since = b.touch_stamp_;
-                    for (std::size_t i = 0; i < stamped;) {
-                        if (log.stamps[i] <= since) {
-                            ++i;
-                            continue;
-                        }
-                        std::size_t j = i + 1;
-                        while (j < stamped && log.stamps[j] > since) ++j;
-                        add(i * delta_block, j * delta_block, below);
-                        i = j;
-                    }
+                    log.for_each_stamped(stamped, since, [&](std::size_t first, std::size_t last) {
+                        add(first * delta_block, last * delta_block, below);
+                    });
                 }
                 if (used > base_used) {
                     // Past the receiver's used size its bytes are zero: the
@@ -2132,6 +2145,24 @@ namespace xbuffer {
                 return w;
             }
 
+            // A scope holds retired blocks (pin quarantine; a scoped_checkpoint
+            // delta): the live touch log lacks their retirement and the image
+            // lacks them as free, so the delta is encoded from a copy settled
+            // as the scope will leave it (copy_checkpoint_state_v). The
+            // baseline then pairs with no touch log: its next delta compares
+            // everything (from a touches baseline: a key delta).
+            template <typename T>
+            XBUFFER_DETAIL_NOINLINE static vstatus encode_quarantined_v(XUntypedBuffer& source, std::string& out,
+                                                                        XDeltaBaseline& b, XDeltaOptions options,
+                                                                        XDeltaStats& stats) {
+                XUntypedBuffer image;
+                XBUFFER_VTRY(static_cast<const XBufferCore&>(source).checkpoint_fresh_v(image));
+                XBUFFER_VTRY(image.template save_delta_into_general_v<T>(out, b, options, stats));
+                b.touch_log_ = 0;
+                b.token_.v = 0;
+                return vok();
+            }
+
             template <typename T>
             static vstatus encode_v(XUntypedBuffer& xbuf, std::string& out, XDeltaBaseline& b, XDeltaOptions options,
                                     XDeltaStats& out_stats) {
@@ -2244,29 +2275,29 @@ namespace xbuffer {
                                 },
                                 options.whole_blocks);
                         } else {
-                            // Touched since the baseline's stamp (groups of 16
-                            // blocks untouched since are skipped whole).
-                            const std::uint32_t* stamps = log->stamps.data();
-                            const std::uint32_t* groups = log->groups.data();
-                            const std::uint32_t since = b.touch_stamp_;
-                            const std::size_t stamped = std::min(below, log->stamps.size());
+                            // The blocks stamped since the baseline's last
+                            // delta, as runs (first block, blocks) in the
+                            // scratch's run list, which a copy baseline does
+                            // not use otherwise.
+                            auto& runs = scratch.runs;
+                            runs.clear();
+                            log->for_each_stamped(std::min(below, log->stamps.size()), b.touch_stamp_,
+                                                  [&](std::size_t first, std::size_t last) {
+                                                      runs.push_back({static_cast<std::uint32_t>(first),
+                                                                      static_cast<std::uint32_t>(last - first)});
+                                                  });
+                            const DeltaTouchRun* const r = runs.data();
+                            const std::size_t n = runs.size();
+                            std::size_t k = 0;
                             totals = delta_scan<true>(
                                 cur, base.data(), delta_begin, used, blocks,
-                                [=](std::size_t i) {
+                                [=, &k](std::size_t i) {
                                     if (i >= grown) return std::pair<std::size_t, std::size_t>(i, SIZE_MAX);
-                                    while (i < stamped) {
-                                        if (i % DeltaTouchLog::group == 0 && groups[i / DeltaTouchLog::group] <= since) {
-                                            i += DeltaTouchLog::group;
-                                            continue;
-                                        }
-                                        if (stamps[i] > since) {
-                                            std::size_t j = i + 1;
-                                            while (j < stamped && stamps[j] > since) ++j;
-                                            return std::pair<std::size_t, std::size_t>(i, j);
-                                        }
-                                        ++i;
-                                    }
-                                    // From grown on (a skipped group may reach past it), every block.
+                                    while (k < n && std::size_t(r[k].at) + r[k].bytes <= i) ++k;
+                                    if (k < n)
+                                        return std::pair<std::size_t, std::size_t>(std::max<std::size_t>(r[k].at, i),
+                                                                                   std::size_t(r[k].at) + r[k].bytes);
+                                    // From grown on, every block.
                                     return std::pair<std::size_t, std::size_t>(grown, SIZE_MAX);
                                 },
                                 options.whole_blocks);
@@ -2393,6 +2424,23 @@ namespace xbuffer {
             static void touch(XUntypedBuffer& xbuf, const void* p, std::size_t bytes) noexcept {
                 XBufferCore& core = xbuf;
                 if (DeltaTouchLog* log = core.touch_log_.get()) touch_range(core, *log, p, bytes);
+            }
+            // The buffer whose payload holds p, when it keeps a touch log
+            // (else null): the library's records that touch what they write
+            // (XIdIndex) look it up once per operation.
+            XBUFFER_DETAIL_INLINE static XBufferCore* touch_owner(const void* p) noexcept {
+                char* const payload = OwnerMap::payload_of(p);
+                if (payload == nullptr) [[unlikely]] return nullptr;
+                XBufferCore* const core = XBufferCore::owner_from_arena_noexcept(payload);
+                return core != nullptr && core->touch_log_ ? core : nullptr;
+            }
+            static void touch_owned(XBufferCore& core, const void* p, std::size_t bytes) noexcept {
+                touch_range(core, *core.touch_log_, p, bytes);
+            }
+            template <typename T>
+            static void touch_owned_value(XBufferCore& core, const T& value) noexcept {
+                touch_range(core, *core.touch_log_, &value, sizeof(T));
+                touch_reached(core, *core.touch_log_, value);
             }
             // A touch of the bytes of a scalar at p (at most 8 bytes) that
             // changed: x is its old bytes xor its new ones (nonzero, in a
@@ -4366,7 +4414,7 @@ namespace xbuffer {
         static_assert(!has_implicit_padding_v<T>,
             "XBUFFER_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
-        refuse_pinned_emit("save_delta<T>()", &out);
+        refuse_pinned_emit("save_delta<T>()", &out, options.scoped_checkpoint);
         // The short path first: its token holds only for this content and a
         // root of T that passed the general path's checks when the baseline
         // paired, and a recorded failure drops it (the general path then
@@ -4386,6 +4434,8 @@ namespace xbuffer {
             out_stats = detail::DeltaAccess::take_pending(baseline, out);
             return detail::vok();
         }
+        if (this->has_deferred_frees()) [[unlikely]]
+            return detail::DeltaAccess::encode_quarantined_v<T>(*this, out, baseline, options, out_stats);
         T* root_ptr;
         if (this->template root_is<T>()) [[likely]] {
             // The root key is T's: the checks below hold (root<T>()).
@@ -4406,6 +4456,11 @@ namespace xbuffer {
                                                                          XDeltaOptions options) {
         if (refuse_failed_emit(out)) return XDeltaStats{};
         if (detail::DeltaAccess::has_pending(baseline)) [[unlikely]] return detail::DeltaAccess::take_pending(baseline, out);
+        if (this->has_deferred_frees()) [[unlikely]] {
+            XDeltaStats stats{};
+            XBUFFER_VREQUIRE(detail::DeltaAccess::encode_quarantined_v<T>(*this, out, baseline, options, stats));
+            return stats;
+        }
         T* root_ptr;
         if (this->template root_is<T>()) [[likely]] {
             // The root key is T's: the checks below hold (root<T>()).
@@ -4430,7 +4485,7 @@ namespace xbuffer {
 #endif
         XDeltaStats stats{};
         return detail::try_v_into(stats, [&]() -> detail::vstatus {
-            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()", &out));
+            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()", &out, options.scoped_checkpoint));
             if (!options.digest && !options.whole_blocks) [[likely]] {
                 if (detail::DeltaAccess::publish_touches<T>(*this, baseline, out, stats)) [[likely]]
                     return detail::vok();
@@ -4444,7 +4499,7 @@ namespace xbuffer {
                                                                XDeltaOptions options) {
         // (A recorded failure drops the touch log's token: the short path
         // does not apply then, and the general one refuses.)
-        refuse_pinned_emit("save_delta<T>()");
+        refuse_pinned_emit("save_delta<T>()", nullptr, options.scoped_checkpoint);
         std::size_t n = 0;
         if (!options.digest && !options.whole_blocks &&
             detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
@@ -4462,7 +4517,7 @@ namespace xbuffer {
 #endif
         std::size_t n = 0;
         return detail::try_v_into(n, [&]() -> detail::vstatus {
-            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()"));
+            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()", nullptr, options.scoped_checkpoint));
             if (!options.digest && !options.whole_blocks &&
                 detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
                 return detail::vok();

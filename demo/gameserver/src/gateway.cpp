@@ -176,7 +176,7 @@ private:
     Counter logins_, resumes_, kicks_, commands_up_, downlinks_, dropped_, heartbeat_closes_, expired_,
         refused_hellos_, moved_, commands_in_, commands_unrouted_, relogins_, redirects_, login_timeouts_, resyncs_,
         node_kicks_, suspended_commands_, link_relogins_, slow_closes_, refused_connections_, link_overflows_,
-        resyncs_limited_, waiting_timeouts_;
+        resyncs_limited_, waiting_timeouts_, former_owner_downlinks_;
     Counter results_[kResultCodes];          // results sent to clients, by code
     Counter refused_logins_[kLoginFailCodes];  // g_login_fail sent, by reason
     AdminServer admin_;
@@ -518,6 +518,17 @@ void Gateway::on_node_frame(Conn& c, Peer& p, std::uint8_t type, std::string_vie
             Conn* client = s ? client_of(*s, Peer::live) : nullptr;  // not before g_login_ok
             if (!r.ok || !client) {
                 dropped_.add();
+                return;
+            }
+            // After a migration the former owner's link can still carry
+            // deltas sent before it let the player go. They belong to the old
+            // baselines: the new owner sends l_moved and then its key deltas
+            // on one link. A key delta carries last_seq (it moves with the
+            // player), and the client ends the commands acknowledged on the
+            // dropped deltas as handled (protocol.hpp, rule 3). Results
+            // (retry_later during the move) still go through.
+            if (s->node != p.node_id) {
+                former_owner_downlinks_.add();
                 return;
             }
             std::string head;
@@ -876,6 +887,9 @@ std::string Gateway::metrics() {
     m.counter("gs_gateway_dropped_downlinks_total", "Downlinks for a player with no live connection.",
               double(dropped_.get()), g);
     m.counter("gs_gateway_moves_total", "Session routes changed by a migration.", double(moved_.get()), g);
+    m.counter("gs_gateway_former_owner_downlinks_total",
+              "Downlinks from a logic node that no longer holds the session (in flight when it moved), dropped.",
+              double(former_owner_downlinks_.get()), g);
     for (std::uint32_t n = 0; n < nodes(); ++n)
         m.gauge("gs_gateway_node_up", "1 while the links to every shard of the logic node are verified.",
                 double(node_up_[n]->get()),

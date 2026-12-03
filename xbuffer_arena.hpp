@@ -473,14 +473,32 @@ namespace xbuffer {
         // touch) are kept only where a delta needs more than the list: once
         // a second baseline pairs (each finds what was touched since its own
         // last delta), and in a period whose touches overflow the list.
+        // Three levels above them let a delta skip what was not touched:
+        // per 16 blocks (a group, 1 KiB), per 64 groups (a region, 64 KiB)
+        // and per 64 regions (a span, 4 MiB), the latest of their stamps and
+        // which of their blocks, groups or regions carry it. A delta of the
+        // period after it (the only baseline's) follows those bits down to
+        // its blocks: its search costs a few compares per touched group and
+        // one per span, not one per KiB of the buffer.
         struct DeltaTouchRun {
             std::uint32_t at;     // image offset
             std::uint32_t bytes;  // nonzero
+        };
+        struct DeltaTouchGroup {
+            std::uint32_t latest;       // the latest stamp of the group's blocks
+            std::uint32_t latest_bits;  // bit k: block k of the group carries it
+        };
+        struct DeltaTouchLevel {        // a region or a span
+            std::uint64_t latest_bits;  // bit k: its group (region) k carries `latest`
+            std::uint32_t latest;       // the latest stamp of its groups (regions)
+            std::uint32_t unused;
         };
         struct alignas(64) DeltaTouchLog {
             static constexpr std::uint32_t run_capacity = 25;  // the fields below and the runs: four lines
             static constexpr std::size_t block = 64;            // the bytes one stamp stands for
             static constexpr std::size_t group = 16;            // blocks per entry of `groups`
+            static constexpr std::size_t region = 64;           // groups per entry of `regions`
+            static constexpr std::size_t span = 64;             // regions per entry of `spans`
             static constexpr std::uint32_t no_dir = 0xFFFFFFFFu;
             // Nonzero while the list holds every touch since the last delta
             // of the only baseline that pairs, an XDeltaRecord::touches one,
@@ -506,7 +524,9 @@ namespace xbuffer {
             DeltaTouchRun runs[run_capacity];
             std::uint32_t stamps_from = 0xFFFFFFFFu;  // stamps hold every touch of the periods from this one
             std::vector<std::uint32_t> stamps;
-            std::vector<std::uint32_t> groups;  // per `group` blocks: the latest of their stamps
+            std::vector<DeltaTouchGroup> groups;    // per `group` blocks
+            std::vector<DeltaTouchLevel> regions;   // per `region` groups
+            std::vector<DeltaTouchLevel> spans;     // per `span` regions
 
             // Records a touch of image bytes [at, at + bytes) (bytes > 0).
             XBUFFER_DETAIL_INLINE void add(std::uint32_t at, std::uint32_t bytes) noexcept {
@@ -530,10 +550,11 @@ namespace xbuffer {
             }
             // add when the list is full or overflowed, every touch is
             // stamped, or the copy of the only baseline that pairs is
-            // fetched ahead.
+            // fetched ahead (listed or stamped: the delta compares the
+            // touched lines with it either way).
             XBUFFER_DETAIL_NOINLINE void add_slow(std::uint32_t at, std::uint32_t bytes) noexcept {
+                if (copy) XBUFFER_DETAIL_PREFETCH_WITH_MSVC(reinterpret_cast<const char*>(copy + at), 1);
                 if (!overflow) {
-                    if (copy) XBUFFER_DETAIL_PREFETCH_WITH_MSVC(reinterpret_cast<const char*>(copy + at), 1);
                     const std::uint32_t n = listed;
                     if (n < run_capacity || at - runs[n - 1].at <= runs[n - 1].bytes) {
                         list(n, at, bytes);
@@ -582,9 +603,107 @@ namespace xbuffer {
             }
             XBUFFER_DETAIL_NOINLINE void stamp(std::uint32_t at, std::uint32_t bytes) noexcept {
                 const std::size_t first = at / block, last = (std::size_t(at) + bytes - 1u) / block;
-                if (!reserve(last)) return;
-                for (std::size_t i = first; i <= last; ++i) stamps[i] = now;
-                for (std::size_t g = first / group; g <= last / group; ++g) groups[g] = now;
+                if (last >= stamps.size() && !reserve(last)) [[unlikely]]
+                    return;
+                const std::uint32_t t = now;
+                std::uint32_t* const s = stamps.data();
+                for (std::size_t i = first; i <= last; ++i) s[i] = t;
+                constexpr std::uint32_t all = (std::uint32_t(1) << group) - 1u;
+                const std::size_t g0 = first / group, g1 = last / group;
+                const std::uint32_t from_first = all & (all << (first % group));
+                const std::uint32_t to_last = (std::uint32_t(2) << (last % group)) - 1u;
+                if (g0 == g1) [[likely]]
+                    return mark(g0, from_first & to_last);
+                mark(g0, from_first);
+                for (std::size_t g = g0 + 1u; g < g1; ++g) mark(g, all);
+                mark(g1, to_last);
+            }
+            // Group g's blocks `bits` were stamped now: the group's latest
+            // stamp and bits, and the region's and the span's above it. A
+            // level whose latest stamp is already now holds the bit of what
+            // is below it.
+            void mark(std::size_t g, std::uint32_t bits) noexcept {
+                const std::uint32_t t = now;
+                DeltaTouchGroup& gr = groups.data()[g];
+                if (gr.latest == t) {
+                    gr.latest_bits |= bits;
+                    return;
+                }
+                gr.latest = t;
+                gr.latest_bits = bits;
+                DeltaTouchLevel& r = regions.data()[g / region];
+                const std::uint64_t group_bit = std::uint64_t(1) << (g % region);
+                if (r.latest == t) {
+                    r.latest_bits |= group_bit;
+                    return;
+                }
+                r.latest = t;
+                r.latest_bits = group_bit;
+                DeltaTouchLevel& sp = spans.data()[g / region / span];
+                const std::uint64_t region_bit = std::uint64_t(1) << (g / region % span);
+                if (sp.latest == t) {
+                    sp.latest_bits |= region_bit;
+                    return;
+                }
+                sp.latest = t;
+                sp.latest_bits = region_bit;
+            }
+            // Calls f(first, last) for each run [first, last) of blocks below
+            // block `end` (end <= stamps.size()) stamped in a period after
+            // `since`, in order: every such block in a row, between blocks
+            // that were not. Spans, regions and groups not stamped since are
+            // skipped whole; in one whose latest stamp is since + 1 (the
+            // period after the baseline's last delta), the regions, groups
+            // or blocks stamped since are the ones its bits name.
+            template <typename F>
+            void for_each_stamped(std::size_t end, std::uint32_t since, F&& f) const {
+                if (end == 0) return;
+                const std::uint32_t* const s = stamps.data();
+                const DeltaTouchGroup* const gs = groups.data();
+                const DeltaTouchLevel* const rs = regions.data();
+                const DeltaTouchLevel* const ss = spans.data();
+                const std::size_t group_end = (end - 1u) / group + 1u, region_end = (group_end - 1u) / region + 1u;
+                const std::size_t span_end = (region_end - 1u) / span + 1u;
+                std::size_t first = 0, last = 0;  // the run so far (none: first == last)
+                const auto put = [&](std::size_t k) {
+                    if (k == last && first != last) {
+                        ++last;
+                        return;
+                    }
+                    if (first != last) f(first, last);
+                    first = k;
+                    last = k + 1u;
+                };
+                // The bits of a level stamped since: exactly those carrying its
+                // latest stamp when that is since + 1, else every one (each
+                // is compared below).
+                const auto since_bits = [since](std::uint32_t latest, auto bits) {
+                    return latest - 1u == since ? bits : ~decltype(bits)(0);
+                };
+                for (std::size_t t = 0; t < span_end; ++t) {
+                    if (ss[t].latest <= since) continue;
+                    for (std::uint64_t rm = since_bits(ss[t].latest, ss[t].latest_bits); rm != 0; rm &= rm - 1u) {
+                        const std::size_t r = t * span + std::size_t(std::countr_zero(rm));
+                        if (r >= region_end) break;
+                        if (rs[r].latest <= since) continue;
+                        for (std::uint64_t gm = since_bits(rs[r].latest, rs[r].latest_bits); gm != 0; gm &= gm - 1u) {
+                            const std::size_t g = r * region + std::size_t(std::countr_zero(gm));
+                            if (g >= group_end) break;
+                            if (gs[g].latest <= since) continue;
+                            if (gs[g].latest - 1u == since) {
+                                for (std::uint32_t bm = gs[g].latest_bits; bm != 0; bm &= bm - 1u) {
+                                    const std::size_t k = g * group + std::size_t(std::countr_zero(bm));
+                                    if (k >= end) break;
+                                    put(k);
+                                }
+                            } else {
+                                for (std::size_t k = g * group, stop = (std::min)(k + group, end); k < stop; ++k)
+                                    if (s[k] > since) put(k);
+                            }
+                        }
+                    }
+                }
+                if (first != last) f(first, last);
             }
             // Room in the stamps for block `last` (and every block below
             // `used`); false (the log lost a touch) when there is none.
@@ -593,8 +712,14 @@ namespace xbuffer {
                 XBUFFER_TRY {
                     const std::size_t blocks = (std::max)(last + 1u, (used + block - 1u) / block);
                     if (stamps.size() < blocks) {
+                        // The levels above first: the stamps' size says
+                        // they are all there.
+                        const std::size_t group_count = (blocks + group - 1u) / group;
+                        const std::size_t region_count = (group_count + region - 1u) / region;
+                        spans.resize((region_count + span - 1u) / span, DeltaTouchLevel{0u, 0u, 0u});
+                        regions.resize(region_count, DeltaTouchLevel{0u, 0u, 0u});
+                        groups.resize(group_count, DeltaTouchGroup{0u, 0u});
                         stamps.resize(blocks, 0u);
-                        groups.resize((blocks + group - 1u) / group, 0u);
                     }
                 } XBUFFER_CATCH(const std::bad_alloc&) {
                     lose();
@@ -623,6 +748,8 @@ namespace xbuffer {
                 stamps_from = 0xFFFFFFFFu;
                 stamps.clear();  // regrown with zeros when stamps are needed
                 groups.clear();
+                regions.clear();
+                spans.clear();
             }
             // A delta from the buffer ends the period: the next one lists
             // what is touched from now on.
@@ -976,6 +1103,12 @@ namespace xbuffer {
         }
         // An open pin scope: the payload does not move, retired blocks wait.
         bool pinned() const noexcept { return packed_.pinned; }
+        // Pin quarantine builds: an open scope holds blocks it retired (the
+        // flag stays set while the scope is open, also when a block could not
+        // be listed). Constant false in other builds.
+        bool has_deferred_frees() const noexcept {
+            return detail::pin_quarantine && packed_.quarantined != 0;
+        }
 
         // A buffer with a recorded failure emits nothing: `out` is cleared
         // and, with exceptions, XException(error()) is thrown; without them
@@ -1017,21 +1150,28 @@ namespace xbuffer {
         // XException(borrowed) is thrown; without exceptions the fatal handler
         // is called (the try_* entries return the error). The buffer is not
         // changed and no failure is recorded on it. save_compact writes a new
-        // layout and is not refused. Other builds: no code.
-        XBUFFER_DETAIL_INLINE void refuse_pinned_emit(const char* entry, std::string* out = nullptr) const {
+        // layout and is not refused. A scoped checkpoint (XSaveOptions or
+        // XDeltaOptions::scoped_checkpoint, try_checkpoint) is not refused
+        // either: it writes the image as it will be when the scope closes,
+        // the held blocks free in it. Other builds: no code.
+        XBUFFER_DETAIL_INLINE void refuse_pinned_emit(const char* entry, std::string* out = nullptr,
+                                                      bool scoped_checkpoint = false) const {
             if constexpr (detail::pin_quarantine) {
-                if (pinned()) [[unlikely]] refuse_pinned_emit_slow(entry, out);
+                if (pinned() && !scoped_checkpoint) [[unlikely]] refuse_pinned_emit_slow(entry, out);
             } else {
                 (void)entry;
                 (void)out;
+                (void)scoped_checkpoint;
             }
         }
-        XBUFFER_DETAIL_INLINE detail::vstatus refuse_pinned_emit_v(const char* entry, std::string* out = nullptr) const {
+        XBUFFER_DETAIL_INLINE detail::vstatus refuse_pinned_emit_v(const char* entry, std::string* out = nullptr,
+                                                                   bool scoped_checkpoint = false) const {
             if constexpr (detail::pin_quarantine) {
-                if (pinned()) [[unlikely]] return refuse_pinned_emit_v_slow(entry, out);
+                if (pinned() && !scoped_checkpoint) [[unlikely]] return refuse_pinned_emit_v_slow(entry, out);
             } else {
                 (void)entry;
                 (void)out;
+                (void)scoped_checkpoint;
             }
             return detail::vok();
         }
@@ -1193,27 +1333,55 @@ namespace xbuffer {
         // The content is replaced (reload, reset, clone_into): proxies of the
         // old content become stale. An open pin scope keeps its block (the
         // scope closes on it), which starts a new lineage in place.
+        // Callers test ctl_ || has_deferred_frees(): a bare scope (no block)
+        // can hold retired blocks of the old content too, which must not be
+        // retired into the new one when the scope closes.
         XBUFFER_DETAIL_NOINLINE void end_lineage() noexcept {
             quarantine_.clear();
             packed_.quarantined = 0;
+            if constexpr (detail::pin_quarantine)
+                if (!ctl_) return;
             ctl_->version += 2;
             ctl_->birth = ctl_->version;
             ctl_->sticky = XErrc::ok;
         }
-        // retire_block inside a pin scope: remember the block (host memory;
-        // when that fails the block is simply never reused).
+        // retire_block inside a pin scope: remember the block (host memory).
+        // When the list cannot grow the block is never reused, and the free
+        // state is marked incomplete: the next complete image recovers it
+        // from the live graph (inband_lose). The flag is set once the block
+        // is listed (or its loss recorded): it sends scoped checkpoints to
+        // the paths that settle held blocks, and a touches delta off its
+        // short path, whose touch list lacks the held blocks' retirement.
         XBUFFER_DETAIL_NOINLINE void quarantine_block(void* ptr, std::uint32_t bytes) noexcept {
             const auto base = reinterpret_cast<std::uintptr_t>(buffer_.data());
             const auto address = reinterpret_cast<std::uintptr_t>(ptr);
             if (!ptr || bytes == 0 || address < base || address - base >= buffer_.size()) return;
             XBUFFER_TRY {
                 quarantine_.push_back((std::uint64_t(address - base) << 32) | bytes);
-                packed_.quarantined = 1;
             } XBUFFER_CATCH(...) {
+                inband_lose();
             }
+            packed_.quarantined = 1;
+            if (touch_log_) touch_log_->token = 0;
         }
         void release_quarantine() noexcept {
-            if (!quarantine_.empty()) [[unlikely]] release_quarantine_slow();
+            // The flag also covers a block whose listing failed.
+            if constexpr (detail::pin_quarantine) {
+                if (packed_.quarantined) [[unlikely]] release_quarantine_slow();
+            } else {
+                if (!quarantine_.empty()) [[unlikely]] release_quarantine_slow();
+            }
+        }
+        // Retires, in this owner, blocks listed by an owner whose image this
+        // one copies (a checkpoint of a scope that holds them); the offsets
+        // are the same in the copy.
+        XBUFFER_DETAIL_NOINLINE void retire_deferred_blocks(const std::vector<std::uint64_t>& blocks) noexcept {
+            for (const auto entry : blocks) {
+                const auto offset = static_cast<std::uint32_t>(entry >> 32);
+                const auto bytes = static_cast<std::uint32_t>(entry);
+                if (offset < buffer_.size() && bytes <= buffer_.size() - offset)
+                    retire_block(buffer_.data() + offset, bytes);
+            }
         }
         XBUFFER_DETAIL_NOINLINE void release_quarantine_slow() noexcept {
             auto blocks = std::move(quarantine_);
@@ -1848,6 +2016,148 @@ namespace xbuffer {
             inband_set(base + inband_bytes_at, inband_word(base + inband_bytes_at) + bytes);
         }
 
+    private:
+        // ---- Checkpoints of a scope that holds retired blocks ---------------
+        // (pin quarantine builds; has_deferred_frees()). The image as it will
+        // be when the scope closes: the held blocks retired, in list order,
+        // as release_quarantine retires them. A save writes it directly into
+        // its output when the directory needs neither to move nor to grow
+        // (DeferredImage); every other case settles them in a copy of the
+        // buffer (copy_checkpoint_state_v). The source is not changed.
+        struct DeferredImage {
+            std::uint32_t used, directory, free_bytes;
+            std::uint32_t new_capacity, hosted_bytes;  // a new directory: its entries, the bytes of a held block it takes
+        };
+
+        // The first entry of the directory at `directory` whose size is at
+        // least `bytes` (inband_find), with byte loads: an output string
+        // gives no alignment.
+        static char* inband_find_bytes(char* directory, std::uint32_t bytes) noexcept {
+            std::uint32_t first = 0, last = inband_word(directory);
+            while (first < last) {
+                const std::uint32_t mid = first + (last - first) / 2u;
+                if (inband_word(directory + 8u + 8u * mid) < bytes) first = mid + 1u;
+                else last = mid;
+            }
+            return directory + 8u + 8u * first;
+        }
+        static const char* inband_find_bytes(const char* directory, std::uint32_t bytes) noexcept {
+            return inband_find_bytes(const_cast<char*>(directory), bytes);
+        }
+        // Links a free block of `bytes` at `offset` into entry e of the
+        // directory at d, inserting the entry (as inband_add_class does) when
+        // its size is new; the directory has room for it. Returns the link
+        // word for the block (the previous head).
+        static std::uint32_t inband_link_bytes(char* d, char* e, std::uint32_t offset, std::uint32_t bytes) noexcept {
+            std::uint32_t previous = 0;
+            if (inband_word(e) == bytes) {
+                previous = inband_word(e + 4);
+            } else {
+                const std::uint32_t n = inband_word(d);
+                std::memmove(e + 8, e, static_cast<std::size_t>(d + 8u + 8u * n - e));
+                inband_set(e, bytes);
+                inband_set(d, n + 1u);
+            }
+            inband_set(e + 4, offset);
+            return previous;
+        }
+
+        // The settled image's extent and free state, without touching the
+        // source. False when it cannot be written directly: no complete free
+        // state, a held block that is not a block of the image, a directory
+        // that would move, grow or compact, or a new one that does not fit
+        // the storage (copy_checkpoint_state_v settles those).
+        bool prepare_deferred_image(DeferredImage& image) const noexcept {
+            const auto* sm = arena();
+            if (!sm || !free_table_complete() || quarantine_.empty() || sm->magic != image_magic ||
+                sm->used_end < min_payload_size() || sm->used_end > buffer_.size() || (sm->used_end & 7u) != 0)
+                return false;
+            image = {sm->used_end, sm->free_dir, sm->free_bytes, 0, 0};
+            const char* existing = nullptr;
+            std::uint32_t available;
+            if (image.directory != 0) {
+                if ((image.directory & 7u) != 0 || image.directory > image.used - 8u) return false;
+                existing = buffer_.data() + image.directory;
+                const std::uint32_t n = inband_word(existing), cap = inband_word(existing + 4);
+                if (n >= cap || 8ull + 8ull * cap > image.used - image.directory) return false;
+                available = cap - 1u - n;  // insertions before inband_add_class finds it full
+            } else {
+                // inband_add_class: the first retired block hosts the
+                // directory at its end when it is large enough, else one of
+                // inband_first_cap entries is bumped at the end.
+                const std::uint64_t first = quarantine_.front();
+                const auto first_bytes = static_cast<std::uint32_t>(first);
+                if (first_bytes >= inband_dir_bytes(inband_hosted_cap_min)) {
+                    image.new_capacity = (std::min)((first_bytes - 8u) / 8u, inband_hosted_cap_max);
+                    image.hosted_bytes = inband_dir_bytes(image.new_capacity);
+                    image.directory = static_cast<std::uint32_t>(first >> 32) + first_bytes - image.hosted_bytes;
+                } else {
+                    image.new_capacity = inband_first_cap;
+                    const std::uint32_t extra = inband_dir_bytes(image.new_capacity);
+                    if (extra > buffer_.size() - image.used) return false;
+                    image.directory = image.used;
+                    image.used += extra;
+                }
+                available = image.new_capacity - 1u;
+            }
+            // Each held block may add one size; count only when that could
+            // exceed the room (a size counted twice only sends the save to
+            // the copy).
+            const bool check_classes = quarantine_.size() > available;
+            std::uint32_t hosted = image.hosted_bytes;
+            std::uint64_t free_bytes = image.free_bytes;
+            for (const std::uint64_t held : quarantine_) {
+                const auto at = static_cast<std::uint32_t>(held >> 32), size = static_cast<std::uint32_t>(held);
+                if (at < root_at || at > sm->used_end || size == 0 || ((at | size) & 7u) != 0 ||
+                    size > sm->used_end - at) return false;
+                const std::uint32_t bytes = size - hosted;
+                hosted = 0;
+                free_bytes += bytes;
+                if (check_classes && bytes != 0 &&
+                    (!existing || inband_word(inband_find_bytes(existing, bytes)) != bytes)) {
+                    if (available == 0) return false;
+                    --available;
+                }
+            }
+            if (free_bytes > image.used) return false;
+            image.free_bytes = static_cast<std::uint32_t>(free_bytes);
+            return true;
+        }
+
+        // Writes the image prepare_deferred_image described: image.used
+        // bytes at `out`.
+        void write_deferred_image(char* out, const DeferredImage& image) const noexcept {
+            const std::uint32_t used = arena()->used_end;
+            const char* const base = buffer_.data();
+            if (quarantine_.size() == 1) {
+                // Often one large block (a container that grew): its bytes
+                // are written below, not copied.
+                const std::uint64_t held = quarantine_.front();
+                const auto begin = static_cast<std::uint32_t>(held >> 32);
+                const auto end = begin + static_cast<std::uint32_t>(held);
+                std::memcpy(out, base, begin);
+                std::memcpy(out + end, base + end, used - end);
+            } else {
+                std::memcpy(out, base, used);
+            }
+            char* const directory = out + image.directory;
+            if (image.new_capacity != 0) inband_dir_init(directory, 0, image.new_capacity);
+            std::uint32_t hosted = image.hosted_bytes;
+            for (const std::uint64_t held : quarantine_) {
+                const auto at = static_cast<std::uint32_t>(held >> 32);
+                const std::uint32_t bytes = static_cast<std::uint32_t>(held) - hosted;
+                hosted = 0;
+                if (bytes == 0) continue;
+                std::memset(out + at, 0, bytes);
+                char* const entry = inband_find_bytes(directory, bytes);
+                inband_set(out + at, inband_link_bytes(directory, entry, at, bytes));
+            }
+            inband_set(out + offsetof(arena_header, used_end), image.used);
+            inband_set(out + inband_dir_at, image.directory);
+            inband_set(out + inband_bytes_at, image.free_bytes);
+        }
+
+    public:
         // The in-band allocator wrote image bytes [at, at + bytes) (none for
         // bytes 0), the header's free_dir and free_bytes, and the directory:
         // into the touch log, which a delta from touch marks sends. The
@@ -2220,6 +2530,21 @@ namespace xbuffer {
         // a buffer's bytes given its wire holes) is kept, each block cleared
         // past its link word; else every block is recorded anew.
         void replace_free_blocks(const std::vector<WireHole>& holes) {
+            if (!replace_free_blocks_done(holes)) [[unlikely]]
+                XBUFFER_THROW(XException(XErrc::capacity_exceeded, "XBufferCore: no room for the free directory"));
+        }
+        // replace_free_blocks for the paths that return their failure (the
+        // try_* entries, without exceptions too).
+        detail::vstatus replace_free_blocks_v(const std::vector<WireHole>& holes) {
+            if (!replace_free_blocks_done(holes)) [[unlikely]]
+                XBUFFER_VFAIL(XException, XErrc::capacity_exceeded, "XBufferCore: no room for the free directory");
+            return detail::vok();
+        }
+
+    private:
+        // The replacement; false when the free state is still incomplete
+        // (no room for the directory).
+        XBUFFER_DETAIL_INLINE bool replace_free_blocks_done(const std::vector<WireHole>& holes) noexcept {
             const auto adopted = arena() ? inband_adopt_table(holes.data(), holes.size(), true)
                                          : inband_adopted::rejected;
             if (adopted == inband_adopted::kept) {
@@ -2230,8 +2555,7 @@ namespace xbuffer {
             } else if (adopted == inband_adopted::rejected) {
                 (void)inband_rebuild(holes.data(), holes.size());
             }
-            if (!arena() || send_flags_.free_table_lost) [[unlikely]]
-                XBUFFER_THROW(XException(XErrc::capacity_exceeded, "XBufferCore: no room for the free directory"));
+            return arena() && !send_flags_.free_table_lost;
         }
 
     private:
@@ -2680,8 +3004,48 @@ namespace xbuffer {
             }
             return owner_record_;
         }
+        // owner_identity for the checkpoint paths, whose entries return every
+        // error: the record's one block is taken from malloc first, so a
+        // failed allocation (or an injected registration failure) returns
+        // out_of_storage in every build, and allocate_shared cannot fail. A
+        // template, so that only a build that calls it (pin quarantine, see
+        // save_quarantined_into_v) instantiates the record block's code:
+        // default builds keep their machine code.
+        template <class Record>
+        detail::vstatus owner_identity_v(std::shared_ptr<Record>& out) {
+            if (!owner_record_) [[unlikely]] {
+                void* const block = std::exchange(detail::pending_registry_failure, false)
+                                        ? nullptr
+                                        : std::malloc(record_block_bytes);
+                if (!block) XBUFFER_VFAIL(XBadAlloc, XErrc::out_of_storage, detail::arena_failure_message);
+                owner_record_ = std::allocate_shared<Record>(RecordBlock<Record>{block}, buffer_.data(), this);
+                detail::owner_lookup_count(&detail::OwnerLookupStats::registrations);
+                detail::owner_lookup_count(&detail::OwnerLookupStats::record_object_bytes, sizeof(OwnerRecord));
+            }
+            out = owner_record_;
+            return detail::vok();
+        }
 
     private:
+        // Room for the record and the library's reference counts.
+        static constexpr std::size_t record_block_bytes = sizeof(OwnerRecord) + 6 * sizeof(void*);
+        // Hands allocate_shared the block owner_identity_v took.
+        template <typename U>
+        struct RecordBlock {
+            using value_type = U;
+            void* block;
+            explicit RecordBlock(void* b) noexcept : block(b) {}
+            template <typename V>
+            RecordBlock(const RecordBlock<V>& other) noexcept : block(other.block) {}
+            U* allocate(std::size_t) noexcept {
+                static_assert(sizeof(U) <= record_block_bytes && alignof(U) <= alignof(std::max_align_t),
+                              "owner record block too small");
+                return static_cast<U*>(block);
+            }
+            void deallocate(U* p, std::size_t) noexcept { std::free(p); }
+            template <typename V>
+            bool operator==(const RecordBlock<V>&) const noexcept { return true; }
+        };
 
         // Moves this owner to new storage of at least `logical` bytes: a
         // larger slot, or a VM reservation (pinned from then on) above
@@ -2989,7 +3353,7 @@ namespace xbuffer {
         // (epoch), and the owner is left without typed root access until the
         // caller finishes verification.
         XBUFFER_DETAIL_INLINE void begin_reinit() noexcept {
-            if (ctl_) [[unlikely]] end_lineage();
+            if (ctl_ || has_deferred_frees()) [[unlikely]] end_lineage();
             advance_epoch();
             send_flags_.free_table_lost = false;
             typed_root_access_allowed_ = false;
@@ -3008,7 +3372,7 @@ namespace xbuffer {
         template <bool MayHaveBlock = true>
         XBUFFER_DETAIL_INLINE char* reset_keeping_root(std::uint32_t root_block) noexcept {
             if constexpr (MayHaveBlock) {
-                if (ctl_) [[unlikely]] end_lineage();
+                if (ctl_ || has_deferred_frees()) [[unlikely]] end_lineage();
             }
             advance_epoch();
             send_flags_.free_table_lost = false;
@@ -3190,7 +3554,7 @@ namespace xbuffer {
         // type already was) or, on any failure, resets the arena, which
         // clears them. False: an injected storage failure, nothing copied.
         XBUFFER_DETAIL_INLINE bool reload_image_in_place(const char* image, size_type size) noexcept {
-            if (ctl_) [[unlikely]] end_lineage();
+            if (ctl_ || has_deferred_frees()) [[unlikely]] end_lineage();
             ++m_epoch;
             send_flags_.free_table_lost = false;
             return buffer_.assign_in_place(image, size, 0);
@@ -3281,7 +3645,7 @@ namespace xbuffer {
             if (src.buffer_.size() == logical && src.send_flags_clear() && logical >= min_payload_size()) {
                 const size_type used = src.arena()->used_end;
                 const size_type dirty = tail_clean_from();
-                if (ctl_) [[unlikely]] end_lineage();
+                if (ctl_ || has_deferred_frees()) [[unlikely]] end_lineage();
                 advance_epoch();
                 if (!buffer_.overwrite_in_place(src.buffer_.data(), used)) [[unlikely]] {
                     reset_arena(0);
@@ -3321,7 +3685,7 @@ namespace xbuffer {
             // src.size() >= 40: its header is there, and used_end <= size().
             const size_type used = src.arena()->used_end;
             const size_type dirty = tail_clean_from();
-            if (ctl_) [[unlikely]] end_lineage();
+            if (ctl_ || has_deferred_frees()) [[unlikely]] end_lineage();
             advance_epoch();
             if (!buffer_.overwrite_in_place(src.buffer_.data(), used)) [[unlikely]] {
                 reset_arena(0);
@@ -3367,6 +3731,78 @@ namespace xbuffer {
                                  : buffer_.is_slot() ? XStorage::Auto
                                                      : XStorage::Pinned;
             return MaximumCapacity{buffer_.maximum_capacity(), packed_.growth_policy, buffer_.pool(), storage};
+        }
+
+        // ---- Checkpoint copies (try_checkpoint, scoped saves and deltas) ----
+        // A copy of src's image is the image src's open scope will leave when
+        // it closes once the blocks that scope holds are retired in the copy,
+        // in list order (release_quarantine). Without pin quarantine, or with
+        // nothing held, a checkpoint is a clone. These report every failure
+        // (the clone paths above throw XBadAlloc when the copy cannot grow).
+
+        // copy_clone_state, then src's held blocks retired in this copy.
+        detail::vstatus copy_checkpoint_state_v(const XBufferCore& src) {
+            const auto logical = std::min(src.buffer_.size(), buffer_.maximum_capacity());
+            if (logical > buffer_.size() && !buffer_.grow_to(logical) &&
+                !((buffer_.movable() || packed_.growth_policy == XGrowPolicy::Relocating) && replace_storage(logical, true)))
+                XBUFFER_VFAIL(XBadAlloc, XErrc::out_of_storage, detail::arena_failure_message);
+            if (!src.send_flags_.free_table_lost) {
+                arena()->free_dir = src.arena()->free_dir;
+                arena()->free_bytes = src.arena()->free_bytes;
+                inband_log_lost();
+                send_flags_.free_table_lost = false;
+            }
+            typed_root_access_allowed_ = src.typed_root_access_allowed_;
+            root_key_ = src.root_key_;
+            if (src.send_flags_.spare_watch) [[unlikely]] copy_spare_watch(src);
+            if (src.has_deferred_frees()) [[unlikely]] retire_deferred_blocks(src.quarantine_);
+            return detail::vok();
+        }
+
+        // try_checkpoint(): clone()'s new owner, settled.
+        detail::vstatus checkpoint_fresh_v(XBufferCore& copy) const {
+            const auto* sm = arena();
+            if (!sm) XBUFFER_VFAIL(XException, XErrc::invalid_state, "clone(): buffer has no arena");
+            XBUFFER_VTRY(copy.init_bytes_v(reinterpret_cast<const char*>(sm), static_cast<size_type>(sm->used_end),
+                                           clone_capacity()));
+            return copy.copy_checkpoint_state_v(*this);
+        }
+
+        // try_checkpoint_into(): clone_state_from_v's copy into this owner,
+        // settled. On any failure other than the self copy this owner is left
+        // an empty arena.
+        detail::vstatus checkpoint_state_from_v(const XBufferCore& src) {
+            if (this == &src)
+                XBUFFER_VFAIL(XException, XErrc::invalid_state,
+                    "clone_into(): source and destination are the same buffer");
+            const size_type logical = buffer_.size();
+            if (src.buffer_.size() == logical && src.send_flags_clear() && logical >= min_payload_size()) {
+                const size_type used = src.arena()->used_end;
+                const size_type dirty = tail_clean_from();
+                if (ctl_ || has_deferred_frees()) [[unlikely]] end_lineage();
+                advance_epoch();
+                if (!buffer_.overwrite_in_place(src.buffer_.data(), used)) [[unlikely]] {
+                    reset_arena(0);
+                    XBUFFER_VFAIL(XBadAlloc, XErrc::out_of_storage, detail::arena_failure_message);
+                }
+                if (dirty > used) [[unlikely]] {
+                    std::memset(buffer_.data() + used, 0, dirty - used);
+                    forget_reset_dirt();
+                }
+                send_flags_.free_table_lost = false;
+                typed_root_access_allowed_ = src.typed_root_access_allowed_;
+                root_key_ = src.root_key_;
+                if (src.has_deferred_frees()) [[unlikely]] retire_deferred_blocks(src.quarantine_);
+                return detail::vok();
+            }
+            XBUFFER_ROLLBACK_BEGIN
+                const auto* sm = src.arena();
+                if (!sm) XBUFFER_VFAIL(XException, XErrc::invalid_state, "clone_into(): source buffer has no arena");
+                XBUFFER_VTRY(reinit_from_bytes(reinterpret_cast<const char*>(sm),
+                                               static_cast<size_type>(sm->used_end)));
+                XBUFFER_VTRY(copy_checkpoint_state_v(src));
+            XBUFFER_ROLLBACK_END(reset_arena(0))
+            return detail::vok();
         }
 
         // Empty arena: header only, no root, no free block.

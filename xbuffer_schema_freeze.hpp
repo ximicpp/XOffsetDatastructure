@@ -283,6 +283,7 @@ namespace xbuffer {
                 return "xbuffer::XSpare<" + std::to_string(sizeof(U)) + ">";
             else if constexpr (detail::is_xoptional_v<U>)
                 return "xbuffer::XOptional<" + spell<typename U::value_type>(s) + ">";
+            else if constexpr (detail::is_xid_index_v<U>) return "xbuffer::XIdIndex";
             else if constexpr (detail::is_xvariant_v<U>)
                 return "xbuffer::XVariant<" + spell_alternatives(s, typename U::alternatives{}) + ">";
             else if constexpr (detail::schema_names::is_std_array<U>::value) {
