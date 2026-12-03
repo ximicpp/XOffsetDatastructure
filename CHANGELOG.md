@@ -16,6 +16,15 @@ of this file and in the pull requests.
   with retired blocks keeping their pages) and the takeover copy from 24.9 to 7.2 ms on a cloud VM, and
   the faults from 1,339 to 0 and the takeover from 2.6 to 1.4 ms on Apple M4, where a fault costs much
   less (`bench/hft/README.md`).
+- Examples: `examples/trading` (`trading_state`), the state layer of a trading system in one process.
+  A feed gateway writes fixed-size messages (`OrderUpdate`, `Fill`); the state primary keeps one
+  shard's order books in one buffer (slot pools, level queues linked by slot numbers and the order-id
+  index `XIdIndex`, all sized before the open) and writes one `touched_only` delta per 1 ms period; the
+  replica applies them, publishes the state into shared memory every 10 ms for a strategy that reads
+  it in place under a lease, and gives a late joiner a `save_compact_into` snapshot. When the primary
+  fails, a clone of the replica takes over with the index in it and fills the gap from the gateway.
+  A stale build is refused by the handshake and by the shared memory region. Runs under CTest as
+  `example_trading_state`. No library change.
 - Added (experimental, section 9 of the user guide): shared memory publication
   (`xbuffer_shm_publish.hpp`, not part of `xbuffer.hpp`; Linux and Apple systems). One writer process
   (`XShmPublisher<T>`) saves a buffer's compact wire into one of K slots of a POSIX shared memory region
