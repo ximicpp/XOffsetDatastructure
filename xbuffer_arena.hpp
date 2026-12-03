@@ -473,14 +473,32 @@ namespace xbuffer {
         // touch) are kept only where a delta needs more than the list: once
         // a second baseline pairs (each finds what was touched since its own
         // last delta), and in a period whose touches overflow the list.
+        // Three levels above them let a delta skip what was not touched:
+        // per 16 blocks (a group, 1 KiB), per 64 groups (a region, 64 KiB)
+        // and per 64 regions (a span, 4 MiB), the latest of their stamps and
+        // which of their blocks, groups or regions carry it. A delta of the
+        // period after it (the only baseline's) follows those bits down to
+        // its blocks: its search costs a few compares per touched group and
+        // one per span, not one per KiB of the buffer.
         struct DeltaTouchRun {
             std::uint32_t at;     // image offset
             std::uint32_t bytes;  // nonzero
+        };
+        struct DeltaTouchGroup {
+            std::uint32_t latest;       // the latest stamp of the group's blocks
+            std::uint32_t latest_bits;  // bit k: block k of the group carries it
+        };
+        struct DeltaTouchLevel {        // a region or a span
+            std::uint64_t latest_bits;  // bit k: its group (region) k carries `latest`
+            std::uint32_t latest;       // the latest stamp of its groups (regions)
+            std::uint32_t unused;
         };
         struct alignas(64) DeltaTouchLog {
             static constexpr std::uint32_t run_capacity = 25;  // the fields below and the runs: four lines
             static constexpr std::size_t block = 64;            // the bytes one stamp stands for
             static constexpr std::size_t group = 16;            // blocks per entry of `groups`
+            static constexpr std::size_t region = 64;           // groups per entry of `regions`
+            static constexpr std::size_t span = 64;             // regions per entry of `spans`
             static constexpr std::uint32_t no_dir = 0xFFFFFFFFu;
             // Nonzero while the list holds every touch since the last delta
             // of the only baseline that pairs, an XDeltaRecord::touches one,
@@ -506,7 +524,9 @@ namespace xbuffer {
             DeltaTouchRun runs[run_capacity];
             std::uint32_t stamps_from = 0xFFFFFFFFu;  // stamps hold every touch of the periods from this one
             std::vector<std::uint32_t> stamps;
-            std::vector<std::uint32_t> groups;  // per `group` blocks: the latest of their stamps
+            std::vector<DeltaTouchGroup> groups;    // per `group` blocks
+            std::vector<DeltaTouchLevel> regions;   // per `region` groups
+            std::vector<DeltaTouchLevel> spans;     // per `span` regions
 
             // Records a touch of image bytes [at, at + bytes) (bytes > 0).
             XBUFFER_DETAIL_INLINE void add(std::uint32_t at, std::uint32_t bytes) noexcept {
@@ -582,9 +602,107 @@ namespace xbuffer {
             }
             XBUFFER_DETAIL_NOINLINE void stamp(std::uint32_t at, std::uint32_t bytes) noexcept {
                 const std::size_t first = at / block, last = (std::size_t(at) + bytes - 1u) / block;
-                if (!reserve(last)) return;
-                for (std::size_t i = first; i <= last; ++i) stamps[i] = now;
-                for (std::size_t g = first / group; g <= last / group; ++g) groups[g] = now;
+                if (last >= stamps.size() && !reserve(last)) [[unlikely]]
+                    return;
+                const std::uint32_t t = now;
+                std::uint32_t* const s = stamps.data();
+                for (std::size_t i = first; i <= last; ++i) s[i] = t;
+                constexpr std::uint32_t all = (std::uint32_t(1) << group) - 1u;
+                const std::size_t g0 = first / group, g1 = last / group;
+                const std::uint32_t from_first = all & (all << (first % group));
+                const std::uint32_t to_last = (std::uint32_t(2) << (last % group)) - 1u;
+                if (g0 == g1) [[likely]]
+                    return mark(g0, from_first & to_last);
+                mark(g0, from_first);
+                for (std::size_t g = g0 + 1u; g < g1; ++g) mark(g, all);
+                mark(g1, to_last);
+            }
+            // Group g's blocks `bits` were stamped now: the group's latest
+            // stamp and bits, and the region's and the span's above it. A
+            // level whose latest stamp is already now holds the bit of what
+            // is below it.
+            void mark(std::size_t g, std::uint32_t bits) noexcept {
+                const std::uint32_t t = now;
+                DeltaTouchGroup& gr = groups.data()[g];
+                if (gr.latest == t) {
+                    gr.latest_bits |= bits;
+                    return;
+                }
+                gr.latest = t;
+                gr.latest_bits = bits;
+                DeltaTouchLevel& r = regions.data()[g / region];
+                const std::uint64_t group_bit = std::uint64_t(1) << (g % region);
+                if (r.latest == t) {
+                    r.latest_bits |= group_bit;
+                    return;
+                }
+                r.latest = t;
+                r.latest_bits = group_bit;
+                DeltaTouchLevel& sp = spans.data()[g / region / span];
+                const std::uint64_t region_bit = std::uint64_t(1) << (g / region % span);
+                if (sp.latest == t) {
+                    sp.latest_bits |= region_bit;
+                    return;
+                }
+                sp.latest = t;
+                sp.latest_bits = region_bit;
+            }
+            // Calls f(first, last) for each run [first, last) of blocks below
+            // block `end` (end <= stamps.size()) stamped in a period after
+            // `since`, in order: every such block in a row, between blocks
+            // that were not. Spans, regions and groups not stamped since are
+            // skipped whole; in one whose latest stamp is since + 1 (the
+            // period after the baseline's last delta), the regions, groups
+            // or blocks stamped since are the ones its bits name.
+            template <typename F>
+            void for_each_stamped(std::size_t end, std::uint32_t since, F&& f) const {
+                if (end == 0) return;
+                const std::uint32_t* const s = stamps.data();
+                const DeltaTouchGroup* const gs = groups.data();
+                const DeltaTouchLevel* const rs = regions.data();
+                const DeltaTouchLevel* const ss = spans.data();
+                const std::size_t group_end = (end - 1u) / group + 1u, region_end = (group_end - 1u) / region + 1u;
+                const std::size_t span_end = (region_end - 1u) / span + 1u;
+                std::size_t first = 0, last = 0;  // the run so far (none: first == last)
+                const auto put = [&](std::size_t k) {
+                    if (k == last && first != last) {
+                        ++last;
+                        return;
+                    }
+                    if (first != last) f(first, last);
+                    first = k;
+                    last = k + 1u;
+                };
+                // The bits of a level stamped since: exactly those carrying its
+                // latest stamp when that is since + 1, else every one (each
+                // is compared below).
+                const auto since_bits = [since](std::uint32_t latest, auto bits) {
+                    return latest - 1u == since ? bits : ~decltype(bits)(0);
+                };
+                for (std::size_t t = 0; t < span_end; ++t) {
+                    if (ss[t].latest <= since) continue;
+                    for (std::uint64_t rm = since_bits(ss[t].latest, ss[t].latest_bits); rm != 0; rm &= rm - 1u) {
+                        const std::size_t r = t * span + std::size_t(std::countr_zero(rm));
+                        if (r >= region_end) break;
+                        if (rs[r].latest <= since) continue;
+                        for (std::uint64_t gm = since_bits(rs[r].latest, rs[r].latest_bits); gm != 0; gm &= gm - 1u) {
+                            const std::size_t g = r * region + std::size_t(std::countr_zero(gm));
+                            if (g >= group_end) break;
+                            if (gs[g].latest <= since) continue;
+                            if (gs[g].latest - 1u == since) {
+                                for (std::uint32_t bm = gs[g].latest_bits; bm != 0; bm &= bm - 1u) {
+                                    const std::size_t k = g * group + std::size_t(std::countr_zero(bm));
+                                    if (k >= end) break;
+                                    put(k);
+                                }
+                            } else {
+                                for (std::size_t k = g * group, stop = (std::min)(k + group, end); k < stop; ++k)
+                                    if (s[k] > since) put(k);
+                            }
+                        }
+                    }
+                }
+                if (first != last) f(first, last);
             }
             // Room in the stamps for block `last` (and every block below
             // `used`); false (the log lost a touch) when there is none.
@@ -593,8 +711,14 @@ namespace xbuffer {
                 XBUFFER_TRY {
                     const std::size_t blocks = (std::max)(last + 1u, (used + block - 1u) / block);
                     if (stamps.size() < blocks) {
+                        // The levels above first: the stamps' size says
+                        // they are all there.
+                        const std::size_t group_count = (blocks + group - 1u) / group;
+                        const std::size_t region_count = (group_count + region - 1u) / region;
+                        spans.resize((region_count + span - 1u) / span, DeltaTouchLevel{0u, 0u, 0u});
+                        regions.resize(region_count, DeltaTouchLevel{0u, 0u, 0u});
+                        groups.resize(group_count, DeltaTouchGroup{0u, 0u});
                         stamps.resize(blocks, 0u);
-                        groups.resize((blocks + group - 1u) / group, 0u);
                     }
                 } XBUFFER_CATCH(const std::bad_alloc&) {
                     lose();
@@ -623,6 +747,8 @@ namespace xbuffer {
                 stamps_from = 0xFFFFFFFFu;
                 stamps.clear();  // regrown with zeros when stamps are needed
                 groups.clear();
+                regions.clear();
+                spans.clear();
             }
             // A delta from the buffer ends the period: the next one lists
             // what is touched from now on.
