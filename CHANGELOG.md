@@ -5,6 +5,13 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Added (experimental, section 9 of the user guide): `XIdIndex` (`xbuffer_id_index.hpp`, part of
+  `xbuffer.hpp`), an index from 64-bit ids to positions in a pool, kept in the buffer next to the pool
+  so that a replica, a late joiner and a clone have it without a rebuild. It holds positions only (4
+  bytes an entry; the id is read from the pool record), probes linearly and erases by backward shift,
+  is safe to use on any bytes, and touches what it writes for `touched_only` deltas. Several books can
+  share one: `find` filters through its `key_of` (`XIdIndex::no_id` for another book's position) and
+  `erase` through `holds(pos, id)`. The wire signature names its hash function (`xidindex[h:fib64]`).
 - Performance: a `touched_only` delta now costs what the touches since its baseline cost, not what
   the buffer's size costs. The touch log keeps levels above its 64-byte stamps (per 1 KiB, 64 KiB and
   4 MiB: the latest stamp and which parts carry it), and the delta follows them down to the touched

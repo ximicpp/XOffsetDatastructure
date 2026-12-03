@@ -10,6 +10,8 @@
 
 namespace xbuffer {
 
+    struct XIdIndex;  // xbuffer_id_index.hpp
+
     namespace detail {
         template <typename T>
         inline constexpr bool is_fixed_string_v =
@@ -65,6 +67,11 @@ namespace xbuffer {
         // XOptional<T>, cv ignored.
         template <typename T>
         inline constexpr bool is_xoptional_v = is_xoptional<std::remove_cv_t<T>>::value;
+
+        // XIdIndex (xbuffer_id_index.hpp), cv ignored: a record whose wire
+        // signature names its hash function.
+        template <typename T>
+        inline constexpr bool is_xid_index_v = std::is_same_v<std::remove_cv_t<T>, XIdIndex>;
 
         template <typename T>
         struct is_xvariant : std::false_type {};
