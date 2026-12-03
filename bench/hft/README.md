@@ -12,10 +12,10 @@ demo design"):
 | C: the state is kept in place in the format it is sent in | `state`: the books and the metrics table apply every update in place |
 | D: one set of types through the whole chain | the same `Order` record is the hot-path payload, the book's queue element and the snapshot's content (`include/hft/model.hpp`) |
 
-Not a gate, and not a timing reference: the cloud VM's clock varies by tens
-of percent between runs and its page faults cost about 2 us each, so the
-instruction counts are the result here and the times are indicative. P99
-latencies and the formal times are a later Mac batch.
+Not a gate. On a cloud VM the clock varies by tens of percent between runs
+and a page fault costs microseconds, so there the instruction counts are the
+result and the times are indicative; wall-clock percentiles are taken on a
+physical machine with the same program (`--time --lat`).
 
 ## Data
 
@@ -48,9 +48,10 @@ normalized window in a `.feed` file.
   B: best bid and ask, last price, volume, live orders...). Every update
   changes its row and, for a book, its level and queue.
 - **Models of the state**, each the natural one for its format:
-  - `xo`: `hft::State`, all books and the table in one XUntypedBuffer (one XUntypedBuffer per
-    book is 1.7-2.2x slower from cache-set conflicts between arenas; see
-    `/mnt/project-files/hft-demo-c-20261104/`).
+  - `xo`: `hft::State`, all books and the table in one `XBuffer<State>`,
+    updated inside one `edit()` scope (one buffer per book is 1.7-2.2x slower
+    from cache-set conflicts between buffers, measured 2026-11-04 and again
+    on 2.0.0).
   - `std`: the same shape with `std::vector`, what zpp_bits, FlatBuffers and SBE
     encode from and decode into.
   - `cista`: the same shape with cista offset vectors (v0.16).
@@ -73,19 +74,115 @@ normalized window in a `.feed` file.
 | `include/hft/pool.hpp`, `cista_model.hpp` | the pool and the cista model |
 | `include/hft/case_*.hpp` | the cases |
 | `schema/hft.fbs`, `schema/hft-sbe.xml` | FlatBuffers and SBE schemas (code generated at build time) |
-| `run.sh` | build everything and run every case (`--time`, `--ir`) |
+| `include/hft/measure.hpp` | measured regions (clock or callgrind) and the per-operation latency histogram |
+| `run.sh` | build everything and run every case (`--time`, `--lat`, `--ir`) |
 | `tools/itch_extract.cpp`, `tools/summarize.py` | the window cutter; the tables and the digest check |
 
 ## Run
 
-    bench/hft/run.sh --feed L_0930_0940.itch --out build/hft --time --ir --reps 3
+    bench/hft/run.sh --feed L_0930_0940.itch --out build/hft --time --lat --ir --reps 3 --repeat 21
+
+`--time` runs every case REPS times; a join process takes the snapshot and
+gets ready REPEAT times, the first into fresh memory (cold), the others into
+the same objects (warm: a client that pre-faults its memory at start-up).
+`--lat` times every update of the state case on its own. `--ir` counts
+instructions with callgrind (the join's second repetition, and the first
+as `*_cold`).
 
 Needs the P2996 toolchain, cista v0.16, zpp_bits v4.7.6, FlatBuffers
 v25.12.19 (headers and `flatc`) and SBE 1.41.0 (`sbe-all` jar, Java); paths
-are environment variables (see `run.sh`). The tables below are its
-`summary.md`.
+are environment variables (see `run.sh`). Without `flatc` or Java the codec
+code already in `OUT/gen` is used. The tables below are its `summary.md`.
 
-## 2026-11-04, cloud x86_64 (4 vCPU Xeon 2.8 GHz), P2996 d77eff1 -O2 libc++, valgrind 3.22
+## 2026-12-03, 2.0.0, cloud x86_64 (4 vCPU Xeon 2.1 GHz), P2996 d77eff1 -O2 libc++, valgrind 3.22
+
+Library v2.0.0 (46cc35f); the bench uses the public interface: `XBuffer<T>`,
+`edit` / `read` scopes, `XReceiver<L>::reload` and `view`. Whole window;
+times are medians of 3 runs pinned to one CPU (joins: 21 repetitions per
+run). All digests equal the 2026-11-04 run (state and join 0302b7ed8d030a96,
+hot a3a5dbca36fbe79c).
+
+### State service (claim C)
+
+| model | Ir/update | Ir vs pool | ns/update | snapshot bytes |
+|---|---:|---:|---:|---:|
+| pool | 263.0 | 1.00x | 50.5 | 14352112 |
+| std | 319.3 | 1.21x | 39.9 |  |
+| xo | 353.2 | 1.34x | 39.7 | 21223896 |
+| cista | 636.0 | 2.42x | 66.1 | 12756888 |
+
+Latency of one update (`--lat`), ns, median over 3 runs; each sample
+includes a fenced pair of TSC reads (22.9 ns when empty):
+
+| model | mean | p50 | p90 | p99 | p99.9 | p99.99 | max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| pool | 91.7 | 38.1 | 222.9 | 590.5 | 1652.4 | 16334.8 | 8599125.1 |
+| std | 76.0 | 38.1 | 112.4 | 573.3 | 2832.4 | 18285.3 | 2896750.9 |
+| xo | 71.6 | 38.1 | 111.4 | 515.2 | 1901.9 | 13896.7 | 869112.3 |
+| cista | 98.2 | 38.1 | 115.2 | 1053.3 | 7374.8 | 21211.0 | 1320595.8 |
+
+### Hot path (claim A)
+
+| format | bytes/packet | encode Ir/packet | read Ir/packet/reader | encode ns/packet | read ns/packet/reader |
+|---|---:|---:|---:|---:|---:|
+| raw | 68.0 | 48.3 | 74.8 | 18.1 | 11.8 |
+| fixed | 68.0 | 58.3 | 80.8 | 18.4 | 12.3 |
+| sbe | 68.8 | 141.2 | 73.1 | 25.3 | 11.7 |
+| xo | 124.0 | 396.8 | 353.5 | 48.1 | 31.6 |
+| xo_view | 124.0 | 396.8 | 119.6 | 43.0 | 15.0 |
+
+### Late join (claim B)
+
+Instructions of the warm repetition (cold in parentheses where the
+allocations differ); times: cold = the first repetition of each process,
+warm = the other 20, join = snapshot + ready.
+
+| format | bytes | snapshot Ir | ready Ir | cold join ms | warm join p50 ms | warm join p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| xo | 20855768 | 1,800,735 (1,967,454) | 1,805,408 | 37.06 | 4.71 | 7.63 |
+| xo_compact | 13460960 | 5,620,869 (6,929,110) | 1,167,397 | 16.41 | 3.37 | 8.12 |
+| xo_verified | 13460960 | 5,620,869 (6,929,110) | 3,821,454 | 23.50 | 4.15 | 8.13 |
+| pool | 14237328 | 1,399,874 (3,759,551) | 10,673,786 (26,762,431) | 53.32 | 9.85 | 21.33 |
+| cista | 12664248 | 78,997,167 | 1,399,171 | 36.30 | 14.48 | 45.59 |
+| cista_checked | 12664248 | 78,997,167 | 301,537,689 | 49.75 | 32.47 | 62.03 |
+| zpp | 11511388 | 7,269,194 (9,515,850) | 4,470,557 (22,490,046) | 28.12 | 4.15 | 6.93 |
+| fb | 12432224 | 41,410,559 | 7,119,675 (19,930,917) | 35.81 | 11.51 | 15.59 |
+| fb_verified | 12432224 | 41,410,559 | 17,519,817 (30,331,059) | 33.76 | 14.48 | 18.12 |
+| sbe | 10437974 | 13,735,262 (14,319,083) | 9,745,753 (27,818,556) | 19.32 | 6.37 | 9.30 |
+
+The handshake table is unchanged from 2026-11-04.
+
+### Reading the 2.0.0 results
+
+**C.** The XBuffer state costs 353 instructions per update, 1.34x the pool
+(356 and 1.36x before), and in time it is the fastest with std (39.7 ns
+against the pool's 50.5): the suggested gate (at most 1.5x the pool) holds.
+Per update, XBuffer's tail is no worse than the others': p99 515 ns against
+590 for the pool and 573 for std, and its largest single update (0.9 ms)
+is below the pool's (8.6 ms) and std's (2.9 ms). Medians at this scale sit
+at the counter's floor (38 ns including the reads).
+
+**B.** `save_verified_into` with the default emission sends the whole image
+here (20.9 MB): the dead bytes of an order book are the spare capacity of its
+level queues, which the automatic rule does not count, so a snapshot of such
+a state should use `save_compact_into` (13.5 MB). With it, the client is
+ready in 1.2 M instructions on the trusted link (`XCheck::admit`) and 3.8 M
+with the full check, against 4.5 M (zpp_bits) to 10.7 M (pool) for the
+rivals when they decode into a warm state, and 20-28 M when they allocate as
+they decode (the 2026-11-04 figures, reproduced to the instruction). In time,
+from snapshot to ready: cold, `xo_compact` 16.4 ms against 19.3 ms for SBE,
+the fastest rival; warm, 3.4 ms against 4.2 ms for zpp_bits. On this VM the
+cold times vary by a third between processes (`xo_verified` takes the same
+snapshot as `xo_compact` and measured 13.0 ms against 8.8 ms).
+
+**A.** The general XBuffer path per packet is now 397 instructions to write
+(743 before) and 354 to read with the full check (459); a reader that uses
+`XReceiver::view` reads in 120, at 15.0 ns against 11.8 ns for the raw struct.
+Fixed messages remain the hot-path form (+6 instructions per read, +10 per
+write).
+
+## 2026-11-04, internal 3.x, cloud x86_64 (4 vCPU Xeon 2.8 GHz), P2996 d77eff1 -O2 libc++, valgrind 3.22
+
 
 Whole window; times are medians of 3 runs pinned to one CPU. Instruction
 counts with the glibc setting of `tools/perf_gate`.
