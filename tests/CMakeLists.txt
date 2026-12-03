@@ -201,6 +201,7 @@ set(REFLECTION_TESTS
     test_shared_delta_slots
     test_shared_delta_publisher
     test_shared_delta_publisher_errors
+    test_shared_delta_publisher_abandon
     test_dump
     test_engine_macros
     test_xoptional
@@ -522,6 +523,7 @@ set(NO_EXCEPTIONS_TESTS
     test_shared_delta_format
     test_shared_delta_slots
     test_shared_delta_publisher
+    test_shared_delta_publisher_abandon
     test_relocating_storage
     test_proxy_scopes
     test_pin_scope_emit

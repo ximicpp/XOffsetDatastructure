@@ -1596,8 +1596,8 @@ namespace xbuffer::xsync {
         /// Removes id, which holds slot (from find or enter); the slot becomes
         /// free. The caller clears or reuses its record as it likes.
         XBUFFER_DETAIL_INLINE void leave(std::uint32_t id, std::int64_t slot) {
-            erase(id);
             if (nfree_ == free_.size()) [[unlikely]] grow_free();
+            erase(id);
             free_[nfree_++] = std::int32_t(slot);
             if constexpr (Reuse == XSlotReuse::lowest)
                 std::push_heap(free_.begin(), free_.begin() + std::ptrdiff_t(nfree_), std::greater<>{});

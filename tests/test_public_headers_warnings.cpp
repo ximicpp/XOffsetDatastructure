@@ -231,7 +231,7 @@ void shared_publisher() {
         const std::vector<std::int32_t> stay{1, 2}, stay_slot{slot[1], slot[2]}, enter{3};
         xs::XSyncMessage<GuardConn> m(pub, conn, cold, out, world.root<View>().head);
         units.leaves(m, gone, gone_slot);
-        units.changes(m, source, stay, stay_slot);
+        units.changes(m, stay, stay_slot);
         units.enters(m, source, enter, [&](std::size_t r, std::uint32_t s) { slot[std::size_t(enter[r])] = std::int32_t(s); });
         m.finish();
     }

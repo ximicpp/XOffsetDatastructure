@@ -91,8 +91,23 @@ and no leave allocates), `fuzz_shared_delta` (pre-release ASan fuzz),
 4.0, `xbuffer_shared_publisher.hpp`): `test_shared_delta_publisher` (a random world runs several ticks,
 each message is received by full and admit clients and compared with the server; slot allocation order, no
 reuse within one message, spilling to the cold region and slot numbers above 255, reuse and growth of the
-march ring; including no-exception builds), `test_shared_delta_publisher_errors` (one error case per
-contract and slot check).
+march ring; including no-exception builds; experimental: sparse 32-bit IDs in keyed and fixed image
+tables, `erase` used as its precondition states in each kind with the replicas agreeing after the ID
+returns, fixed-table subscriptions on `XSyncConn<>`, the deprecated source form of a dirty table's
+`changes`), `test_shared_delta_publisher_errors` (one error case per contract and slot check, a
+publication before the first tick, an interrupted publication retried, a publish whose copy of the range
+throws `std::bad_alloc`, plain and after an abandon, takes nothing and the range passed again delivers
+everything, a retry with a new range that throws while it finishes the pending indices, by the source or
+by `std::bad_alloc` at the body store, leaves that range unread and out of the abandon's list, and the
+range passed again with the next retry or the next publish delivers everything), `test_shared_delta_publisher_abandon`
+(experimental: a world whose source fails for chosen entities over one or many ticks, while reading
+dirty bits, after the first member or at the body allocation, plus real allocation failures; each
+failure retried or abandoned at random, or, when the copy of the range threw (the publisher is not
+interrupted), the range passed again; several seeds, among them short runs from new tables; after every
+tick every holder equals the world except entities
+still owed, and one tick with the failures off makes every replica equal; the abandon list puts the
+entity that threw last at the end, and a healthy entity is late only behind an entity failing for the
+first time; a step-by-step case of the order of the next publish; including no-exception builds).
 
 ## K10 (core promise, since 2.0.0): one add-only family, one wire
 
