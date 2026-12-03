@@ -226,14 +226,15 @@ Mean checkpoint bytes:
 ### Hot path tail (V5)
 
 One publisher, 2 readers, a packet every 2 µs, the first 2,000,000 packets;
-ns, each percentile the median over readers of 3 runs.
+ns, each percentile the median over readers of 3 runs (a later run than the
+other tables, with the round trip timed on the publisher's counter).
 
-| format | bytes/packet | e2e p50 | p90 | p99 | p99.9 | max | e2e p99 vs raw | read p50 | read p99 | read p99 vs raw | publisher waits |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| raw | 86.9 | 507 | 791 | 5426 | 1339215 | 5124442 | 1.000x | 157 | 413 | 1.000x | 309,807 |
-| fixed | 86.9 | 515 | 754 | 22149 | 1218116 | 4163252 | 4.082x | 133 | 385 | 0.932x | 243,254 |
-| sbe | 84.1 | 469 | 765 | 31165 | 1802242 | 4482259 | 5.744x | 156 | 452 | 1.094x | 529,035 |
-| xo_view | 142.9 | 635 | 849 | 6316 | 1894847 | 3385988 | 1.164x | 168 | 423 | 1.022x | 812,206 |
+| format | bytes/packet | round trip p50 | p90 | p99 | p99.9 | round trip p99 vs raw | e2e p50 | p99 | e2e p99 vs raw | negative | read p50 | read p99 | read p99 vs raw | publisher waits |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| raw | 86.9 | 782 | 1115 | 15415 | 968793 | 1.000x | 494 | 12577 | 1.000x | 0.0% | 166 | 425 | 1.000x | 77,095 |
+| fixed | 86.9 | 903 | 1129 | 30720 | 1025780 | 1.993x | 650 | 25934 | 2.062x | 0.0% | 169 | 458 | 1.077x | 283,011 |
+| sbe | 84.1 | 832 | 1189 | 63666 | 2692674 | 4.130x | 512 | 62330 | 4.956x | 0.0% | 171 | 501 | 1.178x | 679,197 |
+| xo_view | 142.9 | 1012 | 1304 | 19367 | 1894845 | 1.256x | 690 | 17586 | 1.398x | 0.0% | 184 | 416 | 0.979x | 469,836 |
 
 ### Reading the P1 results
 
@@ -296,11 +297,120 @@ nested containers escapes the automatic rule.
 **V5.** This VM cannot judge the 5% line: the end-to-end p99 of one format
 varies from 1.4 µs to 388 µs between runs (a reader that loses its CPU for
 a moment lets up to 1,024 packets queue behind it), and the median p99
-puts the fixed message at 4.1x the raw struct although both write and read
-the same bytes the same way. The medians and the read side, which excludes
-queueing, are stable: end-to-end p50 507 ns (raw), 515 ns (fixed), 469 ns
-(SBE), 635 ns (the general XBuffer path); read p99 413, 385, 452 and
-423 ns. The line is for bare metal; the Apple run is reported apart.
+puts the fixed message at 2.1x the raw struct here (4.1x in an earlier run)
+although both write and read the same bytes the same way. The medians and
+the read side, which excludes queueing, are steadier: round trip p50 782 ns
+(raw), 903 ns (fixed), 832 ns (SBE), 1,012 ns (the general XBuffer path);
+read p99 425, 458, 501 and 416 ns. The line is for bare metal; the Apple
+run is reported apart.
+
+## 2026-12-03, trading plan P1, Apple M4 (16 GB, macOS 27.2.1), P2996 d77eff1 -O2 libc++
+
+The same code and window (the window cut here with libc++ has the cloud's
+hash); 5 runs per case (joins: 101 repetitions), not pinned; the replica and
+ring tables from a second pass (the ring with the round trip). Record only.
+The M4 counter steps by 41.7 ns.
+
+### Order index in the buffer (V1b)
+
+| form | snapshot bytes | ready cold ms | vs | ready warm p50 ms | vs | ready warm p99 ms | vs | of which rebuild warm p50 ms | state ns/update | vs pool |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| xo_compact | 13460960 | 0.94 | 1.00x | 0.27 | 1.00x | 0.33 | 1.00x |  |  |  |
+| xo_pool_kv20 | 30177248 | 2.15 | 2.28x | 0.63 | 2.36x | 0.74 | 2.23x |  | 17.8 | 0.99x |
+| xo_pool_kv19 | 23099360 | 1.59 | 1.68x | 0.47 | 1.77x | 0.68 | 2.03x |  | 19.4 | 1.07x |
+| xo_pool_s20 | 20740048 | 1.46 | 1.55x | 0.42 | 1.57x | 0.51 | 1.54x |  | 18.0 | 1.00x |
+| xo_pool_s19 | 18380752 | 1.32 | 1.40x | 0.37 | 1.37x | 0.47 | 1.42x |  | 19.6 | 1.09x |
+| xo_pool_ext | 16021416 | 6.03 | 6.40x | 1.82 | 6.80x | 2.32 | 6.95x | 1.48 | 18.1 | 1.00x |
+| pool | 14237328 | 5.42 | 5.76x | 1.80 | 6.73x | 2.11 | 6.33x | 1.48 | 18.1 | 1.00x |
+
+### Replica (V2)
+
+| form | period ms | deltas | delta B/s | zstd | peak B/s | event B/s | zstd | peak B/s | encode p50 µs | p99 | p99.9 | replica apply p50 µs | p99 | event apply p50 µs | p99 | primary ns/update | digest delta encode p50 µs | digests equal |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| xo_pool_kv20 | 1 | 596738 | 674,215 | 555,899 | 27,112,184 | 1,275,787 | 443,752 | 24,569,856 | 19.4 | 38.2 | 63.2 | 0.5 | 5.9 | 0.5 | 7.4 | 47.2 | 2142.6 | yes |
+| xo_pool_kv20 | 10 | 60000 | 507,893 | 377,051 | 21,371,904 | 1,275,787 | 369,296 | 24,569,856 | 32.8 | 116.6 | 201.5 | 3.8 | 31.5 | 3.6 | 58.5 | 44.3 | 2333.7 | yes |
+| xo_pool_s19 | 1 | 596738 | 652,082 | 536,061 | 26,909,907 | 1,275,787 | 443,752 | 24,569,856 | 16.0 | 30.5 | 51.6 | 0.5 | 5.5 | 0.4 | 7.6 | 44.8 | 1753.5 | yes |
+| xo_pool_s19 | 10 | 60000 | 487,139 | 359,896 | 21,104,597 | 1,275,787 | 369,296 | 24,569,856 | 27.2 | 89.2 | 154.8 | 3.7 | 29.2 | 3.6 | 52.8 | 41.7 | 1921.4 | yes |
+| xo_pool_ext | 1 | 596738 | 616,565 | 506,072 | 26,665,571 | 1,275,787 | 443,752 | 24,569,856 | 15.1 | 27.0 | 43.4 | 0.5 | 5.2 | 0.4 | 7.0 | 45.8 | 1663.3 | yes |
+| xo_pool_ext | 10 | 60000 | 459,099 | 337,849 | 20,811,613 | 1,275,787 | 369,296 | 24,569,856 | 24.7 | 72.8 | 126.6 | 3.4 | 26.4 | 3.5 | 54.2 | 42.0 | 1758.1 | yes |
+| xo_pool_s19 (touches) | 1 | 596738 | 28,589,593 | 6,723,587 | 135,995,840 | 1,275,787 | 443,752 | 24,569,856 | 165.5 | 186.0 | 199.0 | 0.5 | 5.5 | 0.5 | 8.2 | 53.6 | 1972.8 | yes |
+| xo_pool_s19 (touches) | 10 | 60000 | 19,976,977 | 4,738,329 | 96,362,594 | 1,275,787 | 369,296 | 24,569,856 | 179.2 | 204.3 | 235.6 | 4.0 | 21.6 | 4.2 | 59.6 | 50.2 | 2147.8 | yes |
+
+| form | period ms | key delta bytes | zstd | encode | apply | clone | indexes after clone | new key delta bytes | encode | apply | new primary = old primary |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| xo_pool_kv20 | 1 | 976,466 | 501,698 | 4.83 | 1.36 | 3.12 | 0.00 | 11,528,328 | 9.87 | 5.59 | yes |
+| xo_pool_kv20 | 10 | 976,466 | 501,698 | 4.71 | 1.34 | 3.16 | 0.00 | 11,528,347 | 10.03 | 5.47 | yes |
+| xo_pool_s19 | 1 | 884,935 | 431,106 | 3.27 | 0.73 | 2.62 | 0.00 | 9,431,150 | 7.07 | 3.41 | yes |
+| xo_pool_s19 | 10 | 884,935 | 431,106 | 3.57 | 0.71 | 2.63 | 0.00 | 9,431,157 | 7.56 | 3.54 | yes |
+| xo_pool_ext | 1 | 795,248 | 363,304 | 3.08 | 0.51 | 2.44 | 4.84 | 8,350,992 | 6.28 | 2.80 | yes |
+| xo_pool_ext | 10 | 795,248 | 363,303 | 3.06 | 0.51 | 2.49 | 4.89 | 8,350,992 | 5.74 | 2.79 | yes |
+| xo_pool_s19 (touches) | 1 | 884,935 | 431,106 | 1.90 | 0.71 | 2.60 | 0.00 | 9,431,150 | 4.10 | 3.79 | yes |
+| xo_pool_s19 (touches) | 10 | 884,935 | 431,106 | 1.84 | 0.74 | 2.69 | 0.00 | 9,431,157 | 5.56 | 3.52 | yes |
+
+### Replay checkpoints (V3)
+
+| form | kind | N s | checkpoints | disk MB | zstd MB | jump p50 ms | jump max ms | read p50 | load p50 | replay p50 | save p50 ms | jump digests equal |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| xo | compact | 1 | 600 | 7,777 | 1,485 | 1.55 | 6.17 | 0.89 | 0.38 | 0.29 | 1.27 | yes |
+| xo | compact | 5 | 120 | 1,550 | 296 | 2.50 | 8.91 | 0.83 | 0.35 | 1.16 | 1.27 | yes |
+| xo | compact | 10 | 60 | 773 | 147 | 3.09 | 14.12 | 0.81 | 0.35 | 2.49 | 1.27 | yes |
+| xo | compact | 30 | 20 | 255 | 48 | 9.92 | 27.17 | 0.92 | 0.37 | 8.59 | 1.27 | yes |
+| xo | compact | 60 | 10 | 123 | 23 | 13.78 | 28.00 | 0.80 | 0.35 | 13.16 | 1.27 | yes |
+| xo | compact | 600 | 1 | 2 | 0 | 190.64 | 324.66 | 0.18 | 0.04 | 190.39 | 1.27 | yes |
+| xo_pool_s19 | compact | 1 | 600 | 10,669 | 2,851 | 1.65 | 5.11 | 1.07 | 0.34 | 0.32 | 0.44 | yes |
+| xo_pool_s19 | compact | 5 | 120 | 2,128 | 568 | 2.59 | 7.40 | 1.08 | 0.33 | 1.29 | 0.44 | yes |
+| xo_pool_s19 | compact | 10 | 60 | 1,061 | 283 | 3.42 | 11.33 | 1.08 | 0.33 | 2.14 | 0.44 | yes |
+| xo_pool_s19 | compact | 30 | 20 | 350 | 93 | 9.98 | 22.95 | 1.09 | 0.33 | 8.63 | 0.44 | yes |
+| xo_pool_s19 | compact | 60 | 10 | 170 | 45 | 13.05 | 22.89 | 1.03 | 0.33 | 12.07 | 0.44 | yes |
+| xo_pool_s19 | compact | 600 | 1 | 5 | 0 | 181.03 | 307.21 | 0.31 | 0.07 | 180.62 | 0.44 | yes |
+
+| form | mean compact bytes | mean image bytes | mean default-emission bytes | compact zstd | image zstd |
+|---|---:|---:|---:|---:|---:|
+| xo | 12,961,051 | 20,076,536 | 20,074,990 | 2,474,616 | 2,902,455 |
+| xo_pool_s19 | 17,781,477 | 44,588,104 | 18,752,389 | 4,750,886 | 4,784,960 |
+| xo_pool_kv20 | 29,577,973 | 55,073,872 | 30,481,164 | 6,645,217 | 6,681,817 |
+
+### Hot path tail (V5)
+
+Every one-way sample read below zero here (the readers' counter behind the
+publisher's), so the round trip on the publisher's counter is the measure.
+
+| format | bytes/packet | round trip p50 | p90 | p99 | p99.9 | round trip p99 vs raw | e2e p50 | p99 | e2e p99 vs raw | negative | read p50 | read p99 | read p99 vs raw | publisher waits |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| raw | 86.9 | 208 | 209 | 333 | 750 | 1.000x | 0 | 0 |  | 100.0% | 0 | 83 | 1.000x | 0 |
+| fixed | 86.9 | 188 | 226 | 333 | 750 | 1.000x | 0 | 0 |  | 100.0% | 0 | 83 | 1.000x | 0 |
+| sbe | 84.1 | 208 | 209 | 334 | 791 | 1.003x | 0 | 0 |  | 100.0% | 0 | 83 | 1.000x | 0 |
+| xo_view | 142.9 | 208 | 250 | 333 | 792 | 1.000x | 0 | 0 |  | 100.0% | 42 | 83 | 1.000x | 0 |
+
+### Reading the Apple P1 results
+
+**V1b.** As in the cloud, no form gets ready within 10% of `xo_compact`
+(s19: 1.40x cold, 1.37x warm p50, 1.42x warm p99), and the index inside
+beats the index outside by 4.6x to 4.9x (`xo_pool_ext` rebuilds it in
+4.9 ms cold, 1.5 ms warm). Every form updates the state within 1.09x of the
+pool (17.8 to 19.6 ns against 18.1), and with the index reserved the
+largest single update drops from 2.3 ms (pool and `xo_pool_ext`: the index
+doubles) to about 100 us. Counting the snapshot too, s19 is faster than
+`xo_compact` from snapshot to ready (cold 2.62 against 2.69 ms, warm p50
+0.70 against 1.13 ms, p99 0.84 against 1.44 ms; the pool layout compacts
+without nested containers to squeeze) and than every rival (SBE 4.65 ms
+cold, zpp_bits 1.34 ms warm).
+
+**V2.** The primary encodes a 1 ms delta in 16 us at p50 and 31 us at p99
+(s19), 1.4% of a core; the replica applies it in 0.5 / 5.5 us against 0.4 /
+7.6 us for applying the period's updates. The baseline without a copy
+encodes in 166 us (the touch log overflows, as in the cloud). A delta with
+the digest takes 1.8 ms. The takeover clones in 2.6 ms and the new
+primary's digest equals the old one's.
+
+**V3.** Jumps with the nested state's compact checkpoints: 1.6 ms at p50
+every second, 3.1 ms every 10 s, 13.8 ms every 60 s; a compact save takes
+1.27 ms (nested) and 0.44 ms (s19).
+
+**V5.** The round trip's p99 is 333 ns for the raw struct, the fixed
+message and the general XBuffer path, and 334 ns for SBE: within one step
+of the counter of each other, so within the plan's 5% line (record only;
+bare metal judges).
 
 ## 2026-12-03, 2.0.0, cloud x86_64 (4 vCPU Xeon 2.1 GHz), P2996 d77eff1 -O2 libc++, valgrind 3.22
 
