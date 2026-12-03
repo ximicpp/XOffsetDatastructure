@@ -216,6 +216,25 @@ class ReleaseArchiveTests(unittest.TestCase):
                 A.create(self.source, self.root / "never-created")
             self.assertFalse((self.root / "never-created").exists())
 
+    def test_native_source_archive_contains_executable_runners(self):
+        scripts = ("tools/native_targets.sh", "tools/device/adb_run.sh",
+                   "tools/msvc-wine/cl", "tools/msvc-wine/link", "tools/msvc-wine/lib",
+                   "tools/msvc-wine/msvc_wine.py", "tools/msvc-wine/fetch_msvc.py", "tools/msvc-wine/case_links.py",
+                   "tools/test_host/xo_host_run.py", "tools/test_host/sign_ios_app.sh")
+        _, archive = self.create()
+        with tarfile.open(archive, "r:gz") as bundle:
+            for script in scripts:
+                with self.subTest(script=script):
+                    member = bundle.getmember(A.PACKAGE_NAME + "/" + script)
+                    self.assertTrue(member.isfile())
+                    self.assertEqual(member.mode, 0o755)
+
+        missing = ("tools/msvc-wine/link", "tools/test_host/host_ios.mm", "bench/slg/bench/slg_bench.cpp")
+        for name in missing:
+            (self.source / name).unlink()
+        self.assertCountEqual(A.check_closure(self.source)["errors"],
+                              ["required file missing from the tree: " + name for name in missing])
+
     def test_check_closure_reports_every_problem_without_dependency_trees(self):
         self.assertEqual(A.check_closure(self.source)["status"], "passed")
         for tree in A.DEPENDENCY_TREES:

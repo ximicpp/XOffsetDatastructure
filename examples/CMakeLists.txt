@@ -59,3 +59,6 @@ if(XBUFFER_BUILD_TESTS)
     add_test(NAME example_game_server COMMAND game_server)
     set_tests_properties(example_game_server PROPERTIES LABELS "examples")
 endif()
+
+# Test host builds (XBUFFER_TEST_HOST): the examples also become test host modules.
+xbuffer_test_host_modules()

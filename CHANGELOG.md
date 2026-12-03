@@ -12,6 +12,16 @@ of this file and in the pull requests.
 - Tests: Apple Clang builds `test_stable_erase_if` with `-Werror=nontrivial-memcall` and, before
   C++26, `test_schema_pin` with `-Werror=c++26-extensions`; on Windows the public-header warning test
   includes `<windows.h>` (with `NOMINMAX`) before the library.
+- The source archive ships the native client workflow: `tools/native_targets.sh`, the toolchain files,
+  the MSVC Wine launchers (now small `sh` wrappers instead of symbolic links), the Android ADB runner
+  and the iOS test host with the sources of the phone measurement programs
+  ([CLIENT_TARGETS.md](docs/CLIENT_TARGETS.md)). Test host builds also turn the examples and the Apple
+  configuration checks into host modules.
+- Tools: `tools/fuzz_prerelease.sh` writes every phase to a fresh attempt directory and gives a verdict
+  only on the latest attempt of each phase; `tools/device/adb_run.sh` keeps the device program's output,
+  returns its exit status unchanged and reports a failed transfer as 125 (pick the device with
+  `ANDROID_SERIAL`; `ADB` names one executable); `tools/validate_vm_package.py` keeps native tool output
+  as bytes; in `tools/native_targets.sh` an explicit `-j` also sets CTest's parallelism.
 
 ## 2.0.0: first stable release
 
