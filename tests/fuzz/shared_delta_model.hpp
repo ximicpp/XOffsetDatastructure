@@ -307,16 +307,17 @@ struct Server {
         return msg.view();
     }
     // Whether replica r holds exactly the server's records.
-    bool matches(Replica& r) {
-        View& x = r.t.view();
-        if (!same(v().head, x.head) || r.t.idx.size() != ids.size()) return false;
+    bool matches(Target& t) {
+        View& x = t.view();
+        if (!same(v().head, x.head) || t.idx.size() != ids.size()) return false;
         for (std::size_t i = 0; i < kCells; ++i) if (!same(v().cells[i], x.cells[i])) return false;
         for (std::size_t s = 0; s < ids.size(); ++s) {
-            const auto it = r.t.idx.find(ids[s]);
-            if (it == r.t.idx.end() || !same(v().units[s], x.units[std::size_t(it->second)])) return false;
+            const auto it = t.idx.find(ids[s]);
+            if (it == t.idx.end() || !same(v().units[s], x.units[std::size_t(it->second)])) return false;
         }
         return true;
     }
+    bool matches(Replica& r) { return matches(r.t); }
 };
 
 using FromServer = xo::XReceiver<xo::XLink::from_server>;

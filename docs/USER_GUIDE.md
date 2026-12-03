@@ -1062,11 +1062,21 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | JSON diagnostics | `xbuffer_dump.hpp` | below |
 | Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
+| Shared-delta receive on a worker | `xsync::XSyncStreamState`, `xsync::XSyncScratch`, `XReceiver::apply_sync(msg, state, target, scratch)`, `try_reserve_operations` (also on an `XSyncCursor`), `XSyncStreamState::unbind()` | [SHARED_DELTA.md](SHARED_DELTA.md) section 1 |
 
 **Viewport publisher.** The server encodes each changed entity once per tick and every connection
 that sees it gets the same bytes; receiving them (`XReceiver::apply_sync`, section 4.3) is stable.
 Usage and the target interface: [SHARED_DELTA.md](SHARED_DELTA.md); a complete loop:
 `examples/shared_delta.cpp`.
+
+**Shared-delta receive on a worker.** A receiver that applies many streams keeps one
+`XSyncStreamState` per replica and one `XSyncScratch` per worker, and passes both to the
+four-argument `apply_sync`; `try_reserve_operations(n)` prepares the full check for messages of up
+to `n` operations before the first one arrives. The three-argument form with `XSyncCursor` stays
+the stable one and takes its target at any address. With `XBUFFER_SYNC_CHECKS` (on without `NDEBUG`)
+the four-argument form refuses a state used with a target other than the one its stream was applied
+to (a state copied or moved with its target needs nothing; `unbind()` covers a target moved on its
+own): [SHARED_DELTA.md](SHARED_DELTA.md), "Receiving many streams on a worker".
 
 **Stored data of older generations.** Add-only versions of one family need no conversion (K10).
 Data saved by an older generation converts once on load through a lineage, and the freeze tool
