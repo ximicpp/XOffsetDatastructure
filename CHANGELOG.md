@@ -18,7 +18,7 @@ of this file and in the pull requests.
   blocks; the baseline's line of each touch is fetched as the touch is logged. A 1 ms delta of the
   trading replica (bench/hft) went from 15 to 20 us to under 1 us on Apple M4 (24 to 31 us to under 2
   us on the cloud VM), the same bytes; a stamped touch costs 4 to 6% more instructions
-  ([bench/delta/README.md](bench/delta/README.md)).
+  (`bench/delta/README.md`).
 - Fixed: `save_delta_into(std::span<char>, ...)` and `try_save_delta_into(std::span<char>, ...)` on a
   buffer with a recorded failure copied out a delta queued by an earlier call (one that did not fit)
   instead of refusing. Both now refuse like the string overloads and write nothing; the baseline keeps
