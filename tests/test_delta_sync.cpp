@@ -14,7 +14,9 @@
 // at once (and one at thread exit), baselines that record touches instead
 // of a copy (XDeltaRecord::touches), containers that move into holes below
 // the receiver's used size (touched_only), and a viewport-like model whose
-// delta sizes are reported. With exceptions on, the throwing entry must
+// delta sizes are reported. The 64-byte block mask (SSE2, NEON or the word
+// form) matches a byte-by-byte reference, also for blocks that end where a
+// readable page ends. With exceptions on, the throwing entry must
 // report exactly what the try_ entry reports. No try/catch of its own: also
 // built as test_delta_sync_noexc.
 #include "fuzz/v2_fuzz_core.hpp"
@@ -22,6 +24,10 @@
 #include <functional>
 #include <set>
 #include <thread>
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace dz {
 struct Unit {
@@ -541,6 +547,58 @@ void view_sizes() {
 // The block scan against a byte-by-byte reference: the blocks (offset, mask,
 // whole) holding bytes of [from, n) and the updated copy, and both
 // block-mask versions.
+// The 64-byte block mask (SSE2 on x86-64, NEON on AArch64, the word form
+// elsewhere) and the word form against a byte-by-byte reference: no byte
+// changed, each single byte, all bytes, and random masks of every density, at
+// 16 alignments; then blocks that end where a readable page ends (POSIX), so
+// a read past the block's 64 bytes faults.
+void block_mask_case() {
+    std::mt19937_64 rng(20261202);
+    std::uint64_t checked = 0;
+    const auto check = [&](const char* a, const char* b) {
+        std::uint64_t ref = 0;
+        for (std::size_t k = 0; k < 64; ++k) if (a[k] != b[k]) ref |= std::uint64_t(1) << k;
+        need(xo::detail::delta_block_mask(a, b) == ref, "block mask: differs from the reference");
+        need(xo::detail::delta_block_mask_words(a, b) == ref, "block mask: word form differs from the reference");
+        ++checked;
+    };
+    const auto exercise = [&](char* a, char* b, int trials) {
+        for (std::size_t k = 0; k < 64; ++k) a[k] = static_cast<char>(rng());
+        std::memcpy(b, a, 64);
+        check(a, b);
+        for (std::size_t k = 0; k < 64; ++k) {
+            for (unsigned flip : {1u << (k % 8), 0x80u, 0xFFu}) {
+                b[k] = static_cast<char>(static_cast<unsigned char>(a[k]) ^ flip);
+                check(a, b);
+            }
+            b[k] = a[k];
+        }
+        for (std::size_t k = 0; k < 64; ++k) b[k] = static_cast<char>(~static_cast<unsigned char>(a[k]));
+        check(a, b);
+        for (int t = 0; t < trials; ++t) {
+            const auto density = rng() % 65;
+            for (std::size_t k = 0; k < 64; ++k)
+                b[k] = rng() % 64 < density ? static_cast<char>(static_cast<unsigned char>(a[k]) ^ (1u + rng() % 255u))
+                                            : a[k];
+            check(a, b);
+        }
+    };
+    alignas(64) char sa[64 + 16], sb[64 + 16];
+    for (std::size_t off = 0; off < 16; ++off) exercise(sa + off, sb + off, 2000);
+#if defined(__unix__) || defined(__APPLE__)
+    const auto page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
+    // [a's page][guard][b's page][guard]: each block ends where its page ends.
+    void* map = ::mmap(nullptr, 4 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    need(map != MAP_FAILED, "block mask: mmap failed");
+    char* const pages = static_cast<char*>(map);
+    need(::mprotect(pages + page, page, PROT_NONE) == 0 && ::mprotect(pages + 3 * page, page, PROT_NONE) == 0,
+         "block mask: mprotect failed");
+    exercise(pages + page - 64, pages + 3 * page - 64, 2000);
+    ::munmap(map, 4 * page);
+#endif
+    need(checked > 16 * 2000, "block mask: too few checks");
+}
+
 void diff_reference_case() {
     std::mt19937_64 rng(20261102);
     xo::detail::DeltaBlockBuffer blocks;
@@ -1643,6 +1701,7 @@ void wrong_type_case() {
 int main(int argc, char** argv) {
     const int streams = argc > 1 ? std::atoi(argv[1]) : 40;
     const int steps = argc > 2 ? std::atoi(argv[2]) : 60;
+    block_mask_case();
     fixed_cases();
     diff_reference_case();
     block_section_case();
