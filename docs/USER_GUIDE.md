@@ -1318,7 +1318,9 @@ the state's compact wire into one of K slots of a shared memory region and then 
 region's `latest` at it. A reader reads the latest complete publication in place, with no copy,
 while it holds a lease on it, or copies it into a buffer of its own. Linux and Apple systems (POSIX
 shared memory): `XBUFFER_SHM_PUBLISH` is 1 there, and 0 elsewhere (Windows, Android), where the
-header declares nothing else.
+header declares nothing else. [`examples/trading`](../examples/trading/trading_state.cpp) runs it
+with `XIdIndex` in a trading state service: a primary, a replica that publishes, a strategy that
+reads under a lease and a late joiner.
 
 ```cpp
 #include "xbuffer_shm_publish.hpp"
