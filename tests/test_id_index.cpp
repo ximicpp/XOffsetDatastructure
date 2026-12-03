@@ -110,7 +110,7 @@ struct Pool {
 };
 
 void schema_case() {
-    std::string sig(std::string_view(xo::detail::wire_abi_signature<Book>()));
+    const std::string sig = std::string(std::string_view(xo::detail::wire_abi_signature<Book>()));  // not a declaration (MSVC)
     need(sig.find(std::string(signature)) != std::string::npos, "schema: the record holding it carries its signature: " + sig);
     std::printf("  schema: %s, root hash %016llx\n", std::string(signature).c_str(),
                 static_cast<unsigned long long>(xo::detail::wire_schema_hash<Book>()));
