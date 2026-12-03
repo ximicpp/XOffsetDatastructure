@@ -404,13 +404,19 @@ demo/gameserver/tools/run_demo.sh build/bin/Release 1000 30 10 2 4
 
 The script writes a new ticket secret (`auth.key`, 32 random bytes) that the gateway
 (`--auth-secret-file`) and the bots share, and allows 100 commands per second per session.
-It starts Redis (port 6390, AOF with an fsync every second), the logic nodes and a gateway, runs the bots, and
-prints their report, the CPU time each server used during the run, and each server's last metrics line.
+It starts a Redis of its own (AOF with an fsync every second) on 127.0.0.1 in a new data directory under
+`OUT_DIR`, on the first free port from 6390 (`REDIS_PORT` names one instead; a port already in use is then
+an error). It checks that the Redis answering there is the process it started, so it never writes to a
+server that was already running. Then it starts the logic nodes, waits until each listens, starts a
+gateway, runs the bots, and prints their report, the CPU time each server used during the run, and each
+server's last metrics line. The servers listen on 127.0.0.1 (both take `--bind IPv4` when started by hand).
 `RECONNECTS` and `MIGRATIONS` (20 each by default) set the events during the run. CTest (`ctest -L demo`)
 runs the unit tests (`gameserver_unit`: frames, RESP replies, the metrics format, the hand-over of a link
-between event loops; `gameserver_client` and `gameserver_client_noexc`: the client core against an
-in-memory gateway, with and without exceptions) and, with `redis-server` found at configure time, a
-short version of this run (`gameserver_demo`) and the fault scenarios below (`gameserver_faults`).
+between event loops, the listen address; `gameserver_client` and `gameserver_client_noexc`: the client
+core against an in-memory gateway, with and without exceptions), the script's startup checks
+(`gameserver_run_demo_startup`, `tools/test_run_demo.sh`: a Redis it did not start is never written to,
+also a real one when `redis-server` is found) and, with `redis-server` and `redis-cli` found at configure
+time, a short version of this run (`gameserver_demo`) and the fault scenarios below (`gameserver_faults`).
 
 One client against a gateway (it signs its ticket with the gateway's secret file, as the login service
 would; `run_demo.sh` starts the gateway on port 7100 and writes the secret to its `OUT_DIR`):
@@ -438,6 +444,7 @@ cmake --build build --config Release --target gs_client_noexc
 | --- | --- | --- |
 | `--node I`, `--nodes h:p,...` | required | This node's index and every node's address (this one included) |
 | `--shards N` | 4 | Shard threads; every gateway opens one link per shard |
+| `--bind IPv4` | `127.0.0.1` | The address the node port listens on (`0.0.0.0`: every interface, for nodes and gateways on other machines) |
 | `--redis h:p` | `127.0.0.1:6379` | The store |
 | `--flush-ms MS` | 1000 | Save rounds; degraded once the oldest change waited 5 x this |
 | `--max-players N` | no limit | Players loaded; the next login gets `full` |
@@ -451,7 +458,7 @@ cmake --build build --config Release --target gs_client_noexc
 | `--admin-port P` | none | The admin port (below) |
 
 `gs_gateway`: `--port`, `--nodes h:p,...` and `--auth-secret-file` (required), `--id` (1; unique per
-gateway), `--rate` (50 commands per second per session, burst twice that), `--login-rate` (2,000),
+gateway), `--bind` (`127.0.0.1`: the client port's address; `0.0.0.0` for clients on other machines), `--rate` (50 commands per second per session, burst twice that), `--login-rate` (2,000),
 `--heartbeat-ms` (10,000), `--grace-ms` (15,000: how long a session waits for its client to resume),
 `--login-timeout-ms` (5,000), `--max-connections` (50,000), `--admin-port`.
 

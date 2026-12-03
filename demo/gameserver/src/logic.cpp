@@ -139,6 +139,7 @@ struct Options {
     std::uint32_t node = 0;
     std::vector<std::string> nodes;  // host:port of every logic node, this one included
     std::uint32_t shards = 4;
+    std::string bind_address = "127.0.0.1";  // the node port's address (--bind; 0.0.0.0: every interface)
     std::string redis = "127.0.0.1:6379";
     int flush_ms = 1000;  // how often dirty entities are saved
     std::uint16_t admin_port = 0;  // 0: no admin port
@@ -2143,9 +2144,9 @@ int Node::run() {
     std::string host;
     std::uint16_t port = 0;
     if (!parse_host_port(opt_.nodes[opt_.node], host, port)) return 2;
-    const int lfd = listen_tcp(port);
+    const int lfd = listen_tcp(port, opt_.bind_address);
     if (lfd < 0) {
-        std::fprintf(stderr, "gs_logic: cannot listen on %u\n", port);
+        std::fprintf(stderr, "gs_logic: cannot listen on %s:%u\n", opt_.bind_address.c_str(), port);
         return 1;
     }
     // Storage first: the saves a shutdown could not write, then a new
@@ -2314,7 +2315,8 @@ std::vector<std::string> split(const std::string& s) {
 
 namespace {
 const char* const kUsage =
-    "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--redis h:p] [--flush-ms MS] [--admin-port P]\n"
+    "usage: gs_logic --node I --nodes h:p,h:p [--shards N] [--bind IPv4] [--redis h:p] [--flush-ms MS]\n"
+    "                [--admin-port P]\n"
     "                [--new-player-profile minimal|slg] [--detach-grace-ms MS] [--max-players N]\n"
     "                [--join-timeout-ms MS] [--shutdown-timeout-ms MS] [--spill-file PATH]\n"
     "                [--config-file PATH] [--baseline copy|touches] [--delta-digest on|off]\n"
@@ -2335,6 +2337,7 @@ int main(int argc, char** argv) {
         else if (k == "--node") o.node = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--nodes") o.nodes = gs::split(v);
         else if (k == "--shards") o.shards = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "--bind") o.bind_address = v;
         else if (k == "--redis") o.redis = v;
         else if (k == "--flush-ms") o.flush_ms = std::atoi(v.c_str());
         else if (k == "--admin-port") o.admin_port = std::uint16_t(std::strtoul(v.c_str(), nullptr, 10));
