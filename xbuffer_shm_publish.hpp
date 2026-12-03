@@ -30,7 +30,13 @@
 // the previous one; a new writer takes the region over (open) once the old
 // pid is gone. A reader that dies holding a lease is found by reap() (the
 // writer calls it when it finds no slot, and the program may call it on a
-// timer): an entry whose pid no longer runs is cleared.
+// timer): an entry whose pid no longer runs is freed. Only an entry's owner
+// writes its lease; a lease counts while its entry has an owner.
+//
+// Use: an XShmReader is used by one thread at a time, and only in the
+// process that opened it (a child forked from it would write the parent's
+// lease). The writer and its readers share one PID namespace: whether a
+// process runs is decided by its pid.
 //
 // Trust: the processes of one machine that open the region; a reader reads
 // in place with XCheck::admit (the wire's framing, not its object graph).
@@ -207,6 +213,17 @@ namespace xbuffer {
             return m;
         }
 
+        // ThreadSanitizer does not model fences (GCC warns, -Wtsan) and is
+        // told to ignore the copies' reads (IgnoreReads below); a TSan build
+        // keeps only the compiler barrier, which on x86 is the whole fence.
+        inline void fence(std::memory_order order) noexcept {
+#if defined(XBUFFER_SHM_TSAN)
+            std::atomic_signal_fence(order);
+#else
+            std::atomic_thread_fence(order);
+#endif
+        }
+
         // Seqlock copies race with the writer by design (the generation
         // tells a torn copy); ThreadSanitizer is told to ignore those reads.
         struct IgnoreReads {
@@ -349,7 +366,7 @@ namespace xbuffer {
                     }
                     // The odd generation before any byte of the wire: a copy
                     // reader that sees a byte of this write sees it odd after.
-                    std::atomic_thread_fence(std::memory_order_release);
+                    fence(std::memory_order_release);
                     auto size = write(std::span<std::byte>(map_.wire(s), std::size_t(h.slot_capacity)));
                     if (!size) return std::move(size).error();  // the slot stays odd: never read
                     slot.bytes.store(*size, std::memory_order_relaxed);
@@ -368,6 +385,9 @@ namespace xbuffer {
         }
 
         // Clears the entries of readers that no longer run; their count.
+        // The lease of a cleared entry stays as it was: only an entry's
+        // owner writes its lease (a reader that takes the entry meanwhile
+        // may have leased already), and leased() skips free entries.
         std::size_t reap() noexcept {
             using namespace shm_detail;
             std::size_t cleared = 0;
@@ -376,7 +396,6 @@ namespace xbuffer {
                 Reader& r = map_.reader(i);
                 std::uint64_t pid = r.pid.load(std::memory_order_acquire);
                 if (!pid_gone(pid)) continue;
-                r.lease.store(0, std::memory_order_release);
                 if (r.pid.compare_exchange_strong(pid, 0, std::memory_order_acq_rel)) ++cleared;
             }
             return cleared;
@@ -389,11 +408,16 @@ namespace xbuffer {
     private:
         XShmPublisher(shm_detail::Mapping m, std::string name) noexcept : map_(std::move(m)), name_(std::move(name)) {}
 
+        // A lease counts while its entry has an owner, dead or not (a dead
+        // one until reap() clears it). A reader takes its entry before it
+        // writes a lease, so the lease seen here comes with its owner's pid.
         bool leased(std::uint64_t generation, std::memory_order order) const noexcept {
             if (generation == 0 || (generation & 1u) != 0) return false;
             const shm_detail::Header& h = map_.header();
-            for (std::size_t i = 0; i < h.readers; ++i)
-                if (map_.reader(i).lease.load(order) == generation) return true;
+            for (std::size_t i = 0; i < h.readers; ++i) {
+                const shm_detail::Reader& r = map_.reader(i);
+                if (r.lease.load(order) == generation && r.pid.load(std::memory_order_acquire) != 0) return true;
+            }
             return false;
         }
         void release_writer() noexcept {
@@ -426,11 +450,10 @@ namespace xbuffer {
                 for (std::size_t i = 0; i < m.header().readers; ++i) {
                     Reader& r = m.reader(i);
                     std::uint64_t pid = r.pid.load(std::memory_order_relaxed);
-                    if (round == 1 && pid_gone(pid)) {
-                        r.lease.store(0, std::memory_order_release);
-                    } else if (pid != 0) {
-                        continue;
-                    }
+                    if (pid != 0 && !(round == 1 && pid_gone(pid))) continue;
+                    // The old lease is left alone until the entry is ours
+                    // (another reader may take it first); it counts as a
+                    // lease until then, which only costs the writer a slot.
                     if (r.pid.compare_exchange_strong(pid, me, std::memory_order_acq_rel)) {
                         r.lease.store(0, std::memory_order_release);
                         return XShmReader(std::move(m), i);
@@ -513,7 +536,7 @@ namespace xbuffer {
                         dst, std::span<const std::byte>(map_.wire(latest - 1u),
                                                         std::size_t(bytes < h.slot_capacity ? bytes : h.slot_capacity)));
                 }
-                std::atomic_thread_fence(std::memory_order_acquire);
+                fence(std::memory_order_acquire);
                 if (slot.generation.load(std::memory_order_relaxed) != g) continue;  // torn: again
                 if (status) generation_ = g;
                 return status;

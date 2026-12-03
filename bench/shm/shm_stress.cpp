@@ -9,7 +9,7 @@
 //
 //   shm_stress [--seconds S] [--readers N] [--lease N] [--period-us P]
 //              [--slots K] [--orders N] [--changes C] [--full-every F]
-//              [--reader-pause-us P] [--crash none|writer|reader]
+//              [--reader-pause-us P] [--crash none|writer|reader|churn]
 //
 // --lease N of the N readers read in place, the others copy; a reader
 // pauses P us between reads (0: back to back). --crash writer
@@ -19,7 +19,10 @@
 // must see no torn and no older state, and the latest slot must be complete
 // after every kill. --crash reader starts a reader that takes a lease and
 // keeps it, kills it, and measures how long the writer (which looks every
-// 100 ms) takes to clear its entry. Prints one JSON line; exit 1 on a
+// 100 ms) takes to clear its entry. --crash churn keeps three short-lived
+// lease readers coming and going (opened, read, closed, or killed while they
+// read) and the writer reaps at every publication: entries are freed and
+// taken again all the time, under leases. Prints one JSON line; exit 1 on a
 // failure.
 #include "xbuffer.hpp"
 #include "xbuffer_shm_publish.hpp"
@@ -32,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -229,7 +233,10 @@ int run_writer(const Args& a, bool create, long die_at, int ready_fd, int out_fd
             signalled = true;
         }
         // The check period of leases: every 100 ms (and on every skip, inside publish).
-        if (t2 - last_reap >= 100000000ull) {
+        if (a.crash == "churn") {
+            // Readers come and go all the time: reap at every publication.
+            if (const std::size_t r = pub->reap()) reaped += r, reap_at = t2;
+        } else if (t2 - last_reap >= 100000000ull) {
             if (const std::size_t r = pub->reap()) reaped += r, reap_at = t2;
             last_reap = t2;
         }
@@ -332,6 +339,28 @@ int run_reader(const Args& a, bool lease, int out_fd, long hold_ms) {
     return 0;
 }
 
+// A short-lived lease reader (--crash churn): opens, reads up to `reads`
+// times, closes, unless it is killed first. Exit 3 on a torn or older read.
+int run_churn(const Args& a, std::uint64_t seed, std::uint32_t reads) {
+    std::optional<Rd> rd;
+    for (int i = 0; i < 1000 && !rd; ++i) {
+        auto r = Rd::open(a.name);
+        if (r) rd.emplace(std::move(*r));
+        else ::usleep(1000);
+    }
+    if (!rd) return 4;
+    std::mt19937_64 rng{seed};
+    std::uint64_t last = 0;
+    for (std::uint32_t i = 0; i < reads; ++i) {
+        Seen s;
+        auto st = rd->read([&](const xo::XView<Book>& v) { s = look(*v, rng, i % a.full_every == 0); });
+        if (!st) return 4;
+        if (!s.whole || s.n < last) return 3;
+        last = s.n;
+    }
+    return 0;
+}
+
 // ---- the run ------------------------------------------------------------------
 std::string drain(int fd) {
     std::string out;
@@ -396,7 +425,7 @@ int main_run(Args a) {
 
     const std::uint64_t start = now_ns(), end = start + std::uint64_t(a.seconds * 1e9);
     std::uint64_t kills = 0, mid_write = 0, odd_left = 0, latest_bad = 0, reader_kills = 0, reap_max_ns = 0, reap_sum_ns = 0,
-                  reap_missed = 0;
+                  reap_missed = 0, churn_started = 0, churn_closed = 0, churn_killed = 0, churn_failed = 0;
     std::string writers_out;
     bool bad = false;
     if (a.crash == "writer") {
@@ -425,6 +454,45 @@ int main_run(Args a) {
             die = !in_write && now_ns() + 3000000000ull < end ? long(20 + rng() % 60) : 0;
             writer = spawn([&, die](int fd) { return run_writer(a, false, die, ready[1], fd); });
             if (::read(ready[0], &c, 1) != 1) return 2;
+        }
+    } else if (a.crash == "churn") {
+        // Three short-lived lease readers at a time, each opening, reading
+        // 50 to 2,050 times and closing, or killed 1 to 30 ms in; the writer
+        // reaps at every publication.
+        struct Churner {
+            Child c;
+            std::uint64_t kill_at = 0;
+        };
+        std::vector<Churner> pool(3);
+        auto start_one = [&](Churner& ch) {
+            const std::uint64_t seed = rng();
+            const std::uint32_t reads = std::uint32_t(50 + rng() % 2000);
+            ch.c = spawn([&a, seed, reads](int) { return run_churn(a, seed, reads); });
+            ::close(ch.c.out);
+            ch.kill_at = rng() % 2 ? now_ns() + 1000000ull + rng() % 29000000ull : 0;
+            ++churn_started;
+        };
+        for (Churner& ch : pool) start_one(ch);
+        while (now_ns() + 1000000000ull < end) {
+            ::usleep(500);
+            for (Churner& ch : pool) {
+                if (ch.kill_at != 0 && now_ns() >= ch.kill_at) {
+                    ::kill(ch.c.pid, SIGKILL);
+                    ch.kill_at = 0;
+                }
+                int st = 0;
+                if (::waitpid(ch.c.pid, &st, WNOHANG) != ch.c.pid) continue;
+                if (WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL) ++churn_killed;
+                else if (WIFEXITED(st) && WEXITSTATUS(st) == 0) ++churn_closed;
+                else ++churn_failed;
+                start_one(ch);
+            }
+        }
+        for (Churner& ch : pool) {
+            ::kill(ch.c.pid, SIGKILL);
+            int st = 0;
+            ::waitpid(ch.c.pid, &st, 0);
+            if (WIFEXITED(st) && WEXITSTATUS(st) != 0) ++churn_failed;
         }
     } else if (a.crash == "reader") {
         // A reader that takes a lease and keeps it, killed while it holds
@@ -498,14 +566,17 @@ int main_run(Args a) {
     std::printf("{\"seconds\":%.1f,\"readers\":%d,\"lease\":%d,\"period_us\":%ld,\"slots\":%u,\"orders\":%u,\"changes\":%u,"
                 "\"full_every\":%u,\"reader_pause_us\":%ld,\"crash\":\"%s\",\"writer_kills\":%llu,\"killed_in_write\":%llu,\"odd_slots_after_kills\":%llu,"
                 "\"latest_incomplete_after_kills\":%llu,\"reader_kills\":%llu,\"reap_mean_ms\":%.2f,\"reap_max_ms\":%.2f,"
-                "\"reap_missed\":%llu,\"writers\":%s,\"reader_runs\":%s,\"ok\":%s}\n",
+                "\"reap_missed\":%llu,\"churn_started\":%llu,\"churn_closed\":%llu,\"churn_killed\":%llu,\"churn_failed\":%llu,"
+                "\"writers\":%s,\"reader_runs\":%s,\"ok\":%s}\n",
                 a.seconds, a.readers, a.lease, a.period_us, a.slots, a.orders, a.changes, a.full_every, a.reader_pause_us, a.crash.c_str(),
                 (unsigned long long)kills, (unsigned long long)mid_write, (unsigned long long)odd_left,
                 (unsigned long long)latest_bad, (unsigned long long)reader_kills,
                 reader_kills > reap_missed ? double(reap_sum_ns) / double(reader_kills - reap_missed) / 1e6 : 0.0,
-                double(reap_max_ns) / 1e6, (unsigned long long)reap_missed, join(writers_out).c_str(),
-                join(readers_out).c_str(), bad || reap_missed || latest_bad ? "false" : "true");
-    return bad || reap_missed || latest_bad ? 1 : 0;
+                double(reap_max_ns) / 1e6, (unsigned long long)reap_missed, (unsigned long long)churn_started,
+                (unsigned long long)churn_closed, (unsigned long long)churn_killed, (unsigned long long)churn_failed,
+                join(writers_out).c_str(), join(readers_out).c_str(),
+                bad || reap_missed || latest_bad || churn_failed ? "false" : "true");
+    return bad || reap_missed || latest_bad || churn_failed ? 1 : 0;
 }
 } // namespace
 

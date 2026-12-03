@@ -12,6 +12,9 @@
 #   stress   two lease and two copy readers               (--seconds, 600)
 #   writer   the same, the writer killed again and again  (--short seconds)
 #   reader   the same, lease holders killed               (--short seconds)
+#   churn    the same, plus short-lived lease readers opened, closed and
+#            killed all the time, the writer reaping at every publication
+#                                                         (--short seconds)
 #
 #   bench/shm/run.sh [--out DIR] [--seconds S] [--short S]
 #
@@ -73,4 +76,5 @@ run paced --seconds "$SHORT" --readers 4 --lease 2 --reader-pause-us 1000
 run stress --seconds "$SECONDS_MAIN" --readers 4 --lease 2
 run writer --seconds "$SHORT" --readers 4 --lease 2 --crash writer
 run reader --seconds "$SHORT" --readers 4 --lease 2 --crash reader
+run churn --seconds "$SHORT" --readers 4 --lease 2 --crash churn
 exit $FAIL

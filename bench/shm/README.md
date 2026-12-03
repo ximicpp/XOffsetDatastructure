@@ -29,6 +29,7 @@ ThreadSanitizer with the host compiler, then:
 | stress | two lease and two copy readers, back to back | `--seconds` (600 s) |
 | writer | as stress; the writer killed 1 to 2 times a second, every other time in the middle of a write (it writes half a slot and kills itself), and a new writer takes the region over each time | `--short` |
 | reader | as stress; a reader that takes a lease and keeps it is started, killed while it holds the lease, and the time until the writer's check (every 100 ms) clears its entry is measured, again and again | `--short` |
+| churn | as stress, plus three short-lived lease readers at a time, each opening, reading 50 to 2,050 times and closing, or killed 1 to 30 ms in; the writer reaps at every publication, so entries are freed and taken again under leases all the time | `--short` |
 
 Fields (one JSON line per run): `published`, `skipped` (publications that
 found every slot but the latest leased), `publish_p50_ns` / `p99` / `max`
@@ -38,7 +39,9 @@ period, for scale); per reader `reads`, `torn`, `stale`, `errors` and
 lease read the lease and the framing check, for a copy read the whole
 copy); for the crash runs `writer_kills`, `killed_in_write`,
 `latest_incomplete_after_kills` (must be 0), `reader_kills`,
-`reap_mean_ms` / `reap_max_ms`, `reap_missed` (must be 0). A run fails
+`reap_mean_ms` / `reap_max_ms`, `reap_missed` (must be 0), and
+`churn_started`, `churn_closed`, `churn_killed`, `churn_failed` (a
+short-lived reader that saw a torn or older read; must be 0). A run fails
 (exit 1) on a torn, stale or failed read or a failed crash check.
 
 The program must be built with `-DNDEBUG`: without it the library checks
@@ -121,3 +124,14 @@ Every run: no torn, stale or failed read.
 - Reader crashes: 69 lease holders killed; each entry cleared within 46 ms
   on average and 113 ms at most (56 by the writer's 100 ms check, the rest
   by the reap inside a publication that found no slot); none missed.
+- Reader churn (`--crash churn`, 180 s, after the review's fix: only an
+  entry's owner writes its lease, `reap()` frees entries without touching
+  leases): 5,273 short-lived readers (2,687 closed, 2,583 killed while
+  reading), 2,366 entries reaped at publications, none of them saw a torn
+  or older read, nor did the four regular readers (2 x 1.17 M lease reads,
+  2 x 51 K copy reads). 515 of 15,542 publications were skipped: a killed
+  reader's lease keeps its slot until its entry is reaped or taken. The
+  same run on the code before the fix found nothing either (90 s): the race
+  it closes (a reap clearing the lease of a reader that had just taken the
+  dead reader's entry) is too narrow to hit this way, so this run guards
+  the bookkeeping rather than proving the fix.

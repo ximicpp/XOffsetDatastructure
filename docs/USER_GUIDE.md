@@ -1357,7 +1357,12 @@ rd->copy_into(mine);                             // the latest into an XBuffer<B
   that dies holding a lease is cleared by `reap()`, which the writer also calls when it finds no
   slot; the next reader that opens reuses a dead reader's entry. A process is dead when
   `kill(pid, 0)` says so: a pid that another process takes within the check period counts as
-  alive until that process exits.
+  alive until that process exits. Only an entry's owner writes its lease, so a dead reader's
+  lease keeps its slot until the entry is freed or taken.
+- **One thread, one process, one PID namespace.** An `XShmReader` is used by one thread at a time,
+  and only in the process that opened it: a child forked with it would write the parent's lease.
+  The writer and its readers run in one PID namespace (one container), since a reader's life is
+  judged by its pid.
 - **Limits.** One writer per region; the slot capacity is fixed at `create` (a larger state is
   `capacity_exceeded`); a name is at most 30 characters on macOS; the region stays until
   `XShmPublisher<T>::remove(name)` (`shm_unlink`), and `create` refuses a name that exists.
