@@ -69,7 +69,7 @@ def main():
 
     # Claim C: state service.
     md.append("## State service (claim C): apply every update of the window in place\n")
-    md.append(f"Ir per update (callgrind); ns per update (median of {reps} timed runs, noisy on a cloud VM).\n")
+    md.append(f"Ir per update (callgrind); ns per update (median of {reps} timed runs).\n")
     md.append("| model | Ir/update | Ir vs pool | ns/update | snapshot bytes | levels | orders | longest queue |")
     md.append("|---|---:|---:|---:|---:|---:|---:|---:|")
     base = None

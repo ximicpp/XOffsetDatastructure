@@ -7,11 +7,12 @@
 // LatHist: the latency of each operation (one update applied, for --lat 1),
 // read from the CPU's counter around the operation: the time-stamp counter
 // on x86-64 (fenced, so the operation cannot move across the reads), the
-// virtual counter on arm64 (24 MHz on Apple silicon: 41.7 ns per tick, so
-// an operation shorter than that reads 0 or 1 tick and only the tail is
-// resolved there). Ticks go into a histogram (exact below 8192 ticks, then
-// 64 buckets per power of two, 1.6% wide) and are turned into ns at the end, from the
-// counter's frequency (arm64) or from the steady clock over the run (x86-64).
+// virtual counter on arm64 (on an Apple M4 it reports 1 GHz but advances in
+// steps of about 41.7 ns, so an operation shorter than that reads 0 or one
+// step and only the tail is resolved there). Ticks go into a histogram
+// (exact below 8192 ticks, then 64 buckets per power of two, 1.6% wide) and
+// are turned into ns at the end, from the counter's frequency (arm64) or
+// from the steady clock over the run (x86-64).
 // The reads add their own cost to every sample; `overhead_ns` is the median
 // of an empty pair of reads, not subtracted.
 #pragma once

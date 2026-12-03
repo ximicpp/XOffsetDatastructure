@@ -35,6 +35,14 @@ every format pays alike): 383,789 resting orders, then 15,947,338 updates
 datagram): 1.25 updates on average, at most 45. The first run caches the
 normalized window in a `.feed` file.
 
+The window file of the results below has SHA-256
+`4d818b29bac4213c2b02dc72d32a33f1483d2ddb6f2c9932d77abf0373033df3`
+(472,848,801 bytes, cut by a libstdc++ build). The cutter writes the resting
+orders in the iteration order of a `std::unordered_map`, so a libc++ build
+cuts the same orders in another order and the digests differ; the Apple run
+took the first 14,941,256 bytes (header and resting orders) from the cloud's
+file and its own cut for the rest, which then hashes the same.
+
 ## The chain
 
     ITCH --feed handler--> Update (48 B) --ring--> 4 strategy readers          [hot]
@@ -180,6 +188,68 @@ snapshot as `xo_compact` and measured 13.0 ms against 8.8 ms).
 `XReceiver::view` reads in 120, at 15.0 ns against 11.8 ns for the raw struct.
 Fixed messages remain the hot-path form (+6 instructions per read, +10 per
 write).
+
+## 2026-12-03, 2.0.0, Apple M4 (16 GB, macOS 27.2.1), P2996 d77eff1 -O2 libc++
+
+The same program, window and digests as the cloud run of the same day; times
+only (no callgrind on this machine), medians of 5 runs, not pinned (joins:
+101 repetitions per run). The counter of arm64 advances in steps of 41.7 ns
+here, so per-update medians read 0 and only the tail is resolved.
+
+### State service (claim C)
+
+| model | ns/update | vs pool | mean | p90 | p99 | p99.9 | p99.99 | max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| pool | 17.8 | 1.00x | 25.5 | 42 | 250 | 959 | 1750 | 2394264 |
+| std | 20.6 | 1.16x | 27.0 | 42 | 292 | 1208 | 3209 | 21959 |
+| xo | 19.9 | 1.12x | 26.2 | 42 | 292 | 1167 | 3083 | 18000 |
+| cista | 42.8 | 2.40x | 49.7 | 42 | 625 | 6375 | 18943 | 39351 |
+
+Latency columns: one update, ns, median over 5 runs of each percentile.
+
+### Hot path (claim A)
+
+| format | encode ns/packet | read ns/packet/reader |
+|---|---:|---:|
+| raw | 4.7 | 3.3 |
+| fixed | 4.9 | 3.5 |
+| sbe | 8.4 | 3.1 |
+| xo | 16.6 | 13.9 |
+| xo_view | 16.3 | 5.0 |
+
+### Late join (claim B)
+
+| format | bytes | cold snapshot ms | cold ready ms | cold join ms | warm join p50 ms | warm join p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| xo | 20855768 | 1.49 | 1.43 | 2.93 | 0.84 | 1.27 |
+| xo_compact | 13460960 | 1.83 | 0.94 | 2.78 | 1.12 | 1.49 |
+| xo_verified | 13460960 | 1.80 | 1.06 | 2.86 | 1.25 | 1.63 |
+| pool | 14237328 | 2.40 | 5.34 | 7.75 | 2.14 | 2.60 |
+| cista | 12664248 | 5.85 | 0.82 | 6.67 | 4.22 | 4.73 |
+| cista_checked | 12664248 | 5.82 | 10.20 | 16.03 | 13.75 | 14.72 |
+| zpp | 11511388 | 3.25 | 1.83 | 5.08 | 1.33 | 1.73 |
+| fb | 12432224 | 4.00 | 1.76 | 5.76 | 2.94 | 3.55 |
+| fb_verified | 12432224 | 3.97 | 1.99 | 5.96 | 3.23 | 3.49 |
+| sbe | 10437974 | 2.35 | 2.26 | 4.61 | 1.96 | 2.44 |
+
+### Reading the Apple results
+
+**C.** 19.9 ns per update, 1.12x the pool (17.8) and ahead of std (20.6).
+The tail follows std's: p99 292 ns (pool 250), p99.99 3.1 us (pool 1.8 us);
+the largest single update is 18 us against 2.4 ms for the pool (8.6 ms in
+the cloud). The pool's order index rehashes once in the window, from 2^19 to
+2^20 slots when the live orders pass 262,144 (update 2,666,815), moving every
+key at once; that is most likely its largest update.
+
+**B.** From snapshot to ready, cold: `xo_compact` 2.78 ms, 0.60x SBE (4.61
+ms), the fastest rival; warm: 1.12 ms at the median against 1.33 ms for
+zpp_bits, the fastest rival warm, and 1.49 ms at p99 against 1.73. Memory
+bandwidth is high enough here that sending the whole image (`xo`, 20.9 MB)
+is as fast as the compact one: 2.93 ms cold, 0.84 ms warm.
+
+**A.** A packet costs 16.6 ns to write as an XBuffer and 13.9 ns to read with
+the full check, 5.0 ns with `XReceiver::view`, against 4.7 and 3.3 ns for
+the raw struct. Fixed messages remain the hot-path form.
 
 ## 2026-11-04, internal 3.x, cloud x86_64 (4 vCPU Xeon 2.8 GHz), P2996 d77eff1 -O2 libc++, valgrind 3.22
 
