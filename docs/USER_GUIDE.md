@@ -630,6 +630,19 @@ in.read([](const Profile& r) { print(r.name.view()); });   // read plain members
   soon as it modifies them. Read-only or archiving receivers pass `XCompactOptions{.slack_div = 0}`:
   capacity equals length and the wire is smallest, but the receiver must move any container the
   first time it grows it.
+- **Snapshots of state with nested containers: use `save_compact_into`.** The automatic emission
+  counts the spare capacity of the containers held directly in the root object and of the vectors
+  it remembers shrinking, not of containers inside container elements. In a state such as order
+  books (an `XVector<Book>`, each book an `XVector<Level>` per side, each level an
+  `XVector<Order>` queue) the dead bytes are mostly that uncounted spare, so `save_verified` and
+  `save_verified_into` send the whole image: 20.9 MB in `bench/hft`, against 13.5 MB for
+  `save_compact_into` with the default slack. Write late-join snapshots and checkpoints of such
+  state with `save_compact_into`; a receiver on a trusted link reloads it with
+  `XReceiver<XLink::from_server>::reload` (section 8). Measured on 2.0.0 (2026-12-03), a cold late
+  join was ready in 16.4 ms with the compact wire against 37.1 ms with the image on a cloud Xeon
+  VM. On Apple M4 memory bandwidth hides most of the difference (cold 2.78 against 2.93 ms; into
+  a warm buffer the image was faster, 0.84 against 1.12 ms), which leaves the compact wire as the
+  default that holds up on both machines.
 - When forwarding received data to a third party (for example a server forwarding client A's uplink
   message to client B), rebuild it with `save_compact` before sending; do not `load` and then
   `save_verified` directly: the latter carries whatever bytes A wrote into holes and container
@@ -692,6 +705,19 @@ buffer that has gone cold reads its header and directory from memory.
   header) and changes no content or
   allocation decision; the cold-metadata misses then overlap with receiving instead of being waited
   for one by one during the edit.
+- **Many hot structures on one thread: one buffer per shard, not one per structure.** When one
+  thread updates many small structures at a high rate (an order book per instrument, updated on
+  every market data event), keep them in one buffer that the thread owns, with containers or an
+  index-linked pool inside it. VM-backed buffers start on aligned reservations, so the root object
+  and arena header of every buffer sit at the same offset modulo 2 MiB and compete for the same
+  cache sets. With the 64 books of the `bench/hft` window in 64 buffers all 64 roots did, and
+  callgrind's cache simulation counted 2.1 last-level misses per event, against none with all books
+  in one buffer. Measured on 2.0.0 (2026-12-03) against a hand-written pool, one buffer per book
+  took 1.74x (pool layout in each buffer) and 2.19x (nested containers) the pool's time on a cloud
+  Xeon VM, and 1.69x and 1.77x on Apple M4; the same layouts with all books in one buffer took 1.00x
+  and 1.39x (cloud), 0.84x and 1.29x (M4). Per-entity buffers ([GAME_SERVER_ARCHITECTURE.md](GAME_SERVER_ARCHITECTURE.md)
+  section 2) remain the choice for entities that are saved, migrated or synced on their own and
+  edited a few times per tick.
 
 **Convention two: container slack is part of the payload.** Slack is sent with the wire like any
 other bytes, and bytes newly exposed by growth must be zeroed first (uninitialized bytes must never

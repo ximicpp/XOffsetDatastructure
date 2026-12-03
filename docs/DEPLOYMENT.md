@@ -285,6 +285,15 @@ default `vm.max_map_count` of 65,530 mappings); past that, creating a buffer fai
 `out_of_storage`. Buffers on slots (small Explicit and small `relocating(max)` buffers) do
 not count. All size limits are in USER_GUIDE section 5.1.
 
+**Hot state on one thread: one buffer per shard.** A thread that updates many small structures at
+a high rate (an order book per instrument, a matching engine's shard) keeps them in one buffer, not
+one buffer per book. The root and arena header of every VM-backed buffer sit at the same offset
+modulo 2 MiB, so many hot buffers evict each other from the same cache sets. On 2.0.0, one buffer
+per book took 1.74x to 2.19x the time of a hand-written pool on a cloud Xeon VM (1.69x to 1.77x on
+Apple M4), where the same layouts in one buffer took 1.00x to 1.39x (0.84x to 1.29x); details in
+[USER_GUIDE.md](USER_GUIDE.md) section 4.2. Per-entity buffers suit state that is saved, migrated
+or synced entity by entity ([GAME_SERVER_ARCHITECTURE.md](GAME_SERVER_ARCHITECTURE.md) section 2).
+
 Also limit the number of concurrent buffers, queue lengths, total memory and per-request processing
 time: one valid buffer does not bound total resources. The 1 MiB and "2x" above are starting points,
 not measurements.
@@ -294,6 +303,11 @@ not measurements.
 - A wire is the raw memory layout plus container slack and holes, larger than varint formats. For
   read-only messages sent down, `save_compact` with `XCompactOptions{.slack_div = 0}` removes the slack
   and holes.
+- Snapshots of state with nested containers (order books for a late join, checkpoints) go out with
+  `save_compact_into`. The automatic emission does not count the spare capacity of containers inside
+  container elements (a book's level queues), so `save_verified_into` sends the whole image: 20.9 MB
+  against 13.5 MB compact in `bench/hft`, and a cold late join on a cloud VM was ready in 37.1 ms
+  against 16.4 ms ([USER_GUIDE.md](USER_GUIDE.md) section 4).
 - Links inside a data center usually need no compression. **On client links add zstd (or lz4) outside
   the library**: compress after saving, decompress before receiving, and limit the decompressed length.
 - For incremental updates use delta sync ([DELTA_SYNC.md](DELTA_SYNC.md),
@@ -337,6 +351,8 @@ Dictionaries use `contrib/zstd_dict` (separate C++17 component, zstd 1.5.x; see 
 - [ ] Clients use a smaller `maximum_capacity` or `XBufferPool`
 - [ ] There is authentication outside the library (TLS or signatures) and business field checks
 - [ ] The number of concurrent buffers and the total memory budget are limited
+- [ ] Hot state that one thread updates at a high rate (order books) is kept in one buffer per shard, not one buffer per book (section 5)
+- [ ] Snapshots and checkpoints of state with nested containers are written with `save_compact_into`, not the default emission of `save_verified_into` (section 6)
 - [ ] Each buffer, with its proxies and delta baselines, is used by one thread at a time, reads included; one state goes to many connections as one saved copy, and builds with `XBUFFER_HARDENED=1` save, send and clone outside pin scopes (`edit`, `read`, `build`): inside one those calls are refused with `borrowed`, and `save_compact` is allowed ([user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer))
 - [ ] Client links chose compression per section 6.1 (zstd-3 for large snapshots, dictionary or batching for small messages, lz4 when CPU is tight), with a limit on the decompressed length
 - [ ] When using dictionaries: both ends compare the dictionary id, the dictionary is bound to the schema, and it is retrained with a new id when the schema changes
