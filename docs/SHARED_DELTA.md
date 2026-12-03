@@ -49,7 +49,7 @@ units.publish(pub, changed_units, src);
 xs::XSyncMessage<Conn> m(pub, conns[c], colds[c], out, head);   // a key message: (..., head, stream)
 units.leaves(m, left_index, left_slot);
 marches.leaves(m, left_march_slot);
-units.changes(m, src, kept_index, kept_slot);
+units.changes(m, kept_index, kept_slot);
 marches.changes(m, src, kept_march, kept_march_slot);
 tiles.changes(m, src, tiles_in_view);
 units.enters(m, src, new_index, [&](std::size_t r, std::uint32_t slot) { held_slot[r] = slot; });
@@ -64,14 +64,78 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
   application's (`Src::image(i)`, `Src::load(i, image, mask)`).
   `XSyncImageTable<K, T, Index, Keyed>`: plain records diffed against an
   image the table keeps; `XSyncRing<&T::id>` finds entries by the record's
-  id (a ring that doubles when a live id needs a taken place),
-  `XSyncDense` by a fixed id. Keyed tables have enters, leaves and slots;
-  fixed ones only changes (and enters on key messages).
+  id for nearby, growing IDs. Use `XSyncSparse` for 32-bit IDs from
+  different shards, across large gaps, or with different lifetimes.
+  `XSyncDense` uses a fixed array index. Keyed tables have enters, leaves
+  and slots. Fixed tables send changes and enter on key messages.
+- **Dirty-table dispatch.** After `publish`, `changes(m, indices, slots)` copies the captured
+  bodies. It needs no access to the game world. The overload that takes `src`, the form of
+  earlier releases, ignores it and is deprecated. A tick with no published change writes only
+  the other parts of the message.
+- **Routing to subscribers.** `XSyncTrackedDirtyTable<K, T>` also exposes
+  `published_changes(pub)`, a span of the distinct held entity indices that produced change
+  bodies this tick. Read it after all publications and retries. After an abandoned
+  publication it holds only the entities whose change body was written this tick. A further
+  publish, resize or tick ends the span's lifetime. The list preserves publication order across batches.
+  An interest manager can visit each changed entity's subscribers and queue their slots,
+  then call `changes` with just the affected entities for each connection. Keep per-view
+  order when byte-for-byte replay matters. The table reuses a vector of 32-bit indices.
+- **Interrupted publication.** A dirty table keeps the indices it accepted and their sampled
+  masks. After a `publish` that throws, `pub.interrupted()` (experimental) tells which of two
+  states the table's publication is in. It describes the publication, not the range of the call
+  that threw (below: when a range was taken):
+
+  - `true`: reading the source or encoding a body threw. Either call `publish` again on that
+    table and publisher with the same tick's source, or give the publication up with
+    `abandon_publication(pub)`. A retry finishes the pending indices, in the same order, before
+    an empty, repeated or new range. Until the publication completes or is abandoned, starting
+    a message, advancing the tick, resizing that table and publishing another table report
+    `invalid_state`.
+  - `false`: copying the range threw (`std::bad_alloc` while the table's batch grows, or an
+    exception of the range's own iteration) before the source was read. The table took nothing
+    of that range and the publisher is ready: a message may start, and `abandon_publication`
+    does not apply (it reports `invalid_state`). Pass the range again, in this tick or a later
+    one; entities an earlier abandon carried stay carried.
+
+  When a call took its own range:
+
+  - A call made with no publication pending (a tick's first `publish`, or the first after an
+    abandon): when it returns, and when it throws with `interrupted()` `true`. Not when it throws
+    with `interrupted()` `false`.
+  - A retry: when it returns. After a retry that throws it is not known: the retry finishes the
+    pending indices before it copies its range, and a throw there leaves the range untaken while
+    `interrupted()` is `true`, as when the range's own work threw. Pass that range again with the
+    table's next call: the next retry, or, after `abandon_publication`, the table's next `publish`
+    (the carried list does not hold it).
+
+  The rule that is always right: keep a range until `publish` returns. Passing a range again is
+  always allowed.
+
+  `abandon_publication` makes the publisher ready again. Entities an earlier attempt captured
+  keep their bodies and go out this tick as usual. Every other entity of the batch is
+  carried: its taken dirty bits are owed to the connections that hold it, and the table's next
+  `publish` sends them without the caller listing the entity again, in one change body with
+  the new bits. A connection that enters a carried entity in the meantime gets the image its
+  holders have, and the owed body later with them.
+
+  That next `publish` takes the carried entities that never failed first, then its range,
+  then, one by one with their dirty read and body, the entities whose own work threw. An
+  entity in both lists is done once. So an entity whose source keeps failing holds back no
+  other: a healthy entity is late by at most one publish, and only behind an entity that
+  failed for the first time there. A carried entity leaves the list once its dirty bits are
+  taken and nobody holds it; to give up on an entity, make its holders leave. The call
+  returns the carried indices for logging, the entity that threw last at the end, valid
+  until the table's next publish or resize; `resize` drops them. Dirty-table storage
+  includes two reusable vectors of 32-bit indices.
 - **Connections.** `XSyncConn<XSyncFreeSlots<K, Hot>...>`: the hot part
   (the version, a stack of up to `Hot` free slots per keyed table, slots
   below 256), aligned to its size. `Conn::cold_type`: the stream, the
   spilled free slots and, in checks builds, the slot shadows. A slot is
   never refused: past the hot stack it comes from the cold part.
+  For a root-only stream or a view containing only fixed tables (such as map
+  tiles), use `XSyncConn<>`. Its hot part is the 32-bit version and its cold
+  part is the 64-bit stream ID. Store the two in separate arrays for 12 bytes
+  per subscription.
 - **Messages.** `XSyncMessage<Conn>` writes the head and the root record at
   construction, each table call writes one section (a change section with
   no body is dropped), `finish()` gives the slots that left back to the
@@ -85,19 +149,49 @@ Conn::prefetch(&conns[c] + 1);                          // the connection served
 Four contracts (`XBUFFER_SYNC_CHECKS`, on by default without `NDEBUG`,
 checks each of them and every slot; release builds check the first):
 
-1. `publish` for the tick before its first message.
+1. Call `begin_tick` before publishing changes or starting a message. Call
+   `publish` for the tick before its first message.
 2. Every connection that holds an entity gets every change body of it:
-   pass every held entity that stays to `changes`.
+   pass the affected entities that stay in its view to `changes`. Passing the full retained view is also valid.
 3. A connection that closes or gets a key message releases the entities it
-   held (`units.release(i)`; image tables need nothing).
+   held. Call `units.release(pub, cold, i, slot)` before resetting its connection state.
+   Checks builds use the slot to distinguish an already delivered change from a departure
+   before delivery. The one-argument `release(i)` also drops a holder. With multiple holders
+   that form can only bound the number of outstanding deliveries. Image tables need no release.
 4. Store the slot `enters` reports with the entity's holder record; pass it
    back to `changes` and `leaves`.
 
-Errors (a tick that does not grow, publish after a message, a contract
-broken in a checks build) throw `XException(invalid_state)`; a section of
+Errors (sending or publishing before the first tick, a tick that does not
+grow, publishing after a message, or a broken contract in a checks build) throw `XException(invalid_state)`; a section of
 more than 2^24 - 1 ops throws `std::length_error`. Without
-exceptions they terminate. After an error the connection's state is not
-defined: close it (or send it a key message).
+exceptions they terminate. An error while constructing a message requires closing the connection
+or sending it a new key message. A source error during publication follows the retry procedure above.
+
+### Sparse entity IDs
+
+Use `XSyncImageTable<K, Record, XSyncSparse, Keyed>` with plain records.
+`Src::id(ref)` supplies the entity's 32-bit ID and `Src::load(ref, record)`
+loads its state. Fixed tables send this ID in both key and change messages.
+Keyed tables still send the client slot assigned by `enters`.
+
+Call `erase(id)` for a despawned entity to reclaim its storage. It returns
+whether the table held that ID. A later use of the same ID starts with a
+fresh image. Erasing makes the slot available for reuse, and the table
+retains memory up to its peak number of stored images.
+
+`erase` has a precondition the table cannot check, because image tables
+keep no holder count:
+
+- In a keyed table, every connection has left the entity, has closed, or has
+  started a new stream (a key message).
+- In a fixed table, the ID is not used again by a stream that began before
+  the erase. A fixed table takes a new ID only in a key message, so after the
+  erase every connection that may see the ID again starts a new stream.
+
+If it does not hold, a holder keeps the old image while the table starts
+from the fresh one, and that holder stays out of date for good. `resize(n)`
+clears the table and prepares space for n images. The ID range imposes no
+allocation cost.
 
 ### Sender by hand
 
@@ -205,6 +299,62 @@ if (XStatus r = rx.apply_sync(msg, cursor, t); !r) ask_for_key();   // r.code(),
 server does not read a client's uplink as a shared delta). The tier follows
 the link (admit by default, section 3); `apply_sync<XCheck::full>` checks
 every body first.
+
+### Receiving many streams on a worker (experimental)
+
+Keep one `xs::XSyncStreamState` with each replica and one `xs::XSyncScratch` on each
+worker that runs full checks. Route each message to its own replica and position.
+These classes and the four-argument `apply_sync` are experimental ([USER_GUIDE.md](USER_GUIDE.md)
+section 9); the three-argument form above is the stable one.
+
+```cpp
+xs::XSyncScratch scratch;
+if (auto result = scratch.try_reserve_operations(max_ops_per_tick); !result) return result;
+for (auto& delivery : ready) {
+    auto& client = clients[delivery.client_id];
+    auto result = rx.apply_sync<XCheck::full>(delivery.wire, client.state, client.target, scratch);
+    if (!result) request_key(client);
+}
+```
+
+The worker can reuse its scratch after each call, including calls that return an error.
+A stream can use another worker's scratch for its next message. Keep exclusive access
+to the target and state throughout an apply. A scratch serves one full apply at a time:
+overlapping applies, and an apply nested in another one (started from a target callback,
+for example), need their own scratch. Each active worker retains room for its largest
+full check; a message's operations are counted by what its bytes can hold, so a message
+that declares more takes no more. A message, accepted or rejected, leaves at most 14 times
+its size; the most is left by a message of only leaves (a 24-byte checked operation and up
+to 32 bytes of duplicate index per 4-byte leave). `scratch.release()` returns that memory
+without clearing any stream. The three-argument overload with `XSyncCursor` keeps a
+position and scratch together for a single replica. Both forms accept a string view or a
+byte span and use the same wire and checks.
+
+In the four-argument form, a state that holds a stream is used with the target its
+messages were applied to. The binding is the target's address. A state that is empty
+(after `clear()`, or after a message that leaves it empty: below, under streams and key
+messages), a copied or moved state, and a state after `unbind()` bind to the target of the
+next message they apply. So a replica that keeps its target and its state together can be
+copied, moved by a growing `std::vector` or swapped with no call; after a target moves
+without its state, call `state.unbind()`, which keeps the stream. With
+`XBUFFER_SYNC_CHECKS` (on by default without `NDEBUG`) a state used with another target is
+refused with `XErrc::invalid_argument`, and a full apply on a scratch that is in use with
+`XErrc::invalid_state`; neither changes the target or the stream. Release builds do not
+check either precondition. A cursor is not bound to a target: the three-argument form
+takes its target at any address for each message, in every build (a replica moved by a
+growing `std::vector` while its cursor stays elsewhere, or an adapter made for each
+message). A full apply nested in another on the same cursor uses a scratch in use and is
+refused with the checks.
+
+Call `try_reserve_operations(n)` on the scratch or on the owning cursor during
+setup to prepare for messages with up to `n` non-root operations across all
+sections. Count each enter, change and leave once. A successful reservation
+covers the receiver's temporary allocations even on the first full check.
+Target storage, including record containers and application callbacks, is managed
+separately. Larger messages can grow the scratch during receive. Repeating a
+smaller reservation keeps its capacity. A reservation that returns an error
+leaves stream positions intact and can be retried. See section 6.2 of the [user guide](USER_GUIDE.md)
+for host allocation failure behavior in no-exceptions builds.
 
 ### The target
 

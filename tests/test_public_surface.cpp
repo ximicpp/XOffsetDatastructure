@@ -2,7 +2,9 @@
 // Compile time only (C++20 requires-expressions):
 //   - every member of the public list exists on XBuffer<T>, with the documented
 //     result types;
-//   - the storage-tuning group (experimental) exists as its own group;
+//   - the storage-tuning group, the shared-delta worker receive group, the
+//     viewport publisher additions, the compact wires into caller storage and
+//     the scoped checkpoints (all experimental) exist as their own groups;
 //   - low-level names of XUntypedBuffer / XBufferCore are not reachable on
 //     XBuffer<T> (each is checked on XUntypedBuffer too, so a misspelt name
 //     cannot pass as "absent");
@@ -15,11 +17,13 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
 #include "../xbuffer.hpp"
 #include "../xbuffer_receiver.hpp"
+#include "../xbuffer_shared_publisher.hpp"
 
 using namespace xbuffer;
 
@@ -30,6 +34,12 @@ struct SurfaceRoot {
 };
 XBUFFER_RECORD(SurfaceRoot, id, name, values)
 XBUFFER_REGISTER_SCHEMA_NAME(SurfaceRoot, "test.SurfaceRoot")
+
+struct SurfaceEntity {
+    std::int32_t id{};
+    std::int32_t x{};
+};
+XBUFFER_RECORD(SurfaceEntity, id, x)
 
 namespace {
 
@@ -169,6 +179,85 @@ static_assert(requires(Rx& rx, B& b, const std::string& wire, XDeltaCursor& curs
     { rx.apply_delta(b, wire, cursor) } -> std::same_as<XStatus>;
     { rx.template load_untyped<SurfaceRoot>(wire) } -> std::same_as<XResult<U>>;
 });
+
+// ---- Shared-delta receive on a worker (experimental, its own group) ------------------------------
+// Only the declarations are checked: the target type is not instantiated.
+struct SyncTargetProbe {};
+static_assert(std::is_nothrow_copy_constructible_v<xsync::XSyncStreamState> &&
+              std::is_nothrow_copy_assignable_v<xsync::XSyncStreamState>);
+static_assert(std::is_default_constructible_v<xsync::XSyncScratch>);
+static_assert(requires(Rx& rx, xsync::XSyncStreamState& state, xsync::XSyncScratch& scratch,
+                       xsync::XSyncCursor& cursor, SyncTargetProbe& target, std::string_view msg,
+                       std::span<const std::byte> bytes) {
+    { rx.apply_sync(msg, state, target, scratch) } -> std::same_as<XStatus>;
+    { rx.template apply_sync<XCheck::full>(msg, state, target, scratch) } -> std::same_as<XStatus>;
+    { rx.template apply_sync<XCheck::full>(bytes, state, target, scratch) } -> std::same_as<XStatus>;
+    { state.empty() } -> std::same_as<bool>;
+    { state.stream() } -> std::same_as<std::uint64_t>;
+    { state.version() } -> std::same_as<std::uint32_t>;
+    state.clear();
+    state.unbind();
+    { scratch.try_reserve_operations(std::size_t{64}) } -> std::same_as<XStatus>;
+    scratch.release();
+    { cursor.try_reserve_operations(std::size_t{64}) } -> std::same_as<XStatus>;
+});
+static_assert(noexcept(std::declval<xsync::XSyncStreamState&>().unbind()));
+
+// ---- Viewport publisher additions (experimental, its own group) ----------------------------------
+// Sparse 32-bit ids in image tables, the tracked dirty table, the fixed-table
+// connection, the slot-aware release, and a publication's retry or abandon.
+using SparseKeyed = xsync::XSyncImageTable<1, SurfaceEntity, xsync::XSyncSparse, true>;
+using SparseFixed = xsync::XSyncImageTable<2, SurfaceEntity, xsync::XSyncSparse, false>;
+using Dirty = xsync::XSyncDirtyTable<3, SurfaceEntity>;
+using Tracked = xsync::XSyncTrackedDirtyTable<4, SurfaceEntity>;
+static_assert(sizeof(xsync::XSyncConn<>) == sizeof(std::uint32_t) &&
+              sizeof(xsync::XSyncConn<>::cold_type) == sizeof(std::uint64_t));
+using DirtyConn = xsync::XSyncConn<xsync::XSyncFreeSlots<3, 4>>;
+static_assert(requires(SparseKeyed& keyed, SparseFixed& fixed, Dirty& dirty, Tracked& tracked,
+                       xsync::XSyncPublisher& pub, DirtyConn::cold_type& cold) {
+    dirty.release(pub, cold, std::uint32_t{}, std::uint32_t{});
+    { keyed.erase(std::uint32_t{}) } -> std::same_as<bool>;
+    { fixed.erase(std::uint32_t{}) } -> std::same_as<bool>;
+    { dirty.abandon_publication(pub) } -> std::same_as<std::span<const std::uint32_t>>;
+    { tracked.abandon_publication(pub) } -> std::same_as<std::span<const std::uint32_t>>;
+    { tracked.published_changes(pub) } -> std::same_as<std::span<const std::uint32_t>>;
+    { std::as_const(pub).interrupted() } -> std::same_as<bool>;
+});
+static_assert(noexcept(std::declval<const xsync::XSyncPublisher&>().interrupted()));
+
+// ---- Compact wires into caller storage (experimental, its own group) ----------------------------
+// A compact wire into a caller's span or at an offset of a caller's string,
+// plain or composing, and their try_ forms; the untyped class names the root.
+static_assert(requires(B& b, U& u, std::string& out, std::span<char> span, SurfaceRoot& r, const SurfaceRoot& s) {
+    { b.save_compact_into(span) } -> std::same_as<std::size_t>;
+    { b.save_compact_into(span, XCompactOptions{}) } -> std::same_as<std::size_t>;
+    { b.save_compact_into(span, XCompactOptions{}, xassign(r.id, s.id)) } -> std::same_as<std::size_t>;
+    { b.try_save_compact_into(span) } -> std::same_as<XResult<std::size_t>>;
+    { b.try_save_compact_into(span, XCompactOptions{}, xassign(r.id, s.id)) } -> std::same_as<XResult<std::size_t>>;
+    { b.save_compact_at(out, std::size_t{}) } -> std::same_as<std::size_t>;
+    { b.save_compact_at(out, std::size_t{}, XCompactOptions{}, xassign(r.id, s.id)) } -> std::same_as<std::size_t>;
+    { b.try_save_compact_at(out, std::size_t{}) } -> std::same_as<XResult<std::size_t>>;
+    { b.try_save_compact_at(out, std::size_t{}, XCompactOptions{}, xassign(r.id, s.id)) }
+        -> std::same_as<XResult<std::size_t>>;
+    { u.save_compact_into<SurfaceRoot>(span) } -> std::same_as<std::size_t>;
+    { u.try_save_compact_into<SurfaceRoot>(span) } -> std::same_as<XResult<std::size_t>>;
+    { u.save_compact_at<SurfaceRoot>(out, std::size_t{}) } -> std::same_as<std::size_t>;
+    { u.try_save_compact_at<SurfaceRoot>(out, std::size_t{}) } -> std::same_as<XResult<std::size_t>>;
+});
+
+// ---- Scoped checkpoints (experimental, its own group) --------------------------------------------
+// Builds with pin quarantine: a save, delta or copy inside a pin scope, as the
+// scope will leave the buffer; other builds: the ordinary calls.
+static_assert(requires(const B& cb, B& b, const U& cu, U& u, B& dst, U& udst) {
+    { XSaveOptions{.emission = XWireEmission::dense, .scoped_checkpoint = true} };
+    { XDeltaOptions{.scoped_checkpoint = true} };
+    { cb.try_checkpoint() } -> std::same_as<XResult<B>>;
+    { cb.try_checkpoint_into(dst) } -> std::same_as<XStatus>;
+    { cu.try_checkpoint() } -> std::same_as<XResult<U>>;
+    { cu.try_checkpoint_into(udst) } -> std::same_as<XStatus>;
+});
+static_assert(std::is_same_v<decltype(XSaveOptions::scoped_checkpoint), bool> &&
+              std::is_same_v<decltype(XDeltaOptions::scoped_checkpoint), bool>);
 
 // ---- No conversion to the low-level classes ------------------------------------------------------
 static_assert(!std::is_convertible_v<B&, U&>);

@@ -55,7 +55,7 @@ enum class Outcome : std::uint8_t {
     applied,      // the ack flag on its last delta: it ran, the replica has its effect
     accepted,     // g_result accepted: it ran, nothing changed at that moment
     duplicate,    // g_result duplicate: an earlier send of it ran
-    handled,      // in flight at a reconnect, seq <= last_seq: it ran, the answer went with the old connection
+    handled,      // seq <= last_seq of a login answer or a key delta: it ran, its answer was not seen
     rolled_back,  // the state went back while it was in flight: it did not apply and is not sent again
     refused,      // g_result refused or malformed
     timed_out,    // no answer within the timeout
@@ -83,6 +83,10 @@ struct ClientCounters {
     // here). Among apply_failures.
     std::uint64_t digest_mismatches = 0;
     std::uint64_t handled_on_resume = 0;  // in flight at a reconnect, below last_seq: it ran
+    // In flight on a live session, at or below a key delta's last_seq: it ran,
+    // and its answer was on a delta this session did not apply (a former
+    // owner's dropped after a migration, or one skipped while resyncing).
+    std::uint64_t handled_on_key = 0;
     std::uint64_t resent_same_seq = 0;    // in flight at a reconnect, above last_seq: sent again
     std::uint64_t rolled_back = 0;        // in flight when the state went back: not applied
     std::uint64_t stale_refused = 0;      // chosen from the replica before a rollback, then refused: not an error
@@ -379,8 +383,17 @@ inline void ClientSession::settle(std::uint32_t last_seq, bool rolled_back, bool
             continue;
         }
         // Turned away before: it goes again with a new seq whatever happened.
-        if (!reconnected || c.resend_at_us) {
+        if (c.resend_at_us) {
             ++i;
+            continue;
+        }
+        if (!reconnected) {  // a key delta on a live session (rule 3)
+            if (c.seq <= last_seq) {
+                ++counters_->handled_on_key;
+                finish(i, Outcome::handled, now);
+                continue;
+            }
+            ++i;  // not handled yet: its answer comes
             continue;
         }
         if (c.seq <= last_seq) {  // handled; its answer went with the old connection
@@ -467,9 +480,12 @@ inline bool ClientSession::on_frame(std::uint8_t type, std::string_view body, st
                 ++counters_->small_deltas;
                 counters_->small_delta_bytes += delta_.size();
             }
+            const bool rolled_back = flags & delta_rolled_back;
             const std::size_t c = (flags & delta_ack) ? waiting(seq) : npos;
             if (c != npos) finish(c, Outcome::applied, now);
-            else if (key) settle(seq, flags & delta_rolled_back, false, false, now);
+            // A key delta's seq is the node's last_seq (with the ack flag too):
+            // it settles the commands whose answers this session did not see.
+            if (key && (c == npos || !rolled_back)) settle(seq, rolled_back, false, false, now);
             return true;
         }
         case g_result: {

@@ -47,17 +47,28 @@ namespace xbuffer {
         struct VerifiedPathsAccess {
             using Identity = XBufferCore::OwnerRecordPtr;
             static Identity identity(XBufferCore& source) { return source.owner_identity(); }
+            // A template like owner_identity_v: instantiated only where it is called.
+            template <class Core>
+            static vstatus identity_v(Core& source, Identity& out) { return source.owner_identity_v(out); }
             static XBufferCore& owner(const Identity& value) { return XBufferCore::require_record_owner(value); }
             static vstatus owner_v(const Identity& value, XBufferCore*& out) {
                 return XBufferCore::require_record_owner_v(value, out);
             }
             template<class T> static XWireHeader header(XBufferCore&);
-            template<class T> static vstatus header_v(XBufferCore&, XWireHeader&);
+            template<class T, bool ImageDirectory = true> static vstatus header_v(XBufferCore&, XWireHeader&);
+            // A compact wire walks the live graph and writes its own free
+            // state: with pin quarantine its header check does not recompute
+            // the buffer's free directory (inside a scope that would make the
+            // held blocks reusable). Other builds keep the recomputation.
+            static constexpr bool compact_rebuilds_directory = !pin_quarantine;
             template<class T> static void save_into(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static vstatus save_quarantined_into_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static bool write_reserved_checkpoint(XBufferCore&, std::string&, XWireEmission);
             template<class T, bool Band> static bool save_small_into(XBufferCore&, std::string&, XWireEmission);
             template<class T> static void save_into_general(XBufferCore&, std::string&, XSaveOptions);
             template<class T> static vstatus save_into_general_v(XBufferCore&, std::string&, XSaveOptions);
+            template<class T> static vstatus save_zero_into_v(XBufferCore&, std::string&, bool);
             template<class T> static bool save_watched_into(XBufferCore&, std::string&);
             template<class T> static vstatus save_watched_into_v(XBufferCore&, std::string&, bool&);
             template<class T> static bool save_root_spare_into(XBufferCore&, std::string&);
@@ -72,6 +83,12 @@ namespace xbuffer {
                                                                          const XAssign<M>&...);
             template<class T, class... M> static vstatus save_composed_into_v(XBufferCore&, std::string&, XCompactOptions,
                                                                               const XAssign<M>&...);
+            template<bool At, class... M> static vstatus compact_output_disjoint_v(const XBufferCore&, std::size_t,
+                                                                                    const std::string&, const XAssign<M>&...);
+            template<class T, class... M> static vstatus save_compact_span_v(XBufferCore&, std::size_t, std::span<char>,
+                                                                             XCompactOptions, std::size_t&, const XAssign<M>&...);
+            template<bool At, class T, class... M> static vstatus save_compact_at_v(XBufferCore&, std::string&, std::size_t,
+                                                                                    XCompactOptions, const XAssign<M>&...);
         };
     }
 
@@ -605,7 +622,7 @@ namespace xbuffer {
 
         template <typename T>
         void save_verified_into(std::string& out, XSaveOptions options = {}) {
-            this->refuse_pinned_emit("save_verified<T>()", &out);
+            this->refuse_pinned_emit("save_verified<T>()", &out, options.scoped_checkpoint);
             if (refuse_failed_emit(out)) return;
             detail::VerifiedPathsAccess::save_into<T>(*this, out, options);
         }
@@ -614,7 +631,7 @@ namespace xbuffer {
         template <typename T>
         XStatus try_save_verified_into(std::string& out, XSaveOptions options = {}) {
             return detail::try_v([&]() -> detail::vstatus {
-                XBUFFER_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out));
+                XBUFFER_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out, options.scoped_checkpoint));
                 XBUFFER_VTRY(refuse_failed_emit_v(out));
                 return detail::VerifiedPathsAccess::save_into_v<T>(*this, out, options);
             });
@@ -625,7 +642,7 @@ namespace xbuffer {
         XResult<std::string> try_save_verified(XSaveOptions options = {}) {
             std::string out;
             return detail::try_v_into(out, [&]() -> detail::vstatus {
-                XBUFFER_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out));
+                XBUFFER_VTRY(this->refuse_pinned_emit_v("save_verified<T>()", &out, options.scoped_checkpoint));
                 XBUFFER_VTRY(refuse_failed_emit_v(out));
                 return detail::VerifiedPathsAccess::save_into_v<T>(*this, out, options);
             });
@@ -661,13 +678,20 @@ namespace xbuffer {
         // sources read as they were), without changing this buffer or any
         // source. Targets are distinct, non-overlapping member subobjects of
         // this buffer's root (not inside a container); their implicit
-        // padding is written as zero. Throws XException on a bad target or
-        // past the wire limit; out is then empty.
+        // padding is written as zero. Throws XException on a bad target, a
+        // missing source or target, or past the wire limit; out is then
+        // empty. With XBUFFER_SAVE_SELF_CHECK (part of XBUFFER_HARDENED) it
+        // also refuses an output that meets an input, leaving it untouched,
+        // and reads the inputs before it grows the output.
         template <typename T, typename A0, typename... A>
         void save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,
                                const XAssign<A>&... rest) {
-            if (refuse_failed_emit(out)) return;
-            XBUFFER_VREQUIRE(save_composed_into_checked_v<T>(out, options, first, rest...));
+            if constexpr (detail::save_self_check) {
+                XBUFFER_VREQUIRE(save_compact_at_checked_v<false, T>(out, 0, options, first, rest...));
+            } else {
+                if (refuse_failed_emit(out)) return;
+                XBUFFER_VREQUIRE(save_composed_into_checked_v<T>(out, options, first, rest...));
+            }
         }
 
         /// Non-throwing composed save_compact_into (safe in -fno-exceptions builds).
@@ -675,8 +699,65 @@ namespace xbuffer {
         XStatus try_save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,
                                       const XAssign<A>&... rest) {
             return detail::try_v([&]() -> detail::vstatus {
-                XBUFFER_VTRY(refuse_failed_emit_v(out));
-                return save_composed_into_checked_v<T>(out, options, first, rest...);
+                if constexpr (detail::save_self_check) {
+                    return save_compact_at_checked_v<false, T>(out, 0, options, first, rest...);
+                } else {
+                    XBUFFER_VTRY(refuse_failed_emit_v(out));
+                    return save_composed_into_checked_v<T>(out, options, first, rest...);
+                }
+            });
+        }
+
+        /// Writes the compact wire save_compact_into would write (after the
+        /// assignments, if any, as the composing form) into caller storage
+        /// and returns its size. A wire larger than `out` leaves the whole
+        /// span untouched and returns the size it needs; an empty span asks
+        /// for the size. An output that meets this buffer or an input is
+        /// refused (invalid_state), untouched. Experimental (USER_GUIDE
+        /// section 9).
+        template <typename T, typename... M>
+        [[nodiscard]] std::size_t save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                    const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            XBUFFER_VREQUIRE(save_compact_span_checked_v<T>(out, options, size, assigns...));
+            return size;
+        }
+
+        /// Non-throwing span save_compact_into (safe in -fno-exceptions builds).
+        template <typename T, typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                                 const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            return detail::try_v_into(size, [&]() -> detail::vstatus {
+                return save_compact_span_checked_v<T>(out, options, size, assigns...);
+            });
+        }
+
+        /// Writes the compact wire save_compact_into would write (after the
+        /// assignments, if any) at `offset` of `out`, after the bytes the
+        /// caller already has there (offset == out.size() appends), and
+        /// returns its size; out ends with the wire. An offset past the end
+        /// or an output that meets this buffer or an input leaves out
+        /// untouched; any other failure leaves out cut to `offset`, so no
+        /// partial wire follows the kept bytes. The inputs are read before
+        /// out grows. Experimental (USER_GUIDE section 9).
+        template <typename T, typename... M>
+        [[nodiscard]] std::size_t save_compact_at(std::string& out, std::size_t offset, XCompactOptions options = {},
+                                                  const XAssign<M>&... assigns) {
+            XBUFFER_VREQUIRE(save_compact_at_checked_v<true, T>(out, offset, options, assigns...));
+            return out.size() - offset;
+        }
+
+        /// Non-throwing save_compact_at (safe in -fno-exceptions builds).
+        template <typename T, typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_at(std::string& out, std::size_t offset,
+                                                               XCompactOptions options = {},
+                                                               const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            return detail::try_v_into(size, [&]() -> detail::vstatus {
+                XBUFFER_VTRY(save_compact_at_checked_v<true, T>(out, offset, options, assigns...));
+                size = out.size() - offset;
+                return detail::vok();
             });
         }
 
@@ -712,8 +793,7 @@ namespace xbuffer {
             std::vector<WireHole> holes;
             XBUFFER_VTRY(detail::verify_structural_wire_graph(root, *this, default_memory_resource(),
                                                               nullptr, 0, false, &holes));
-            this->replace_free_blocks(holes);
-            return detail::vok();
+            return this->replace_free_blocks_v(holes);
         }
 
         // The wire header of this image as T's: the image's own header with
@@ -736,8 +816,9 @@ namespace xbuffer {
             static_assert(!has_implicit_padding_v<T>,
                 "XBUFFER_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
-            this->refuse_pinned_emit("save_verified<T>()");
-            if (!this->emit_failed() && this->template root_is<T>() && this->send_flags_clear()) [[likely]] {
+            this->refuse_pinned_emit("save_verified<T>()", nullptr, options.scoped_checkpoint);
+            if (!this->emit_failed() && this->template root_is<T>() && this->send_flags_clear() &&
+                !this->has_deferred_frees()) [[likely]] {
                 const auto* image = static_cast<const char*>(this->get_address());
                 const auto* arena = std::launder(reinterpret_cast<const arena_header*>(image));
                 const std::size_t used = arena->used_end;
@@ -861,6 +942,20 @@ namespace xbuffer {
             if (!root_ptr) {
                 XBUFFER_THROW(XException(XErrc::no_root, "save_verified<T>(): no root object of requested type"));
             }
+            // A scope holds retired blocks (scoped_checkpoint): the image as
+            // the scope will leave it; the source is not changed.
+            if (this->has_deferred_frees()) [[unlikely]] {
+                std::string out;
+                XBUFFER_VREQUIRE(detail::VerifiedPathsAccess::save_quarantined_into_v<T>(*this, out, options));
+                return out;
+            }
+            // A large zero-run save writes a staged string of the stored size.
+            if (options.emission == XWireEmission::zero_runs &&
+                this->arena()->used_end >= detail::wire_zero_scan_min_payload) {
+                std::string out;
+                XBUFFER_VREQUIRE(detail::VerifiedPathsAccess::save_zero_into_v<T>(*this, out, false));
+                return out;
+            }
             ensure_hole_table(*root_ptr);
             const char* base = static_cast<const char*>(this->get_address());
             const auto header = image_wire_header<T>();
@@ -887,8 +982,7 @@ namespace xbuffer {
                 return detail::write_wire(output, header, base, options.emission, gaps);
             });
 #else
-            out.resize(output_size);
-            out.resize(detail::write_wire(out.data(), header, base, options.emission, gaps));
+            detail::write_wire_string_cxx20(out, output_size, header, base, options.emission, gaps);
 #endif
             return out;
         }
@@ -907,6 +1001,48 @@ namespace xbuffer {
             if (!detail::find_root<T>(*this))
                 XBUFFER_VFAIL(XException, XErrc::no_root, "save_compact<T>(): no root object of requested type");
             return detail::VerifiedPathsAccess::save_compact_into_v<T>(*this, out, options);
+        }
+
+        // The typed-root checks of save_compact<T>(), past the fast test.
+        template <typename T>
+        XBUFFER_DETAIL_INLINE detail::vstatus compact_root_v() {
+            if (this->template root_is<T>()) [[likely]] return detail::vok();
+            XBUFFER_VTRY(require_typed_root_access_v("save_compact<T>(): unverified payload cannot be relabeled as verified"));
+            XBUFFER_VTRY(require_schema_match_v<T>("save_compact<T>(): schema mismatch for requested root type"));
+            if (!detail::find_root<T>(*this))
+                XBUFFER_VFAIL(XException, XErrc::no_root, "save_compact<T>(): no root object of requested type");
+            return detail::vok();
+        }
+
+        // The recorded failure, without touching any output.
+        XBUFFER_DETAIL_NOINLINE detail::vstatus recorded_emit_failure_v() {
+            std::string discard;
+            return refuse_failed_emit_v(discard);
+        }
+
+        template <typename T, typename... M>
+        XBUFFER_DETAIL_NOINLINE detail::vstatus save_compact_span_checked_v(std::span<char> out, XCompactOptions options,
+                                                                            std::size_t& size, const XAssign<M>&... assigns) {
+            if (this->emit_failed()) [[unlikely]] return recorded_emit_failure_v();
+            XBUFFER_VTRY(compact_root_v<T>());
+            return detail::VerifiedPathsAccess::save_compact_span_v<T>(*this, sizeof(*this), out, options, size, assigns...);
+        }
+
+        // At: save_compact_at (its messages); else the composing
+        // save_compact_into of self-check builds (offset 0).
+        template <bool At, typename T, typename... M>
+        XBUFFER_DETAIL_NOINLINE detail::vstatus save_compact_at_checked_v(std::string& out, std::size_t offset,
+                                                                          XCompactOptions options,
+                                                                          const XAssign<M>&... assigns) {
+            if (offset > out.size())
+                XBUFFER_VFAIL(XException, XErrc::invalid_argument, "save_compact_at: offset past the end of the string");
+            XBUFFER_VTRY(detail::VerifiedPathsAccess::compact_output_disjoint_v<At>(*this, sizeof(*this), out, assigns...));
+            XBUFFER_ROLLBACK_BEGIN
+                if (this->emit_failed()) [[unlikely]] XBUFFER_VTRY(recorded_emit_failure_v());
+                XBUFFER_VTRY(compact_root_v<T>());
+                XBUFFER_VTRY(detail::VerifiedPathsAccess::save_compact_at_v<At, T>(*this, out, offset, options, assigns...));
+            XBUFFER_ROLLBACK_END(out.resize(offset))
+            return detail::vok();
         }
 
         template <typename T, typename A0, typename... A>
@@ -1294,6 +1430,22 @@ namespace xbuffer {
                 XBUFFER_VTRY(this->refuse_pinned_emit_v("clone_into()"));
                 return dst.clone_state_from_v(*this);
             });
+        }
+
+        /// Experimental. try_clone() and try_clone_into() that may run inside
+        /// a pin scope (edit, read, build) of a build with pin quarantine
+        /// (XBUFFER_HARDENED): the copy is this buffer as the scope will leave
+        /// it, the blocks the scope retired so far free in it (they stay
+        /// untouched here until the scope closes). In other builds, or with
+        /// no block held, they copy as try_clone() and try_clone_into(). The
+        /// copy is independent of the scope. Every failure is returned.
+        XResult<XUntypedBuffer> try_checkpoint() const {
+            XUntypedBuffer out;
+            return detail::try_v_into(out, [&]() -> detail::vstatus { return this->checkpoint_fresh_v(out); });
+        }
+
+        XStatus try_checkpoint_into(XUntypedBuffer& dst) const {
+            return detail::try_v([&]() -> detail::vstatus { return dst.checkpoint_state_from_v(*this); });
         }
 
         /// Relayout of a sender that edits its content in place across ticks:
@@ -1911,6 +2063,27 @@ namespace xbuffer {
         XStatus try_save_compact_into(std::string& out, XCompactOptions options = {}) {
             return XUntypedBuffer::try_save_compact_into<T>(out, options);
         }
+        template <typename... M>
+        [[nodiscard]] std::size_t save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                    const XAssign<M>&... assigns) {
+            return XUntypedBuffer::save_compact_into<T>(out, options, assigns...);
+        }
+        template <typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                                 const XAssign<M>&... assigns) {
+            return XUntypedBuffer::try_save_compact_into<T>(out, options, assigns...);
+        }
+        template <typename... M>
+        [[nodiscard]] std::size_t save_compact_at(std::string& out, std::size_t offset, XCompactOptions options = {},
+                                                  const XAssign<M>&... assigns) {
+            return XUntypedBuffer::save_compact_at<T>(out, offset, options, assigns...);
+        }
+        template <typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_at(std::string& out, std::size_t offset,
+                                                               XCompactOptions options = {},
+                                                               const XAssign<M>&... assigns) {
+            return XUntypedBuffer::try_save_compact_at<T>(out, offset, options, assigns...);
+        }
         template <typename A0, typename... A>
         XStatus try_save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,
                                       const XAssign<A>&... rest) {
@@ -1968,6 +2141,13 @@ namespace xbuffer {
             return XResult<XBuffer>(XBuffer(std::move(*cloned)));
         }
         XStatus try_clone_into(XBuffer& dst) const { return XUntypedBuffer::try_clone_into(dst); }
+        /// Experimental: see XUntypedBuffer::try_checkpoint.
+        XResult<XBuffer> try_checkpoint() const {
+            auto copy = XUntypedBuffer::try_checkpoint();
+            if (!copy) return copy.error();
+            return XResult<XBuffer>(XBuffer(std::move(*copy)));
+        }
+        XStatus try_checkpoint_into(XBuffer& dst) const { return XUntypedBuffer::try_checkpoint_into(dst); }
         /// Relayout of a sender's content in place (see XUntypedBuffer::relayout).
         [[nodiscard]] XStatus relayout() { return XUntypedBuffer::relayout<T>(); }
         bool relayout_advised() noexcept { return XUntypedBuffer::relayout_advised<T>(); }

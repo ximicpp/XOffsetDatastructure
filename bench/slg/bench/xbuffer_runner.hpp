@@ -1737,7 +1737,7 @@ public:
             const D3Src src{w, *dstore};
             dunits.leaves(m, p.rui, p.rslot);
             dmarches.leaves(m, p.rmslot);
-            dunits.changes(m, src, p.uci, p.ucs);
+            dunits.changes(m, p.uci, p.ucs);
             dmarches.changes(m, src, p.mci, p.mcs);
             dtiles.changes(m, src, p.tiles);
             int32_t* const* const ur = p.uer.data();

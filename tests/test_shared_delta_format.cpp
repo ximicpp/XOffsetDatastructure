@@ -9,6 +9,8 @@
 #define XBUFFER_FORCE_FULL_CHECK 0
 #include "../xbuffer_receiver.hpp"
 
+#include <array>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +23,10 @@ namespace xo = xbuffer;
 namespace xs = xbuffer::xsync;
 
 namespace sdf {
+struct FixedChange {
+    std::uint32_t id, flags, owner;
+    std::uint64_t first, second, third;
+};
 struct Head { std::int64_t tick{}; std::uint32_t seq{}; };
 struct Item {
     std::uint32_t hp{};
@@ -31,6 +37,7 @@ struct Item {
 };
 struct View { Head head; xo::XVector<Item> items; };
 } // namespace sdf
+XBUFFER_RECORD(sdf::FixedChange, id, flags, owner, first, second, third)
 XBUFFER_RECORD(sdf::Head, tick, seq)
 XBUFFER_RECORD(sdf::Item, hp, on, pos, name, marks)
 XBUFFER_RECORD(sdf::View, head, items)
@@ -53,6 +60,54 @@ void same_bytes(std::string_view got, std::string_view want, const char* what) {
     if (got == want) return;
     std::fprintf(stderr, "test_shared_delta_format: %s\n  got  %s\n  want %s\n", what, hex(got).c_str(), hex(want).c_str());
     std::exit(1);
+}
+
+// The XS mask precedes just the selected field bytes, in declaration order.
+void check_fixed_change_masks() {
+    using Body = xs::XRecordBody<sdf::FixedChange>;
+    const sdf::FixedChange value{1, 2, 3, 4, 5, 6};
+    const auto bytes_of = [](const auto& field) {
+        return std::string_view(reinterpret_cast<const char*>(&field), sizeof(field));
+    };
+    const std::array fields{bytes_of(value.id), bytes_of(value.flags), bytes_of(value.owner),
+                            bytes_of(value.first), bytes_of(value.second), bytes_of(value.third)};
+    for (unsigned mask = 1; mask < (1u << fields.size()); ++mask) {
+        std::string expected(1, static_cast<char>(mask));
+        for (std::size_t i = 0; i < fields.size(); ++i)
+            if (mask & (1u << i)) expected.append(fields[i]);
+        std::array<char, 1 + sizeof(value)> encoded{};
+        const auto* end = Body::put_change(encoded.data(), value, mask);
+        same_bytes({encoded.data(), static_cast<std::size_t>(end - encoded.data())}, expected, "fixed change");
+        if (Body::check_change(encoded.data(), end) != end) fail("fixed change length");
+        sdf::FixedChange result{};
+        if (Body::apply_change(encoded.data(), result) != end || Body::changed(result, {}) != mask)
+            fail("fixed change fields");
+        // Cut anywhere before its end, the body does not check.
+        for (const char* cut = encoded.data(); cut != end; ++cut)
+            if (Body::check_change(encoded.data(), cut) != nullptr) fail("truncated fixed change checked");
+    }
+    // The record takes the field-mask table: six members, no bool, only 4-
+    // and 8-byte members, at least two of each.
+    using M = Body::members;
+    static_assert(M::N == 6 && M::plain_bool_mask == 0 &&
+                  (M::template plain_size_mask<4> | M::template plain_size_mask<8>) == M::all &&
+                  std::popcount(M::template plain_size_mask<4>) >= 2 &&
+                  std::popcount(M::template plain_size_mask<8>) >= 2);
+    // An empty mask: the mask byte alone, nothing changes.
+    {
+        const char empty[1] = {0};
+        if (Body::check_change(empty, empty + 1) != empty + 1) fail("empty mask did not check");
+        sdf::FixedChange result = value;
+        if (Body::apply_change(empty, result) != empty + 1 || Body::changed(result, value) != 0)
+            fail("empty mask changed fields");
+    }
+    // Mask bits past the six members do not check, with or without field bytes.
+    for (const unsigned mask : {0x40u, 0x80u, 0xC0u, 0x41u, 0xFFu}) {
+        std::string body(1, static_cast<char>(mask));
+        body.append(sizeof(value), '\0');
+        for (std::size_t n = 1; n <= body.size(); ++n)
+            if (Body::check_change(body.data(), body.data() + n) != nullptr) fail("mask bit past the members checked");
+    }
 }
 
 // The client: items keyed by id in slots of its own view.
@@ -144,6 +199,7 @@ std::string_view bytes(const unsigned char* p, std::size_t n) { return {reinterp
 } // namespace
 
 int main() {
+    check_fixed_change_masks();
     // Sender.
     auto server = make();
     auto base = make();

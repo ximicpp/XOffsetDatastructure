@@ -586,8 +586,9 @@ touch log.
   empty. An exception that leaves `f` is recorded by `edit()` like any failure inside the scope
   (section 3.5), so catch it
   there or, better, save after the scope returns; a delta stream simply continues with the next
-  call. `save_compact` writes a new layout and works inside a scope. Default builds are not
-  affected.
+  call. `save_compact` writes a new layout and works inside a scope. A save, delta or copy that is
+  needed inside the scope can be asked for as a scoped checkpoint (experimental, section 9). Default
+  builds are not affected.
 
 Several threads reading one buffer at the same time is not supported in 2.0.0.
 
@@ -1088,11 +1089,34 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | JSON diagnostics | `xbuffer_dump.hpp` | below |
 | Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
+| Compact wires into caller storage | `save_compact_into(std::span<char>, options, xassign(...)...)`, `save_compact_at(out, offset, options, xassign(...)...)` and their `try_` forms | below, [BUFFER_REUSE.md](BUFFER_REUSE.md) |
+| Scoped checkpoints (builds with pin quarantine) | `XSaveOptions::scoped_checkpoint`, `XDeltaOptions::scoped_checkpoint`, `try_checkpoint()`, `try_checkpoint_into(dst)` | below, [DELTA_SYNC.md](DELTA_SYNC.md), [BUFFER_REUSE.md](BUFFER_REUSE.md) |
+| Shared-delta receive on a worker | `xsync::XSyncStreamState`, `xsync::XSyncScratch`, `XReceiver::apply_sync(msg, state, target, scratch)`, `try_reserve_operations` (also on an `XSyncCursor`), `XSyncStreamState::unbind()` | [SHARED_DELTA.md](SHARED_DELTA.md) section 1 |
+| Viewport publisher additions | `xsync::XSyncSparse` with `erase(id)`, `xsync::XSyncTrackedDirtyTable` (`published_changes`), `xsync::XSyncConn<>`, the slot-aware `release(pub, cold, i, slot)`, a publication's retry and `abandon_publication(pub)`, `XSyncPublisher::interrupted()` | [SHARED_DELTA.md](SHARED_DELTA.md) |
 
 **Viewport publisher.** The server encodes each changed entity once per tick and every connection
 that sees it gets the same bytes; receiving them (`XReceiver::apply_sync`, section 4.3) is stable.
 Usage and the target interface: [SHARED_DELTA.md](SHARED_DELTA.md); a complete loop:
 `examples/shared_delta.cpp`.
+
+**Viewport publisher additions.** Image tables take any 32-bit entity ID with `XSyncSparse`
+(`erase(id)` reclaims a despawned entity's storage, under the precondition stated on the page);
+`XSyncConn<>` serves root-only and fixed-table subscriptions; `XSyncTrackedDirtyTable` lists the
+entities that produced a change body this tick for an interest manager. A dirty table's publication
+that throws is retried, or given up with `abandon_publication(pub)`: the entities not yet sent go
+out with the table's next publish, and an entity whose source keeps failing holds back no other.
+`XSyncPublisher::interrupted()` says whether a publish that threw left such a publication; when it
+did not (the copy of the range threw), the range is passed again. Keep a range until `publish`
+returns: a retry that threw may not have taken it.
+
+**Shared-delta receive on a worker.** A receiver that applies many streams keeps one
+`XSyncStreamState` per replica and one `XSyncScratch` per worker, and passes both to the
+four-argument `apply_sync`; `try_reserve_operations(n)` prepares the full check for messages of up
+to `n` operations before the first one arrives. The three-argument form with `XSyncCursor` stays
+the stable one and takes its target at any address. With `XBUFFER_SYNC_CHECKS` (on without `NDEBUG`)
+the four-argument form refuses a state used with a target other than the one its stream was applied
+to (a state copied or moved with its target needs nothing; `unbind()` covers a target moved on its
+own): [SHARED_DELTA.md](SHARED_DELTA.md), "Receiving many streams on a worker".
 
 **Stored data of older generations.** Add-only versions of one family need no conversion (K10).
 Data saved by an older generation converts once on load through a lineage, and the freeze tool
@@ -1144,7 +1168,11 @@ so a reserved-bytes limit of exactly n x `cap_bytes` keeps only n - 1 mappings.
 **Sender options.** `XSaveOptions{.emission = XWireEmission::zero_runs}` (also for
 `save_verified_into`) skips all-zero runs of at least 64 bytes (container slack, holes, zero
 fields); the receiver fills zeros at the original offsets and the loaded payload is byte-identical
-to a dense wire. It costs one extra scan when sending, falls back to dense under 4 KiB or when the
+to a dense wire. The output string has the stored size, not the image's: a new string starts from
+a sampled reservation, the encoder measures the whole image and reserves once more at the measured
+size if the sample was short, and a reused string that holds the wire keeps its capacity. If the
+reservation fails, the previous content of the output is left as it was. It costs one extra scan
+when sending, falls back to dense under 4 KiB or when the
 saving is less than max(256 B, 1/16 of the payload), and never compacts a churned buffer: after
 churn, send plus trusted receive took 1.0–9.5 times zpp::bits's time where the default took
 0.32–0.60, and its wire was up to 8 times the default's
@@ -1167,8 +1195,41 @@ object (any depth, scalars allowed), not an element inside a container; targets 
 source has the same type as its target and may live in any buffer, or be another part of the draft
 (all sources are read with their values from before the call); a source containing containers must
 be a valid object in some buffer, which the sender does not validate. Implicit padding bytes of a
-target are written as 0. Breaking a rule or exceeding the wire limit throws `XException` and leaves
-`out` empty.
+target are written as 0. An assignment needs both a source and a target. Breaking a rule or
+exceeding the wire limit throws `XException` (`invalid_argument` for a rule) and leaves `out` empty.
+The string object and its characters must not meet the draft, an assignment descriptor or a source;
+builds with `XBUFFER_SAVE_SELF_CHECK` (part of `XBUFFER_HARDENED`) refuse such an output with
+`invalid_state` and leave it as it was, other builds check it against the draft only.
+
+**Compact wires into caller storage.** `save_compact_into(std::span<char>, options, assignments...)`
+writes the compact wire into a caller's packet slot and returns its length: a wire longer than the
+span leaves the span as it was and returns the length it needs (an empty span asks for it).
+`save_compact_at(out, offset, options, assignments...)` writes it at `offset` of a string, after the
+bytes already there (`offset == out.size()` appends), reads its inputs before the string grows,
+and returns its length. Both write the bytes the string form writes after the same assignments,
+under the same rules; an output that meets the draft, an assignment descriptor or a source is
+refused (`invalid_state`) and left as it was, and a failed offset form keeps the bytes before
+`offset` and leaves no partial wire after it. The `try_` forms return the error in every build. An
+untyped buffer names the root (`save_compact_at<Msg>`). Usage: [BUFFER_REUSE.md](BUFFER_REUSE.md).
+
+**Scoped checkpoints.** With `XBUFFER_HARDENED=1` or `XBUFFER_PIN_QUARANTINE=1` the save, delta and
+clone calls refuse inside a pin scope (section 3.6). A checkpoint is allowed there: pass
+`{.scoped_checkpoint = true}` in `XSaveOptions` to `save_verified`, `save_verified_into` or their
+`try_` forms, or in `XDeltaOptions` to `save_delta` / `save_delta_into` (both overloads), or call
+`try_checkpoint()` / `try_checkpoint_into(dst)` for an independent buffer. The output is the buffer
+as the scope will leave it: the blocks the scope freed so far are free in it (exactly as they will
+be after the scope closes), while the buffer itself keeps them untouched until then, and the edit
+goes on. A dense or otherwise unchanged image whose free directory needs neither to move nor to grow
+is written straight into a reused output that holds it; anything else (a new or larger directory, a
+sparse or compact emission, an output too small) is saved from a temporary copy of the buffer, and a
+delta encodes from such a copy whenever blocks are held (its cost: [DELTA_SYNC.md](DELTA_SYNC.md)
+section 5). The
+buffer is not changed by any of them. Every failure is returned by the `try_` forms, without
+exceptions too: no room for the free directory the image needs (`capacity_exceeded`, as the same
+save after the scope would report), the copy's storage or an owner record the save registers
+(`out_of_storage`). In builds without pin
+quarantine the option changes nothing and `try_checkpoint` / `try_checkpoint_into` copy as
+`try_clone` / `try_clone_into`. `save_compact` needs no option: it walks the live objects.
 
 ## 10. Performance numbers
 

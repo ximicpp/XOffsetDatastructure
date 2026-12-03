@@ -27,7 +27,10 @@ There are two builds: the server's C++26 reflection build and the client's C++20
 | | | `test_free_table_policy`, `test_allocator_model` | The free block reuse policy agrees with an independent oracle |
 | | | `test_mutation_failures`, `test_allocator_failures` | A single modification is atomic when allocation fails |
 | K3 | Independent output: `save_verified` emits a copy owned by the caller, and the buffer can keep changing after sending | `test_stability_contract` (K3 part) | After saving, modifying, growing, clearing and destroying the source buffer, the sent wire is unchanged and still loads the original content |
-| | | `test_verified_paths` | `save_verified_into` does not overlap the source storage, and is rejected when the owner changes in a callback |
+| | | `test_verified_paths` | `save_verified_into` does not overlap the source storage, and is rejected when the owner changes in a callback; a zero-run save (experimental) whose output reservation fails leaves the previous output, refuses a source that changes shape while the output is reserved, rebuilds a lost free table before reading the image, and reports what the dense save reports without a root |
+| | | `test_save_compact`, `test_save_composed`, `test_verified_paths`, `test_no_exceptions` | Experimental compact wires into caller storage: the span and offset forms write the bytes `save_compact_into` writes after the same assignments (random roots and assignment sets); a short span stays as it was; the offset form keeps the bytes before the offset after every failure and leaves no partial wire; an output that meets the draft, an assignment or a source is refused and left as it was; every composed form refuses an assignment without a source or a target; the offset form reads its inputs before the string grows and leaves the string cut to the offset when the allocation fails; including no-exception builds |
+| | | `test_wire_populate` | Dense and zero-run outputs, owning and reused, keep their values while the source keeps changing; the zero-run encoder writes nothing past an output capacity below the header |
+| | | `test_scoped_checkpoint` (also `_hardened`, `_noexc`, `_hardened_noexc`) | Experimental scoped checkpoints: with pin quarantine, a save, delta or copy taken inside a scope equals the save of a twin that made the same edits and closed its scope (fixed free-directory shapes and random edit sequences, every emission, reused and new outputs), a full-tier receiver loads it, its free directory has at least two entries, deltas reconstruct it on a full-tier receiver, and the scope's freed blocks stay untouched and unused until it closes; replacing the content inside a scope drops the old held blocks; a missing directory, an owner record that cannot be registered and a freed block that could not be listed are returned or recovered, including no-exception builds |
 | K4 | Receive checks come in three tiers; the full tier's structural validation rejects truncation, out-of-range offsets, overlap, incomplete tiling, invalid values and schema mismatches (the trusted and bounds tier interfaces were added in 3.4, with their tests) | `test_wire_validation`, `test_validation_granules` | Malicious offsets, container headers, free directories and payload metadata are rejected before dereferencing |
 | | | `test_v2_fuzz` | An independent spec oracle agrees with every full-check receive path (`XBuffer<T>::load`, and the low-level `load_verified`, `reload_verified` and receiving directly into a reused slot with `begin_verified_reload`) on accepting/rejecting mutated wires; aborting a direct receive midway, under-reporting lengths and declared lengths disagreeing with the header are always rejected |
 | | | `fuzz_v2_wire_replay`, `fuzz_wire_schemas_replay` (with `_corpus`; no-exception versions `_replay_noexc`) | The two libFuzzer harnesses compiled without libFuzzer, replaying the crash inputs in `tests/fuzz/regressions/` and their own seed corpora; every ci.yml job (P2996 Clang, GCC 16, two sanitizers, arm64, Windows) includes them; while Actions is off, the full CTest and the daily long run (GCC 16 ASan+UBSan) run them |
@@ -72,14 +75,41 @@ Viewport deltas use shared deltas (XS 2.0 since 4.0, `XReceiver::apply_sync`, si
 `test_shared_delta` (record encoding: changed bodies, whole bodies, tampered bodies, boolean and mask out of
 range, writer bytes), `test_shared_delta_sync` (a random stream of 1500 messages, with full and admit
 clients both compared with the server model after every message; rejection cases, tampered messages,
-duplicate entries; including no-exception builds), `test_shared_delta_format` (byte-exact golden files for
-XS 2.0, the sender and both receive tiers), `fuzz_shared_delta` (pre-release ASan fuzz),
+duplicate entries; including no-exception builds; one experimental `XSyncScratch` shared by several streams
+and handed between workers, and with `XBUFFER_SYNC_CHECKS` a nested apply on a scratch in use and a stream
+state used with another target refused without changes, while replicas moved by a growing vector or swapped
+with their positions, copies and `unbind()` work with no refusal; the three-argument form with a cursor takes
+its target at any address: replicas in a growing vector with their cursors elsewhere, an adapter made for each
+message, a replica moved while its cursor stays), `test_shared_delta_format` (byte-exact golden files for
+XS 2.0, the sender and both receive tiers; change masks of a record that takes the field-mask table: an
+empty mask, bits past its fields, a truncated body), `test_shared_delta_scratch` (experimental: a scratch or
+cursor reserved with `try_reserve_operations` receives its first in-range message without allocating, a
+failed reservation leaves the stream and can be retried, a large section grows the scratch at most twice,
+a section that declares more operations than its bytes hold is rejected with at most six times the
+message in scratch, and a message of only leaves, accepted or rejected at its last byte, keeps at most
+fourteen times), `test_shared_delta_slots` (after `clear()` the reset slots are given out again in order
+and no leave allocates), `fuzz_shared_delta` (pre-release ASan fuzz),
 `receiver_from_client_sync_fail` (`apply_sync` on `from_client` does not compile); the publisher (since
 4.0, `xbuffer_shared_publisher.hpp`): `test_shared_delta_publisher` (a random world runs several ticks,
 each message is received by full and admit clients and compared with the server; slot allocation order, no
 reuse within one message, spilling to the cold region and slot numbers above 255, reuse and growth of the
-march ring; including no-exception builds), `test_shared_delta_publisher_errors` (one error case per
-contract and slot check).
+march ring; including no-exception builds; experimental: sparse 32-bit IDs in keyed and fixed image
+tables, `erase` used as its precondition states in each kind with the replicas agreeing after the ID
+returns, fixed-table subscriptions on `XSyncConn<>`, the deprecated source form of a dirty table's
+`changes`), `test_shared_delta_publisher_errors` (one error case per contract and slot check, a
+publication before the first tick, an interrupted publication retried, a publish whose copy of the range
+throws `std::bad_alloc`, plain and after an abandon, takes nothing and the range passed again delivers
+everything, a retry with a new range that throws while it finishes the pending indices, by the source or
+by `std::bad_alloc` at the body store, leaves that range unread and out of the abandon's list, and the
+range passed again with the next retry or the next publish delivers everything), `test_shared_delta_publisher_abandon`
+(experimental: a world whose source fails for chosen entities over one or many ticks, while reading
+dirty bits, after the first member or at the body allocation, plus real allocation failures; each
+failure retried or abandoned at random, or, when the copy of the range threw (the publisher is not
+interrupted), the range passed again; several seeds, among them short runs from new tables; after every
+tick every holder equals the world except entities
+still owed, and one tick with the failures off makes every replica equal; the abandon list puts the
+entity that threw last at the end, and a healthy entity is late only behind an entity failing for the
+first time; a step-by-step case of the order of the next publish; including no-exception builds).
 
 ## K10 (core promise, since 2.0.0): one add-only family, one wire
 

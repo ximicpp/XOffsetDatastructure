@@ -15,6 +15,9 @@ capacity
 login-storm
 migrate-under-load
 migrate-kill
+migrate-bounce
+migrate-redis-refuses
+migrate-lagging-link
 drain
 rolling-upgrade
 config-reload

@@ -22,7 +22,11 @@
 //   3. the login answer and every key delta carry the node's last_seq. After
 //      a reconnect the client drops in-flight commands with seq <= last_seq
 //      (they ran) and sends the others again with the same seq (they never
-//      arrived). A g_login_ok on a live connection means the same: the
+//      arrived). On a live session a key delta ends the commands waiting for
+//      an answer with seq <= last_seq the same way (they ran; their answers
+//      were on deltas the client did not apply: a former owner's that the
+//      gateway dropped after a migration, or ones skipped while resyncing)
+//      and leaves the others alone. A g_login_ok on a live connection means the same: the
 //      gateway logged the session in again (its link to the logic node came
 //      back, or the node did not hold the player), and commands in flight
 //      on the old link are lost. With the `rolled_back` flag the node had to load the player
