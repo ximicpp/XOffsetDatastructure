@@ -60,5 +60,22 @@ if(XBUFFER_BUILD_TESTS)
     set_tests_properties(example_game_server PROPERTIES LABELS "examples")
 endif()
 
+# A trading state service in one process: feed gateway, state primary,
+# replica, a shared memory reader and a late joiner (examples/trading).
+# The shared memory publication runs on Linux and macOS; elsewhere the
+# example leaves it out (XBUFFER_SHM_PUBLISH=0).
+add_executable(trading_state trading/trading_state.cpp)
+configure_xbuffer_target(trading_state)
+xbuffer_enable_test_assertions(trading_state)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(trading_state PRIVATE rt)  # shm_open before glibc 2.34
+elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    target_compile_definitions(trading_state PRIVATE XBUFFER_SHM_PUBLISH=0)
+endif()
+if(XBUFFER_BUILD_TESTS)
+    add_test(NAME example_trading_state COMMAND trading_state)
+    set_tests_properties(example_trading_state PROPERTIES LABELS "examples")
+endif()
+
 # Test host builds (XBUFFER_TEST_HOST): the examples also become test host modules.
 xbuffer_test_host_modules()
