@@ -9,8 +9,11 @@
 //          (the same bytes as raw, plus the type tag the reader checks)
 //   sbe    SBE (real-logic 1.41 C++ codegen, SBE_NO_BOUNDS_CHECK: trusted
 //          link): a Packet message with a repeating group of updates
-//   xo     an XUntypedBuffer per packet, the general XBuffer path: reset<Batch>,
-//          assign_range, save_verified_into; each reader reload_verified
+//   xo     an XBuffer<Batch> per packet, the general XBuffer path: reset,
+//          edit (assign_range), save_verified_into; each reader reloads it into
+//          its own XBuffer<Batch> with XCheck::full (XReceiver<server_peer>)
+//   xo_view  the same publisher; each reader takes XReceiver::view (the
+//          link's default check, admit: framing only, no copy)
 #pragma once
 #include <cstdio>
 #include <cstring>
@@ -155,28 +158,49 @@ struct SbeFormat {
 };
 #endif
 
-struct XoFormat {
-    static constexpr const char* name = "xo";
-    static constexpr int kReaders = 4;
-    XUntypedBuffer pub = XUntypedBuffer::create<Batch>(16384);
-    XUntypedBuffer rdr[kReaders] = {XUntypedBuffer::create<Batch>(16384), XUntypedBuffer::create<Batch>(16384),
-                             XUntypedBuffer::create<Batch>(16384), XUntypedBuffer::create<Batch>(16384)};
+// The general XBuffer path's publisher, shared by xo and xo_view.
+struct XoPublisher {
+    XBuffer<Batch> pub = XBuffer<Batch>::create(16384);
     std::string wire;
     // save_verified_into writes a std::string; the copy into the slot is
     // part of this path's cost.
     HFT_INLINE void encode(Slot& slot, std::span<const Update> us) {
-        auto& b = pub.reset<Batch>();
-        b.seq_first = us[0].seq;
-        b.updates.assign_range(us);
-        pub.save_verified_into<Batch>(wire);
+        pub.reset();
+        if (!pub.edit([&](Batch& b) {
+                b.seq_first = us[0].seq;
+                b.updates.assign_range(us);
+            }))
+            std::abort();
+        pub.save_verified_into(wire);
         std::memcpy(slot.data, wire.data(), wire.size());
         slot.size = std::uint32_t(wire.size());
     }
+};
+
+struct XoFormat : XoPublisher {
+    static constexpr const char* name = "xo";
+    static constexpr int kReaders = 4;
+    XReceiver<XLink::server_peer> rx{maximum_capacity(std::size_t(1) << 20)};
+    XBuffer<Batch> rdr[kReaders] = {XBuffer<Batch>::create(16384), XBuffer<Batch>::create(16384),
+                                    XBuffer<Batch>::create(16384), XBuffer<Batch>::create(16384)};
     HFT_INLINE std::uint64_t read(int r, const Slot& slot) {
-        rdr[r].reload_verified<Batch>(slot.in());
-        const Batch& b = rdr[r].root<Batch>();
+        if (!rx.reload<XCheck::full>(rdr[r], slot.in())) std::abort();
+        return rdr[r].read([](const Batch& b) {
+            std::uint64_t f = 0;
+            for (const Update& u : b.updates) f = fold(f, u);
+            return f;
+        });
+    }
+};
+
+struct XoViewFormat : XoPublisher {
+    static constexpr const char* name = "xo_view";
+    XReceiver<XLink::server_peer> rx{maximum_capacity(std::size_t(1) << 20)};
+    HFT_INLINE std::uint64_t read(int, const Slot& slot) {
+        const auto v = rx.view<Batch>(slot.in());
+        if (!v) std::abort();
         std::uint64_t f = 0;
-        for (const Update& u : b.updates) f = fold(f, u);
+        for (const Update& u : v->root().updates) f = fold(f, u);
         return f;
     }
 };
@@ -226,6 +250,7 @@ inline int run_hot(const Args& a, const Feed& feed) {
     if (f == "sbe") return hot_run<SbeFormat>(a, feed);
 #endif
     if (f == "xo") return hot_run<XoFormat>(a, feed);
+    if (f == "xo_view") return hot_run<XoViewFormat>(a, feed);
     std::fprintf(stderr, "unknown format %s\n", f.c_str());
     return 2;
 }

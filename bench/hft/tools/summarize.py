@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Tables for the HFT demo (bench/hft/run.sh): summarize.py OUT_DIR.
 
-Reads OUT_DIR/time.jsonl (timed runs), OUT_DIR/ir.jsonl (callgrind runs) and
-OUT_DIR/handshake.json, checks that every model and format of a case reaches
-the same digest (and that a joining client ends with the state service's
-digest), and writes OUT_DIR/summary.md. Exits 1 on a digest mismatch.
+Reads OUT_DIR/time.jsonl (timed runs), OUT_DIR/lat.jsonl (per-update latency
+runs), OUT_DIR/ir.jsonl (callgrind runs) and OUT_DIR/handshake.json, checks
+that every model and format of a case reaches the same digest (and that a
+joining client ends with the state service's digest), and writes
+OUT_DIR/summary.md. Exits 1 on a digest mismatch.
 """
 import json
 import statistics
@@ -12,8 +13,9 @@ import sys
 from pathlib import Path
 
 STATE = ["pool", "std", "xo", "cista"]
-HOT = ["raw", "fixed", "sbe", "xo"]
-JOIN = ["xo", "xo_verified", "pool", "cista", "cista_checked", "zpp", "fb", "fb_verified", "sbe"]
+HOT = ["raw", "fixed", "sbe", "xo", "xo_view"]
+JOIN = ["xo", "xo_compact", "xo_verified", "pool", "cista", "cista_checked", "zpp", "fb", "fb_verified", "sbe"]
+LAT = ["p50_ns", "p90_ns", "p99_ns", "p999_ns", "p9999_ns", "max_ns"]
 
 
 def lines(path):
@@ -29,8 +31,9 @@ def key(run):
 def main():
     out = Path(sys.argv[1])
     timed = lines(out / "time.jsonl")
+    lat = lines(out / "lat.jsonl")
     ir = lines(out / "ir.jsonl")
-    runs = timed + [r["run"] for r in ir]
+    runs = timed + lat + [r["run"] for r in ir]
     md = []
     ok = True
 
@@ -83,6 +86,21 @@ def main():
                   f"{any_run['levels']} | {any_run['orders']} | {any_run['max_queue']} |")
     md.append("")
 
+    if lat:
+        lreps = max(sum(1 for r in lat if key(r) == m) for m in STATE)
+        md.append("### Latency of one update (--lat)\n")
+        md.append(f"Each update of the window timed on its own; ns, median over {lreps} runs of each "
+                  "percentile. The counter reads are included (overhead: an empty pair of reads).\n")
+        md.append("| model | mean | p50 | p90 | p99 | p99.9 | p99.99 | max | overhead |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for m in STATE:
+            rs = [r["lat"] for r in lat if key(r) == m and r.get("lat")]
+            if not rs:
+                continue
+            cell = lambda fld: f(statistics.median(r[fld] for r in rs))
+            md.append(f"| {m} | {cell('mean_ns')} | " + " | ".join(cell(x) for x in LAT) + f" | {cell('overhead_ns')} |")
+        md.append("")
+
     # Claim A: hot path.
     md.append("## Hot path (claim A): publish each packet into a ring slot, 4 readers read every field\n")
     md.append("| format | bytes/packet | encode Ir/packet | read Ir/packet/reader | encode ns/packet | read ns/packet/reader |")
@@ -101,19 +119,36 @@ def main():
 
     # Claim B: late join.
     md.append("## Late join (claim B): snapshot at the middle of the window, client applies the rest\n")
-    md.append("| format | bytes | snapshot Ir | ready Ir | rest Ir/update | snapshot ms | ready ms | rest ns/update |")
-    md.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+    md.append("Instructions: callgrind of the second repetition (warm: the same wire string and client "
+              "state again); the first (cold) differs by the allocations. Times: cold = the first "
+              "repetition of a process, into fresh memory on both ends (median over processes); "
+              "warm = repetitions 2..N into the same objects, median and 99th percentile over all "
+              "warm repetitions of all processes. join = snapshot + ready.\n")
+    md.append("| format | bytes | snapshot Ir | ready Ir | rest Ir/update | cold snapshot ms | cold ready ms | "
+              "cold join ms | warm snapshot p50 ms | warm ready p50 ms | warm join p50 ms | warm join p99 ms | "
+              "rest ns/update |")
+    md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for j in JOIN:
         s, run = irv("join", j, "snapshot")
         rdy, _ = irv("join", j, "ready")
         rest, _ = irv("join", j, "rest")
-        any_run = run or next((r for r in timed if r["case"] == "join" and key(r) == j), None)
+        jr = [r for r in timed if r["case"] == "join" and key(r) == j]
+        any_run = run or (jr[0] if jr else None)
         if not any_run:
             continue
-        sm, rm = med("join", j, "snapshot_ns"), med("join", j, "ready_ns")
+        ms = lambda v: f(v / 1e6 if v else None, "{:.2f}")
+        cs, cr = med("join", j, "snapshot_ns"), med("join", j, "ready_ns")
+        # Warm: the per-process medians of snapshot and ready; join p50 and
+        # p99 over every warm sample of every process (nearest rank).
+        wp50 = lambda fld: statistics.median(r[fld] for r in jr) if jr and jr[0].get("repeat", 1) > 1 else None
+        pooled = sorted(v for r in jr for v in r.get("warm_join_ns", []))
+        rank = lambda q: pooled[min(len(pooled) - 1, max(0, int(-(-len(pooled) * q // 1)) - 1))] if pooled else None
+        wj50, wj99 = rank(0.5), rank(0.99)
         md.append(f"| {j} | {any_run['bytes']} | {f(s, '{:,}')} | {f(rdy, '{:,}')} | "
-                  f"{f(rest / any_run['rest_updates'] if rest else None)} | {f(sm / 1e6 if sm else None, '{:.2f}')} | "
-                  f"{f(rm / 1e6 if rm else None, '{:.2f}')} | {f(med('join', j, 'rest_ns_per_update'))} |")
+                  f"{f(rest / any_run['rest_updates'] if rest else None)} | {ms(cs)} | {ms(cr)} | "
+                  f"{ms(cs + cr if cs and cr else None)} | {ms(wp50('warm_snapshot_p50_ns'))} | "
+                  f"{ms(wp50('warm_ready_p50_ns'))} | {ms(wj50)} | {ms(wj99)} | "
+                  f"{f(med('join', j, 'rest_ns_per_update'))} |")
     md.append("")
 
     hs = out / "handshake.json"

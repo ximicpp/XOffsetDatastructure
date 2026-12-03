@@ -11,6 +11,7 @@
 
 #include "xbuffer_fixed_message.hpp"
 #include "xbuffer.hpp"
+#include "xbuffer_receiver.hpp"
 
 namespace hft {
 

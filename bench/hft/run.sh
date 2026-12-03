@@ -1,15 +1,19 @@
 #!/bin/bash
 # Builds the HFT demo (phase 1) and runs every case on one ITCH window.
 #
-#   bench/hft/run.sh --feed FILE [--out DIR] [--time] [--ir] [--reps N]
-#                    [--max-updates N] [--jobs N] [--cpu N]
+#   bench/hft/run.sh --feed FILE [--out DIR] [--time] [--lat] [--ir] [--reps N]
+#                    [--repeat N] [--max-updates N] [--jobs N] [--cpu N]
 #
 # FILE is a window cut by tools/itch_extract (.itch) or its cache (.feed,
 # written next to the outputs on the first run). --time (default) runs the
-# timed binary REPS times, one process per case, pinned to CPU; --ir counts
-# instructions with callgrind, JOBS processes at a time. Both write JSON lines
-# to DIR; tools/summarize.py turns them into tables and checks that every
-# model and format reaches the same digest. Record only; not a gate.
+# timed binary REPS times, one process per case, pinned to CPU (taskset, where
+# there is one); a join process takes the snapshot and gets ready REPEAT times
+# (default 21: the first into fresh memory, the others warm, see
+# case_join.hpp). --lat times every update of the state case on its own, REPS
+# processes per model (latency percentiles). --ir counts instructions with
+# callgrind, JOBS processes at a time. All write JSON lines to DIR;
+# tools/summarize.py turns them into tables and checks that every model and
+# format reaches the same digest. Record only; not a gate.
 #
 # Dependencies (paths by environment variable):
 #   P2996_ROOT        P2996 Clang + libc++            (/opt/p2996-toolchain)
@@ -27,39 +31,51 @@ ZPP_BITS_INCLUDE=${ZPP_BITS_INCLUDE:-$DEPS/zpp_bits}
 FLATBUFFERS_ROOT=${FLATBUFFERS_ROOT:-$DEPS/flatbuffers}
 FLATC=${FLATC:-$FLATBUFFERS_ROOT/build/flatc}
 SBE_JAR=${SBE_JAR:-$DEPS/sbe-all-1.41.0.jar}
-OUT=build/hft FEED="" TIME=0 IR=0 REPS=3 CUT="" JOBS=4 CPU=2
+OUT=build/hft FEED="" TIME=0 LAT=0 IR=0 REPS=3 REPEAT=21 CUT="" JOBS=4 CPU=2
 while [ $# -gt 0 ]; do
   case "$1" in
     --feed) FEED=$2; shift 2 ;;
     --out) OUT=$2; shift 2 ;;
     --time) TIME=1; shift ;;
+    --lat) LAT=1; shift ;;
     --ir) IR=1; shift ;;
     --reps) REPS=$2; shift 2 ;;
+    --repeat) REPEAT=$2; shift 2 ;;
     --max-updates) CUT="--max-updates $2"; shift 2 ;;
     --jobs) JOBS=$2; shift 2 ;;
     --cpu) CPU=$2; shift 2 ;;
-    *) sed -n '2,25p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,28p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$FEED" ] || { echo "--feed is required" >&2; exit 2; }
-[ "$TIME$IR" = 00 ] && TIME=1
+[ "$TIME$LAT$IR" = 000 ] && TIME=1
 mkdir -p "$OUT/gen"
 
-# Generated code (not committed): FlatBuffers and SBE codecs.
-"$FLATC" --cpp -o "$OUT/gen" bench/hft/schema/hft.fbs
-rm -rf "$OUT/gen/hft_sbe"
-java -Dsbe.output.dir="$OUT/gen" -Dsbe.target.language=Cpp -Dsbe.validation.stop.on.error=true \
-  -jar "$SBE_JAR" bench/hft/schema/hft-sbe.xml 2>&1 | grep -v '^Picked up' || true
-[ -f "$OUT/gen/hft_sbe/Snapshot.h" ] || { echo "SBE code generation failed" >&2; exit 1; }
+# Generated code (not committed): FlatBuffers and SBE codecs. Without flatc
+# or the SBE jar (and java), the code already in DIR/gen is used (copied
+# from a machine that has them).
+if [ -x "$FLATC" ]; then "$FLATC" --cpp -o "$OUT/gen" bench/hft/schema/hft.fbs; fi
+if [ -f "$SBE_JAR" ] && command -v java > /dev/null; then
+  rm -rf "$OUT/gen/hft_sbe"
+  java -Dsbe.output.dir="$OUT/gen" -Dsbe.target.language=Cpp -Dsbe.validation.stop.on.error=true \
+    -jar "$SBE_JAR" bench/hft/schema/hft-sbe.xml 2>&1 | grep -v '^Picked up' || true
+fi
+[ -f "$OUT/gen/hft_generated.h" ] || { echo "no FlatBuffers code in $OUT/gen (set FLATC)" >&2; exit 1; }
+[ -f "$OUT/gen/hft_sbe/Snapshot.h" ] || { echo "no SBE code in $OUT/gen (set SBE_JAR, needs java)" >&2; exit 1; }
 
 BOOST=$(grep -o 'external/boost/libs/[^|]*' cmake/XBufferDependencyLock.cmake | sort -u | sed 's/^/-isystem /')
+SYSROOT=""
+[ "$(uname)" = Darwin ] && SYSROOT="-isysroot $(xcrun --show-sdk-path)"
 build() {  # build OUTPUT [flags...]
   local out=$1; shift
-  "$P2996_ROOT/bin/clang++" -O2 -DNDEBUG -std=c++26 -freflection -fexpansion-statements -stdlib=libc++ "$@" \
+  "$P2996_ROOT/bin/clang++" -O2 -DNDEBUG -std=c++26 -freflection -fexpansion-statements -stdlib=libc++ $SYSROOT "$@" \
     -I. -Ibench/hft/include -I"$OUT/gen" -isystem "$CISTA_INCLUDE" -isystem "$ZPP_BITS_INCLUDE" \
     -isystem "$FLATBUFFERS_ROOT/include" $BOOST bench/hft/hft_bench.cpp -o "$out" \
-    -L"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib/x86_64-unknown-linux-gnu"
+    -L"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib" $TRIPLE_RPATH
 }
+TRIPLE_RPATH=""
+[ -d "$P2996_ROOT/lib/x86_64-unknown-linux-gnu" ] && TRIPLE_RPATH="-Wl,-rpath,$P2996_ROOT/lib/x86_64-unknown-linux-gnu"
+[ -d "$P2996_ROOT/lib/aarch64-unknown-linux-gnu" ] && TRIPLE_RPATH="-Wl,-rpath,$P2996_ROOT/lib/aarch64-unknown-linux-gnu"
 build "$OUT/hft_bench"
 [ "$IR" = 1 ] && build "$OUT/hft_bench_ir" -DHFT_IR -g
 
@@ -72,19 +88,28 @@ case "$FEED" in
 esac
 
 STATE="pool std xo cista"
-HOT="raw fixed sbe xo"
-JOIN="xo xo_verified pool cista cista_checked zpp fb fb_verified sbe"
+HOT="raw fixed sbe xo xo_view"
+JOIN="xo xo_compact xo_verified pool cista cista_checked zpp fb fb_verified sbe"
 
 "$OUT/hft_bench" --case handshake > "$OUT/handshake.json"
 
+PIN=""
+command -v taskset > /dev/null && PIN="taskset -c $CPU"
 if [ "$TIME" = 1 ]; then
-  PIN=""
-  command -v taskset > /dev/null && PIN="taskset -c $CPU"
   : > "$OUT/time.jsonl"
   for r in $(seq "$REPS"); do
     for m in $STATE; do $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case state --model "$m" >> "$OUT/time.jsonl"; done
     for f in $HOT; do $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case hot --format "$f" >> "$OUT/time.jsonl"; done
-    for f in $JOIN; do $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case join --format "$f" >> "$OUT/time.jsonl"; done
+    for f in $JOIN; do
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case join --format "$f" --repeat "$REPEAT" >> "$OUT/time.jsonl"
+    done
+  done
+fi
+
+if [ "$LAT" = 1 ]; then
+  : > "$OUT/lat.jsonl"
+  for r in $(seq "$REPS"); do
+    for m in $STATE; do $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case state --model "$m" --lat 1 >> "$OUT/lat.jsonl"; done
   done
 fi
 
@@ -116,7 +141,7 @@ if [ "$IR" = 1 ]; then
   {
     for m in $STATE; do echo "state $m apply --case state --model $m"; done
     for f in $HOT; do echo "hot $f encode --case hot --format $f"; echo "hot $f read --case hot --format $f"; done
-    for f in $JOIN; do echo "join $f all --case join --format $f"; done
+    for f in $JOIN; do echo "join $f all --case join --format $f --repeat 2"; done
   } | xargs -P "$JOBS" -L 1 bash -c 'cg "$@"' _ > "$OUT/ir.jsonl"
 fi
 
