@@ -167,6 +167,7 @@ static_assert(requires(B& b) {
     { b.reserved_bytes() } -> std::convertible_to<std::size_t>;
     { b.accessible_bytes() } -> std::convertible_to<std::size_t>;
     b.reclaim_tail_pages();
+    { b.prefault() } noexcept -> std::same_as<void>;
     trim_slot_storage();
     { slot_storage_stats() } -> std::same_as<XSlotStorageStats>;
 });

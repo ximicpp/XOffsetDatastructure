@@ -1087,7 +1087,7 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | Stored data of older generations, and the freeze tool | `xbuffer_evolution.hpp` (lineage, `evolve`, `evolve_load_verified`), `xbuffer_schema_freeze.hpp` | [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) |
 | Fixed-size messages, sent as their own bytes | `xbuffer_fixed_message.hpp` | [FIXED_MESSAGE.md](FIXED_MESSAGE.md) |
 | JSON diagnostics | `xbuffer_dump.hpp` | below |
-| Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
+| Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()`, `prefault()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
 | Compact wires into caller storage | `save_compact_into(std::span<char>, options, xassign(...)...)`, `save_compact_at(out, offset, options, xassign(...)...)` and their `try_` forms | below, [BUFFER_REUSE.md](BUFFER_REUSE.md) |
 | Scoped checkpoints (builds with pin quarantine) | `XSaveOptions::scoped_checkpoint`, `XDeltaOptions::scoped_checkpoint`, `try_checkpoint()`, `try_checkpoint_into(dst)` | below, [DELTA_SYNC.md](DELTA_SYNC.md), [BUFFER_REUSE.md](BUFFER_REUSE.md) |
@@ -1166,6 +1166,38 @@ so a reserved-bytes limit of exactly n x `cap_bytes` keeps only n - 1 mappings.
 `trim_slot_storage()` and `slot_storage_stats()` manage the slots of section 3.4;
 `with_storage(XStorage::Pinned)` asks for an address that never changes; `accessible_bytes()` and
 `reclaim_tail_pages()` report and give back the committed pages of one buffer.
+
+**Prefault before a latency-critical period.** The OS supplies a page of a buffer's storage on its
+first write: a minor page fault. A long-running state service (an order book replica, a game world)
+pays those faults during the session, on the updates that first write fresh pages (new pool records,
+a pool or level array growing into unused space), and a takeover's copy pays one per page of its new
+buffer. `buf.prefault()` makes every page of the buffer's current storage resident and writable
+beforehand, without changing a byte, the size, the limit or the address. It covers the size `create`
+and `grow()` gave (with the containers' reservations inside it), not the growth limit. On Linux it is
+one `madvise(MADV_POPULATE_WRITE)` (kernel 5.14 and later); elsewhere, or when that call fails, an
+atomic "or 0" on one byte of each page (one write fault each). It works on VM and slot storage (a
+small slot buffer gains little) and can be called again (after a `grow()`, say); it takes
+milliseconds and is not for a hot path. For a state service:
+
+1. Before the open, create the buffer and reserve its containers to the sizes of the worst day (pools,
+   level arrays, `XIdIndex::reserve`), then call `prefault()`.
+2. On Linux, build the service with `XBUFFER_RETIRE_DISCARD_BYTES=0`. By default the library gives the
+   whole pages of a retired block of 16 KiB or more (a vector that outgrew its block) back to the OS,
+   and they fault again when the block is reused. The switch is part of the configuration check
+   (section 5), so the whole program uses one value; its default does not change.
+3. To promote a replica, create a standby buffer with the replica's size and limit before the open,
+   `prefault()` it, and at the takeover call `replica.clone_into(standby)` instead of
+   `replica.clone()`.
+
+What it saves depends on what a page fault costs on the platform. In the trading bench
+(`bench/hft/README.md`, `--l6`: ten minutes of Nasdaq ITCH into a 64 MiB state), on a cloud x86_64
+VM (4 KiB pages, about 2 us a fault) prefaulting took the window's faults from 5,825 to 431 (0 with
+the switch of item 2 at 0), 13 ms of faulted updates, and the takeover copy from 27.7 ms (`clone()`)
+to 6.0 ms. On an Apple M4 (16 KiB pages; record only) it took the faults from 1,340 to 1, about 2 ms
+over the ten minutes, and the takeover from 2.60 to 2.47 ms. Instructions per update are unchanged.
+The price is the whole storage resident from the open (29 to 39 MiB more peak RSS there) and the call
+itself (3 to 20 ms there). The longest stall left, about 0.1 ms on the M4, is a pool's copy when it
+outgrows its reservation, which only a larger reservation per book removes.
 
 **Sender options.** `XSaveOptions{.emission = XWireEmission::zero_runs}` (also for
 `save_verified_into`) skips all-zero runs of at least 64 bytes (container slack, holes, zero
