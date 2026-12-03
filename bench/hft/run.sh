@@ -3,6 +3,7 @@
 #
 #   bench/hft/run.sh --feed FILE [--out DIR] [--time] [--lat] [--ir] [--reps N]
 #                    [--repeat N] [--max-updates N] [--jobs N] [--cpu N]
+#                    [--replica] [--ckpt] [--ring]
 #
 # FILE is a window cut by tools/itch_extract (.itch) or its cache (.feed,
 # written next to the outputs on the first run). --time (default) runs the
@@ -11,7 +12,10 @@
 # (default 21: the first into fresh memory, the others warm, see
 # case_join.hpp). --lat times every update of the state case on its own, REPS
 # processes per model (latency percentiles). --ir counts instructions with
-# callgrind, JOBS processes at a time. All write JSON lines to DIR;
+# callgrind, JOBS processes at a time. The trading plan's cases are opt-in:
+# --replica (V2: deltas to a replica against the event stream, 1 and 10 ms),
+# --ckpt (V3: replay checkpoints), --ring (V5: per-packet latency through a
+# shared-memory ring, REPS runs per format). All write JSON lines to DIR;
 # tools/summarize.py turns them into tables and checks that every model and
 # format reaches the same digest. Record only; not a gate.
 #
@@ -22,6 +26,9 @@
 #   FLATBUFFERS_ROOT  flatbuffers v25.12.19 checkout, include/ and build/flatc
 #                                                     (/home/user/deps/flatbuffers)
 #   SBE_JAR           sbe-all 1.41.0 jar (needs java) (/home/user/deps/sbe-all-1.41.0.jar)
+#   ZSTD_ROOT         zstd (include/, lib/) for the byte counts after zstd-3 of
+#                     --replica and --ckpt; the system's when unset, none when
+#                     neither links (those columns stay empty)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 P2996_ROOT=${P2996_ROOT:-/opt/p2996-toolchain}
@@ -31,7 +38,7 @@ ZPP_BITS_INCLUDE=${ZPP_BITS_INCLUDE:-$DEPS/zpp_bits}
 FLATBUFFERS_ROOT=${FLATBUFFERS_ROOT:-$DEPS/flatbuffers}
 FLATC=${FLATC:-$FLATBUFFERS_ROOT/build/flatc}
 SBE_JAR=${SBE_JAR:-$DEPS/sbe-all-1.41.0.jar}
-OUT=build/hft FEED="" TIME=0 LAT=0 IR=0 REPS=3 REPEAT=21 CUT="" JOBS=4 CPU=2
+OUT=build/hft FEED="" TIME=0 LAT=0 IR=0 REPS=3 REPEAT=21 CUT="" JOBS=4 CPU=2 REPLICA=0 CKPT=0 RING=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --feed) FEED=$2; shift 2 ;;
@@ -44,11 +51,14 @@ while [ $# -gt 0 ]; do
     --max-updates) CUT="--max-updates $2"; shift 2 ;;
     --jobs) JOBS=$2; shift 2 ;;
     --cpu) CPU=$2; shift 2 ;;
+    --replica) REPLICA=1; shift ;;
+    --ckpt) CKPT=1; shift ;;
+    --ring) RING=1; shift ;;
     *) sed -n '2,28p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$FEED" ] || { echo "--feed is required" >&2; exit 2; }
-[ "$TIME$LAT$IR" = 000 ] && TIME=1
+[ "$TIME$LAT$IR$REPLICA$CKPT$RING" = 000000 ] && TIME=1
 mkdir -p "$OUT/gen"
 
 # Generated code (not committed): FlatBuffers and SBE codecs. Without flatc
@@ -70,9 +80,17 @@ build() {  # build OUTPUT [flags...]
   local out=$1; shift
   "$P2996_ROOT/bin/clang++" -O2 -DNDEBUG -std=c++26 -freflection -fexpansion-statements -stdlib=libc++ $SYSROOT "$@" \
     -I. -Ibench/hft/include -I"$OUT/gen" -isystem "$CISTA_INCLUDE" -isystem "$ZPP_BITS_INCLUDE" \
-    -isystem "$FLATBUFFERS_ROOT/include" $BOOST bench/hft/hft_bench.cpp -o "$out" \
-    -L"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib" $TRIPLE_RPATH
+    -isystem "$FLATBUFFERS_ROOT/include" $BOOST $ZSTD_CFLAGS bench/hft/hft_bench.cpp -o "$out" \
+    -L"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib" $TRIPLE_RPATH $ZSTD_LIBS
 }
+# zstd, when it links (only for byte counts, never timed).
+ZSTD_CFLAGS="-DHFT_NO_ZSTD" ZSTD_LIBS=""
+ZI="" ZL=""
+[ -n "${ZSTD_ROOT:-}" ] && ZI="-I$ZSTD_ROOT/include" && ZL="-L$ZSTD_ROOT/lib -Wl,-rpath,$ZSTD_ROOT/lib"
+if printf '#include <zstd.h>\nint main(){return ZSTD_versionNumber()==0;}\n' |
+   "$P2996_ROOT/bin/clang++" -x c++ - $SYSROOT $ZI $ZL -lzstd -o "$OUT/zstd_probe" 2> /dev/null; then
+  ZSTD_CFLAGS="$ZI" ZSTD_LIBS="$ZL -lzstd"
+fi
 TRIPLE_RPATH=""
 [ -d "$P2996_ROOT/lib/x86_64-unknown-linux-gnu" ] && TRIPLE_RPATH="-Wl,-rpath,$P2996_ROOT/lib/x86_64-unknown-linux-gnu"
 [ -d "$P2996_ROOT/lib/aarch64-unknown-linux-gnu" ] && TRIPLE_RPATH="-Wl,-rpath,$P2996_ROOT/lib/aarch64-unknown-linux-gnu"
@@ -87,9 +105,13 @@ case "$FEED" in
      FEED=$C ;;
 esac
 
-STATE="pool std xo cista"
+XPOOL="xo_pool_kv20 xo_pool_kv19 xo_pool_s20 xo_pool_s19 xo_pool_ext"
+STATE="pool std xo cista $XPOOL"
 HOT="raw fixed sbe xo xo_view"
-JOIN="xo xo_compact xo_verified pool cista cista_checked zpp fb fb_verified sbe"
+JOIN="xo xo_compact xo_verified pool cista cista_checked zpp fb fb_verified sbe $XPOOL"
+REPLICA_FORMS="xo_pool_kv20 xo_pool_s19 xo_pool_ext"
+CKPT_FORMS="xo xo_pool_s19 xo_pool_kv20"
+RING_FORMATS="raw fixed sbe xo_view"
 
 "$OUT/hft_bench" --case handshake > "$OUT/handshake.json"
 
@@ -110,6 +132,34 @@ if [ "$LAT" = 1 ]; then
   : > "$OUT/lat.jsonl"
   for r in $(seq "$REPS"); do
     for m in $STATE; do $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case state --model "$m" --lat 1 >> "$OUT/lat.jsonl"; done
+  done
+fi
+
+if [ "$REPLICA" = 1 ]; then
+  : > "$OUT/replica.jsonl"
+  for f in $REPLICA_FORMS; do
+    for p in 1 10; do
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form "$f" --period-ms "$p" >> "$OUT/replica.jsonl"
+    done
+  done
+fi
+
+if [ "$CKPT" = 1 ]; then
+  : > "$OUT/ckpt.jsonl"
+  mkdir -p "$OUT/ckpt_tmp"
+  for f in $CKPT_FORMS; do
+    for k in compact image; do
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case ckpt --form "$f" --kind "$k" --dir "$OUT/ckpt_tmp" >> "$OUT/ckpt.jsonl"
+    done
+  done
+fi
+
+if [ "$RING" = 1 ]; then
+  : > "$OUT/ring.jsonl"
+  RCPU=1  # the publisher on CPU 1, the readers on 2 and 3
+  command -v taskset > /dev/null || RCPU=-1
+  for r in $(seq "$REPS"); do
+    for f in $RING_FORMATS; do "$OUT/hft_bench" --feed "$FEED" $CUT --case ring --format "$f" --cpu "$RCPU" >> "$OUT/ring.jsonl"; done
   done
 fi
 
