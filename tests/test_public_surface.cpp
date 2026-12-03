@@ -3,8 +3,8 @@
 //   - every member of the public list exists on XBuffer<T>, with the documented
 //     result types;
 //   - the storage-tuning group, the shared-delta worker receive group, the
-//     viewport publisher additions and the compact wires into caller storage
-//     (all experimental) exist as their own groups;
+//     viewport publisher additions, the compact wires into caller storage and
+//     the scoped checkpoints (all experimental) exist as their own groups;
 //   - low-level names of XUntypedBuffer / XBufferCore are not reachable on
 //     XBuffer<T> (each is checked on XUntypedBuffer too, so a misspelt name
 //     cannot pass as "absent");
@@ -244,6 +244,20 @@ static_assert(requires(B& b, U& u, std::string& out, std::span<char> span, Surfa
     { u.save_compact_at<SurfaceRoot>(out, std::size_t{}) } -> std::same_as<std::size_t>;
     { u.try_save_compact_at<SurfaceRoot>(out, std::size_t{}) } -> std::same_as<XResult<std::size_t>>;
 });
+
+// ---- Scoped checkpoints (experimental, its own group) --------------------------------------------
+// Builds with pin quarantine: a save, delta or copy inside a pin scope, as the
+// scope will leave the buffer; other builds: the ordinary calls.
+static_assert(requires(const B& cb, B& b, const U& cu, U& u, B& dst, U& udst) {
+    { XSaveOptions{.emission = XWireEmission::dense, .scoped_checkpoint = true} };
+    { XDeltaOptions{.scoped_checkpoint = true} };
+    { cb.try_checkpoint() } -> std::same_as<XResult<B>>;
+    { cb.try_checkpoint_into(dst) } -> std::same_as<XStatus>;
+    { cu.try_checkpoint() } -> std::same_as<XResult<U>>;
+    { cu.try_checkpoint_into(udst) } -> std::same_as<XStatus>;
+});
+static_assert(std::is_same_v<decltype(XSaveOptions::scoped_checkpoint), bool> &&
+              std::is_same_v<decltype(XDeltaOptions::scoped_checkpoint), bool>);
 
 // ---- No conversion to the low-level classes ------------------------------------------------------
 static_assert(!std::is_convertible_v<B&, U&>);

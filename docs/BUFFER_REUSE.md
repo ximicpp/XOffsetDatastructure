@@ -201,6 +201,17 @@ Failure:
 - A failed `clone()` only throws; the source is unchanged.
 - `try_clone()` and `try_clone_into(dst)` return the same failures as `XResult` / `XStatus`.
 
+Inside a pin scope (`edit`, `read`, `build`) of a build with pin quarantine (`XBUFFER_HARDENED=1`),
+`clone` and `clone_into` refuse with `borrowed`. `try_checkpoint()` and `try_checkpoint_into(dst)`
+(experimental, USER_GUIDE section 9) copy there: the copy is the source as the scope will leave it,
+the blocks the scope freed so far free in the copy's directory (the copy can reuse them at once),
+while the source keeps them untouched until its outermost scope closes. A later edit of the source
+leaves the copy as it was. They return every failure, without exceptions too. In other builds they
+copy as `try_clone()` and `try_clone_into(dst)`. The same holds for a reused output of
+`save_verified_into` with `{.scoped_checkpoint = true}`: when its capacity holds the image and the
+free directory needs neither to move nor to grow, the dense image is written into it directly, with
+no temporary copy.
+
 ## Memory
 
 Reuse does not automatically return committed pages: after receiving a large message and then small

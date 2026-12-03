@@ -454,6 +454,17 @@ without `NDEBUG` and under ASan or TSan) makes admit the full check.
 - **Per receiver, not per message.** One baseline is one copy of the
   payload's used bytes on the sender. Receivers that always get the same
   deltas (replicas of one buffer) can share one baseline and one delta.
+- **Inside a pin scope of a hardened build** (`XBUFFER_HARDENED=1` or
+  `XBUFFER_PIN_QUARANTINE=1`) a delta is refused (`borrowed`) unless it is
+  asked for as a scoped checkpoint (`XDeltaOptions::scoped_checkpoint`,
+  experimental, [USER_GUIDE.md](USER_GUIDE.md) section 9). While the scope
+  holds blocks it freed, such a delta is encoded from a temporary copy of the
+  whole buffer in which those blocks are free (the image the scope will
+  leave), and the baseline no longer pairs with the buffer's touch log: a
+  copy baseline's next delta compares the whole payload, a `touches`
+  baseline's next delta (this one included) is a key delta. Streams and
+  versions go on as usual. With nothing held the delta is the ordinary one.
+  To keep deltas small, send after the tick's outermost scope returns.
 
 ## 6. Cost
 

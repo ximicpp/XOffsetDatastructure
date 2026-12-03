@@ -1723,6 +1723,12 @@ namespace xbuffer {
     };
     struct XSaveOptions {
         XWireEmission emission = XWireEmission::automatic;
+        // Experimental. Builds with pin quarantine (XBUFFER_HARDENED): this
+        // save may run inside a pin scope, where ordinary saves are refused;
+        // the wire is the image as the scope will leave it (the blocks it
+        // retired so far free), the buffer is not changed. Other builds: no
+        // effect.
+        bool scoped_checkpoint = false;
     };
 
     // Options of save_compact / save_compact_into.
@@ -1764,6 +1770,13 @@ namespace xbuffer {
         // delta that the receiver applies with one copy per block. For key
         // deltas to receivers where apply time counts more than bytes.
         bool whole_blocks = false;
+        // Experimental. Builds with pin quarantine (XBUFFER_HARDENED): this
+        // delta may be taken inside a pin scope, from the image as the scope
+        // will leave it (XSaveOptions::scoped_checkpoint). While the scope
+        // holds retired blocks such a delta encodes from a copy of the
+        // buffer, and the baseline's next delta compares everything (from a
+        // touches baseline: a key delta). Other builds: no effect.
+        bool scoped_checkpoint = false;
     };
     // What one save_delta_into wrote.
     struct XDeltaStats {

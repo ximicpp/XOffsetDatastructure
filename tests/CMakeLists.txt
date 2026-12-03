@@ -157,6 +157,7 @@ set(REFLECTION_TESTS
     test_relocating_storage
     test_proxy_scopes
     test_pin_scope_emit
+    test_scoped_checkpoint
     test_retire_discard
     test_proxy_fuzz
     test_ordinary_records
@@ -527,6 +528,7 @@ set(NO_EXCEPTIONS_TESTS
     test_relocating_storage
     test_proxy_scopes
     test_pin_scope_emit
+    test_scoped_checkpoint
     test_retire_discard
     test_proxy_fuzz
     test_dump
@@ -559,6 +561,7 @@ set(HARDENED_TESTS
     test_assign_range
     test_proxy_scopes
     test_pin_scope_emit
+    test_scoped_checkpoint
     test_runtime_regressions
     test_resize_growth
     test_string_append
@@ -592,18 +595,20 @@ if(NOT XBUFFER_HARDENED)
         set_tests_properties(${test_name}_hardened PROPERTIES LABELS "reflection;hardened")
     endforeach()
 endif()
-# The try_* entries' refusal inside a pin scope with the pin quarantine and
-# without exceptions (a build configured with XBUFFER_HARDENED=ON has it as
-# test_pin_scope_emit_noexc already).
-if(NOT XBUFFER_HARDENED AND TARGET test_pin_scope_emit_hardened)
-    add_executable(test_pin_scope_emit_hardened_noexc test_pin_scope_emit.cpp)
-    configure_xbuffer_target(test_pin_scope_emit_hardened_noexc)
-    xbuffer_enable_test_assertions(test_pin_scope_emit_hardened_noexc)
-    xbuffer_disable_exceptions(test_pin_scope_emit_hardened_noexc)
-    target_compile_definitions(test_pin_scope_emit_hardened_noexc PRIVATE XBUFFER_HARDENED=1)
-    add_test(NAME test_pin_scope_emit_hardened_noexc COMMAND test_pin_scope_emit_hardened_noexc)
-    set_tests_properties(test_pin_scope_emit_hardened_noexc PROPERTIES LABELS "reflection;hardened;no-exceptions")
-endif()
+# The try_* entries' refusal inside a pin scope, and the scoped checkpoints'
+# returned failures, with the pin quarantine and without exceptions (a build
+# configured with XBUFFER_HARDENED=ON has them as <name>_noexc already).
+foreach(test_name test_pin_scope_emit test_scoped_checkpoint)
+    if(NOT XBUFFER_HARDENED AND TARGET ${test_name}_hardened)
+        add_executable(${test_name}_hardened_noexc ${test_name}.cpp)
+        configure_xbuffer_target(${test_name}_hardened_noexc)
+        xbuffer_enable_test_assertions(${test_name}_hardened_noexc)
+        xbuffer_disable_exceptions(${test_name}_hardened_noexc)
+        target_compile_definitions(${test_name}_hardened_noexc PRIVATE XBUFFER_HARDENED=1)
+        add_test(NAME ${test_name}_hardened_noexc COMMAND ${test_name}_hardened_noexc)
+        set_tests_properties(${test_name}_hardened_noexc PROPERTIES LABELS "reflection;hardened;no-exceptions")
+    endif()
+endforeach()
 # xbuffer_version.hpp against the version CMake read from XBUFFER_VERSION.
 add_xbuffer_test(test_version basic)
 if(TARGET test_version)
