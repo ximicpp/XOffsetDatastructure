@@ -5,6 +5,15 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Added (experimental, section 9 of the user guide): shared memory publication
+  (`xbuffer_shm_publish.hpp`, not part of `xbuffer.hpp`; Linux and Apple systems). One writer process
+  (`XShmPublisher<T>`) saves a buffer's compact wire into one of K slots of a POSIX shared memory region
+  and points `latest` at it; readers on the same machine (`XShmReader<T>`) read the latest complete
+  publication in place under a lease, or copy it. The writer never waits for a reader (a publication
+  that finds every other slot leased is skipped and counted), a writer that dies mid-write leaves the
+  previous publication readable and a new writer can take the region over, a reader that dies holding a
+  lease is reaped, and a reader of another root type or schema is refused at open
+  (`bench/shm/README.md`).
 - Added (experimental, section 9 of the user guide): `XIdIndex` (`xbuffer_id_index.hpp`, part of
   `xbuffer.hpp`), an index from 64-bit ids to positions in a pool, kept in the buffer next to the pool
   so that a replica, a late joiner and a clone have it without a rebuild. It holds positions only (4
