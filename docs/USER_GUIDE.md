@@ -710,12 +710,12 @@ buffer that has gone cold reads its header and directory from memory.
   every market data event), keep them in one buffer that the thread owns, with containers or an
   index-linked pool inside it. VM-backed buffers start on aligned reservations, so the root object
   and arena header of every buffer sit at the same offset modulo 2 MiB and compete for the same
-  cache sets. In `bench/hft` all 64 per-book roots did, and callgrind counted 2.1 last-level cache
-  misses per event with one buffer per book against none with one buffer. Measured on 2.0.0
-  (2026-12-03) against a hand-written pool, one buffer per book took 1.74x (pool layout in each
-  buffer) and 2.19x (nested containers) the pool's time on a cloud Xeon VM, and 1.69x and 1.77x on
-  Apple M4; the same layouts with all books in one buffer took 1.00x and 1.39x (cloud), 0.84x and
-  1.29x (M4). Per-entity buffers ([GAME_SERVER_ARCHITECTURE.md](GAME_SERVER_ARCHITECTURE.md)
+  cache sets. With the 64 books of the `bench/hft` window in 64 buffers all 64 roots did, and
+  callgrind's cache simulation counted 2.1 last-level misses per event, against none with all books
+  in one buffer. Measured on 2.0.0 (2026-12-03) against a hand-written pool, one buffer per book
+  took 1.74x (pool layout in each buffer) and 2.19x (nested containers) the pool's time on a cloud
+  Xeon VM, and 1.69x and 1.77x on Apple M4; the same layouts with all books in one buffer took 1.00x
+  and 1.39x (cloud), 0.84x and 1.29x (M4). Per-entity buffers ([GAME_SERVER_ARCHITECTURE.md](GAME_SERVER_ARCHITECTURE.md)
   section 2) remain the choice for entities that are saved, migrated or synced on their own and
   edited a few times per tick.
 
