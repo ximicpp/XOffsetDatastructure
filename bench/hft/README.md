@@ -247,6 +247,79 @@ Takeover (case replica, xo_pool_s19, 1 ms periods): at the middle of the window 
    after the takeover against 7,394 before): the pools fill up during the
    first minutes of the session, which is where pre-touch pays.
 
+## 2026-12-03, trading plan L6 (pre-touch before the open), Apple M4 (16 GB, macOS 27.2.1), P2996 d77eff1 -O2 libc++
+
+The same tree (`run.sh --l6 --reps 5`, source archive of 0e18088), 16 KiB
+pages, `SDKROOT` the Command Line Tools' MacOSX26.5.sdk. Quiet for 3
+minutes before the run, load 1.6, display asleep. Every state digest equals
+the cloud's, every takeover ends equal. Apple builds never discard retired
+blocks' pages, so there is no second build. The counter steps every 41.7 ns
+(p50 reads 0). Record only.
+
+### Pre-touching the buffer before the open (L6)
+
+The state is sized (index and pools reserved), then, with pre-touch, every page of the buffer (64 MiB, 16384 B pages) is made resident before the seed; then the window. Page faults: minor faults of the process during the window (getrusage); preemptions: involuntary context switches.
+
+Each update timed on its own (--lat); percentiles in ns, the median over 5 runs; max in µs, the median and every run.
+
+| form | pre-touch | pre-touch ms | window faults | preemptions | p50 | p99 | p99.9 | p99.99 | max µs (median) | max µs (each run) | peak RSS MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| xo_pool_s19 | no |  | 1,340 | 18 | 0 | 292 | 959 | 1750 | 105.0 | 89.7, 96.6, 105.0, 112.9, 114.1 | 844 |
+| xo_pool_s19 | yes | 2.95 | 1 | 8 | 0 | 291 | 958 | 1708 | 96.5 | 51.4, 88.9, 96.5, 101.7, 111.4 | 882 |
+| xo_pool_kv20 | no |  | 1,339 | 9 | 0 | 291 | 1041 | 1916 | 116.8 | 95.9, 98.2, 116.8, 130.3, 348.7 | 865 |
+| xo_pool_kv20 | yes | 2.54 | 0 | 16 | 0 | 291 | 959 | 1709 | 87.1 | 65.3, 84.4, 87.1, 104.7, 132.5 | 893 |
+
+Traced runs (--faults 1, one each): the fault count read around every update, and whether the update changed a capacity of the state (a book's pool or level array, or the index, grew or moved). Discard: the library gives the pages of a retired block of that many bytes or more back to the OS (Linux; 0 = off, a build with `XBUFFER_RETIRE_DISCARD_BYTES=0`). The extra reads slow every update down; read the split, not the absolute percentiles. Latency in µs.
+
+| form | pre-touch | discard | window faults | updates with a fault | p50 | p99 | max | total ms | updates that grew | their faults | p50 | max | slowest without a fault |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| xo_pool_s19 | no | off | 1,340 | 738 | 1.2 | 34.8 | 92.9 | 1.83 | 127 | 690 | 1.9 | 92.9 | 15.5 |
+| xo_pool_s19 | yes | off | 1 | 1 | 1.6 | 1.6 | 1.6 | 0.00 | 127 | 0 | 1.0 | 94.1 | 94.1 |
+| xo_pool_kv20 | no | off | 1,339 | 737 | 1.2 | 38.4 | 101.4 | 2.03 | 127 | 690 | 2.0 | 101.4 | 11.8 |
+| xo_pool_kv20 | yes | off | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.00 | 127 | 0 | 1.0 | 105.9 | 105.9 |
+
+The five slowest updates of each traced run: µs (faults, grew a capacity, action).
+
+| form | pre-touch | discard | slowest updates |
+|---|---|---:|---|
+| xo_pool_s19 | no | off | 92.9 (81, grew, A), 91.2 (81, grew, A), 53.5 (41, grew, A), 50.9 (41, grew, A), 47.9 (41, grew, A) |
+| xo_pool_s19 | yes | off | 94.1 (0, grew, A), 57.1 (0, grew, A), 36.1 (0, grew, A), 28.3 (0, grew, A), 27.4 (0, grew, A) |
+| xo_pool_kv20 | no | off | 101.4 (81, grew, A), 96.7 (81, grew, A), 50.2 (41, grew, A), 48.9 (41, grew, A), 47.9 (41, grew, A) |
+| xo_pool_kv20 | yes | off | 105.9 (0, grew, A), 97.8 (0, grew, A), 60.2 (0, grew, A), 59.0 (0, grew, A), 58.5 (0, grew, A) |
+
+Takeover (case replica, xo_pool_s19, 1 ms periods): at the middle of the window the replica is copied into a writable buffer, the new primary. clone(): a new buffer; standby: `clone_into()` a buffer made at the open with the primary's size and limit; pre-touched: the same with the standby (and the primary) pre-touched. Copy ms over the runs; faults: of the copy, and of the primary's own updates before and after the takeover (median); period: the primary's apply time per 1 ms period, µs, median over the runs.
+
+| target | runs | copy ms p50 | max | copy faults | copied MiB | pre-touch ms | primary faults before | after | period p99 before | p99.9 | max | p99 after | p99.9 | max | digests equal |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| clone() | 5 | 2.60 | 3.56 | 2,787 | 44 |  | 1,019 | 171 | 17.0 | 68.8 | 283.4 | 9.0 | 24.1 | 245.8 | yes |
+| standby | 5 | 2.71 | 3.46 | 2,785 | 44 |  | 1,019 | 171 | 17.0 | 68.2 | 271.6 | 9.0 | 24.0 | 269.1 | yes |
+| standby, pre-touched | 5 | 2.47 | 2.64 | 1 | 44 | 2.81 | 368 | 171 | 17.1 | 67.5 | 285.6 | 9.1 | 24.6 | 227.2 | yes |
+
+### Reading the L6 results (Apple M4)
+
+1. **Pre-touch removes every page fault of the window here too** (s19
+   1,340 -> 1, kv20 1,339 -> 0; 16 KiB pages, so a quarter of the cloud's
+   count), at 2.5-3.0 ms before the open and +38 / +28 MiB peak RSS.
+2. **But a fault costs little on this machine, and the largest stall is not
+   a fault.** The slowest updates of every run are a book's pool growing
+   past its reserve (127 updates; the five slowest of each traced run all
+   grew). Pre-touched, they take as long without a fault as they took with
+   81: s19 92.9 -> 94.1 us, kv20 101.4 -> 105.9 us. The per-update maximum,
+   median of 5 runs, moves within its run-to-run spread: s19 105.0 -> 96.5
+   us, kv20 116.8 -> 87.1 us (one kv20 run without pre-touch reached 349
+   us, on a cancel). p99.99 1,750 -> 1,708 ns (s19)
+   and 1,916 -> 1,709 ns (kv20); the faulted updates added up to 1.8-2.0 ms
+   over the ten minutes.
+3. **The takeover gains 5% at the median** (2.60 ms `clone()`, 2.71 ms
+   untouched standby, 2.47 ms pre-touched standby; the worst of 5 runs 3.56
+   -> 2.64 ms): the 2,787 faults of a 44 MiB copy cost about 0.1-0.2 ms here
+   against about 22 ms on the cloud VM.
+4. So, by platform: on the cloud VM a fault costs about 2 us and pre-touch
+   takes 13 ms of faulted updates out of the window and 22 ms out of the
+   takeover; on the M4 it takes out about 2 ms and 0.1-0.2 ms, and the
+   remaining stall of about 0.1 ms is the pool's copy when it outgrows its
+   reserve, which only a larger reserve removes.
+
 ## 2026-12-03, trading plan P1 (V1b, V2, V3, V5), cloud x86_64 (4 vCPU Xeon 2.1 GHz), P2996 d77eff1 -O2 libc++
 
 Library at main 8f9eac6 (v2.0.0 and the first ported fixes, none on these
