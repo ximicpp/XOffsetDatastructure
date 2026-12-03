@@ -25,4 +25,5 @@ set(XBUFFER_FULL_OWN_HEADERS
     xbuffer_shared_publisher.hpp
     xbuffer_proxy.hpp
     xbuffer_dump.hpp
+    xbuffer_id_index.hpp
 )
