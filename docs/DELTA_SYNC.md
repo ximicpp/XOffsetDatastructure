@@ -101,8 +101,8 @@ updates the log;
 [user guide section 3.6](USER_GUIDE.md#36-threads-one-thread-per-buffer)).
 While one baseline pairs with the buffer, the log is a short list of
 the byte ranges touched since its last delta (up to 25 runs, adjacent ones
-merged; the baseline's lines of them are fetched into cache as they are
-touched). When the list is full, a run that starts less than a block past
+merged; the baseline's line of each touch is fetched into cache as it is
+touched, past the list too). When the list is full, a run that starts less than a block past
 the end of the one touched before it is joined to it (the untouched bytes
 between go with them); with a second baseline, or
 more runs than that leaves room for, it also stamps each touched 64-byte

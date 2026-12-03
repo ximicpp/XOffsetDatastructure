@@ -550,10 +550,11 @@ namespace xbuffer {
             }
             // add when the list is full or overflowed, every touch is
             // stamped, or the copy of the only baseline that pairs is
-            // fetched ahead.
+            // fetched ahead (listed or stamped: the delta compares the
+            // touched lines with it either way).
             XBUFFER_DETAIL_NOINLINE void add_slow(std::uint32_t at, std::uint32_t bytes) noexcept {
+                if (copy) XBUFFER_DETAIL_PREFETCH_WITH_MSVC(reinterpret_cast<const char*>(copy + at), 1);
                 if (!overflow) {
-                    if (copy) XBUFFER_DETAIL_PREFETCH_WITH_MSVC(reinterpret_cast<const char*>(copy + at), 1);
                     const std::uint32_t n = listed;
                     if (n < run_capacity || at - runs[n - 1].at <= runs[n - 1].bytes) {
                         list(n, at, bytes);
