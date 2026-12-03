@@ -150,6 +150,8 @@ of this file and in the pull requests.
   Three new required fault scenarios: `migrate-bounce`, `migrate-redis-refuses` (Redis refuses writes
   while both nodes migrate players) and `migrate-lagging-link` (node 0's link to the gateway 50 ms
   late, through `tools/delay_link.py`, so the gateway drops former owners' downlinks).
+- ARM64: the delta encoder compares 64-byte blocks with NEON (key deltas, and scans against a saved
+  copy), as it already did with SSE2 on x86-64.
 
 ## 2.0.0: first stable release
 

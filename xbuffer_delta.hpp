@@ -355,6 +355,25 @@ namespace xbuffer {
                                         (std::uint64_t(std::uint32_t(_mm_movemask_epi8(e2))) << 32) |
                                         (std::uint64_t(std::uint32_t(_mm_movemask_epi8(e3))) << 48);
             return ~equal;
+#elif defined(XBUFFER_DELTA_SHUFFLE_NEON)
+            // Four 16-byte loads of each side: exactly the block's 64 bytes.
+            const auto load = [](const char* p) { return vld1q_u8(reinterpret_cast<const std::uint8_t*>(p)); };
+            const uint8x16_t e0 = vceqq_u8(load(a), load(b));
+            const uint8x16_t e1 = vceqq_u8(load(a + 16), load(b + 16));
+            const uint8x16_t e2 = vceqq_u8(load(a + 32), load(b + 32));
+            const uint8x16_t e3 = vceqq_u8(load(a + 48), load(b + 48));
+            if (vminvq_u8(vandq_u8(vandq_u8(e0, e1), vandq_u8(e2, e3))) == 0xFF) return 0;
+            // Each equal byte keeps its bit weight within its group of eight;
+            // three pairwise additions sum each group into one byte, and the
+            // first eight bytes are then the 64-bit equality mask.
+            alignas(16) static constexpr std::uint8_t weights[16] = {1, 2, 4, 8, 16, 32, 64, 128,
+                                                                     1, 2, 4, 8, 16, 32, 64, 128};
+            const uint8x16_t w = vld1q_u8(weights);
+            const uint8x16_t pairs01 = vpaddq_u8(vandq_u8(e0, w), vandq_u8(e1, w));
+            const uint8x16_t pairs23 = vpaddq_u8(vandq_u8(e2, w), vandq_u8(e3, w));
+            const uint8x16_t quads = vpaddq_u8(pairs01, pairs23);
+            const uint8x16_t octets = vpaddq_u8(quads, quads);
+            return ~vgetq_lane_u64(vreinterpretq_u64_u8(octets), 0);
 #else
             return delta_block_mask_words(a, b);
 #endif
