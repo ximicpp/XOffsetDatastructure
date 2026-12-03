@@ -5,7 +5,8 @@
 // releases (game_v1::Player applies the current release's deltas), every
 // command outcome (ack delta, accepted, duplicate, refused, busy and its
 // resend with a new seq, timeout), the session resume (in-flight commands
-// at or below last_seq ran, the others go again with the same seq), a
+// at or below last_seq ran, the others go again with the same seq), a key
+// delta on a live session (the commands at or below its last_seq ran), a
 // rollback, a delta out of step (resync), bytes in any pieces, the frame
 // limit and the command writer. It uses no exception, like the client: CTest
 // runs it with exceptions and without them (gs_client_tests_noexc), and the
@@ -296,6 +297,72 @@ void test_session() {
     CHECK(done.size() == 1 && done[0].outcome == Outcome::abandoned && counters.unresolved == 1);
 }
 
+// A key delta on a live session (rule 3): the commands that wait for an
+// answer with seq <= last_seq ran, and their acks were on deltas this session
+// never got (a former owner's that the gateway dropped after a migration).
+void test_key_settles() {
+    ClientCounters counters;
+    ClientCore<game::Player> c(counters);
+    c.set_ticket(sign_login_ticket("0123456789abcdef", FakeServer::kPlayer, 2'000'000'000));
+    std::vector<CommandDone> done;
+    c.on_done([&](const CommandDone& d) { done.push_back(d); });
+    FakeServer s;
+    const std::uint64_t now = 1'000'000;
+    log_in(c, s, now, 0, 0);
+    CommandWriter w;
+    std::string wire;
+    CHECK(w.ok() && bool(w.write(FakeServer::kPlayer, game::CommandKind::collect, 0, 0, {}, wire)));
+
+    // 1 ran (its ack delta is lost), 2 was turned away (sent again later),
+    // 3 ran (ack lost), 4 is not handled yet.
+    for (std::uint64_t tag = 31; tag <= 34; ++tag) c.send_command(wire, now, tag);
+    frames_of(c);
+    CHECK(c.receive(FakeServer::result(2, Result::retry_later), now));
+    s.add_gold(10);
+    std::string lost;
+    (void)s.player->try_save_delta_into(lost, s.player_base);  // seq 1's ack: never arrives
+    s.add_gold(10);
+    (void)s.player->try_save_delta_into(lost, s.player_base);  // seq 3's ack: never arrives
+    CHECK(done.empty() && c.in_flight_count() == 4);
+    CHECK(c.receive(s.key_deltas(3), now + 100));  // the new owner's keys, last_seq 3
+    CHECK(done.size() == 2 && done[0].tag == 31 && done[1].tag == 33);
+    CHECK(done.size() == 2 && done[0].outcome == Outcome::handled && done[1].outcome == Outcome::handled);
+    CHECK(done.size() == 2 && done[0].ran() && !done[0].timed());
+    CHECK(counters.handled_on_key == 2 && counters.handled_on_resume == 0 && counters.apply_failures == 0);
+    CHECK(c.in_flight_count() == 2 && c.summary().gold == 520);
+    c.tick(now + 200'000);  // 2 goes again with a new seq
+    auto out = frames_of(c);
+    CHECK(out.size() == 1 && seq_of(out[0]) == 5 && counters.resends == 1);
+    done.clear();
+    CHECK(c.receive(FakeServer::result(4, Result::accepted) + FakeServer::result(5, Result::accepted), now + 300));
+    CHECK(done.size() == 2 && done[0].tag == 34 && done[1].tag == 32 && !c.in_flight());
+
+    // A key delta with the ack flag: the acked command applied, and the one
+    // before it (ack lost) ran.
+    done.clear();
+    c.send_command(wire, now, 36);  // 6
+    c.send_command(wire, now, 37);  // 7
+    frames_of(c);
+    s.add_gold(1);
+    (void)s.player->try_save_delta_into(lost, s.player_base);  // seq 6's ack: never arrives
+    s.add_gold(1);
+    s.player_base.reset();
+    CHECK(c.receive(s.player_delta(delta_ack, 7), now + 400));
+    CHECK(done.size() == 2 && done[0].tag == 37 && done[0].outcome == Outcome::applied);
+    CHECK(done.size() == 2 && done[1].tag == 36 && done[1].outcome == Outcome::handled);
+    CHECK(counters.handled_on_key == 3 && c.summary().gold == 522 && !c.in_flight());
+
+    // A rolled_back key delta behaves as before: in flight at or below
+    // last_seq did not apply.
+    done.clear();
+    c.send_command(wire, now, 38);  // 8
+    frames_of(c);
+    s.add_gold(-22);
+    CHECK(c.receive(s.key_deltas(8, delta_rolled_back), now + 500));
+    CHECK(done.size() == 1 && done[0].tag == 38 && done[0].outcome == Outcome::rolled_back);
+    CHECK(counters.rolled_back == 1 && counters.handled_on_key == 3 && c.summary().gold == 500);
+}
+
 void test_previous_release() {
     // A game_v1 client against the current release's deltas: vip_level lands
     // in its spare bytes, everything else in its replica.
@@ -393,6 +460,7 @@ void test_writer_and_compare() {
 
 int main() {
     test_session();
+    test_key_settles();
     test_previous_release();
     test_bytes_and_limits();
     test_writer_and_compare();

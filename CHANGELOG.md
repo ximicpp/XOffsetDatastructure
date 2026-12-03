@@ -116,6 +116,17 @@ of this file and in the pull requests.
 - Fixed: `try_save_verified`, `try_save_verified_into` and `try_save_delta_into` on a buffer whose free
   state had to be recomputed with no room left for its directory called the fatal handler in builds
   without exceptions; they now return `capacity_exceeded`.
+- `demo/gameserver`: after a migration the gateway drops downlinks that arrive on the former owner's
+  link (sent before the move; counted in `gs_gateway_former_owner_downlinks_total`), and the new
+  owner's key deltas replace them. Results from that link still go through. The client core ends the
+  commands acknowledged on such deltas when a key delta on the live session carries their seq
+  (sequence rule 3; counted as `handled_on_key`): before, they waited until their timeout. The bot's
+  save check is tested (`gameserver_bot_save_check`, `tools/test_bot_save_check.sh`): a Redis the
+  check cannot reach fails the run, and `gs_bot --verify 0` no longer contacts Redis. `gs_bot --bounce
+  N` sends migrated players straight back to their source and reports downlink gaps after each move.
+  Three new required fault scenarios: `migrate-bounce`, `migrate-redis-refuses` (Redis refuses writes
+  while both nodes migrate players) and `migrate-lagging-link` (node 0's link to the gateway 50 ms
+  late, through `tools/delay_link.py`, so the gateway drops former owners' downlinks).
 
 ## 2.0.0: first stable release
 

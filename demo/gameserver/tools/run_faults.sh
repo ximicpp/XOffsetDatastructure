@@ -72,6 +72,30 @@
 #                  node starts again. Every player's owner record in Redis
 #                  names one live node, that node holds it, and the bots'
 #                  saves equal their replicas
+#   migrate-bounce 200 bots x 10 cmd/s and 100 migrations, each sent back to
+#                  its source as soon as the gateway routes the session to
+#                  the target (gs_bot --bounce), so the l_moved notices of
+#                  both moves cross on the two nodes' links: every move
+#                  completes, every moved session has downlinks again within
+#                  2 s (its new owner's key deltas, or a resync), the saves
+#                  equal the replicas. Reports the former owners' downlinks
+#                  the gateway dropped, apply failures and resyncs
+#   migrate-redis-refuses  under load Redis refuses writes (maxmemory 1) for
+#                  5 s while node 0 migrates 50 players to node 1 and node 1
+#                  50 to node 0: no player is lost, every migration ends
+#                  (handed over, or served by its source again); after
+#                  Redis accepts writes again the backlog drains, 50 more
+#                  migrations complete, every owner record names the node
+#                  that holds the player, and the saves equal the replicas
+#   migrate-lagging-link  the gateway reaches node 0 through
+#                  tools/delay_link.py (node 0's bytes 50 ms late); 200 bots
+#                  x 10 cmd/s, 100 migrations. A player leaving node 0 is
+#                  routed to node 1 while node 0's last deltas are still on
+#                  the slow link: the gateway drops them (more than 0), no
+#                  delta fails to apply, no resync, the commands they
+#                  acknowledged end by the new owner's key deltas (no
+#                  timeout), every moved session has downlinks again within
+#                  2 s
 #   drain          POST /drain on node 1 under load: no players left on it,
 #                  SIGTERM (exit 0), start again, POST /rebalance on node 0:
 #                  node 1 holds its players again; no bot connection drops
@@ -149,8 +173,8 @@ SECRET=$OUT_ROOT/auth.key
 head -c 32 /dev/urandom > "$SECRET"
 
 ALL_SCENARIOS="baseline node-kill gateway-kill multi-gateway slow-client overload redis-restart redis-down
-redis-down-shutdown fencing capacity login-storm migrate-under-load migrate-kill drain rolling-upgrade config-reload
-windows-client"
+redis-down-shutdown fencing capacity login-storm migrate-under-load migrate-kill migrate-bounce migrate-redis-refuses
+migrate-lagging-link drain rolling-upgrade config-reload windows-client"
 ALL_SCENARIOS=$(echo $ALL_SCENARIOS)
 BY_NAME_SCENARIOS="perf soak"
 REQUIRED=$(grep -vE '^\s*(#|$)' "$HERE/faults_required.txt" | awk '{print $1}' | paste -sd ' ' -)
@@ -170,12 +194,14 @@ log() { printf '[faults %s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 
 # ---------------------------------------------------------------- servers
 
-# Per scenario: SC (name), SC_DIR, NODES, SHARDS, GATEWAYS, NODE_ARGS, GW_ARGS.
+# Per scenario: SC (name), SC_DIR, NODES, SHARDS, GATEWAYS, NODE_ARGS, GW_ARGS,
+# GW_NODES (the gateways' --nodes; default: the nodes themselves).
 RP=$P
 node_port() { echo $((P + 10 + $1)); }
 node_admin() { echo $((P + 20 + $1)); }
 gw_port() { echo $((P + 30 + $1)); }
 gw_admin() { echo $((P + 40 + $1)); }
+link_port() { echo $((P + 50 + $1)); }   # tools/delay_link.py in front of node I
 
 declare -A PID        # role -> pid (redis, node0, node1, gw1, ...)
 declare -A KILLED     # role -> 1 when the scenario killed it on purpose (and did not restart it)
@@ -219,7 +245,7 @@ start_node() {
 start_gateway() {
     local g=$1
     local extra=(${GW_ARGS_BY[$g]:-})
-    "$BIN/gs_gateway" --id "$g" --port "$(gw_port "$g")" --nodes "$(node_list)" \
+    "$BIN/gs_gateway" --id "$g" --port "$(gw_port "$g")" --nodes "${GW_NODES:-$(node_list)}" \
         --rate 100 --auth-secret-file "$SECRET" --admin-port "$(gw_admin "$g")" "${GW_ARGS[@]}" "${extra[@]}" \
         >>"$SC_DIR/gateway$g.log" 2>&1 &
     PID[gw$g]=$!
@@ -871,7 +897,119 @@ sc_migrate_under_load() {
         "$out handed over, $(nodes_sum gs_node_migrations_kept_total) kept, $(nodes_sum gs_node_migrations_resolved_total) decided by Redis"
     check "l_unknown sent no more often than there were migrations" \
         "$([[ $unknown != NA ]] && ! lt 200 "$unknown" && echo 1 || echo 0)" "$unknown"
-    note "migration (request -> the new owner's key deltas) p50 $(json "$SC_DIR/bots.json" migrate_p50_us) us, l_unknown $unknown, retry_later $(json "$SC_DIR/bots.json" results.retry_later), p99 $(json "$SC_DIR/bots.json" latency_us.p99) us"
+    note "migration (request -> the new owner's key deltas) p50 $(json "$SC_DIR/bots.json" migrate_p50_us) us, l_unknown $unknown, retry_later $(json "$SC_DIR/bots.json" results.retry_later), p99 $(json "$SC_DIR/bots.json" latency_us.p99) us; former-owner downlinks dropped $(metric "$(gw_admin 1)" gs_gateway_former_owner_downlinks_total), apply failures $(json "$SC_DIR/bots.json" apply_failures), resyncs $(json "$SC_DIR/bots.json" resyncs), longest downlink gap after a move $(json "$SC_DIR/bots.json" move_gap_max_us) us"
+}
+
+sc_migrate_bounce() {
+    start_cluster || return 1
+    # 200 bots x 10 cmd/s; 100 migrations over 80% of the 12.5 s, each one
+    # sent back as soon as the gateway takes the request (its route moved).
+    start_bots bots 1 --bots 200 --seconds 12.5 --rate 10 --migrations 100 --bounce 100 --verify 200 --hostile 0
+    wait_bots
+    check_bots
+    local B=$SC_DIR/bots.json gaps back drops
+    back=$(json "$B" bounces_done)
+    gaps=$(json "$B" move_gaps_over_2s)
+    drops=$(metric "$(gw_admin 1)" gs_gateway_former_owner_downlinks_total)
+    check "all 100 moves back were taken" "$([[ $back == 100 ]] && echo 1 || echo 0)" \
+        "$back taken, $(json "$B" bounces_refused) refused"
+    check "every moved session had downlinks again within 2 s" "$([[ $gaps == 0 ]] && echo 1 || echo 0)" \
+        "gaps over 2 s: $gaps, longest $(json "$B" move_gap_max_us) us"
+    note "former-owner downlinks dropped $drops, apply failures $(json "$B" apply_failures), resyncs $(json "$B" resyncs) (gateway $(metric "$(gw_admin 1)" gs_gateway_resyncs_total)), longest gap $(json "$B" move_gap_max_us) us, handed over $(nodes_sum gs_node_migrations_out_total), l_unknown $(nodes_sum gs_node_unknown_total)"
+}
+
+sc_migrate_lagging_link() {
+    # The gateway reaches node 0 through a relay that delivers node 0's bytes
+    # 50 ms late (node 1's link is direct). A player that leaves node 0 is
+    # routed to node 1 by node 1's l_moved while node 0's last deltas for it
+    # are still on the slow link.
+    start_redis || return 1
+    local i
+    for ((i = 0; i < NODES; i++)); do start_node "$i"; done
+    python3 "$HERE/delay_link.py" "$(link_port 0)" "$(node_port 0)" 50 >>"$SC_DIR/delay_link.log" 2>&1 &
+    PID[link0]=$!
+    wait_until 5 "grep -q '^delay_link: listening' '$SC_DIR/delay_link.log'" || { log "$SC: delay_link did not start"; return 1; }
+    sleep 0.3
+    GW_NODES="127.0.0.1:$(link_port 0),127.0.0.1:$(node_port 1)"
+    start_gateway 1
+    wait_until 15 gateway_links_up || { log "$SC: gateway links not up"; return 1; }
+    start_bots bots 1 --bots 200 --seconds 12.5 --rate 10 --migrations 100 --hostile 0
+    wait_bots
+    check_bots
+    local B=$SC_DIR/bots.json drops fails rs gw_rs gaps
+    drops=$(metric "$(gw_admin 1)" gs_gateway_former_owner_downlinks_total)
+    fails=$(json "$B" apply_failures)
+    rs=$(json "$B" resyncs)
+    gw_rs=$(metric "$(gw_admin 1)" gs_gateway_resyncs_total)
+    gaps=$(json "$B" move_gaps_over_2s)
+    check "the gateway dropped former owners' downlinks (node 0's link is late)" \
+        "$([[ $drops != NA ]] && lt 0 "$drops" && echo 1 || echo 0)" "$drops"
+    check "no delta failed to apply" "$([[ $fails == 0 ]] && echo 1 || echo 0)" "$fails"
+    check "no resync" "$([[ $rs == 0 && $gw_rs == 0 ]] && echo 1 || echo 0)" "bots $rs, gateway $gw_rs"
+    check "every moved session had downlinks again within 2 s" "$([[ $gaps == 0 ]] && echo 1 || echo 0)" \
+        "gaps over 2 s: $gaps, longest $(json "$B" move_gap_max_us) us"
+    note "former-owner downlinks dropped $drops, commands settled by a key delta $(json "$B" handled_on_key), apply failures $fails, resyncs $rs (gateway $gw_rs), timeouts $(json "$B" timeouts), longest gap $(json "$B" move_gap_max_us) us, handed over $(nodes_sum gs_node_migrations_out_total)"
+}
+
+# Migrations that ended at their target: taken in, transfer refused (another
+# owner in Redis), or refused on arrival.
+targets_done() {
+    local a b c
+    a=$(nodes_sum gs_node_migrations_in_total)
+    b=$(nodes_sum gs_node_transfers_refused_total)
+    c=$(nodes_sum gs_node_migrations_refused_total)
+    [[ $a == NA || $b == NA || $c == NA ]] && { echo NA; return; }
+    echo $(( ${a%.*} + ${b%.*} + ${c%.*} ))
+}
+
+sc_migrate_redis_refuses() {
+    start_cluster || return 1
+    # The players migrating while Redis refuses wait for it (retry_later):
+    # that window is left out of the completion target.
+    start_bots bots 1 --bots 200 --seconds 26 --rate 10 --hostile 0 --verify 200 --outage-ms 2000,10000
+    wait_measuring bots || return 1
+    sleep 2
+    local set
+    set=$("$REDIS_CLI" -p "$RP" CONFIG SET maxmemory 1 2>&1)
+    check "Redis refuses writes (maxmemory 1)" "$([[ $set == OK ]] && echo 1 || echo 0)" "$set"
+    log "$SC: redis refuses writes"
+    local c0 c1
+    admin_post "$(node_admin 0)" "/migrate?to=1&count=50"
+    c0=$ADMIN_CODE
+    sleep 1
+    admin_post "$(node_admin 1)" "/migrate?to=0&count=50"
+    c1=$ADMIN_CODE
+    sleep 4
+    "$REDIS_CLI" -p "$RP" CONFIG SET maxmemory 0 >/dev/null 2>&1
+    log "$SC: redis accepts writes"
+    check "both migration requests taken while Redis refused writes" "$([[ $c0 == 200 && $c1 == 200 ]] && echo 1 || echo 0)" \
+        "node 0: $c0, node 1: $c1"
+    # Both ends settled: no source waits for an answer, and every target
+    # took its player in or let it go (its transfer found another owner,
+    # or it refused at once). A target retries its transfer every second.
+    local ended=0
+    wait_until 10 '[[ $(nodes_sum gs_node_migrations_in_progress) == 0 && $(targets_done) == $(nodes_sum gs_node_migrations_started_total) ]]' && ended=1
+    local started out kept lost
+    started=$(nodes_sum gs_node_migrations_started_total)
+    out=$(nodes_sum gs_node_migrations_out_total)
+    kept=$(nodes_sum gs_node_migrations_kept_total)
+    lost=$(nodes_sum gs_node_migrations_lost_total)
+    check "every migration ended: handed over or served by its source again, none lost" \
+        "$([[ $ended == 1 && $lost == 0 && $started != NA && $(( ${out%.*} + ${kept%.*} )) == "${started%.*}" ]] && echo 1 || echo 0)" \
+        "started $started, handed over $out, kept $kept, lost $lost; at the targets: ended $(targets_done)"
+    local drained=0
+    wait_until 10 '[[ $(backlog_sum) == 0 ]]' && drained=1
+    check "the backlog is empty within 10 s of Redis accepting writes" "$drained" "now $(backlog_sum)"
+    local before after=0
+    before=$(nodes_sum gs_node_migrations_out_total)
+    admin_post "$(node_admin 0)" "/migrate?to=1&count=50"
+    wait_until 10 '[[ $(nodes_sum gs_node_migrations_in_progress) == 0 && $(( $(nodes_sum gs_node_migrations_out_total) - ${before%.*} )) -ge 50 ]]' && after=1
+    check "50 migrations after Redis came back are handed over" "$after" \
+        "POST $ADMIN_CODE $ADMIN_BODY; handed over $(( $(nodes_sum gs_node_migrations_out_total) - ${before%.*} )); now started $(nodes_sum gs_node_migrations_started_total), kept $(nodes_sum gs_node_migrations_kept_total), decided by Redis $(nodes_sum gs_node_migrations_resolved_total), refused by the target $(nodes_sum gs_node_migrations_refused_total), in progress $(nodes_sum gs_node_migrations_in_progress)"
+    check_owners "after" 200
+    wait_bots
+    check_bots
+    note "during the refusal: started $started, handed over $out, kept $kept, decided by Redis $(nodes_sum gs_node_migrations_resolved_total); failed save rounds $(nodes_sum gs_storage_failures_total)"
 }
 
 # Every bot's player has an owner record naming a live node, and each node
@@ -1270,7 +1408,7 @@ for SC in "${scenarios[@]}"; do
     rm -rf "$SC_DIR"
     mkdir -p "$SC_DIR"
     NODES=2 SHARDS=2 GATEWAYS=1
-    NODE_ARGS=() GW_ARGS=() GW_ARGS_BY=() NODE_BIN_BY=()
+    NODE_ARGS=() GW_ARGS=() GW_ARGS_BY=() NODE_BIN_BY=() GW_NODES=""
     PID=() KILLED=() BOT_PID=() BOT_RC=()
     SC_FAILED=0 NOTES=""
     req=no
