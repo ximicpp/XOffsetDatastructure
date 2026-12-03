@@ -97,13 +97,14 @@ inline bool xpool_kind(const std::string& m, XPoolKind& k) {
     if (d == std::string::npos) return false;
     k.ix = rest.substr(0, d);
     k.slots = std::size_t(1) << std::atoi(rest.c_str() + d);
-    return k.ix == "kv" || k.ix == "s";
+    return k.ix == "kv" || k.ix == "s" || k.ix == "x";
 }
 // Calls f.template operator()<State, Index>() for the kind.
 template <class F>
 bool with_xpool(const XPoolKind& k, F&& f) {
     if (k.ix == "kv") f.template operator()<XPoolStateK, KeyIx>();
     else if (k.ix == "s") f.template operator()<XPoolStateS, SlotIx>();
+    else if (k.ix == "x") f.template operator()<XPoolStateX, XIx>();
     else if (k.ix == "ext") f.template operator()<XPoolStateE, ExtIx>();
     else return false;
     return true;

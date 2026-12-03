@@ -63,6 +63,12 @@ struct XPoolStateS {
     XVector<Row> rows;
     XSlotIndex index;
 };
+struct XPoolStateX {
+    std::uint64_t seq;
+    XVector<XPoolBook> books;
+    XVector<Row> rows;
+    XIdIndex index;
+};
 struct XPoolStateE {
     std::uint64_t seq;
     XVector<XPoolBook> books;
@@ -254,6 +260,47 @@ struct SlotIx {
         touch.bytes(&refs[i], sizeof refs[i]);
         --x.size;
         touch.bytes(&x.size, sizeof x.size);
+    }
+    template <class S>
+    static void rebuild(S&) {}
+};
+
+// ---- x: the library's XIdIndex (positions book << 24 | slot) ----------------------
+struct XIx {
+    // The id at position r (book << 24 | slot), from any book: an erase
+    // moves entries of other books.
+    template <class S>
+    static auto key_of(const S& s) {
+        return [books = s.books.data()](std::uint32_t r) {
+            return books[r >> 24].pool.data()[r & 0xffffff].order.order_id;
+        };
+    }
+    // Only this book's entries can hold the key (as SlotIx's find): another
+    // book's position gives an id no order has.
+    static auto key_in(std::uint32_t book, const PoolOrder* pool) {
+        return [book, pool](std::uint32_t r) {
+            return (r >> 24) == book ? pool[r & 0xffffff].order.order_id : XIdIndex::no_id;
+        };
+    }
+    template <class S>
+    static void reserve(S& s, std::size_t slots) {
+        s.index.reserve(std::uint32_t(slots * 3 / 5), [](std::uint32_t) { return std::uint64_t(0); });  // SlotIx's length (0.6 load)
+    }
+    template <class S, class T>
+    [[gnu::always_inline]] static void insert(S& s, std::uint64_t key, std::uint32_t book, std::uint32_t slot, const T&) {
+        // (key_of is called only when the table grows.)
+        s.index.insert(key, book << 24 | slot, [&s](std::uint32_t r) { return key_of(s)(r); });
+    }
+    template <class S>
+    [[gnu::always_inline]] static std::uint32_t find(const S& s, std::uint64_t key, std::uint32_t book) {
+        return s.index.find(key, key_in(book, s.books.data()[book].pool.data())) & 0xffffff;
+    }
+    template <class S, class T>
+    static void erase(S& s, std::uint64_t key, std::uint32_t book, const T&) {
+        const PoolOrder* pool = s.books.data()[book].pool.data();
+        (void)s.index.erase(key, key_of(s), [book, pool](std::uint32_t r, std::uint64_t k) {
+            return (r >> 24) == book && pool[r & 0xffffff].order.order_id == k;
+        });
     }
     template <class S>
     static void rebuild(S&) {}
@@ -452,6 +499,8 @@ XBUFFER_RECORD(hft::XSlotIndex, size, mask, refs)
 XBUFFER_RECORD(hft::XPoolStateK, seq, books, rows, index)
 XBUFFER_RECORD(hft::XPoolStateS, seq, books, rows, index)
 XBUFFER_RECORD(hft::XPoolStateE, seq, books, rows)
+XBUFFER_RECORD(hft::XPoolStateX, seq, books, rows, index)
 XBUFFER_REGISTER_SCHEMA_NAME(hft::XPoolStateK, "hft.XPoolStateK.v1")
 XBUFFER_REGISTER_SCHEMA_NAME(hft::XPoolStateS, "hft.XPoolStateS.v1")
 XBUFFER_REGISTER_SCHEMA_NAME(hft::XPoolStateE, "hft.XPoolStateE.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(hft::XPoolStateX, "hft.XPoolStateX.v1")

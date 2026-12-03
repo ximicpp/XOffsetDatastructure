@@ -77,8 +77,11 @@ feed, byte for byte: the digests and every result below stand.
     snapshot (`include/hft/xpool.hpp`). Index forms: `kv` (key and slot per
     entry, 12 B) or `s` (the slot alone, 4 B; a probe compares the key in
     the pool record), with 2^20 or 2^19 entries reserved up front and grown
-    only past 7/8 full; `xo_pool_ext` keeps the index outside the buffer and
-    rebuilds it after a join, as the hand-written pool does.
+    only past 7/8 full; `x` is the library's `XIdIndex` in the place of the
+    hand-written `s` (the same 4 B entries and length; a lookup filters
+    other books' entries through `key_of` and `holds`); `xo_pool_ext` keeps
+    the index outside the buffer and rebuilds it after a join, as the
+    hand-written pool does.
   The nested models share one apply routine (`include/hft/apply.hpp`), the
   pools theirs; every model reaches the same digest.
 
