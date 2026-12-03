@@ -142,6 +142,10 @@ if [ "$REPLICA" = 1 ]; then
       $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form "$f" --period-ms "$p" >> "$OUT/replica.jsonl"
     done
   done
+  # The baseline without a copy (XDeltaRecord::touches), on the smallest form.
+  for p in 1 10; do
+    $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form xo_pool_s19 --record touches --period-ms "$p" >> "$OUT/replica.jsonl"
+  done
 fi
 
 if [ "$CKPT" = 1 ]; then

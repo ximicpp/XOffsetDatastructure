@@ -9,6 +9,10 @@
 //                  what its updates touched (XDeltaOptions::touched_only, a
 //                  copy baseline) and the replica applies it (XReceiver on a
 //                  server_peer link: admit)
+//   --record R     the baseline: copy (default; the delta carries the touched
+//                  bytes that differ from a copy of the payload) or touches
+//                  (no copy: the delta carries every touched byte, compared
+//                  with nothing)
 //   --digest-every N  every Nth delta also carries the payload's digest,
 //                  which the replica checks (one hash pass on each side);
 //                  those deltas are reported apart
@@ -97,6 +101,8 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
     const auto period_ns = std::uint64_t(period_ms * 1e6);
     const auto digest_every = std::size_t(a.num("--digest-every", 1000));
     const double promote_at = a.num("--promote-at", 0.5);
+    const std::string record_name = a.get("--record", "copy");
+    const XDeltaRecord record = record_name == "touches" ? XDeltaRecord::touches : XDeltaRecord::copy;
     const Update* up = feed.updates.data();
     const std::size_t n = feed.updates.size();
 
@@ -117,7 +123,7 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
     XReceiver<XLink::server_peer> rx(state_capacity());
     XBuffer<S> replica;
     XDeltaCursor cursor;
-    XDeltaBaseline base;
+    XDeltaBaseline base{record};
     std::string d;
     Zstd3 z;
 
@@ -212,7 +218,7 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
             promote_index_ns = ns_since(t0);
             primary = std::move(np);
             ap = std::move(nap);
-            base = XDeltaBaseline{};
+            base = XDeltaBaseline{record};
             t0 = clock::now();
             primary.save_delta_into(d, base);
             promote_key_encode_ns = ns_since(t0);
@@ -237,7 +243,7 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
     std::uint64_t dmax = 0, emax = 0;
     for (auto v : delta_per_s) dmax = std::max(dmax, v);
     for (auto v : ev_per_s) emax = std::max(emax, v);
-    std::printf("{\"case\":\"replica\",\"form\":\"%s\",\"period_ms\":%g,\"window_s\":%.3f,\"updates\":%llu,\"deltas\":%llu,"
+    std::printf("{\"case\":\"replica\",\"form\":\"%s\",\"record\":\"%s\",\"period_ms\":%g,\"window_s\":%.3f,\"updates\":%llu,\"deltas\":%llu,"
                 "\"key_bytes\":%zu,\"key_zstd\":%zu,\"key_encode_ns\":%.0f,\"key_apply_ns\":%.0f,"
                 "\"delta_bytes\":%llu,\"delta_zstd\":%llu,\"delta_bytes_per_s\":%.0f,\"delta_peak_bytes_per_s\":%llu,"
                 "\"event_bytes\":%llu,\"event_zstd\":%llu,\"event_bytes_per_s\":%.0f,\"event_peak_bytes_per_s\":%llu,"
@@ -247,7 +253,7 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
                 "\"promote_key_encode_ns\":%.0f,\"promote_key_apply_ns\":%.0f,"
                 "\"promote_digest_old\":\"%016llx\",\"promote_digest_new\":\"%016llx\","
                 "\"digest\":\"%016llx\",\"replica_digest\":\"%016llx\",\"event_digest\":\"%016llx\"}\n",
-                form.c_str(), period_ms, secs, (unsigned long long)updates, (unsigned long long)deltas, key_bytes, key_zstd,
+                form.c_str(), record == XDeltaRecord::touches ? "touches" : "copy", period_ms, secs, (unsigned long long)updates, (unsigned long long)deltas, key_bytes, key_zstd,
                 key_encode_ns, key_apply_ns, (unsigned long long)delta_total, (unsigned long long)delta_zstd,
                 double(delta_total) / secs, (unsigned long long)dmax, (unsigned long long)ev_total,
                 (unsigned long long)ev_zstd, double(ev_total) / secs, (unsigned long long)emax,
