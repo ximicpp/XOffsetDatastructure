@@ -3,10 +3,10 @@
 This library supports two build paths that produce byte-identical wires: **C++20 / C++23 field-list
 builds** (standard platform compilers, zero external dependencies or submodules) and **C++26 reflection
 builds** (GCC 16+ or P2996 Clang, with pinned TypeLayout/Boost headers for reflection signature tools).
-From the final 2.0.0 releases follow Semantic Versioning: incompatible wire, delta or public API changes
-come only in a new major version, and every `2.x` release reads the wires and deltas of every other
-`2.x` release; ABI is not promised ([RELEASING.md](RELEASING.md) section 1.1). The 2.0.0 previews
-(`2.0.0-preview.N`) may still change the API and the wire format. Read
+From 2.0.0, the first stable release, releases follow Semantic Versioning: incompatible wire, delta or
+public API changes come only in a new major version, and every `2.x` release reads the wires and deltas
+of every other `2.x` release; ABI is not promised ([RELEASING.md](RELEASING.md) section 1.1). The 2.0.0
+previews (`2.0.0-preview.N`) before it promised no compatibility. Read
 [compatibility and input boundary](ALPHA_COMPATIBILITY.md) first.
 This version uses Wire Format 3.0 ([WIRE_FORMAT.md](WIRE_FORMAT.md)) and does not read Wire 2.1 or V1
 wires; save/load copy bytes into a working buffer rather than borrowing unaligned external memory directly.
@@ -213,7 +213,7 @@ include(FetchContent)
 FetchContent_Declare(
     xbuffer
     # The release's source archive (about 3 MB): no Git history, no submodules.
-    URL https://github.com/ximicpp/XBuffer/archive/refs/tags/v2.0.0-preview.9.tar.gz
+    URL https://github.com/ximicpp/XBuffer/archive/refs/tags/v2.0.0.tar.gz
 )
 set(XBUFFER_CXX_STANDARD 20 CACHE STRING "" FORCE)
 FetchContent_MakeAvailable(xbuffer)
