@@ -72,22 +72,29 @@ feed, byte for byte: the digests and every result below stand.
     a free list, each queue an intrusive doubly linked list, and an
     open-addressing order id -> slot hash. Its arrays copy as they are; the
     receiver rebuilds the hash (`include/hft/pool.hpp`).
-  The models other than the pool share one apply routine
-  (`include/hft/apply.hpp`); every model reaches the same digest.
+  - `xo_pool_*` (trading plan V1b): the pool's layout in one XBuffer, the
+    order index in the buffer too, so a late joiner gets it with the
+    snapshot (`include/hft/xpool.hpp`). Index forms: `kv` (key and slot per
+    entry, 12 B) or `s` (the slot alone, 4 B; a probe compares the key in
+    the pool record), with 2^20 or 2^19 entries reserved up front and grown
+    only past 7/8 full; `xo_pool_ext` keeps the index outside the buffer and
+    rebuilds it after a join, as the hand-written pool does.
+  The nested models share one apply routine (`include/hft/apply.hpp`), the
+  pools theirs; every model reaches the same digest.
 
 ## Files
 
 | File | |
 | --- | --- |
-| `hft_bench.cpp` | the program: `--case prepare / state / hot / join / handshake` |
+| `hft_bench.cpp` | the program: `--case prepare / state / hot / join / replica / ckpt / ring / handshake` |
 | `include/hft/model.hpp` | the shared records (`Order`, `Update`, `Row`) and the XBuffer and std state |
 | `include/hft/itch.hpp` | the feed handler: ITCH -> `Update`, packets, the `.feed` cache |
 | `include/hft/apply.hpp` | applying an update (every model but the pool), digests |
-| `include/hft/pool.hpp`, `cista_model.hpp` | the pool and the cista model |
+| `include/hft/pool.hpp`, `xpool.hpp`, `cista_model.hpp` | the pool, the pool in one XBuffer, the cista model |
 | `include/hft/case_*.hpp` | the cases |
 | `schema/hft.fbs`, `schema/hft-sbe.xml` | FlatBuffers and SBE schemas (code generated at build time) |
 | `include/hft/measure.hpp` | measured regions (clock or callgrind) and the per-operation latency histogram |
-| `run.sh` | build everything and run every case (`--time`, `--lat`, `--ir`) |
+| `run.sh` | build everything and run every case (`--time`, `--lat`, `--ir`, `--replica`, `--ckpt`, `--ring`) |
 | `tools/itch_extract.cpp`, `tools/summarize.py` | the window cutter; the tables and the digest check |
 
 ## Run
@@ -99,7 +106,23 @@ gets ready REPEAT times, the first into fresh memory (cold), the others into
 the same objects (warm: a client that pre-faults its memory at start-up).
 `--lat` times every update of the state case on its own. `--ir` counts
 instructions with callgrind (the join's second repetition, and the first
-as `*_cold`).
+as `*_cold`). The trading plan's cases are opt-in:
+
+- `--replica` (V2, `case_replica.hpp`): a primary state service sends a
+  delta of what its updates touched every 1 or 10 ms of feed time
+  (`XDeltaOptions::touched_only`) to a replica, against sending the
+  period's updates for the replica to apply; at the middle of the window the
+  replica takes over (`clone()` into a writable buffer, a key delta to a new
+  replica). Pool forms `kv20`, `s19`, `ext`.
+- `--ckpt` (V3, `case_ckpt.hpp`): a checkpoint every second of feed time
+  (compact or the whole image), and jumps to random moments: read the
+  latest checkpoint at or before it every N seconds, reload, replay.
+- `--ring` (V5, `case_ring.hpp`): one publisher and two reader processes on
+  a ring in shared memory, a packet every 2 us; each packet is timed from
+  the publisher's counter before encoding to the reader's after its last
+  field.
+
+Byte counts after zstd level 3 (never timed) need zstd (`ZSTD_ROOT`).
 
 Needs the P2996 toolchain, cista v0.16, zpp_bits v4.7.6, FlatBuffers
 v25.12.19 (headers and `flatc`) and SBE 1.41.0 (`sbe-all` jar, Java); paths
