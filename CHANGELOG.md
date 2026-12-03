@@ -96,6 +96,26 @@ of this file and in the pull requests.
   `XBUFFER_SAVE_SELF_CHECK` (part of `XBUFFER_HARDENED`) the composing string form also checks its
   output against the assignments and their sources and reads its inputs before the output grows. The
   existing string forms are unchanged in other builds.
+- Scoped checkpoints (experimental; builds with pin quarantine, `XBUFFER_HARDENED`): inside an
+  `edit()`, `read()` or `build()` scope, where the ordinary save, delta and clone calls refuse with
+  `borrowed`, `XSaveOptions::scoped_checkpoint`, `XDeltaOptions::scoped_checkpoint`,
+  `try_checkpoint()` and `try_checkpoint_into(dst)` save, send or copy the buffer as the scope will
+  leave it: the blocks the scope freed so far are free in the output, while the buffer keeps them
+  untouched until the scope closes. A dense image is written straight into a reused output when its
+  free directory needs neither to move nor to grow; otherwise a temporary copy is saved, and a delta
+  taken while blocks are held is encoded from such a copy (the baseline's next delta then compares
+  the whole payload; from a `touches` baseline it is a key delta). Every failure is returned by the
+  `try_` forms, without exceptions too. In other builds the option changes nothing and the two calls
+  copy as `try_clone()` and `try_clone_into(dst)`.
+- Fixed, builds with pin quarantine (`XBUFFER_HARDENED`): replacing a buffer's content inside its own
+  `edit()` scope (`clone_into`, `reload`, `reset`) while the scope held freed blocks let those blocks
+  be freed into the new content when the scope closed; they are now dropped with the old content. A
+  freed block that could not be listed (host allocation failure) is now recovered by the next image
+  instead of being left neither live nor free, and `save_compact` inside a scope no longer recomputes
+  the free directory, which made the scope's freed blocks reusable before the scope closed.
+- Fixed: `try_save_verified`, `try_save_verified_into` and `try_save_delta_into` on a buffer whose free
+  state had to be recomputed with no room left for its directory called the fatal handler in builds
+  without exceptions; they now return `capacity_exceeded`.
 
 ## 2.0.0: first stable release
 

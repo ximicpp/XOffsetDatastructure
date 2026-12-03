@@ -586,8 +586,9 @@ touch log.
   empty. An exception that leaves `f` is recorded by `edit()` like any failure inside the scope
   (section 3.5), so catch it
   there or, better, save after the scope returns; a delta stream simply continues with the next
-  call. `save_compact` writes a new layout and works inside a scope. Default builds are not
-  affected.
+  call. `save_compact` writes a new layout and works inside a scope. A save, delta or copy that is
+  needed inside the scope can be asked for as a scoped checkpoint (experimental, section 9). Default
+  builds are not affected.
 
 Several threads reading one buffer at the same time is not supported in 2.0.0.
 
@@ -1089,6 +1090,7 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
 | Compact wires into caller storage | `save_compact_into(std::span<char>, options, xassign(...)...)`, `save_compact_at(out, offset, options, xassign(...)...)` and their `try_` forms | below, [BUFFER_REUSE.md](BUFFER_REUSE.md) |
+| Scoped checkpoints (builds with pin quarantine) | `XSaveOptions::scoped_checkpoint`, `XDeltaOptions::scoped_checkpoint`, `try_checkpoint()`, `try_checkpoint_into(dst)` | below, [DELTA_SYNC.md](DELTA_SYNC.md), [BUFFER_REUSE.md](BUFFER_REUSE.md) |
 | Shared-delta receive on a worker | `xsync::XSyncStreamState`, `xsync::XSyncScratch`, `XReceiver::apply_sync(msg, state, target, scratch)`, `try_reserve_operations` (also on an `XSyncCursor`), `XSyncStreamState::unbind()` | [SHARED_DELTA.md](SHARED_DELTA.md) section 1 |
 | Viewport publisher additions | `xsync::XSyncSparse` with `erase(id)`, `xsync::XSyncTrackedDirtyTable` (`published_changes`), `xsync::XSyncConn<>`, the slot-aware `release(pub, cold, i, slot)`, a publication's retry and `abandon_publication(pub)`, `XSyncPublisher::interrupted()` | [SHARED_DELTA.md](SHARED_DELTA.md) |
 
@@ -1209,6 +1211,25 @@ under the same rules; an output that meets the draft, an assignment descriptor o
 refused (`invalid_state`) and left as it was, and a failed offset form keeps the bytes before
 `offset` and leaves no partial wire after it. The `try_` forms return the error in every build. An
 untyped buffer names the root (`save_compact_at<Msg>`). Usage: [BUFFER_REUSE.md](BUFFER_REUSE.md).
+
+**Scoped checkpoints.** With `XBUFFER_HARDENED=1` or `XBUFFER_PIN_QUARANTINE=1` the save, delta and
+clone calls refuse inside a pin scope (section 3.6). A checkpoint is allowed there: pass
+`{.scoped_checkpoint = true}` in `XSaveOptions` to `save_verified`, `save_verified_into` or their
+`try_` forms, or in `XDeltaOptions` to `save_delta` / `save_delta_into` (both overloads), or call
+`try_checkpoint()` / `try_checkpoint_into(dst)` for an independent buffer. The output is the buffer
+as the scope will leave it: the blocks the scope freed so far are free in it (exactly as they will
+be after the scope closes), while the buffer itself keeps them untouched until then, and the edit
+goes on. A dense or otherwise unchanged image whose free directory needs neither to move nor to grow
+is written straight into a reused output that holds it; anything else (a new or larger directory, a
+sparse or compact emission, an output too small) is saved from a temporary copy of the buffer, and a
+delta encodes from such a copy whenever blocks are held (its cost: [DELTA_SYNC.md](DELTA_SYNC.md)
+section 5). The
+buffer is not changed by any of them. Every failure is returned by the `try_` forms, without
+exceptions too: no room for the free directory the image needs (`capacity_exceeded`, as the same
+save after the scope would report), the copy's storage or an owner record the save registers
+(`out_of_storage`). In builds without pin
+quarantine the option changes nothing and `try_checkpoint` / `try_checkpoint_into` copy as
+`try_clone` / `try_clone_into`. `save_compact` needs no option: it walks the live objects.
 
 ## 10. Performance numbers
 

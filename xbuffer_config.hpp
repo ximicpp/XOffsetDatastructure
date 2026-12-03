@@ -235,7 +235,9 @@
 //                            its old bytes. Inside any pin scope the image,
 //                            delta and clone entries refuse with borrowed
 //                            (XBufferCore::refuse_pinned_emit); save_compact
-//                            is allowed.
+//                            and the scoped checkpoints (try_checkpoint,
+//                            XSaveOptions / XDeltaOptions::scoped_checkpoint)
+//                            are allowed.
 //   XBUFFER_SAVE_SELF_CHECK  save_verified(_into) re-checks the arena header
 //                            and that the output does not overlap the source.
 //   XBUFFER_SCRUB_RESET      reset() zeroes the payload it discards. Off: the

@@ -1920,13 +1920,14 @@ namespace xbuffer {
             // back to (an aggregate argument is built in memory by some
             // compilers, ahead of the short path).
             XBUFFER_DETAIL_INLINE static std::uint32_t options_word(XDeltaOptions o) noexcept {
-                return std::uint32_t(o.digest) | std::uint32_t(o.touched_only) << 1 | std::uint32_t(o.whole_blocks) << 2;
+                return std::uint32_t(o.digest) | std::uint32_t(o.touched_only) << 1 | std::uint32_t(o.whole_blocks) << 2 |
+                       std::uint32_t(o.scoped_checkpoint) << 3;
             }
             template <typename T>
             XBUFFER_DETAIL_NOINLINE static vstatus save_into_span_v(XUntypedBuffer& xbuf, std::span<char> out,
                                                                     XDeltaBaseline& b, std::uint32_t word,
                                                                     std::size_t& out_size) {
-                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0};
+                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0, (word & 8u) != 0};
                 std::string& delta = b.pending_;
                 if (delta.empty()) {
                     XDeltaStats stats{};
@@ -1957,7 +1958,7 @@ namespace xbuffer {
             template <typename T>
             XBUFFER_DETAIL_NOINLINE static std::size_t save_into_span(XUntypedBuffer& xbuf, std::span<char> out,
                                                                       XDeltaBaseline& b, std::uint32_t word) {
-                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0};
+                const XDeltaOptions options{(word & 1u) != 0, (word & 2u) != 0, (word & 4u) != 0, (word & 8u) != 0};
                 std::string& delta = b.pending_;
                 if (delta.empty()) {
                     b.pending_stats_ = xbuf.template save_delta_into<T>(delta, b, options);
@@ -2130,6 +2131,24 @@ namespace xbuffer {
                     else r[w++] = r[i];
                 }
                 return w;
+            }
+
+            // A scope holds retired blocks (pin quarantine; a scoped_checkpoint
+            // delta): the live touch log lacks their retirement and the image
+            // lacks them as free, so the delta is encoded from a copy settled
+            // as the scope will leave it (copy_checkpoint_state_v). The
+            // baseline then pairs with no touch log: its next delta compares
+            // everything (from a touches baseline: a key delta).
+            template <typename T>
+            XBUFFER_DETAIL_NOINLINE static vstatus encode_quarantined_v(XUntypedBuffer& source, std::string& out,
+                                                                        XDeltaBaseline& b, XDeltaOptions options,
+                                                                        XDeltaStats& stats) {
+                XUntypedBuffer image;
+                XBUFFER_VTRY(static_cast<const XBufferCore&>(source).checkpoint_fresh_v(image));
+                XBUFFER_VTRY(image.template save_delta_into_general_v<T>(out, b, options, stats));
+                b.touch_log_ = 0;
+                b.token_.v = 0;
+                return vok();
             }
 
             template <typename T>
@@ -4366,7 +4385,7 @@ namespace xbuffer {
         static_assert(!has_implicit_padding_v<T>,
             "XBUFFER_REJECT_IMPLICIT_PADDING: the wire type has implicit padding (threat model T5/P3)");
 #endif
-        refuse_pinned_emit("save_delta<T>()", &out);
+        refuse_pinned_emit("save_delta<T>()", &out, options.scoped_checkpoint);
         // The short path first: its token holds only for this content and a
         // root of T that passed the general path's checks when the baseline
         // paired, and a recorded failure drops it (the general path then
@@ -4386,6 +4405,8 @@ namespace xbuffer {
             out_stats = detail::DeltaAccess::take_pending(baseline, out);
             return detail::vok();
         }
+        if (this->has_deferred_frees()) [[unlikely]]
+            return detail::DeltaAccess::encode_quarantined_v<T>(*this, out, baseline, options, out_stats);
         T* root_ptr;
         if (this->template root_is<T>()) [[likely]] {
             // The root key is T's: the checks below hold (root<T>()).
@@ -4406,6 +4427,11 @@ namespace xbuffer {
                                                                          XDeltaOptions options) {
         if (refuse_failed_emit(out)) return XDeltaStats{};
         if (detail::DeltaAccess::has_pending(baseline)) [[unlikely]] return detail::DeltaAccess::take_pending(baseline, out);
+        if (this->has_deferred_frees()) [[unlikely]] {
+            XDeltaStats stats{};
+            XBUFFER_VREQUIRE(detail::DeltaAccess::encode_quarantined_v<T>(*this, out, baseline, options, stats));
+            return stats;
+        }
         T* root_ptr;
         if (this->template root_is<T>()) [[likely]] {
             // The root key is T's: the checks below hold (root<T>()).
@@ -4430,7 +4456,7 @@ namespace xbuffer {
 #endif
         XDeltaStats stats{};
         return detail::try_v_into(stats, [&]() -> detail::vstatus {
-            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()", &out));
+            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()", &out, options.scoped_checkpoint));
             if (!options.digest && !options.whole_blocks) [[likely]] {
                 if (detail::DeltaAccess::publish_touches<T>(*this, baseline, out, stats)) [[likely]]
                     return detail::vok();
@@ -4444,7 +4470,7 @@ namespace xbuffer {
                                                                XDeltaOptions options) {
         // (A recorded failure drops the touch log's token: the short path
         // does not apply then, and the general one refuses.)
-        refuse_pinned_emit("save_delta<T>()");
+        refuse_pinned_emit("save_delta<T>()", nullptr, options.scoped_checkpoint);
         std::size_t n = 0;
         if (!options.digest && !options.whole_blocks &&
             detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
@@ -4462,7 +4488,7 @@ namespace xbuffer {
 #endif
         std::size_t n = 0;
         return detail::try_v_into(n, [&]() -> detail::vstatus {
-            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()"));
+            XBUFFER_VTRY(refuse_pinned_emit_v("save_delta<T>()", nullptr, options.scoped_checkpoint));
             if (!options.digest && !options.whole_blocks &&
                 detail::DeltaAccess::publish_touches<T>(*this, baseline, out.data(), out.size(), n)) [[likely]]
                 return detail::vok();
