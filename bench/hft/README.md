@@ -144,6 +144,136 @@ v25.12.19 (headers and `flatc`) and SBE 1.41.0 (`sbe-all` jar, Java); paths
 are environment variables (see `run.sh`). Without `flatc` or Java the codec
 code already in `OUT/gen` is used. The tables below are its `summary.md`.
 
+## 2026-12-03, trading plan L6 with the library's `prefault()`, cloud x86_64 (4 vCPU Xeon 2.1 GHz) and Apple M4, P2996 d77eff1 -O2 libc++
+
+The L6 runs of the two sections below (PR #434), again, with `pretouch(buf)` calling the library's
+`XBuffer<T>::prefault()` (one `madvise(MADV_POPULATE_WRITE)` on Linux, an
+atomic "or 0" per page on macOS) instead of doing it in the bench. Branch
+commit `06902ef` (the library at `d8c8926`). Cloud: Linux 6.18, 4 KiB pages,
+transparent huge pages `madvise`, `run.sh --l6 --ir --reps 5` pinned to one
+CPU. Apple M4: the same tree from a source archive, `run.sh --l6 --reps 5`,
+16 KiB pages, quiet for 3 minutes, load 1.3; `tests/test_prefault.cpp` passed
+there with P2996 Clang (with and without exceptions) and Apple Clang (C++20).
+Every state digest equals the earlier runs, every takeover ends equal. Record
+only.
+
+### Cloud x86_64: prefault before the open (L6, library)
+
+The state is sized (index and pools reserved), then, with pre-touch (`prefault()`), every page of the buffer (64 MiB, 4096 B pages) is made resident before the seed; then the window. Page faults: minor faults of the process during the window (getrusage); preemptions: involuntary context switches.
+
+Each update timed on its own (--lat); percentiles in ns, the median over 5 runs; max in µs, the median and every run.
+
+| form | pre-touch | pre-touch ms | window faults | preemptions | p50 | p99 | p99.9 | p99.99 | max µs (median) | max µs (each run) | peak RSS MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| xo_pool_s19 | no |  | 5,825 | 7 | 35 | 604 | 2000 | 17586 | 830.2 | 606.8, 763.0, 830.2, 1138.2, 2039.9 | 835 |
+| xo_pool_s19 | yes | 18.85 | 429 | 5 | 35 | 599 | 1922 | 17808 | 2187.3 | 273.3, 1205.3, 2187.3, 2850.2, 3012.1 | 874 |
+| xo_pool_kv20 | no |  | 5,824 | 6 | 35 | 617 | 1992 | 16473 | 774.6 | 560.7, 695.8, 774.6, 1373.9, 7238.6 | 856 |
+| xo_pool_kv20 | yes | 16.33 | 429 | 5 | 36 | 676 | 2086 | 20034 | 541.1 | 327.6, 335.9, 541.1, 628.9, 4086.9 | 885 |
+
+Traced runs (--faults 1, one each): the fault count read around every update, and whether the update changed a capacity of the state (a book's pool or level array, or the index, grew or moved). Discard: the library gives the pages of a retired block of that many bytes or more back to the OS (Linux; 0 = off, a build with `XBUFFER_RETIRE_DISCARD_BYTES=0`). The extra reads slow every update down; read the split, not the absolute percentiles. Latency in µs.
+
+| form | pre-touch | discard | window faults | updates with a fault | p50 | p99 | max | total ms | updates that grew | their faults | p50 | max | slowest without a fault |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| xo_pool_s19 | no | 16384 | 5,825 | 3,040 | 2.3 | 44.5 | 1841.5 | 18.54 | 127 | 2,910 | 13.4 | 718.8 | 2898.3 |
+| xo_pool_s19 | yes | 16384 | 429 | 155 | 8.9 | 63.2 | 81.1 | 2.20 | 127 | 313 | 15.1 | 376.7 | 1906.7 |
+| xo_pool_kv20 | no | 16384 | 5,824 | 3,039 | 2.3 | 36.5 | 591.7 | 16.23 | 127 | 2,910 | 13.0 | 591.7 | 2882.8 |
+| xo_pool_kv20 | yes | 16384 | 429 | 155 | 4.1 | 43.2 | 61.6 | 1.24 | 127 | 313 | 8.5 | 268.9 | 2724.2 |
+| xo_pool_s19 | no | off | 5,394 | 2,885 | 2.4 | 21.1 | 762.7 | 13.90 | 127 | 2,595 | 7.3 | 762.7 | 5621.6 |
+| xo_pool_s19 | yes | off | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.00 | 127 | 0 | 4.6 | 299.6 | 385.3 |
+| xo_pool_kv20 | no | off | 5,393 | 2,884 | 2.4 | 19.4 | 849.8 | 14.45 | 127 | 2,595 | 7.7 | 849.8 | 1781.6 |
+| xo_pool_kv20 | yes | off | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.00 | 127 | 0 | 3.5 | 335.7 | 3582.4 |
+
+The five slowest updates of each traced run: µs (faults, grew a capacity, action).
+
+| form | pre-touch | discard | slowest updates |
+|---|---|---:|---|
+| xo_pool_s19 | no | 16384 | 2898.3 (0, -, A), 1919.6 (0, -, A), 1841.5 (1, -, A), 718.8 (321, grew, A), 640.7 (321, grew, A) |
+| xo_pool_s19 | yes | 16384 | 1906.7 (0, -, A), 533.7 (0, -, D), 376.7 (0, grew, A), 348.6 (0, grew, A), 286.5 (0, -, D) |
+| xo_pool_kv20 | no | 16384 | 2882.8 (0, -, D), 1913.4 (0, -, D), 1848.9 (0, -, D), 1665.7 (0, -, D), 1289.3 (0, -, D) |
+| xo_pool_kv20 | yes | 16384 | 2724.2 (0, -, D), 1409.4 (0, -, D), 543.5 (0, -, A), 527.2 (0, -, D), 268.9 (0, grew, A) |
+| xo_pool_s19 | no | off | 5621.6 (0, -, D), 3483.2 (0, -, D), 1720.5 (0, -, A), 1658.3 (0, -, D), 960.7 (0, -, D) |
+| xo_pool_s19 | yes | off | 385.3 (0, -, A), 310.7 (0, -, D), 299.6 (0, grew, A), 285.5 (0, grew, A), 283.8 (0, -, D) |
+| xo_pool_kv20 | no | off | 1781.6 (0, -, A), 849.8 (321, grew, A), 647.0 (321, grew, A), 420.1 (161, grew, A), 405.9 (0, -, A) |
+| xo_pool_kv20 | yes | off | 3582.4 (0, -, A), 1920.2 (0, -, A), 1887.3 (0, -, A), 1797.9 (0, -, D), 1535.6 (0, -, A) |
+
+Instructions of the window (callgrind, user space only: a page fault is the kernel's).
+
+| form | pre-touch | Ir/update |
+|---|---|---:|
+| xo_pool_s19 | no | 309.11 |
+| xo_pool_s19 | yes | 309.11 |
+
+Takeover (case replica, xo_pool_s19, 1 ms periods): at the middle of the window the replica is copied into a writable buffer, the new primary. clone(): a new buffer; standby: `clone_into()` a buffer made at the open with the primary's size and limit; pre-touched: the same with the standby (and the primary) pre-touched. Copy ms over the runs; faults: of the copy, and of the primary's own updates before and after the takeover (median); period: the primary's apply time per 1 ms period, µs, median over the runs.
+
+| target | runs | copy ms p50 | max | copy faults | copied MiB | pre-touch ms | primary faults before | after | period p99 before | p99.9 | max | p99 after | p99.9 | max | digests equal |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| clone() | 5 | 24.86 | 30.05 | 11,139 | 44 |  | 7,394 | 41 | 51.0 | 155.4 | 2148.3 | 35.0 | 86.9 | 793.2 | yes |
+| standby | 5 | 25.24 | 30.79 | 11,139 | 44 |  | 7,394 | 41 | 49.0 | 154.7 | 1984.7 | 36.5 | 92.1 | 1842.7 | yes |
+| standby, pre-touched | 5 | 7.18 | 8.33 | 1 | 44 | 17.84 | 2,029 | 41 | 51.6 | 158.6 | 2441.2 | 36.5 | 94.3 | 2928.4 | yes |
+
+### Apple M4: prefault before the open (L6, library)
+
+The state is sized (index and pools reserved), then, with pre-touch (`prefault()`), every page of the buffer (64 MiB, 16384 B pages) is made resident before the seed; then the window. Page faults: minor faults of the process during the window (getrusage); preemptions: involuntary context switches.
+
+Each update timed on its own (--lat); percentiles in ns, the median over 5 runs; max in µs, the median and every run.
+
+| form | pre-touch | pre-touch ms | window faults | preemptions | p50 | p99 | p99.9 | p99.99 | max µs (median) | max µs (each run) | peak RSS MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| xo_pool_s19 | no |  | 1,339 | 14 | 0 | 250 | 958 | 1708 | 104.6 | 85.4, 94.1, 104.6, 113.1, 140.0 | 844 |
+| xo_pool_s19 | yes | 2.61 | 0 | 14 | 0 | 250 | 958 | 1667 | 52.4 | 37.8, 38.0, 52.4, 73.6, 90.8 | 882 |
+| xo_pool_kv20 | no |  | 1,339 | 10 | 0 | 250 | 959 | 1709 | 96.0 | 93.1, 95.9, 96.0, 99.7, 118.4 | 865 |
+| xo_pool_kv20 | yes | 2.12 | 0 | 11 | 0 | 250 | 958 | 1667 | 45.6 | 41.6, 43.6, 45.6, 53.9, 116.7 | 893 |
+
+Traced runs (--faults 1, one each): the fault count read around every update, and whether the update changed a capacity of the state (a book's pool or level array, or the index, grew or moved). Discard: the library gives the pages of a retired block of that many bytes or more back to the OS (Linux; 0 = off, a build with `XBUFFER_RETIRE_DISCARD_BYTES=0`). The extra reads slow every update down; read the split, not the absolute percentiles. Latency in µs.
+
+| form | pre-touch | discard | window faults | updates with a fault | p50 | p99 | max | total ms | updates that grew | their faults | p50 | max | slowest without a fault |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| xo_pool_s19 | no | off | 1,339 | 737 | 1.3 | 37.9 | 104.8 | 1.91 | 127 | 690 | 1.7 | 104.8 | 14.6 |
+| xo_pool_s19 | yes | off | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.00 | 127 | 0 | 1.0 | 85.6 | 85.6 |
+| xo_pool_kv20 | no | off | 1,339 | 737 | 1.2 | 34.3 | 92.6 | 1.87 | 127 | 690 | 1.6 | 92.6 | 15.7 |
+| xo_pool_kv20 | yes | off | 0 | 0 | 0.0 | 0.0 | 0.0 | 0.00 | 127 | 0 | 1.0 | 50.9 | 50.9 |
+
+The five slowest updates of each traced run: µs (faults, grew a capacity, action).
+
+| form | pre-touch | discard | slowest updates |
+|---|---|---:|---|
+| xo_pool_s19 | no | off | 104.8 (81, grew, A), 94.8 (81, grew, A), 51.2 (41, grew, A), 49.1 (41, grew, A), 47.8 (41, grew, A) |
+| xo_pool_s19 | yes | off | 85.6 (0, grew, A), 53.4 (0, grew, A), 35.8 (0, grew, A), 29.5 (0, -, A), 28.0 (0, grew, A) |
+| xo_pool_kv20 | no | off | 92.6 (81, grew, A), 85.0 (81, grew, A), 56.8 (41, grew, A), 48.4 (41, grew, A), 48.2 (41, grew, A) |
+| xo_pool_kv20 | yes | off | 50.9 (0, grew, A), 49.9 (0, grew, A), 44.5 (0, grew, A), 39.7 (0, grew, A), 29.1 (0, grew, A) |
+
+Takeover (case replica, xo_pool_s19, 1 ms periods): at the middle of the window the replica is copied into a writable buffer, the new primary. clone(): a new buffer; standby: `clone_into()` a buffer made at the open with the primary's size and limit; pre-touched: the same with the standby (and the primary) pre-touched. Copy ms over the runs; faults: of the copy, and of the primary's own updates before and after the takeover (median); period: the primary's apply time per 1 ms period, µs, median over the runs.
+
+| target | runs | copy ms p50 | max | copy faults | copied MiB | pre-touch ms | primary faults before | after | period p99 before | p99.9 | max | p99 after | p99.9 | max | digests equal |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| clone() | 5 | 2.63 | 2.80 | 2,787 | 44 |  | 1,019 | 171 | 17.2 | 68.6 | 292.2 | 9.0 | 24.0 | 214.1 | yes |
+| standby | 5 | 2.64 | 2.95 | 2,785 | 44 |  | 1,019 | 171 | 17.2 | 68.5 | 282.7 | 9.0 | 23.8 | 206.6 | yes |
+| standby, pre-touched | 5 | 1.37 | 1.42 | 1 | 44 | 2.67 | 368 | 171 | 17.1 | 68.1 | 276.8 | 9.0 | 23.9 | 203.8 | yes |
+
+### Reading the library runs
+
+1. **The library does what the bench did.** On the cloud the window keeps
+   429 faults with `prefault()` against 431 with the bench's own
+   `madvise` (0 against 0 with retired blocks keeping their pages), and the
+   call itself takes 2 more (15,653 against 15,651 for s19): the same total.
+   The two that moved are code pages, not the buffer's: `prefault()` is cold
+   code and shares a 4 KiB text page with cold paths of the library
+   (`note_spare`, `note_shrunk_cold`), and the updates that grow a pool take
+   2 faults fewer in the traced runs (313 against 315). The same on the M4: 3,913 and 0 against 3,912
+   and 1. Instructions are the same to the unit (309.11 per update), so the
+   hot path is untouched; the takeover copy into a prefaulted standby takes
+   1 fault, as before (cloud 7.18 ms against 24.86 for `clone()`).
+2. **On the M4 the library's call came out faster than the bench's
+   touches**, with the same fault counts: the takeover copy into a
+   prefaulted standby 1.37 ms (1.13 to 1.42) against 2.47 ms (1.51 to 2.64)
+   in the earlier run, the slowest update of the window (median of five)
+   52 against 97 us for s19 and 46 against 87 us for kv20. The only
+   difference in the code is how each page is first written (an atomic "or
+   0" against a read and a write of the byte); the cause was not looked
+   into, and M4 times are a record only. The longest stall left on the M4
+   is still a pool's copy when it outgrows its reserve (traced: 86 us for
+   s19, 51 us for kv20, no fault).
+
 ## 2026-12-03, trading plan L6 (pre-touch before the open), cloud x86_64 (4 vCPU Xeon 2.1 GHz), P2996 d77eff1 -O2 libc++
 
 Library at main 59f9799 (L7, L1 and L3 merged). Linux 6.18, 4 KiB pages,

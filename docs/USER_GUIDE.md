@@ -1191,13 +1191,13 @@ milliseconds and is not for a hot path. For a state service:
 
 What it saves depends on what a page fault costs on the platform. In the trading bench
 (`bench/hft/README.md`, `--l6`: ten minutes of Nasdaq ITCH into a 64 MiB state), on a cloud x86_64
-VM (4 KiB pages, about 2 us a fault) prefaulting took the window's faults from 5,825 to 431 (0 with
-the switch of item 2 at 0), 13 ms of faulted updates, and the takeover copy from 27.7 ms (`clone()`)
-to 6.0 ms. On an Apple M4 (16 KiB pages; record only) it took the faults from 1,340 to 1, about 2 ms
-over the ten minutes, and the takeover from 2.60 to 2.47 ms. Instructions per update are unchanged.
-The price is the whole storage resident from the open (29 to 39 MiB more peak RSS there) and the call
-itself (3 to 20 ms there). The longest stall left, about 0.1 ms on the M4, is a pool's copy when it
-outgrows its reservation, which only a larger reservation per book removes.
+VM (4 KiB pages, about 2 us a fault) `prefault()` took the window's faults from 5,825 to 429 (0 with
+the switch of item 2 at 0), 15 to 16 ms of faulted updates, and the takeover copy from 24.9 ms
+(`clone()`) to 7.2 ms. On an Apple M4 (16 KiB pages; record only) it took the faults from 1,339 to 0,
+about 2 ms over the ten minutes, and the takeover from 2.6 to 1.4 ms. Instructions per update are
+unchanged. The price is the whole storage resident from the open (28 to 39 MiB more peak RSS there)
+and the call itself (2 to 19 ms there). The longest stall left, up to about 0.1 ms on the M4, is a
+pool's copy when it outgrows its reservation, which only a larger reservation per book removes.
 
 **Sender options.** `XSaveOptions{.emission = XWireEmission::zero_runs}` (also for
 `save_verified_into`) skips all-zero runs of at least 64 bytes (container slack, holes, zero

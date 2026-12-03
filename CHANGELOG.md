@@ -12,9 +12,10 @@ of this file and in the pull requests.
   0" on one byte per page. VM and slot storage; repeatable. The user guide gives its use for a
   long-running state service: reserve to the worst day, then `prefault()` before the open; on Linux
   build with `XBUFFER_RETIRE_DISCARD_BYTES=0` (default unchanged); promote a replica by `clone_into` a
-  prefaulted standby. In the trading bench it took the session's page faults from 5,825 to 431 (0
-  with retired blocks keeping their pages) and the takeover copy from 27.7 to 6.0 ms on a cloud VM, and
-  the faults from 1,340 to 1 on Apple M4, where a fault costs much less (`bench/hft/README.md`).
+  prefaulted standby. In the trading bench it took the session's page faults from 5,825 to 429 (0
+  with retired blocks keeping their pages) and the takeover copy from 24.9 to 7.2 ms on a cloud VM, and
+  the faults from 1,339 to 0 and the takeover from 2.6 to 1.4 ms on Apple M4, where a fault costs much
+  less (`bench/hft/README.md`).
 - Added (experimental, section 9 of the user guide): shared memory publication
   (`xbuffer_shm_publish.hpp`, not part of `xbuffer.hpp`; Linux and Apple systems). One writer process
   (`XShmPublisher<T>`) saves a buffer's compact wire into one of K slots of a POSIX shared memory region
