@@ -213,11 +213,13 @@ namespace xbuffer {
             return m;
         }
 
-        // ThreadSanitizer does not model fences (GCC warns, -Wtsan) and is
-        // told to ignore the copies' reads (IgnoreReads below); a TSan build
-        // keeps only the compiler barrier, which on x86 is the whole fence.
+        // GCC refuses atomic_thread_fence under ThreadSanitizer (-Wtsan).
+        // Its TSan builds keep the compiler barrier only: they run on x86,
+        // where an acquire or release fence emits no instruction anyway,
+        // and the copies' reads are ignored (IgnoreReads below). Clang keeps
+        // the fence (its TSan also runs on ARM, which needs it).
         inline void fence(std::memory_order order) noexcept {
-#if defined(XBUFFER_SHM_TSAN)
+#if defined(XBUFFER_SHM_TSAN) && !defined(__clang__)
             std::atomic_signal_fence(order);
 #else
             std::atomic_thread_fence(order);
