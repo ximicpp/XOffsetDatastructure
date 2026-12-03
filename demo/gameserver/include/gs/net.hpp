@@ -85,7 +85,9 @@ std::size_t split_server_frames(std::string_view in, std::size_t max_frame, bool
 
 // ---- Sockets -------------------------------------------------------------------
 
-int listen_tcp(std::uint16_t port);  // -1 on failure
+// A listening socket on `address` (an IPv4 address; the demo's servers take it from
+// --bind and default to loopback); -1 on failure, an address that does not parse included.
+int listen_tcp(std::uint16_t port, const std::string& address = "127.0.0.1");
 // Blocking connect, then non-blocking; -1 on failure. `rcvbuf` > 0 sets
 // SO_RCVBUF before the connect (a small window: a client that reads slowly).
 int connect_tcp(const std::string& host, std::uint16_t port, int rcvbuf = 0);

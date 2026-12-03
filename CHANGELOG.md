@@ -22,6 +22,13 @@ of this file and in the pull requests.
   returns its exit status unchanged and reports a failed transfer as 125 (pick the device with
   `ANDROID_SERIAL`; `ADB` names one executable); `tools/validate_vm_package.py` keeps native tool output
   as bytes; in `tools/native_targets.sh` an explicit `-j` also sets CTest's parallelism.
+- `demo/gameserver`: `tools/run_demo.sh` starts a Redis of its own on 127.0.0.1 with a new data
+  directory, on the first free port from 6390 (or `REDIS_PORT`), checks that the server answering is
+  that process, and no longer runs `FLUSHDB`: before, a Redis already listening on the port was
+  emptied. The logic nodes and the gateway listen on 127.0.0.1 unless `--bind IPv4` says otherwise
+  (before: every interface), and the script waits until each node listens before it starts the
+  gateway. Tested by `gameserver_run_demo_startup` (`tools/test_run_demo.sh`) and a unit test.
+- `demo/mapstate`: the schema lock tool `mapdemo_schema_freeze` is built only with C++26 reflection.
 
 ## 2.0.0: first stable release
 

@@ -388,6 +388,32 @@ std::uint16_t local_port(int fd) {
     return ntohs(a.sin_port);
 }
 
+// Listeners bind loopback unless told otherwise (--bind): a demo started on a
+// shared machine is not reachable from other hosts. An address that does not
+// parse is refused; an explicit one is used as given.
+void test_listen_address() {
+    const auto address_of = [](int fd) {
+        sockaddr_in a{};
+        socklen_t len = sizeof a;
+        getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len);
+        return ntohl(a.sin_addr.s_addr);
+    };
+    const int loopback = gs::listen_tcp(0);
+    CHECK(loopback >= 0);
+    if (loopback >= 0) {
+        CHECK(address_of(loopback) == INADDR_LOOPBACK);
+        ::close(loopback);
+    }
+    const int any = gs::listen_tcp(0, "0.0.0.0");
+    CHECK(any >= 0);
+    if (any >= 0) {
+        CHECK(address_of(any) == INADDR_ANY);
+        ::close(any);
+    }
+    CHECK(gs::listen_tcp(0, "not-an-address") < 0);
+    CHECK(gs::listen_tcp(0, "localhost") < 0);  // an IPv4 address, not a name
+}
+
 void test_async_connect() {
     gs::Loop loop;
     const int lfd = gs::listen_tcp(0);
@@ -754,6 +780,7 @@ int main() {
     test_admin_request();
     test_profiles();
     test_backoff();
+    test_listen_address();
     test_async_connect();
     test_handoff_and_in_place_frames();
     test_limits();

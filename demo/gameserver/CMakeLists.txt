@@ -83,12 +83,29 @@ endif()
 # the hostile-client checks), and the fault scenarios of tools/run_faults.sh
 # (the ones in tools/faults_required.txt must pass).
 find_program(GS_REDIS_SERVER redis-server)
-if(XBUFFER_BUILD_TESTS AND GS_REDIS_SERVER)
+if(GS_REDIS_SERVER)
     get_filename_component(gs_redis_dir "${GS_REDIS_SERVER}" DIRECTORY)
     find_program(GS_REDIS_CLI redis-cli HINTS "${gs_redis_dir}")
+endif()
+# run_demo.sh's startup (tools/test_run_demo.sh): it refuses a Redis it did not
+# start, skips a port where one answers and gives the servers loopback; with
+# redis-server and redis-cli, also a whole run beside a foreign Redis whose keys
+# must stay. Serial: it takes ports from run_demo.sh's own range.
+if(XBUFFER_BUILD_TESTS)
+    set(gs_run_demo_redis "")
+    if(GS_REDIS_SERVER AND GS_REDIS_CLI)
+        set(gs_run_demo_redis ${GS_REDIS_SERVER} ${GS_REDIS_CLI})
+    endif()
+    add_test(NAME gameserver_run_demo_startup
+             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_run_demo.sh
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_demo.sh ${gs_run_demo_redis})
+    set_tests_properties(gameserver_run_demo_startup PROPERTIES LABELS "demo" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+if(XBUFFER_BUILD_TESTS AND GS_REDIS_SERVER AND GS_REDIS_CLI)
+    # run_demo.sh picks a free port for its own Redis (from 6390).
     add_test(NAME gameserver_demo
-             COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_PORT=6395 GATEWAY_PORT=7195
-                     NODE_PORT=7295 RECONNECTS=5 MIGRATIONS=5
+             COMMAND ${CMAKE_COMMAND} -E env REDIS_SERVER=${GS_REDIS_SERVER} REDIS_CLI=${GS_REDIS_CLI}
+                     GATEWAY_PORT=7195 NODE_PORT=7295 RECONNECTS=5 MIGRATIONS=5
                      bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/run_demo.sh $<TARGET_FILE_DIR:gs_bot> 100 5 10 2 2)
     set_tests_properties(gameserver_demo PROPERTIES LABELS "demo" TIMEOUT 120)
     add_test(NAME gameserver_faults
@@ -98,5 +115,5 @@ if(XBUFFER_BUILD_TESTS AND GS_REDIS_SERVER)
     # Runs alone: 40,000 bots and the servers fill the machine.
     set_tests_properties(gameserver_faults PROPERTIES LABELS "demo" TIMEOUT 1800 RUN_SERIAL TRUE)
 elseif(XBUFFER_BUILD_TESTS)
-    message(STATUS "gameserver demo: redis-server not found, the end-to-end and fault tests are not registered")
+    message(STATUS "gameserver demo: redis-server and redis-cli not found, the end-to-end and fault tests are not registered")
 endif()
