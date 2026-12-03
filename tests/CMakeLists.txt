@@ -552,6 +552,28 @@ foreach(test_name ${NO_EXCEPTIONS_TESTS})
     add_test(NAME ${test_name}_noexc COMMAND ${test_name}_noexc)
     set_tests_properties(${test_name}_noexc PROPERTIES LABELS "reflection;no-exceptions")
 endforeach()
+# Shared memory publication (xbuffer_shm_publish.hpp): Linux and macOS only
+# (POSIX shared memory, fork). A writer and readers in processes and in
+# threads; the thread case is the one the tsan step checks.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    foreach(variant "" "_noexc")
+        set(shm_test test_shm_publish${variant})
+        add_executable(${shm_test} test_shm_publish.cpp)
+        configure_xbuffer_target(${shm_test})
+        xbuffer_enable_test_assertions(${shm_test})
+        target_link_libraries(${shm_test} PRIVATE Threads::Threads)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_link_libraries(${shm_test} PRIVATE rt)
+        endif()
+        add_test(NAME ${shm_test} COMMAND ${shm_test})
+        if(variant STREQUAL "_noexc")
+            xbuffer_disable_exceptions(${shm_test})
+            set_tests_properties(${shm_test} PROPERTIES LABELS "reflection;no-exceptions")
+        else()
+            set_tests_properties(${shm_test} PROPERTIES LABELS "reflection")
+        endif()
+    endforeach()
+endif()
 # Hardening switches (docs/V2_THREAT_MODEL.md 4.1) are off by default. The tests
 # of what the switches guarantee (zeroed spare capacity and padding, the pin
 # scope quarantine, a reset that zeroes) and of the paths they change are
@@ -640,6 +662,9 @@ if(TARGET test_public_headers_warnings)
         target_compile_options(test_public_headers_warnings PRIVATE -Wall -Wextra)
     endif()
     set_target_properties(test_public_headers_warnings PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(test_public_headers_warnings PRIVATE rt)  # shm_open before glibc 2.34
+    endif()
 endif()
 # GCC 13 at -O3 reported -Wstringop-overflow inside XSyncMessage::give only
 # where this test's pinned() inlines it (the guard above does not reach that

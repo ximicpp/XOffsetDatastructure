@@ -1094,6 +1094,7 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | Shared-delta receive on a worker | `xsync::XSyncStreamState`, `xsync::XSyncScratch`, `XReceiver::apply_sync(msg, state, target, scratch)`, `try_reserve_operations` (also on an `XSyncCursor`), `XSyncStreamState::unbind()` | [SHARED_DELTA.md](SHARED_DELTA.md) section 1 |
 | Viewport publisher additions | `xsync::XSyncSparse` with `erase(id)`, `xsync::XSyncTrackedDirtyTable` (`published_changes`), `xsync::XSyncConn<>`, the slot-aware `release(pub, cold, i, slot)`, a publication's retry and `abandon_publication(pub)`, `XSyncPublisher::interrupted()` | [SHARED_DELTA.md](SHARED_DELTA.md) |
 | Id index: 64-bit ids to pool positions, in the buffer | `XIdIndex` (`xbuffer_id_index.hpp`, part of `xbuffer.hpp`) | below |
+| Shared memory publication: one writer process, readers on the same machine | `XShmPublisher`, `XShmReader` (`xbuffer_shm_publish.hpp`, Linux and Apple systems) | below |
 
 **Viewport publisher.** The server encodes each changed entity once per tick and every connection
 that sees it gets the same bytes; receiving them (`XReceiver::apply_sync`, section 4.3) is stable.
@@ -1309,6 +1310,64 @@ buf.edit([&](Market& m) {
 - **Not included.** Ids other than 64-bit integers, stored keys or values, and access from more
   than one thread (the buffer's rule, section 3.6). Use it from `edit()` or `plain_root()`: a
   field proxy (section 3.5) reaches its fields, not its operations.
+
+**Shared memory publication.** `xbuffer_shm_publish.hpp` (not part of `xbuffer.hpp`) lets one
+writer process publish a buffer's state to reader processes on the same machine, such as the
+strategy, risk and monitoring processes that read the order book a replica keeps. The writer saves
+the state's compact wire into one of K slots of a shared memory region and then points the
+region's `latest` at it. A reader reads the latest complete publication in place, with no copy,
+while it holds a lease on it, or copies it into a buffer of its own. Linux and Apple systems (POSIX
+shared memory): `XBUFFER_SHM_PUBLISH` is 1 there, and 0 elsewhere (Windows, Android), where the
+header declares nothing else.
+
+```cpp
+#include "xbuffer_shm_publish.hpp"
+
+// The writer, one per region: a replica, after the deltas of each period (10 ms or more).
+auto pub = XShmPublisher<Book>::create("book", XShmOptions{.slots = 3, .readers = 64,
+                                                           .slot_capacity = 32u << 20});
+XResult<XShmPublication> p = pub->publish(buf);  // p->published is false when skipped
+pub->reap();                                     // on a timer (100 ms): readers that died
+
+// A reader, in another process.
+auto rd = XShmReader<Book>::open("book");        // refused if Book's type or schema differs
+rd->read([&](const XView<Book>& v) { use(v->pool.size()); });  // in place, under a lease
+rd->copy_into(mine);                             // the latest into an XBuffer<Book> of its own
+```
+
+- **The writer never waits.** A publication takes a slot that is not the latest and whose
+  generation no reader leases. When readers lease every other slot, it is skipped
+  (`published` false, counted by `skipped()`) and the next one tries again. With K slots, K - 1
+  leases on older publications held at once make a skip, so a lease read should read what it
+  needs and return; a reader that keeps a state for long copies it.
+- **What each side costs.** A publication is one compact save of the whole state into the slot
+  (`save_compact_into`), so it suits periods of 10 ms or more: bench/shm/README.md has the numbers
+  for a 17 MB order book. A lease read checks the wire's framing (`XCheck::admit`, no walk of the
+  object graph) and reads the bytes where they are; a copy read copies the whole wire, and copies
+  again when the writer took the slot meanwhile (the slot's generation changed).
+- **Checks.** Opening compares the region's magic, layout version, root type id and schema hash
+  with T's, as the handshake does: a reader, or a writer that takes over, of another type or
+  another schema of the same root is refused. Reads check the framing only, for the processes of
+  one machine that trust the writer; the bytes a slot holds are clamped to its capacity.
+- **Failures.** A writer that dies in the middle of a write leaves that slot's generation odd and
+  `latest` on the previous complete publication, which readers go on reading. A new writer takes
+  the region over with `XShmPublisher<T>::open(name)` once the old writer's process is gone
+  (refused while it runs) and goes on from the publication count in the region; the state it
+  publishes is its own (a replica's, or the latest publication copied with `copy_into`). A reader
+  that dies holding a lease is cleared by `reap()`, which the writer also calls when it finds no
+  slot; the next reader that opens reuses a dead reader's entry. A process is dead when
+  `kill(pid, 0)` says so: a pid that another process takes within the check period counts as
+  alive until that process exits. Only an entry's owner writes its lease, so a dead reader's
+  lease keeps its slot until the entry is freed or taken.
+- **One thread, one process, one PID namespace.** An `XShmReader` is used by one thread at a time,
+  and only in the process that opened it: a child forked with it would write the parent's lease.
+  The writer and its readers run in one PID namespace (one container), since a reader's life is
+  judged by its pid.
+- **Limits.** One writer per region; the slot capacity is fixed at `create` (a larger state is
+  `capacity_exceeded`); a name is at most 30 characters on macOS; the region stays until
+  `XShmPublisher<T>::remove(name)` (`shm_unlink`), and `create` refuses a name that exists.
+  Each slot holds the whole state: a slot that takes only the deltas since its last publication
+  is not done yet.
 
 ## 10. Performance numbers
 
