@@ -5,6 +5,14 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Fixed: `save_delta_into(std::span<char>, ...)` and `try_save_delta_into(std::span<char>, ...)` on a
+  buffer with a recorded failure copied out a delta queued by an earlier call (one that did not fit)
+  instead of refusing. Both now refuse like the string overloads and write nothing; the baseline keeps
+  the queued delta and the first call after `clear_error()` writes it.
+- Tests: Apple Clang builds `test_stable_erase_if` with `-Werror=nontrivial-memcall` and, before
+  C++26, `test_schema_pin` with `-Werror=c++26-extensions`; on Windows the public-header warning test
+  includes `<windows.h>` (with `NOMINMAX`) before the library.
+
 ## 2.0.0: first stable release
 
 First public stable release of XBuffer V2, under the name XBuffer (the library was XOffsetDatastructure

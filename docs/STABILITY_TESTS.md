@@ -63,8 +63,9 @@ Only the changed bytes are sent; the receiver merges them and checks per the lin
 3.3, promoted to a core promise in internal-3.5.0). Whole-state deltas (format 2.0): `test_delta_sync` (rejection
 cases and random streams, including no-exception builds), `test_delta_format` (golden files of the frozen
 delta wire 2.0), `fuzz_delta_sync` (pre-release ASan fuzz, both server and client builds, admit versus full
-differential), `test_receiver` (`apply_delta`'s default tier per link). Full conditions in
-[USER_GUIDE.md](USER_GUIDE.md) section 8.
+differential), `test_receiver` (`apply_delta`'s default tier per link), `test_delta_small` (the short
+paths against the general path; a delta queued by the span overload survives a recorded failure and is
+written after `clear_error()`). Full conditions in [USER_GUIDE.md](USER_GUIDE.md) section 8.
 
 Viewport deltas use shared deltas (XS 2.0 since 4.0, `XReceiver::apply_sync`, since 3.5):
 `test_shared_delta` (record encoding: changed bodies, whole bodies, tampered bodies, boolean and mask out of

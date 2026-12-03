@@ -10,4 +10,10 @@ foreach(program IN LISTS XBUFFER_FOUR_PATH_TEST_PROGRAMS)
     add_xbuffer_test(${program} "reflection;four-paths")
 endforeach()
 
+# Apple Clang: the raw copy in stable erase must stay free of the
+# non-trivial memcall warning with the warning promoted to an error.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND TARGET test_stable_erase_if)
+    target_compile_options(test_stable_erase_if PRIVATE -Werror=nontrivial-memcall)
+endif()
+
 add_xbuffer_test(test_core_lifetime reflection)

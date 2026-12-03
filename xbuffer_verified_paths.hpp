@@ -1126,15 +1126,7 @@ namespace detail {
             std::array<std::unique_ptr<char, Delete>, 5> wires;
             const char* current = nullptr;
         };
-        // Every compiler on the MSVC ABI (cl, and clang-cl or clang with
-        // --target=*-windows-msvc) ignores the standard spelling and warns
-        // about it; they take only the msvc:: one, so both lay this out alike.
-#if defined(_MSC_VER)
-        [[msvc::no_unique_address]]
-#else
-        [[no_unique_address]]
-#endif
-        std::conditional_t<Framing == FlatRecordFraming::sized_slots, Slots, NoSlots> slots_;
+        XBUFFER_DETAIL_NO_UNIQUE_ADDRESS std::conditional_t<Framing == FlatRecordFraming::sized_slots, Slots, NoSlots> slots_;
 
         static constexpr std::size_t payload_extent(std::size_t count) noexcept {
             return (count * sizeof(Element) + 7u) & ~std::size_t(7u);
