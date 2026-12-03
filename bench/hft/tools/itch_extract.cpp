@@ -11,10 +11,14 @@
 //      opens, rebuilt from the replayed adds, executions, cancels, deletes and
 //      replaces before it (timestamp = window start, original reference, side,
 //      remaining shares, price and stock), so the window replays onto the same
-//      book the exchange had;
+//      book the exchange had. They are written in the order they arrived (a
+//      replace arrives anew: it loses time priority), so each price level's
+//      queue keeps the exchange's time priority and the output does not depend
+//      on the standard library;
 //   3. every message whose timestamp lies in [from, to).
 // It stops reading at the first message at or after `to`. A summary of the
 // message types in the window goes to stderr.
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -40,7 +44,8 @@ uint64_t parse_hms(const char* s) {
     return ((uint64_t(h) * 60 + m) * 60 + sec) * 1000000000ull;
 }
 
-struct Resting { uint16_t locate; uint8_t side; uint32_t shares; uint32_t price; std::array<char, 8> stock; };
+// arrival: the order's position in the replay (adds and replaces in feed order).
+struct Resting { uint64_t arrival; uint16_t locate; uint8_t side; uint32_t shares; uint32_t price; std::array<char, 8> stock; };
 
 } // namespace
 
@@ -60,7 +65,7 @@ int main(int argc, char** argv) {
     std::unordered_map<uint64_t, Resting> book;     // order reference -> resting order
     book.reserve(1 << 22);
     std::array<uint64_t, 256> in_window{};
-    uint64_t total = 0, written = 0, window_bytes = 0;
+    uint64_t total = 0, written = 0, window_bytes = 0, arrivals = 0;
     bool seeded = false;
     uint8_t len_buf[2];
     uint8_t msg[65536];
@@ -73,9 +78,15 @@ int main(int argc, char** argv) {
     auto seed = [&] {
         std::fwrite(dir.data(), 1, dir.size(), out);
         uint64_t n_dir = dir.size();
+        // Arrival order, not the hash table's: the same file from every build.
+        std::vector<std::pair<uint64_t, const Resting*>> live;
+        live.reserve(book.size());
+        for (const auto& [ref, r] : book)
+            if (r.shares != 0) live.emplace_back(ref, &r);
+        std::sort(live.begin(), live.end(), [](const auto& x, const auto& y) { return x.second->arrival < y.second->arrival; });
         uint8_t a[36];
-        for (const auto& [ref, r] : book) {
-            if (r.shares == 0) continue;
+        for (const auto& [ref, rp] : live) {
+            const Resting& r = *rp;
             a[0] = 'A'; put_be(a + 1, r.locate, 2); put_be(a + 3, 0, 2); put_be(a + 5, from, 6);
             put_be(a + 11, ref, 8); a[19] = r.side; put_be(a + 20, r.shares, 4);
             std::memcpy(a + 24, r.stock.data(), 8); put_be(a + 32, r.price, 4);
@@ -104,7 +115,7 @@ int main(int argc, char** argv) {
         switch (type) {
         case 'R': dir.insert(dir.end(), len_buf, len_buf + 2); dir.insert(dir.end(), msg, msg + n); break;
         case 'A': case 'F': {
-            Resting r{uint16_t(be(msg + 1, 2)), msg[19], uint32_t(be(msg + 20, 4)), uint32_t(be(msg + 32, 4)), {}};
+            Resting r{arrivals++, uint16_t(be(msg + 1, 2)), msg[19], uint32_t(be(msg + 20, 4)), uint32_t(be(msg + 32, 4)), {}};
             std::memcpy(r.stock.data(), msg + 24, 8);
             book[be(msg + 11, 8)] = r;
             break;
@@ -121,6 +132,7 @@ int main(int argc, char** argv) {
             if (it != book.end()) {
                 Resting r = it->second;
                 book.erase(it);
+                r.arrival = arrivals++;
                 r.shares = uint32_t(be(msg + 27, 4));
                 r.price = uint32_t(be(msg + 31, 4));
                 book[be(msg + 19, 8)] = r;

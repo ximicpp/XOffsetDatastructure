@@ -35,13 +35,17 @@ every format pays alike): 383,789 resting orders, then 15,947,338 updates
 datagram): 1.25 updates on average, at most 45. The first run caches the
 normalized window in a `.feed` file.
 
-The window file of the results below has SHA-256
-`4d818b29bac4213c2b02dc72d32a33f1483d2ddb6f2c9932d77abf0373033df3`
-(472,848,801 bytes, cut by a libstdc++ build). The cutter writes the resting
-orders in the iteration order of a `std::unordered_map`, so a libc++ build
-cuts the same orders in another order and the digests differ; the Apple run
-took the first 14,941,256 bytes (header and resting orders) from the cloud's
-file and its own cut for the rest, which then hashes the same.
+The cutter writes the resting orders in arrival order, so every build cuts
+the same file: SHA-256
+`874ed8ae1a9d9392a45f6b09a92b4978b648fc6477db5dbdd6549276decd744f`
+(472,848,801 bytes) with libstdc++ and libc++ alike. Before 2026-12-03 it
+wrote them in the iteration order of a `std::unordered_map`, which depends on
+the standard library (the libstdc++ file of the 2026-12-03 results has
+SHA-256 `4d818b29bac4213c2b02dc72d32a33f1483d2ddb6f2c9932d77abf0373033df3`;
+the Apple run took its first 14,941,256 bytes, the header and the resting
+orders). The feed handler sorts the resting orders by reference, which
+within a stock is their arrival order, so both files normalize to the same
+feed, byte for byte: the digests and every result below stand.
 
 ## The chain
 

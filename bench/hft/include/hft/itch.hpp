@@ -72,9 +72,11 @@ inline Feed load_feed(const std::string& path, double seconds = 0) {
     };
 
     // The extractor writes the seed (one add per resting order, all stamped
-    // with the window start) right after the directory. Its order within a
-    // price level is lost there; order references grow with time, so sorting
-    // the seed by reference restores time priority.
+    // with the window start) right after the directory, in arrival order
+    // (cutters before 2026-12-03 wrote it in hash-table order). Within a
+    // stock, order references grow with arrival, so sorting the seed by
+    // reference gives every price level its time priority from either file
+    // (checked on the 2019-01-30 window: the two feeds are byte-identical).
     std::vector<std::pair<std::uint64_t, std::size_t>> seed_msgs;  // (reference, position)
     std::size_t pos = 0;
     std::uint64_t first_ts = 0;
