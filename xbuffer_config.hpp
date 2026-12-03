@@ -84,6 +84,15 @@
 #define XBUFFER_DETAIL_COLD
 #define XBUFFER_DETAIL_LAMBDA_INLINE
 #endif
+// An empty member that takes no storage. Every compiler on the MSVC ABI (cl,
+// and clang-cl or clang with --target=*-windows-msvc) ignores the standard
+// spelling and warns about it; they take only the msvc:: one, so both lay the
+// member out alike. Keyed on _MSC_VER alone for that reason.
+#if defined(_MSC_VER)
+#define XBUFFER_DETAIL_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
+#else
+#define XBUFFER_DETAIL_NO_UNIQUE_ADDRESS [[no_unique_address]]
+#endif
 // A value the optimizer must take as it is, in one register: a pointer that
 // several loads use stays one address instead of being selected again for
 // each (LLVM folds an offset into a select of a string's two buffers).

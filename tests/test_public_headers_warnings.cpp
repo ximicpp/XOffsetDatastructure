@@ -10,6 +10,13 @@
 // (-Wclass-memaccess, -Wc++26-extensions, -Wnontrivial-memcall,
 // -Wstringop-overflow, ...) fails the build instead of reaching users.
 // test_storage_headers_warnings.cpp does the same for the C++17 OS layer.
+#if defined(_WIN32)
+// Match a host that includes the full Windows SDK before the library.
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 #include <cstdint>
 #include <cstdio>
 #include <string>

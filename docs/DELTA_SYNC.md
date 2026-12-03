@@ -150,7 +150,10 @@ not fit the caller's memory take the general path. `save_delta_into(std::span<ch
 baseline, options)` writes into the caller's memory instead of a string and
 returns the delta's size (0: nothing changed); a delta larger than `out` is
 not written, its size is returned, and the baseline keeps it for its next
-`save_delta_into`, which writes it before anything else.
+`save_delta_into`, which writes it before anything else. A buffer with a
+recorded failure refuses that call as it refuses every other emission and
+writes nothing; the queued delta stays with the baseline and is written by the
+first call after `clear_error()`.
 
 ### One changed field
 
