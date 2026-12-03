@@ -113,8 +113,13 @@ services, and the in-house stacks they inspired):
   (or is draining) answers `l_login_fail(redirect, node)` with the node that does (at most 3 redirects).
   `l_moved` (from both ends of a migration, once the target holds the player) moves the session's route
   from the old node to the new one, and a login in flight to the old node goes to the new one instead;
-  `l_unknown` (the node does not hold the player) logs the session in again. The gateway does not
-  connect to Redis.
+  `l_unknown` (the node does not hold the player) logs the session in again. A session that moves back
+  while a notice of its first move is still in flight (the move back came within the lag of one node
+  link) can be routed to the former owner again until that link's next notice, and takes one resync.
+  Downlinks from a node that is no longer the session's (deltas the former owner sent before the move,
+  still in flight on its link) are dropped (`gs_gateway_former_owner_downlinks_total`): the new owner's
+  key deltas replace them, and their `last_seq` ends the commands acknowledged on the dropped deltas
+  (sequence rule 3). Results still go through. The gateway does not connect to Redis.
 - Answers a command itself when it cannot forward it: `rate_limited` over the session's rate (resync
   requests count against it too), `retry_later` without verified links to the node or while the
   session logs in again, `busy` while the link to the player's shard has 4 MiB unsent.
@@ -191,7 +196,9 @@ loader threads)
   a forged ticket, an expired ticket, another player's ticket, malformed and refused commands, a replayed
   seq, a resync request, and a burst over the rate limit in which every command must be answered.
 - At the end every bot logs out, and the bot reads a sample of saves from Redis and compares them with
-  the replicas. The report also counts the connections the servers closed while the bots played, the
+  the replicas (`--verify N`, 200 players by default). Every sampled save must be read and match: a
+  Redis the check cannot reach fails the run. `--verify 0` skips the check and does not contact Redis
+  (`tools/test_bot_save_check.sh`). The report also counts the connections the servers closed while the bots played, the
   saves with `vip_level` set, and the farm upgrade price per level each segment saw (gold before and
   after an upgrade that was alone in flight).
 
@@ -201,7 +208,8 @@ loader threads)
   the handshake, the login with a ticket and the resume with the token, the replicas of the player and
   the city (key deltas at login, small deltas after; a delta that does not apply asks for key deltas),
   and the commands in flight under the sequence rules below, each with one outcome (applied, accepted,
-  duplicate, ran before the resume, rolled back, refused, timed out). Its owner feeds it the bytes the
+  duplicate, ran with its answer unseen (settled by `last_seq` at a resume or a key delta), rolled back,
+  refused, timed out). Its owner feeds it the bytes the
   gateway sent and writes out the bytes it queued. It uses only the library's entries that report
   failures as values (`try_create`, `try_save_verified_into`, `XReceiver::apply_delta`, the handshake
   functions) and `edit()`, so it builds with `-fno-exceptions` and with MSVC `/EHs-c-`, the way game
@@ -340,13 +348,17 @@ loaded and moves it with a migration:
 2. Only commands from the gateway the player is bound to run; others get `retry_later`.
 3. `g_login_ok` and every key delta carry `last_seq`. After a reconnect the client drops in-flight
    commands with `seq <= last_seq` (they ran) and sends the others again with the same seq (they never
-   arrived). The `rolled_back` flag says the node had to load the player again (from storage); it then
-   starts `last_seq` at the highest seq the gateway had forwarded, so in-flight commands up to it did
-   not apply and never will, and the client reports them so. Seqs never go down. A `g_login_ok` on a
-   live connection means the same: the gateway logged the session in again after its node link
-   failed, and commands in flight on the old link are settled by its `last_seq`. With several commands
-   in flight, "handled" also covers one that was turned away and whose answer was lost with the
-   connection; the key deltas show the state either way.
+   arrived). On a live session a key delta does the same for the commands that wait for an answer:
+   those with `seq <= last_seq` ran, and their answers were on deltas the client did not apply (a
+   former owner's that the gateway dropped after a migration, or ones skipped while resyncing); the
+   others keep waiting, and one that was turned away is still sent again. The `rolled_back` flag says
+   the node had to load the player again (from storage); it then starts `last_seq` at the highest seq
+   the gateway had forwarded, so in-flight commands up to it did not apply and never will, and the
+   client reports them so. Seqs never go down. A `g_login_ok` on a live connection means the same: the
+   gateway logged the session in again after its node link failed, and commands in flight on the old
+   link are settled by its `last_seq`. With several commands in flight, "handled" also covers one that
+   was turned away and whose answer was lost with the connection, or still in flight on a former
+   owner's link; the key deltas show the state either way.
 4. `busy`, `retry_later` and `rate_limited` leave `last_seq` alone; the client sends the command again
    with a new seq. After a `rolled_back` key delta it drops such a command instead: it was chosen from
    a state that is gone. The bots count a `refused` for a command that was in flight across a rollback
@@ -532,6 +544,9 @@ the previous release (`V1_SHARE`, `gs_bot --v1-share`). `GS_NODE_ARGS` adds opti
 | `login-storm` | 40,000 bots log in at once | all in within 30 s; no heartbeat closes; no shard stall over 50 ms up to 3 s after the last login (read before the bots close their 40,000 sockets) |
 | `migrate-under-load` | 200 bots x 10 cmd/s (2,000 cmd/s) while 20 players a second migrate for 10 s (200 migrations through the gateway) | all 200 handed over; `l_unknown` sent at most once per migration |
 | `migrate-kill` | 200 migrations from node 0 to node 1 in progress (node 1 stopped with `SIGSTOP`, `POST /migrate?count=200` on node 0), then (a) `kill -9` of the target, or (b) `kill -9` of the source and `SIGCONT` of the target; the dead node starts again | (a) node 0 asked Redis about all 200 and kept them; (b) node 1 took all 200 over; after each, every bot's owner record in Redis names one live node, and each node holds as many players as the records name it |
+| `migrate-bounce` | 200 bots x 10 cmd/s while 100 players migrate, each sent back to its source as soon as the gateway routes the session to the target (`gs_bot --bounce`): the `l_moved` notices of both moves cross on the two nodes' links | every move and move back completes; every moved session has downlinks again within 2 s; reports the former owners' downlinks the gateway dropped, apply failures, resyncs and the longest downlink gap |
+| `migrate-redis-refuses` | under load Redis refuses writes (`CONFIG SET maxmemory 1`) for 5 s while node 0 migrates 50 players to node 1 and node 1 50 to node 0 | no migration loses a player: each ends handed over or served by its source again; the backlog drains within 10 s of Redis accepting writes; 50 more migrations then complete; every owner record names the node that holds the player |
+| `migrate-lagging-link` | the gateway reaches node 0 through `tools/delay_link.py`, which delivers node 0's bytes 50 ms late; 200 bots x 10 cmd/s, 100 migrations | the gateway drops former owners' downlinks (more than 0: node 0's last deltas arrive after node 1's `l_moved`); no delta fails to apply and no session resyncs; the commands acknowledged on the dropped deltas end by the new owner's key deltas (no timeout); every moved session has downlinks again within 2 s |
 | `drain` | `POST /drain` on node 1 under load (400 bots x 10 cmd/s), then `SIGTERM`, a new start, `POST /rebalance` on node 0 | node 1 holds no players within 10 s and exits with 0; it holds its 200 players again after the rebalance; no bot connection is closed |
 | `rolling-upgrade` | both nodes start as `gs_logic_v1`; under load each one is drained, stopped, started as `gs_logic` and given its players back | each step completes; no bot connection is closed; `vip_level` (a release-2 rule) is set in the saves and the current-release bots' replicas show it; every save of a previous-release bot checked equals its replica |
 | `windows-client` | none: `gs_client` next to 200 bots, with `GS_CLIENT_EXE` the MSVC `/EHs-c-` build under wine (`tools/windows_client.sh`), otherwise the native `gs_client_noexc` | the login, 100 commands, each answered, the connection dropped with a command in flight and the session resumed; after the logout its replicas equal the player's saves in Redis field by field |

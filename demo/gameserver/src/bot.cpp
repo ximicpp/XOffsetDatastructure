@@ -23,7 +23,10 @@
 // from Redis and compares the player and city saves with the replicas, field
 // by field.
 //
-// Fault scenarios add: --switch (bots log in through a second gateway while
+// Fault scenarios add: --bounce N (N of the migrations are sent back to the
+// source as soon as the gateway routes the session to the target, so the
+// notices of both moves cross; the downlink gaps of moved sessions are
+// reported), --switch (bots log in through a second gateway while
 // their first connection stays open: the servers must close it), --slow
 // (clients that ask for key deltas and never read: the gateway must close
 // them), --schedule (load segments, latency per segment) and
@@ -40,7 +43,8 @@
 // times out or ends without an answer, the servers refuse a command the
 // replica says is valid, fewer than --min-completion of the target commands
 // complete (bots x rate x seconds, less an --outage-ms window), a migration
-// does not complete, or a save differs from its replica.
+// does not complete or (--bounce) its move back is not taken, or a save
+// differs from its replica.
 #include "gs/admin.hpp"
 #include "gs/auth.hpp"
 #include "gs/client_core.hpp"
@@ -86,6 +90,7 @@ struct Options {
     std::uint32_t nodes = 2;
     std::uint32_t reconnects = 0;  // session resumes spread over the run
     std::uint32_t migrations = 0;  // players moved to another node during the run
+    std::uint32_t bounce = 0;      // of those, moved back to the source as soon as the gateway routes them to the target
     std::uint32_t verify = 200;    // players (player and city saves) read back from Redis at the end
     std::string report;            // JSON report path
     bool hostile = true;           // run the hostile-client checks first
@@ -480,6 +485,11 @@ struct Bot {
     std::uint64_t next_us = 0;
     std::uint64_t reconnect_start_us = 0;  // nonzero while resuming
     std::uint64_t migrate_start_us = 0;    // nonzero while waiting for the new owner's key delta
+    int bounce_to = -1;                    // --bounce: the source, while its migration back is not yet taken
+    std::uint64_t bounce_until_us = 0;     // give up asking then
+    std::uint64_t watch_until_us = 0;      // after a move: the gaps between downlinks are measured until then
+    std::uint64_t last_down_us = 0;        // the last downlink (or the move) while watched
+    bool gap_counted = false;              // this watch already had a gap over 2 s
     std::uint64_t next_connect_us = 0;     // after a refused connect or login: wait before the next try
     std::uint64_t old_conn = 0;            // --switch: the first connection, left open for the servers to close
     int gw = 0;                            // 0: --gateway, 1: --gateway2
@@ -505,6 +515,8 @@ private:
     void command_done(Bot& b, const CommandDone& d);
     const std::string& choose_command(Bot& b, int& kind);  // empty: not written
     bool request_migration(Bot& b);
+    void bounce_back(std::uint64_t now);
+    void watch_move(Bot& b, std::uint64_t now);
     void switch_gateways(std::uint64_t now);
     double rate_now(std::uint64_t now);  // the rate of the segment `now` is in (sets stats_.segment)
     void tick();
@@ -531,6 +543,9 @@ private:
     std::uint64_t start_us_ = 0, measure_start_us_ = 0, measure_end_us_ = 0, phase_until_us_ = 0;
     std::uint64_t next_event_us_ = 0, event_every_us_ = 0;
     std::uint32_t reconnects_done_ = 0, migrations_done_ = 0, migration_requests_failed_ = 0;
+    std::uint32_t bounces_planned_ = 0, bounces_done_ = 0, bounces_refused_ = 0;
+    std::vector<Bot*> bouncing_;
+    std::uint64_t move_gap_max_us_ = 0, move_gaps_over_2s_ = 0;  // downlink gaps of moved sessions
     std::size_t rr_ = 0;
     std::size_t last_segment_ = 0;
 
@@ -565,6 +580,16 @@ void Runner::on_frame(Conn& c, std::uint8_t type, std::string_view body) {
     }
     const std::uint64_t now = now_us();
     const std::uint64_t city_keys = b.s->city_keys();
+    if (type == g_downlink && b.watch_until_us) {
+        const std::uint64_t gap = now - b.last_down_us;
+        move_gap_max_us_ = std::max(move_gap_max_us_, gap);
+        if (gap > 2'000'000 && !b.gap_counted) {
+            ++move_gaps_over_2s_;
+            b.gap_counted = true;
+        }
+        b.last_down_us = now;
+        if (now >= b.watch_until_us) b.watch_until_us = 0;
+    }
     if (!b.s->on_frame(type, body, now)) {
         b.closing = true;
         loop_.close(c);
@@ -654,6 +679,42 @@ bool Runner::request_migration(Bot& b) {
     }
     b.s->set_node(to);
     return true;
+}
+
+// After a move the session's downlinks are watched for 5 s: the longest gap
+// (no delta reaches it while the gateway still routes the old node, or
+// drops the new one's) is reported.
+void Runner::watch_move(Bot& b, std::uint64_t now) {
+    b.watch_until_us = now + 5'000'000;
+    b.last_down_us = now;
+    b.gap_counted = false;
+}
+
+// --bounce: ask for the migration back to the source until the gateway takes
+// it, i.e. as soon as one end's l_moved routed the session to the target
+// (409 before that). The two links' notices of both moves then cross.
+void Runner::bounce_back(std::uint64_t now) {
+    for (std::size_t i = 0; i < bouncing_.size();) {
+        Bot& b = *bouncing_[i];
+        const int status = admin_call(admin_host_, admin_port_, "POST",
+                                      "/migrate?player=" + std::to_string(b.s->player()) + "&to=" +
+                                          std::to_string(b.bounce_to));
+        if (status == 202) {
+            b.s->set_node(std::uint32_t(b.bounce_to));
+            ++bounces_done_;
+            watch_move(b, now);
+        } else if (status != 409 || now >= b.bounce_until_us) {
+            ++bounces_refused_;
+            std::fprintf(stderr, "bot: migration of %llu back to node %d: status %d\n", ull(b.s->player()), b.bounce_to,
+                         status);
+        } else {
+            ++i;
+            continue;
+        }
+        b.bounce_to = -1;
+        bouncing_[i] = bouncing_.back();
+        bouncing_.pop_back();
+    }
 }
 
 // --switch: these bots log in through the other gateway, a new session,
@@ -768,6 +829,7 @@ void Runner::tick() {
             }
             break;
         case measuring:
+            if (!bouncing_.empty()) bounce_back(now);
             if (event_every_us_ && now >= next_event_us_) {
                 next_event_us_ += event_every_us_;
                 Bot& b = *bots_[rr_++ % bots_.size()];
@@ -777,7 +839,17 @@ void Runner::tick() {
                                          (reconnects_done_ >= opt_.reconnects || (migrations_done_ <= reconnects_done_));
                     if (migrate && opt_.nodes > 1) {
                         ++migrations_done_;
-                        if (request_migration(b)) b.migrate_start_us = now;
+                        const std::uint32_t from = b.s->node();
+                        if (request_migration(b)) {
+                            b.migrate_start_us = now;
+                            watch_move(b, now);
+                            if (bounces_planned_ < opt_.bounce && b.bounce_to < 0) {
+                                ++bounces_planned_;
+                                b.bounce_to = int(from);
+                                b.bounce_until_us = now + 2'000'000;
+                                bouncing_.push_back(&b);
+                            }
+                        }
                     } else if (reconnects_done_ < opt_.reconnects) {
                         b.reconnect_start_us = now;
                         b.closing = true;
@@ -822,6 +894,7 @@ void Runner::tick() {
 }
 
 void Runner::verify() {
+    if (opt_.verify == 0) return;  // --verify 0: no check, Redis is not contacted
     Redis redis;
     std::string host;
     std::uint16_t port = 0;
@@ -950,6 +1023,8 @@ void Runner::write_report() {
     std::printf("  in flight at a reconnect: %llu had run, %llu sent again with their seq; %llu dropped by a rollback, "
                 "%llu refused after one\n",
                 ull(s.handled_on_resume), ull(s.resent_same_seq), ull(s.rolled_back), ull(s.stale_refused));
+    std::printf("  in flight at a key delta on a live session: %llu had run (their acks were on deltas not applied)\n",
+                ull(s.handled_on_key));
     std::printf("  logged in again by the gateway (on a live connection): %llu; logins that rolled the state back: "
                 "%llu (%llu bots)\n",
                 ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots));
@@ -980,6 +1055,12 @@ void Runner::write_report() {
                 "deltas (us) p50 %llu max %llu\n",
                 migrations_done_, migration_requests_failed_, ull(migrate_.count()), ull(migrate_.percentile(0.5)),
                 ull(migrate_.max()));
+    if (opt_.bounce)
+        std::printf("migrations back to the source (--bounce): %u planned, %u taken, %u refused\n", bounces_planned_,
+                    bounces_done_, bounces_refused_);
+    if (migrations_done_)
+        std::printf("moved sessions: longest gap between downlinks %llu us, %llu gaps over 2 s\n",
+                    ull(move_gap_max_us_), ull(move_gaps_over_2s_));
     std::printf("errors %llu, delta apply failures %llu (digest mismatches %llu, resyncs %llu), login failures %llu\n",
                 ull(s.errors), ull(s.apply_failures), ull(s.digest_mismatches), ull(s.resyncs),
                 ull(s.login_failures[std::size_t(LoginFail::unavailable)] + s.login_failures[std::size_t(LoginFail::full)] +
@@ -1004,11 +1085,12 @@ void Runner::write_report() {
                  "\"latency_us\":{\"p50\":%llu,\"p90\":%llu,\"p99\":%llu,\"p999\":%llu,\"max\":%llu,\"mean\":%.1f},"
                  "\"results\":{\"accepted\":%llu,\"duplicate\":%llu,\"retry_later\":%llu,\"busy\":%llu,"
                  "\"rate_limited\":%llu,\"refused\":%llu,\"malformed\":%llu},\"resends\":%llu,"
-                 "\"handled_on_resume\":%llu,\"resent_same_seq\":%llu,\"rolled_back\":%llu,\"stale_refused\":%llu,"
+                 "\"handled_on_resume\":%llu,\"handled_on_key\":%llu,\"resent_same_seq\":%llu,\"rolled_back\":%llu,\"stale_refused\":%llu,"
                  "\"small_deltas\":%llu,\"small_delta_avg_bytes\":%.1f,\"key_deltas\":%llu,\"key_delta_avg_bytes\":%.1f,"
                  "\"up_bytes_per_command\":%.1f,\"down_bytes_per_command\":%.1f,"
                  "\"resumes\":%u,\"resume_p50_us\":%llu,\"migrations\":%u,\"migrations_completed\":%llu,"
-                 "\"migrate_p50_us\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"digest_mismatches\":%llu,\"verified\":%llu,\"verify_checked\":%llu,"
+                 "\"migrate_p50_us\":%llu,\"bounces\":%u,\"bounces_done\":%u,\"bounces_refused\":%u,"
+                 "\"move_gap_max_us\":%llu,\"move_gaps_over_2s\":%llu,\"resyncs\":%llu,\"errors\":%llu,\"apply_failures\":%llu,\"digest_mismatches\":%llu,\"verified\":%llu,\"verify_checked\":%llu,"
                  "\"verify_missing\":%llu,\"logged_in\":%llu,\"login_all_s\":%.2f,\"target\":%.0f,"
                  "\"relogins_seen\":%llu,\"rollback_logins\":%llu,\"rolled_back_bots\":%llu,\"switched\":%u,"
                  "\"kicked\":%llu,\"slow_started\":%u,\"slow_closed\":%u,\"drops\":%llu,\"vip_set\":%llu,"
@@ -1017,10 +1099,11 @@ void Runner::write_report() {
                  ull(s.latency.percentile(0.5)), ull(s.latency.percentile(0.9)), ull(s.latency.percentile(0.99)),
                  ull(s.latency.percentile(0.999)), ull(s.latency.max()), s.latency.mean(), res(Result::accepted),
                  res(Result::duplicate), res(Result::retry_later), res(Result::busy), res(Result::rate_limited),
-                 res(Result::refused), res(Result::malformed), ull(s.resends), ull(s.handled_on_resume),
+                 res(Result::refused), res(Result::malformed), ull(s.resends), ull(s.handled_on_resume), ull(s.handled_on_key),
                  ull(s.resent_same_seq), ull(s.rolled_back), ull(s.stale_refused), ull(s.small_deltas), small_avg, ull(s.key_deltas), key_avg,
                  up_per, down_per, reconnects_done_, ull(reconnect_.percentile(0.5)), migrations_done_,
-                 ull(migrate_.count()), ull(migrate_.percentile(0.5)), ull(s.errors), ull(s.apply_failures),
+                 ull(migrate_.count()), ull(migrate_.percentile(0.5)), bounces_planned_, bounces_done_, bounces_refused_,
+                 ull(move_gap_max_us_), ull(move_gaps_over_2s_), ull(s.resyncs), ull(s.errors), ull(s.apply_failures),
                  ull(s.digest_mismatches), ull(verified_), ull(verify_checked_), ull(verify_missing_), ull(logged_in_), login_all_s_, target_,
                  ull(s.relogins_seen), ull(s.rollback_logins), ull(rolled_back_bots), switched_, ull(s.kicked),
                  slow_.started.load(), slow_.closed.load(), ull(s.drops), ull(vip_set_), ull(vip_seen_), ull(v1_bots_),
@@ -1150,6 +1233,7 @@ int Runner::run() {
     if (s.completed == 0 || double(s.completed) < opt_.min_completion * target_) why.push_back("completion below the minimum");
     if (verified_ != verify_checked_) why.push_back("saves differ from the replicas");
     if (migrate_.count() != migrations_done_) why.push_back("migrations not completed");
+    if (bounces_refused_) why.push_back("migrations back not taken");
     if (s.kicked != switched_) why.push_back("first connections still open after a switch");
     std::string text;
     for (const std::string& w : why) text += (text.empty() ? "" : ", ") + w;
@@ -1160,7 +1244,7 @@ int Runner::run() {
 const char* const kUsage =
     "usage: gs_bot --auth-secret-file FILE [--gateway h:p] [--gateway-admin h:p] [--redis h:p] [--bots N]\n"
     "              [--first-player ID] [--seconds S] [--rate CMDS] [--window N] [--nodes N] [--reconnects N]\n"
-    "              [--migrations N] [--verify N] [--report FILE] [--hostile 0|1] [--min-completion F]\n"
+    "              [--migrations N [--bounce N]] [--verify N] [--report FILE] [--hostile 0|1] [--min-completion F]\n"
     "              [--settle-ms MS] [--login-timeout-s S] [--outage-ms FROM,TO] [--seed N]\n"
     "              [--switch N --gateway2 h:p [--switch-at-ms MS]] [--slow N [--slow-rate R] [--slow-at-ms MS]]\n"
     "              [--schedule RATE:SECONDS,...] [--expect-login-fail REASON] [--v1-share F]\n"
@@ -1185,6 +1269,7 @@ int main(int argc, char** argv) {
         else if (k == "--nodes") o.nodes = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--reconnects") o.reconnects = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--migrations") o.migrations = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "--bounce") o.bounce = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--verify") o.verify = std::uint32_t(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "--report") o.report = v;
         else if (k == "--hostile") o.hostile = v != "0";
