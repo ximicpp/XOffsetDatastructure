@@ -17,9 +17,9 @@
 // line carries the latency percentiles; the total is then not comparable with
 // a run without --lat (the counter reads cost about as much as an update).
 //
-// Trading plan L6 (the xo_pool forms only): --pretouch 1 touches every page
-// of the buffer after the state is sized and before the seed, as a process
-// would before the open (pretouch.hpp). The line then carries the window's
+// Trading plan L6 (the xo_pool forms only): --pretouch 1 prefaults the
+// buffer (XBuffer<T>::prefault(), timed by pretouch.hpp) after the state is
+// sized and before the seed, as a process would before the open. The line then carries the window's
 // page faults and preemptions, the buffer's size and the peak resident size,
 // and with --lat the slowest updates (StallTrace). --faults 1 (implies --lat)
 // also reads the fault count around every update, outside the timed reads,

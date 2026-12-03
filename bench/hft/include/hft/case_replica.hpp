@@ -24,8 +24,8 @@
 //   --standby 1    (trading plan L6) the takeover copies the replica into a
 //                  standby buffer created at the open, with the primary's size
 //                  and limit (clone_into), instead of a new one (clone())
-//   --pretouch 1   (L6) the primary's pages are touched once it is sized,
-//                  before the seed, and so are the standby's (pretouch.hpp)
+//   --pretouch 1   (L6) the primary is prefaulted once it is sized, before
+//                  the seed, and so is the standby (prefault(), pretouch.hpp)
 //
 // The L6 fields: the minor page faults of the takeover's copy and of the
 // primary's own updates (read around each period's edit, outside the timed

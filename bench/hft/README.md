@@ -94,7 +94,7 @@ feed, byte for byte: the digests and every result below stand.
 | `include/hft/case_*.hpp` | the cases |
 | `schema/hft.fbs`, `schema/hft-sbe.xml` | FlatBuffers and SBE schemas (code generated at build time) |
 | `include/hft/measure.hpp` | measured regions (clock or callgrind) and the per-operation latency histogram |
-| `include/hft/pretouch.hpp` | pre-touching a buffer's pages before the open (L6) and the process's usage counters |
+| `include/hft/pretouch.hpp` | timing `XBuffer<T>::prefault()` before the open (L6) and the process's usage counters |
 | `run.sh` | build everything and run every case (`--time`, `--lat`, `--ir`, `--replica`, `--ckpt`, `--ring`, `--l6`) |
 | `tools/itch_extract.cpp`, `tools/summarize.py` | the window cutter; the tables and the digest check |
 
@@ -125,7 +125,8 @@ as `*_cold`). The trading plan's cases are opt-in:
   the publisher's counter before encoding to the reader's after its last
   field.
 - `--l6` (L6, `pretouch.hpp`): every page of the state's buffer made
-  resident before the open, against not doing it. The state case for `s19`
+  resident before the open (`XBuffer<T>::prefault()` since the library has
+  it; the first runs below did it in the bench), against not doing it. The state case for `s19`
   and `kv20` with and without (`--pretouch 1`), every update timed, REPS
   runs, then one traced run each (`--faults 1`: the page faults and the
   state's capacities read around every update, which says what each slow
