@@ -28,7 +28,8 @@
 //     for byte, and serves everyone else. It publishes the state into shared
 //     memory every 10 ms (XShmPublisher), writes the snapshots of late
 //     joiners (save_compact_into), and becomes the primary when the primary
-//     fails: a clone of its buffer, the index included, with no rebuild.
+//     fails: its state copied into a standby buffer it made and prefaulted
+//     at the open (clone_into), the index included, with no rebuild.
 //   - Strategy: reads the latest publication in place, under a lease
 //     (XShmReader): top of book, and an order found by its number through
 //     the index in the publication.
@@ -372,10 +373,16 @@ public:
             s.orders.reserve(kIndexIds, key_of(s));
         });
         if (!ok) std::printf("primary: the open failed: %s\n", to_string(buf.error()));
+        // Then every page of the buffer is made resident, so the session
+        // takes no page fault on it (a fresh page faults on its first write:
+        // microseconds on a VM). On Linux a long-running service also builds
+        // with XBUFFER_RETIRE_DISCARD_BYTES=0, so that a retired block keeps
+        // its pages (USER_GUIDE section 9, storage tuning).
+        buf.prefault();
         return Primary(std::move(buf));
     }
 
-    // A primary that takes over a state (a replica's clone).
+    // A primary that takes over a state (a replica's, copied into its standby).
     explicit Primary(XBuffer<ShardState> state) : buf_(std::move(state)) {}
 
     // One packet, in one pin scope: plain references, and the buffer does
@@ -584,14 +591,28 @@ public:
     // only (the pools' reserved room is not sent).
     void snapshot_into(std::string& out) { state_.save_compact_into(out); }
 
-    // The takeover: a writable copy of the state, the index included.
-    XBuffer<ShardState> promote() const { return state_.clone(); }
+    // Before the open: a standby buffer with the primary's size and limit,
+    // its pages made resident. The takeover copies the state into it
+    // (clone_into) instead of into a new buffer (clone()), whose pages would
+    // fault one by one during the copy.
+    void open_standby(std::size_t bytes) {
+        standby_ = XBuffer<ShardState>::create(bytes, state_capacity());
+        standby_.prefault();
+    }
+
+    // The takeover: a writable copy of the state, the index included, in
+    // the standby buffer (nothing if the copy failed).
+    std::optional<XBuffer<ShardState>> promote() {
+        if (!state_.try_clone_into(standby_)) return std::nullopt;
+        return std::move(standby_);
+    }
 
     XBuffer<ShardState>& state() { return state_; }
 
 private:
     XReceiver<XLink::server_peer> rx_{state_capacity()};
     XBuffer<ShardState> state_;  // empty until the first (key) delta
+    XBuffer<ShardState> standby_;
     XDeltaCursor cursor_;
 };
 
@@ -700,11 +721,13 @@ int main() {
         std::printf("  opening book: %zu orders, %zu bytes of fixed messages\n", p.messages, p.bytes());
     }
     Replica replica;
+    replica.open_standby(primary.state().get_size());
     XDeltaBaseline replica_base;  // what the replica holds: nothing yet
     std::string delta;
     {
         const XDeltaStats st = primary.delta_into(delta, replica_base, false);
         expect(st.key && bool(replica.apply(delta)), "key delta at the open");
+        replica.state().prefault();  // the replica's own state, before the open too
         const auto index = primary.state().read([](const ShardState& s) {
             return std::pair<std::uint32_t, std::uint32_t>(s.orders.size(), s.orders.capacity());
         });
@@ -818,7 +841,10 @@ int main() {
 
     std::printf("\n== the primary fails: the replica takes over ==\n");
     const std::uint64_t lost = digest_of(primary.state());  // what the failed primary held (to compare only)
-    Primary next(replica.promote());
+    auto promoted = replica.promote();
+    expect(bool(promoted), "the replica's state copied into its standby");
+    if (!promoted) return 1;
+    Primary next(std::move(*promoted));
     const std::uint64_t held = next.state().read([](const ShardState& s) { return s.seq; });
     std::size_t refilled = 0;
     for (const Packet* p : gateway.since(held)) {
@@ -826,8 +852,8 @@ int main() {
         refilled += p->messages;
     }
     expect(digest_of(next.state()) == lost, "the new primary caught up with the failed one");
-    std::printf("  replica promoted at seq %llu (a clone: the index came with it), %zu messages refilled from "
-                "the gateway\n",
+    std::printf("  replica promoted at seq %llu (copied into its prefaulted standby: the index came with it), "
+                "%zu messages refilled from the gateway\n",
                 ull(held), refilled);
     Replica replica2;
     XDeltaBaseline replica2_base;
