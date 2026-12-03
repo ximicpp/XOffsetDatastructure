@@ -12,6 +12,7 @@ the harness built without libFuzzer, with that job's compiler and sanitizers
 | `delta_sync/` | `fuzz_delta_sync.cpp` (first byte picks schema and mode, second the replica's state) | `fuzz_delta_sync_replay` |
 | `shared_delta/` | `fuzz_shared_delta.cpp` (first byte picks the mode, second the replica's state) | `fuzz_shared_delta_replay` |
 | `schema_family/` | `fuzz_schema_family.cpp` (first byte picks the mode: a wire, a shared delta change body or a whole body, read by three versions of one family) | `fuzz_schema_family_replay` |
+| `id_index/` | `fuzz_id_index.cpp` (first byte picks the table length class and whether the buffer keeps a touch log) | `fuzz_id_index_replay` |
 
 Each file is the raw harness input, exactly as libFuzzer saved it (after
 `-minimize_crash`). Name it by the crash signature from the nightly report, so

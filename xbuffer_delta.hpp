@@ -2387,6 +2387,23 @@ namespace xbuffer {
                 XBufferCore& core = xbuf;
                 if (DeltaTouchLog* log = core.touch_log_.get()) touch_range(core, *log, p, bytes);
             }
+            // The buffer whose payload holds p, when it keeps a touch log
+            // (else null): the library's records that touch what they write
+            // (XIdIndex) look it up once per operation.
+            XBUFFER_DETAIL_INLINE static XBufferCore* touch_owner(const void* p) noexcept {
+                char* const payload = OwnerMap::payload_of(p);
+                if (payload == nullptr) [[unlikely]] return nullptr;
+                XBufferCore* const core = XBufferCore::owner_from_arena_noexcept(payload);
+                return core != nullptr && core->touch_log_ ? core : nullptr;
+            }
+            static void touch_owned(XBufferCore& core, const void* p, std::size_t bytes) noexcept {
+                touch_range(core, *core.touch_log_, p, bytes);
+            }
+            template <typename T>
+            static void touch_owned_value(XBufferCore& core, const T& value) noexcept {
+                touch_range(core, *core.touch_log_, &value, sizeof(T));
+                touch_reached(core, *core.touch_log_, value);
+            }
             // A touch of the bytes of a scalar at p (at most 8 bytes) that
             // changed: x is its old bytes xor its new ones (nonzero, in a
             // word, little endian), the bytes from the first changed one to

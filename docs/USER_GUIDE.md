@@ -1088,6 +1088,7 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | JSON diagnostics | `xbuffer_dump.hpp` | below |
 | Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
+| Id index: 64-bit ids to pool positions, in the buffer | `XIdIndex` (`xbuffer_id_index.hpp`, part of `xbuffer.hpp`) | below |
 
 **Viewport publisher.** The server encodes each changed entity once per tick and every connection
 that sees it gets the same bytes; receiving them (`XReceiver::apply_sync`, section 4.3) is stable.
@@ -1169,6 +1170,84 @@ source has the same type as its target and may live in any buffer, or be another
 be a valid object in some buffer, which the sender does not validate. Implicit padding bytes of a
 target are written as 0. Breaking a rule or exceeding the wire limit throws `XException` and leaves
 `out` empty.
+
+**Id index.** `XIdIndex` maps 64-bit ids (an exchange's order numbers) to positions in a pool
+the record keeps (an `XVector` of orders, or positions the program packs itself, such as
+`book << 24 | slot`). It lives in the buffer next to the pool, so a replica, a late joiner and a
+clone have it as they arrive, with no rebuild:
+
+```cpp
+struct Order { std::uint64_t id; std::int64_t price; std::uint32_t qty; std::uint32_t flags; };
+struct Book  { XVector<Order> pool; XIdIndex index; };
+XBUFFER_RECORD(Order, id, price, qty, flags)
+XBUFFER_RECORD(Book, pool, index)
+
+buf.edit([&](Book& b) {
+    // The id stored at a position; any position must be safe (see below).
+    auto key_of = [&](std::uint32_t pos) { return pos < b.pool.size() ? b.pool[pos].id : XIdIndex::no_id; };
+    b.index.reserve(300'000, key_of);                // before the open: no growth during the day
+    b.index.insert(id, pos, key_of);                 // the id must be absent
+    std::uint32_t at = b.index.find(id, key_of);     // XIdIndex::npos when absent
+    std::uint32_t was = b.index.erase(id, key_of);   // its position, or npos
+});
+```
+
+Several books can share one index, with positions the program packs (`book << 24 | slot`). A
+lookup that knows its book filters the others out: find's `key_of` returns `XIdIndex::no_id` (an
+id the index never holds) for another book's position, and erase searches through `holds(pos, id)`.
+Erase's own `key_of` still reads every book, since the entries it moves back can be any book's:
+
+```cpp
+struct Shelf { XVector<Order> pool; /* the book's levels */ };
+struct Market { XVector<Shelf> books; XIdIndex index; };
+
+buf.edit([&](Market& m) {
+    auto key_of = [&](std::uint32_t r) {                 // any book (erase moves entries of all)
+        return m.books[r >> 24].pool[r & 0xffffff].id;   // checks of r left out: see below
+    };
+    auto key_in = [&](std::uint32_t book) {              // one book: one comparison for the others
+        return [&, book](std::uint32_t r) { return (r >> 24) == book ? key_of(r) : XIdIndex::no_id; };
+    };
+    std::uint32_t at = m.index.find(id, key_in(book));
+    std::uint32_t was = m.index.erase(id, key_of, [&](std::uint32_t r, std::uint64_t x) {
+        return (r >> 24) == book && key_of(r) == x;
+    });
+});
+```
+
+- **What it holds.** Positions only (4 bytes an entry): a probe compares the id through
+  `key_of(pos)`, which reads it from the pool record. Open addressing with linear probing and
+  backward-shift deletion (no tombstones): an insert writes one entry, an erase a run of them.
+  `size()` is the ids held, `capacity()` the table length.
+- **Size it before the busy hours.** `reserve(n, key_of)` makes the table at least
+  `bit_ceil(ceil(n / 0.6))` entries, so n ids stay at or below 0.6 load (283,000 ids take 2^19
+  entries, 2 MiB); the ids it holds are placed again (`key_of` is not called on an empty index).
+  Past 7/8 load an `insert` doubles the table and places every id again, a stall of milliseconds
+  for a large table; `try_insert` never grows and returns false instead.
+- **`key_of` takes any position.** The index trusts nothing of its bytes: the table length comes
+  from the vector (a length that is not a power of two uses the largest power of two below it, and
+  a table of fewer than 2 entries holds nothing), a probe takes at most that many steps, and the
+  counter is never used as an index. So any received bytes are safe to use, but an entry may name
+  any position, and `key_of` must answer for it (`pos < b.pool.size() ? ... : XIdIndex::no_id`; a
+  program whose content is its own may leave the checks out). Content from a link that is not
+  trusted is rebuilt locally: `rebuild(pool_size, key_of, live)` places every position for which
+  `live(pos)` holds.
+- **`no_id`.** The id `~0ull` (`XIdIndex::no_id`) cannot be an id of yours (an order number): the
+  index never holds it, `find` of it returns `npos`, and `insert` asserts (in debug builds) that the
+  id is not it. That makes it the filter's answer for a position that cannot hold the id. Only
+  `find`'s `key_of` and erase's `holds` may filter; erase's `key_of` must not, since it places the
+  entries that move back by their ids (a filtered one corrupts the table).
+- **Deltas.** The index touches what it writes (one entry and the counter for an insert, the run
+  that moved for an erase, the whole table for a growth), so `touched_only` deltas
+  ([DELTA_SYNC.md](DELTA_SYNC.md)) carry it without touches of yours; the pool records you change
+  are yours to touch as always. Compact saves keep the whole table (its length is the table size).
+- **The hash is part of the wire.** The home entry of an id is the top bits of
+  `id * 0x9e3779b97f4a7c15`; both ends must use the same function or every lookup misses. The
+  wire signature names it (`xidindex[h:fib64]`), so a record of the same layout is another type,
+  and a later hash function will be another type (`XIdIndex2`), which the handshake refuses.
+- **Not included.** Ids other than 64-bit integers, stored keys or values, and access from more
+  than one thread (the buffer's rule, section 3.6). Use it from `edit()` or `plain_root()`: a
+  field proxy (section 3.5) reaches its fields, not its operations.
 
 ## 10. Performance numbers
 

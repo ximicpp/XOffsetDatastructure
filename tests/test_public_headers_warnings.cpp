@@ -34,6 +34,7 @@
 #include "../xbuffer_shared_publisher.hpp"
 #include "../xbuffer_proxy.hpp"
 #include "../xbuffer_dump.hpp"
+#include "../xbuffer_id_index.hpp"
 #include "../xbuffer_schema_names.hpp"
 #if XBUFFER_SCHEMA_REFLECTION
 #include "../xbuffer_evolution.hpp"
