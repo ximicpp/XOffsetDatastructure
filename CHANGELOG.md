@@ -84,6 +84,18 @@ of this file and in the pull requests.
     a change body this tick, for an interest manager. The slot-aware
     `release(pub, cold, i, slot)` keeps the delivery checks exact when a client closes or re-keys
     before or after receiving a change.
+- Compact wires into caller storage (experimental): `save_compact_into(std::span<char>, options,
+  xassign(...)...)` writes the compact wire into a caller's packet slot and returns its length; a wire
+  longer than the span leaves the span as it was and returns the length it needs, and an empty span
+  asks for it. `save_compact_at(out, offset, ...)` writes the wire after the bytes a string already
+  holds (a transport header or queued messages), reads its inputs before the string grows, and after
+  a failure keeps the bytes before `offset` with no partial wire after them. Both have `try_` forms
+  and write the bytes the string form writes after the same assignments; an output that meets the
+  draft, an assignment descriptor or a source is refused with `invalid_state` and left as it was, and
+  an assignment without a source or a target is refused with `invalid_argument`. With
+  `XBUFFER_SAVE_SELF_CHECK` (part of `XBUFFER_HARDENED`) the composing string form also checks its
+  output against the assignments and their sources and reads its inputs before the output grows. The
+  existing string forms are unchanged in other builds.
 
 ## 2.0.0: first stable release
 

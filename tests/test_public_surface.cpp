@@ -2,8 +2,9 @@
 // Compile time only (C++20 requires-expressions):
 //   - every member of the public list exists on XBuffer<T>, with the documented
 //     result types;
-//   - the storage-tuning group, the shared-delta worker receive group and the
-//     viewport publisher additions (all experimental) exist as their own groups;
+//   - the storage-tuning group, the shared-delta worker receive group, the
+//     viewport publisher additions and the compact wires into caller storage
+//     (all experimental) exist as their own groups;
 //   - low-level names of XUntypedBuffer / XBufferCore are not reachable on
 //     XBuffer<T> (each is checked on XUntypedBuffer too, so a misspelt name
 //     cannot pass as "absent");
@@ -223,6 +224,26 @@ static_assert(requires(SparseKeyed& keyed, SparseFixed& fixed, Dirty& dirty, Tra
     { std::as_const(pub).interrupted() } -> std::same_as<bool>;
 });
 static_assert(noexcept(std::declval<const xsync::XSyncPublisher&>().interrupted()));
+
+// ---- Compact wires into caller storage (experimental, its own group) ----------------------------
+// A compact wire into a caller's span or at an offset of a caller's string,
+// plain or composing, and their try_ forms; the untyped class names the root.
+static_assert(requires(B& b, U& u, std::string& out, std::span<char> span, SurfaceRoot& r, const SurfaceRoot& s) {
+    { b.save_compact_into(span) } -> std::same_as<std::size_t>;
+    { b.save_compact_into(span, XCompactOptions{}) } -> std::same_as<std::size_t>;
+    { b.save_compact_into(span, XCompactOptions{}, xassign(r.id, s.id)) } -> std::same_as<std::size_t>;
+    { b.try_save_compact_into(span) } -> std::same_as<XResult<std::size_t>>;
+    { b.try_save_compact_into(span, XCompactOptions{}, xassign(r.id, s.id)) } -> std::same_as<XResult<std::size_t>>;
+    { b.save_compact_at(out, std::size_t{}) } -> std::same_as<std::size_t>;
+    { b.save_compact_at(out, std::size_t{}, XCompactOptions{}, xassign(r.id, s.id)) } -> std::same_as<std::size_t>;
+    { b.try_save_compact_at(out, std::size_t{}) } -> std::same_as<XResult<std::size_t>>;
+    { b.try_save_compact_at(out, std::size_t{}, XCompactOptions{}, xassign(r.id, s.id)) }
+        -> std::same_as<XResult<std::size_t>>;
+    { u.save_compact_into<SurfaceRoot>(span) } -> std::same_as<std::size_t>;
+    { u.try_save_compact_into<SurfaceRoot>(span) } -> std::same_as<XResult<std::size_t>>;
+    { u.save_compact_at<SurfaceRoot>(out, std::size_t{}) } -> std::same_as<std::size_t>;
+    { u.try_save_compact_at<SurfaceRoot>(out, std::size_t{}) } -> std::same_as<XResult<std::size_t>>;
+});
 
 // ---- No conversion to the low-level classes ------------------------------------------------------
 static_assert(!std::is_convertible_v<B&, U&>);

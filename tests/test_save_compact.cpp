@@ -69,6 +69,20 @@ void check_common(Buffer& b, const std::string& wire, xo::XCompactOptions option
     need(into == wire, where + ": save_compact_into differs");
     b.save_compact_into(into, options); // reused capacity
     need(into == wire, where + ": save_compact_into (reused) differs");
+    std::string packet(wire.size() + 9, 'P');
+    auto payload = std::span<char>(packet).subspan(5, wire.size());
+    auto miss = b.try_save_compact_into(payload.first(wire.size() - 1), options);
+    need(miss && *miss == wire.size() && packet.find_first_not_of('P') == std::string::npos,
+         where + ": short packet reports size and retains every byte");
+    need(b.save_compact_into(payload, options) == wire.size() && packet.compare(5, wire.size(), wire) == 0 &&
+         packet.starts_with("PPPPP") && packet.ends_with("PPPP"), where + ": exact packet differs");
+    {   // A slot far larger than the wire (no measuring walk): the wire, then the old bytes.
+        const std::size_t room = 3 * std::size_t(b.raw().arena()->used_end) + 64;
+        std::string roomy(room, 'R');
+        need(b.save_compact_into(std::span<char>(roomy), options) == wire.size() &&
+             roomy.compare(0, wire.size(), wire) == 0 &&
+             roomy.find_first_not_of('R', wire.size()) == std::string::npos, where + ": large packet differs");
+    }
     std::string tiny;
     tiny.reserve(1);
     b.save_compact_into(tiny, options);
@@ -112,6 +126,52 @@ void check(Buffer& b, const std::string& where) {
 }
 
 void fixed_cases() {
+    {   // Retry uses the current graph. Reusing a size estimate cannot publish a partial next message.
+        auto b = Buffer::create(8192);
+        const xo::XCompactOptions generous{.slack_div = 1};
+        const auto first = b.save_compact_into(std::span<char>{}, generous);
+        for (unsigned i = 0; i != 48; ++i) b.plain_root().tags.push_back("game equipment");
+        const auto expected = b.save_compact(generous);
+        std::string packet(first, 'P');
+        const auto second = b.try_save_compact_into(std::span<char>(packet), generous);
+        need(second && *second == expected.size() && *second > first &&
+             packet.find_first_not_of('P') == std::string::npos, "retry retained the old packet");
+        packet.resize(*second);
+        need(b.save_compact_into(std::span<char>(packet), generous) == packet.size() && packet == expected,
+             "retry did not capture the current graph");
+        auto moved = std::move(b);
+        const auto rejected = b.try_save_compact_into(std::span<char>(packet));
+        need(!rejected && rejected.code() == xo::XErrc::no_root && packet == expected &&
+             moved.save_compact(generous) == expected, "moved-from packet source must report no root");
+    }
+    {   // Different players reuse one frame. Cover growth inside and beyond
+        // the first writable window, then a short message and a large one.
+        auto b = Buffer::create(65536);
+        std::string out;
+        out.reserve(16384);
+        const char* storage = out.data();
+        for (unsigned n : {5900u, 6300u, 12000u, 400u, 9700u, 5000u}) {
+            b.plain_root().title = std::string(n, static_cast<char>('A' + n % 26));
+            const auto expected = reference(b);
+            b.save_compact_into(out);
+            need(out == expected && out.data() == storage, "changing-size checkpoint differs");
+        }
+    }
+    {   // A vector of strings has no fixed element prefix, while Item has
+        // scalar fields before its trailing heads. Odd counts also exercise
+        // the rounded end of the strings' 12-byte element array.
+        auto b = Buffer::create(32768);
+        auto& root = b.plain_root();
+        for (unsigned i = 0; i != 17; ++i) {
+            auto& item = root.items.emplace_back();
+            item.id = 9000 + i;
+            item.flag = i % 2 != 0;
+            item.name = std::string((i * 7) % 31, char('a' + i));
+            for (unsigned j = 0; j < i % 5; ++j) item.vals.push_back(std::uint16_t(11 + i + j));
+            root.tags.push_back(item.name);
+            check(b, "nested element prefixes " + std::to_string(i + 1));
+        }
+    }
     {   // Empty root: no blocks at all.
         auto b = Buffer::create(4096);
         check(b, "empty root");

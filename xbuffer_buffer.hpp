@@ -73,6 +73,12 @@ namespace xbuffer {
                                                                          const XAssign<M>&...);
             template<class T, class... M> static vstatus save_composed_into_v(XBufferCore&, std::string&, XCompactOptions,
                                                                               const XAssign<M>&...);
+            template<bool At, class... M> static vstatus compact_output_disjoint_v(const XBufferCore&, std::size_t,
+                                                                                    const std::string&, const XAssign<M>&...);
+            template<class T, class... M> static vstatus save_compact_span_v(XBufferCore&, std::size_t, std::span<char>,
+                                                                             XCompactOptions, std::size_t&, const XAssign<M>&...);
+            template<bool At, class T, class... M> static vstatus save_compact_at_v(XBufferCore&, std::string&, std::size_t,
+                                                                                    XCompactOptions, const XAssign<M>&...);
         };
     }
 
@@ -662,13 +668,20 @@ namespace xbuffer {
         // sources read as they were), without changing this buffer or any
         // source. Targets are distinct, non-overlapping member subobjects of
         // this buffer's root (not inside a container); their implicit
-        // padding is written as zero. Throws XException on a bad target or
-        // past the wire limit; out is then empty.
+        // padding is written as zero. Throws XException on a bad target, a
+        // missing source or target, or past the wire limit; out is then
+        // empty. With XBUFFER_SAVE_SELF_CHECK (part of XBUFFER_HARDENED) it
+        // also refuses an output that meets an input, leaving it untouched,
+        // and reads the inputs before it grows the output.
         template <typename T, typename A0, typename... A>
         void save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,
                                const XAssign<A>&... rest) {
-            if (refuse_failed_emit(out)) return;
-            XBUFFER_VREQUIRE(save_composed_into_checked_v<T>(out, options, first, rest...));
+            if constexpr (detail::save_self_check) {
+                XBUFFER_VREQUIRE(save_compact_at_checked_v<false, T>(out, 0, options, first, rest...));
+            } else {
+                if (refuse_failed_emit(out)) return;
+                XBUFFER_VREQUIRE(save_composed_into_checked_v<T>(out, options, first, rest...));
+            }
         }
 
         /// Non-throwing composed save_compact_into (safe in -fno-exceptions builds).
@@ -676,8 +689,65 @@ namespace xbuffer {
         XStatus try_save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,
                                       const XAssign<A>&... rest) {
             return detail::try_v([&]() -> detail::vstatus {
-                XBUFFER_VTRY(refuse_failed_emit_v(out));
-                return save_composed_into_checked_v<T>(out, options, first, rest...);
+                if constexpr (detail::save_self_check) {
+                    return save_compact_at_checked_v<false, T>(out, 0, options, first, rest...);
+                } else {
+                    XBUFFER_VTRY(refuse_failed_emit_v(out));
+                    return save_composed_into_checked_v<T>(out, options, first, rest...);
+                }
+            });
+        }
+
+        /// Writes the compact wire save_compact_into would write (after the
+        /// assignments, if any, as the composing form) into caller storage
+        /// and returns its size. A wire larger than `out` leaves the whole
+        /// span untouched and returns the size it needs; an empty span asks
+        /// for the size. An output that meets this buffer or an input is
+        /// refused (invalid_state), untouched. Experimental (USER_GUIDE
+        /// section 9).
+        template <typename T, typename... M>
+        [[nodiscard]] std::size_t save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                    const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            XBUFFER_VREQUIRE(save_compact_span_checked_v<T>(out, options, size, assigns...));
+            return size;
+        }
+
+        /// Non-throwing span save_compact_into (safe in -fno-exceptions builds).
+        template <typename T, typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                                 const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            return detail::try_v_into(size, [&]() -> detail::vstatus {
+                return save_compact_span_checked_v<T>(out, options, size, assigns...);
+            });
+        }
+
+        /// Writes the compact wire save_compact_into would write (after the
+        /// assignments, if any) at `offset` of `out`, after the bytes the
+        /// caller already has there (offset == out.size() appends), and
+        /// returns its size; out ends with the wire. An offset past the end
+        /// or an output that meets this buffer or an input leaves out
+        /// untouched; any other failure leaves out cut to `offset`, so no
+        /// partial wire follows the kept bytes. The inputs are read before
+        /// out grows. Experimental (USER_GUIDE section 9).
+        template <typename T, typename... M>
+        [[nodiscard]] std::size_t save_compact_at(std::string& out, std::size_t offset, XCompactOptions options = {},
+                                                  const XAssign<M>&... assigns) {
+            XBUFFER_VREQUIRE(save_compact_at_checked_v<true, T>(out, offset, options, assigns...));
+            return out.size() - offset;
+        }
+
+        /// Non-throwing save_compact_at (safe in -fno-exceptions builds).
+        template <typename T, typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_at(std::string& out, std::size_t offset,
+                                                               XCompactOptions options = {},
+                                                               const XAssign<M>&... assigns) {
+            std::size_t size = 0;
+            return detail::try_v_into(size, [&]() -> detail::vstatus {
+                XBUFFER_VTRY(save_compact_at_checked_v<true, T>(out, offset, options, assigns...));
+                size = out.size() - offset;
+                return detail::vok();
             });
         }
 
@@ -914,6 +984,48 @@ namespace xbuffer {
             if (!detail::find_root<T>(*this))
                 XBUFFER_VFAIL(XException, XErrc::no_root, "save_compact<T>(): no root object of requested type");
             return detail::VerifiedPathsAccess::save_compact_into_v<T>(*this, out, options);
+        }
+
+        // The typed-root checks of save_compact<T>(), past the fast test.
+        template <typename T>
+        XBUFFER_DETAIL_INLINE detail::vstatus compact_root_v() {
+            if (this->template root_is<T>()) [[likely]] return detail::vok();
+            XBUFFER_VTRY(require_typed_root_access_v("save_compact<T>(): unverified payload cannot be relabeled as verified"));
+            XBUFFER_VTRY(require_schema_match_v<T>("save_compact<T>(): schema mismatch for requested root type"));
+            if (!detail::find_root<T>(*this))
+                XBUFFER_VFAIL(XException, XErrc::no_root, "save_compact<T>(): no root object of requested type");
+            return detail::vok();
+        }
+
+        // The recorded failure, without touching any output.
+        XBUFFER_DETAIL_NOINLINE detail::vstatus recorded_emit_failure_v() {
+            std::string discard;
+            return refuse_failed_emit_v(discard);
+        }
+
+        template <typename T, typename... M>
+        XBUFFER_DETAIL_NOINLINE detail::vstatus save_compact_span_checked_v(std::span<char> out, XCompactOptions options,
+                                                                            std::size_t& size, const XAssign<M>&... assigns) {
+            if (this->emit_failed()) [[unlikely]] return recorded_emit_failure_v();
+            XBUFFER_VTRY(compact_root_v<T>());
+            return detail::VerifiedPathsAccess::save_compact_span_v<T>(*this, sizeof(*this), out, options, size, assigns...);
+        }
+
+        // At: save_compact_at (its messages); else the composing
+        // save_compact_into of self-check builds (offset 0).
+        template <bool At, typename T, typename... M>
+        XBUFFER_DETAIL_NOINLINE detail::vstatus save_compact_at_checked_v(std::string& out, std::size_t offset,
+                                                                          XCompactOptions options,
+                                                                          const XAssign<M>&... assigns) {
+            if (offset > out.size())
+                XBUFFER_VFAIL(XException, XErrc::invalid_argument, "save_compact_at: offset past the end of the string");
+            XBUFFER_VTRY(detail::VerifiedPathsAccess::compact_output_disjoint_v<At>(*this, sizeof(*this), out, assigns...));
+            XBUFFER_ROLLBACK_BEGIN
+                if (this->emit_failed()) [[unlikely]] XBUFFER_VTRY(recorded_emit_failure_v());
+                XBUFFER_VTRY(compact_root_v<T>());
+                XBUFFER_VTRY(detail::VerifiedPathsAccess::save_compact_at_v<At, T>(*this, out, offset, options, assigns...));
+            XBUFFER_ROLLBACK_END(out.resize(offset))
+            return detail::vok();
         }
 
         template <typename T, typename A0, typename... A>
@@ -1917,6 +2029,27 @@ namespace xbuffer {
         }
         XStatus try_save_compact_into(std::string& out, XCompactOptions options = {}) {
             return XUntypedBuffer::try_save_compact_into<T>(out, options);
+        }
+        template <typename... M>
+        [[nodiscard]] std::size_t save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                    const XAssign<M>&... assigns) {
+            return XUntypedBuffer::save_compact_into<T>(out, options, assigns...);
+        }
+        template <typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_into(std::span<char> out, XCompactOptions options = {},
+                                                                 const XAssign<M>&... assigns) {
+            return XUntypedBuffer::try_save_compact_into<T>(out, options, assigns...);
+        }
+        template <typename... M>
+        [[nodiscard]] std::size_t save_compact_at(std::string& out, std::size_t offset, XCompactOptions options = {},
+                                                  const XAssign<M>&... assigns) {
+            return XUntypedBuffer::save_compact_at<T>(out, offset, options, assigns...);
+        }
+        template <typename... M>
+        [[nodiscard]] XResult<std::size_t> try_save_compact_at(std::string& out, std::size_t offset,
+                                                               XCompactOptions options = {},
+                                                               const XAssign<M>&... assigns) {
+            return XUntypedBuffer::try_save_compact_at<T>(out, offset, options, assigns...);
         }
         template <typename A0, typename... A>
         XStatus try_save_compact_into(std::string& out, XCompactOptions options, const XAssign<A0>& first,

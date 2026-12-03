@@ -564,6 +564,7 @@ set(HARDENED_TESTS
     test_string_append
     test_xstring_direct_assign
     test_save_composed
+    test_verified_paths
     test_vector
     test_map_set
     test_main_containers

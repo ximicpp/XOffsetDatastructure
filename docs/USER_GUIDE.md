@@ -1088,6 +1088,7 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | JSON diagnostics | `xbuffer_dump.hpp` | below |
 | Storage tuning | `XBufferPool`, `XStorage`, `SLOT_MAX`, `trim_slot_storage()`, `slot_storage_stats()`, and on `XBuffer<T>`: `reserved_bytes()`, `accessible_bytes()`, `reclaim_tail_pages()` | below, section 3.4 |
 | Two sender options | `XWireEmission::zero_runs`; the composing `save_compact_into(out, options, xassign(...)...)` | below |
+| Compact wires into caller storage | `save_compact_into(std::span<char>, options, xassign(...)...)`, `save_compact_at(out, offset, options, xassign(...)...)` and their `try_` forms | below, [BUFFER_REUSE.md](BUFFER_REUSE.md) |
 | Shared-delta receive on a worker | `xsync::XSyncStreamState`, `xsync::XSyncScratch`, `XReceiver::apply_sync(msg, state, target, scratch)`, `try_reserve_operations` (also on an `XSyncCursor`), `XSyncStreamState::unbind()` | [SHARED_DELTA.md](SHARED_DELTA.md) section 1 |
 | Viewport publisher additions | `xsync::XSyncSparse` with `erase(id)`, `xsync::XSyncTrackedDirtyTable` (`published_changes`), `xsync::XSyncConn<>`, the slot-aware `release(pub, cold, i, slot)`, a publication's retry and `abandon_publication(pub)`, `XSyncPublisher::interrupted()` | [SHARED_DELTA.md](SHARED_DELTA.md) |
 
@@ -1192,8 +1193,22 @@ object (any depth, scalars allowed), not an element inside a container; targets 
 source has the same type as its target and may live in any buffer, or be another part of the draft
 (all sources are read with their values from before the call); a source containing containers must
 be a valid object in some buffer, which the sender does not validate. Implicit padding bytes of a
-target are written as 0. Breaking a rule or exceeding the wire limit throws `XException` and leaves
-`out` empty.
+target are written as 0. An assignment needs both a source and a target. Breaking a rule or
+exceeding the wire limit throws `XException` (`invalid_argument` for a rule) and leaves `out` empty.
+The string object and its characters must not meet the draft, an assignment descriptor or a source;
+builds with `XBUFFER_SAVE_SELF_CHECK` (part of `XBUFFER_HARDENED`) refuse such an output with
+`invalid_state` and leave it as it was, other builds check it against the draft only.
+
+**Compact wires into caller storage.** `save_compact_into(std::span<char>, options, assignments...)`
+writes the compact wire into a caller's packet slot and returns its length: a wire longer than the
+span leaves the span as it was and returns the length it needs (an empty span asks for it).
+`save_compact_at(out, offset, options, assignments...)` writes it at `offset` of a string, after the
+bytes already there (`offset == out.size()` appends), reads its inputs before the string grows,
+and returns its length. Both write the bytes the string form writes after the same assignments,
+under the same rules; an output that meets the draft, an assignment descriptor or a source is
+refused (`invalid_state`) and left as it was, and a failed offset form keeps the bytes before
+`offset` and leaves no partial wire after it. The `try_` forms return the error in every build. An
+untyped buffer names the root (`save_compact_at<Msg>`). Usage: [BUFFER_REUSE.md](BUFFER_REUSE.md).
 
 ## 10. Performance numbers
 
