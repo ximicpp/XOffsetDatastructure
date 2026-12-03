@@ -864,7 +864,6 @@ endforeach()
 include("${PROJECT_SOURCE_DIR}/cmake/XBufferFourPathTests.cmake")
 # These are mandatory configure-time checks, not runtime test programs.
 xbuffer_check_polymorphic_rejection()
-xbuffer_test_host_modules()
 xbuffer_write_test_inventory()
 
 
@@ -969,3 +968,7 @@ add_test(NAME config_check_old_cmake_option_fail
 set_tests_properties(config_check_old_cmake_option_fail PROPERTIES
     LABELS "config_check"
     PASS_REGULAR_EXPRESSION "XOFFSET_HARDENED is the old name of XBUFFER_HARDENED")
+
+# Test host builds (XBUFFER_TEST_HOST): every program above, the Apple configuration
+# checks included, also becomes a test host module.
+xbuffer_test_host_modules()

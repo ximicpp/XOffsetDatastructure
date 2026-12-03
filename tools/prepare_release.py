@@ -127,26 +127,49 @@ SIGNATURE_FILES = tuple("tools/sigs/" + name + ".sig.hpp" for name in (
     "arm64_android_clang", "arm64_ios_clang", "x86_64_linux_clang", "x86_64_windows_clang"))
 TOOL_TESTS = ("tools/tests/test_validate_vm_package.py", "tools/tests/test_prepare_vm_cmake.py",
               "tools/tests/test_prepare_release.py")
+NATIVE_EXECUTABLES = (
+    "tools/native_targets.sh", "tools/device/adb_run.sh",
+    "tools/msvc-wine/cl", "tools/msvc-wine/link", "tools/msvc-wine/lib",
+    "tools/msvc-wine/msvc_wine.py", "tools/msvc-wine/fetch_msvc.py", "tools/msvc-wine/case_links.py",
+    "tools/test_host/xo_host_run.py", "tools/test_host/sign_ios_app.sh",
+)
+NATIVE_FILES = NATIVE_EXECUTABLES + tuple("cmake/toolchains/" + name for name in (
+    "android-arm64.cmake", "ios-simulator.cmake", "ios-device.cmake",
+    "mingw-w64-x86_64.cmake", "msvc-wine-x86_64.cmake", "clang-cl-x86_64.cmake", "msvc-flags.cmake",
+)) + tuple("tools/test_host/" + name for name in (
+    "CMakeLists.txt", "Info.plist.in", "host_cli.cpp", "host_core.cpp", "host_core.hpp",
+    "host_ios.mm", "host_new.cpp", "host_selftest.cpp", "hosted_new_shim.cpp", "hosted_shim.cpp",
+    "mem_probe.cpp", "xbuffer_host_new.hpp", "xbuffer_test_host.h",
+))
+# Sources of xo_slg_bench, which XBUFFER_PHONE_PROGRAMS builds with the test host.
+PHONE_BENCH_FILES = tuple("bench/slg/" + name for name in (
+    "bench/slg_bench.cpp", "bench/runner.hpp", "bench/std_runner.hpp", "bench/xbuffer_runner.hpp",
+    "bench/cista_runner.hpp", "adapters/cereal_format.hpp", "adapters/flatbuffers_format.hpp",
+    "adapters/protobuf_format.hpp", "adapters/zpp_bits_format.hpp", "adapters/zpp_bits_shared.hpp",
+    "schema/slg.fbs", "schema/slg.proto",
+))
 COPIED_TREES = ("cmake", "tests", "examples", "include", "bench/slg/include")
 # bench/slg/include: the SLG model headers that a test and describe_dump_slg include
 OPTIONAL_TREES = ("include", "bench/slg/include")
 OPTIONAL_FILES = ("toolchains/build_tools.cmake",)
 ROOT_FILES = ROOT_FILES + tuple(h for h in FULL_OWN_HEADERS if h not in ROOT_FILES)
-REQUIRED_FILES = ROOT_FILES + DOC_FILES + TOOLCHAIN_FILES + TOOL_FILES + SIGNATURE_FILES + TOOL_TESTS
+REQUIRED_FILES = (ROOT_FILES + DOC_FILES + TOOLCHAIN_FILES + TOOL_FILES + SIGNATURE_FILES + TOOL_TESTS
+                  + NATIVE_FILES + PHONE_BENCH_FILES)
 MARKDOWN_LINK = re.compile(r'\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)')
 MARKDOWN_FENCE = re.compile(r"^[ \t]*```.*?^[ \t]*```", re.MULTILINE | re.DOTALL)
 FORBIDDEN_PARTS = {".git", ".svn", "build", "dist", "__pycache__", ".pytest_cache"}
 GENERATED_HEADERS = {"check_compat_baselines.hpp"}
 # Developer-only subdirectories behind options that default to OFF (XBUFFER_BUILD_DEMOS,
-# XBUFFER_BUILD_GAMESERVER_DEMO, XBUFFER_BUILD_MESH_DEMO, XBUFFER_TEST_HOST / XBUFFER_PHONE_PROGRAMS).
-# Their README may ship (DOC_FILES); their sources stay in the Git repository.
-UNDISTRIBUTED_SUBDIRECTORIES = {"demo/gameserver", "demo/mapstate", "demo/mesh", "tools/test_host"}
+# XBUFFER_BUILD_GAMESERVER_DEMO, XBUFFER_BUILD_MESH_DEMO). Their README may ship (DOC_FILES);
+# their sources stay in the Git repository. tools/test_host (XBUFFER_TEST_HOST /
+# XBUFFER_PHONE_PROGRAMS) ships with the native client workflow (NATIVE_FILES).
+UNDISTRIBUTED_SUBDIRECTORIES = {"demo/gameserver", "demo/mapstate", "demo/mesh"}
 SCOPE = {
     "offline_build": "full/storage CMake and package validation use bundled dependency bytes; caller provides compatible compiler, SDK, CMake and standard library",
     "included_python_tests": list(TOOL_TESTS),
     "documentation": "every current document and the reports it links to; every relative Markdown link resolves inside the archive",
     "excluded": "Git metadata, build outputs, private toolchains/runtimes, experiments, historical research/evidence and fixture-dependent developer tests",
-    "validation_limits": "validate_vm.py native full/storage are supported entry points; historical wire bundles and full developer-test discovery are outside this distribution",
+    "validation_limits": "native_targets.sh and validate_vm.py native full/storage are supported; SDKs, devices, reference corpora and checkout-only workflows are supplied separately",
 }
 
 
@@ -238,7 +261,9 @@ def payload_name_allowed(name):
 
 
 def normalized_mode(name):
-    return 0o755 if name == "build.sh" or (name.startswith("tools/") and name.count("/") == 1 and name.endswith(".py")) else 0o644
+    top_level_tool = name.startswith("tools/") and name.count("/") == 1 and name.endswith(".py")
+    scripts = ("build.sh",) + NATIVE_EXECUTABLES
+    return 0o755 if top_level_tool or name in scripts else 0o644
 
 
 def validate_new_output(out, source=None):
@@ -298,14 +323,19 @@ def cpp_and_cmake_closure_errors(payload):
     # tests/support: the tests' own headers (the XCompactor oracle), included by bare name.
     include_roots = ("", "tools", "tests/support") + DEPENDENCY_TREES
     for name, data in sorted(payload.items()):
-        if name.startswith("external/") or not name.endswith((".hpp", ".h", ".cpp", ".cmake", "CMakeLists.txt")):
+        if name.startswith("external/") or not name.endswith((".hpp", ".h", ".cpp", ".mm", ".cmake", "CMakeLists.txt")):
             continue
         text = data.decode("utf-8", errors="replace")
-        if name.endswith((".hpp", ".h", ".cpp")):
+        if name.endswith((".hpp", ".h", ".cpp", ".mm")):
+            roots = include_roots
+            generated = GENERATED_HEADERS
+            if name in PHONE_BENCH_FILES:
+                roots += ("bench/slg/include", "bench/slg/bench", "bench/slg/adapters")
+                generated = generated | {"slg_generated.h", "slg.pb.h"}
             for include in re.findall(r'^\s*#\s*include\s*"([^"\n]+)"', text, re.MULTILINE):
                 options = [posixpath.normpath(posixpath.join(posixpath.dirname(name), include))]
-                options += [posixpath.normpath(posixpath.join(root, include)) for root in include_roots]
-                if include not in GENERATED_HEADERS and not any(option in payload for option in options):
+                options += [posixpath.normpath(posixpath.join(root, include)) for root in roots]
+                if include not in generated and not any(option in payload for option in options):
                     yield "local C++ include missing from source closure: " + name + " -> " + include
         if name.endswith((".cmake", "CMakeLists.txt")):
             parent = posixpath.dirname(name)

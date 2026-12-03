@@ -1,1 +1,2 @@
-msvc_wine.py
+#!/bin/sh
+exec python3 "$(dirname "$0")/msvc_wine.py" lib "$@"

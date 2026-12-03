@@ -17,18 +17,44 @@ re-run before every release ([STABILITY_TESTS.md](STABILITY_TESTS.md)).
 
 ## Field-list build
 
-`tools/native_targets.sh TARGET --std 20|23 --ref <reference corpus>` (toolchain files in
-`cmake/toolchains/`) runs the full Release CTest, then the wire corpus checks: read every reference wire
-and re-save it byte-identically, modify it with fixed steps and save it with `save_verified` and
-`save_compact` (both must equal the reference end's bytes), and `diff -r` the local corpus against the
-reference. The reference corpus (27 files: 9 cases and two modified copies each) is written by the
-Linux x86-64 GCC 16 C++26 build of the same commit.
+[tools/native_targets.sh](../tools/native_targets.sh) runs the full Release CTest, then checks the
+wire corpus. Each client reads every reference wire, verifies that re-saving produces the same
+bytes, applies fixed edits, and checks `save_verified` and `save_compact` against the reference edit
+outputs. `diff -r` compares the entire client and server corpora. The Linux x86-64 GCC 16 C++26 build
+of the same source writes one original and two edited reference files per case.
 
-`tools/local_validate.sh` has the client columns `msvc-c++20`, `msvc-c++23`, `clang-cl-c++20`,
+The source archive includes the runner and its toolchain files. From any working directory, point
+`src` at the extracted tree and choose separate build directories for the server and each client:
+
+```sh
+# On the Linux x86-64 server build host with GCC 16+ selected as CXX.
+"$src/tools/native_targets.sh" host --std 26 --build "$PWD/xo-server"
+# On the Mac, after making xo-server/corpus available locally and booting the simulator.
+"$src/tools/native_targets.sh" ios-sim --std 20 --build "$PWD/xo-ios" \
+  --ref "$ref" -- "-DXBUFFER_IOS_SIM_DEVICE=$udid"
+# On a host with an ARM64 Android emulator or phone reachable through adb.
+"$src/tools/native_targets.sh" android-arm64 --std 20 --build "$PWD/xo-android" \
+  --ref "$ref" -- -DXBUFFER_ANDROID_QEMU=OFF \
+  "-DCMAKE_CROSSCOMPILING_EMULATOR=$src/tools/device/adb_run.sh"
+```
+
+Set `ref` to the server's `xo-server/corpus` directory on the client build host and `udid` to the
+booted simulator's identifier. In the Android example set `ANDROID_NDK` to the NDK root, put `adb`
+on PATH and set `ANDROID_SERIAL` when selecting a device. Without the Android overrides, the runner
+uses QEMU user mode on Linux. Bash, CMake/CTest 3.21+ (3.30+ for C++26), Ninja, Python 3.10+ and
+the platform inputs below are supplied by the build host. Each run writes `NATIVE_RESULT.md`,
+the CTest command inventory and a JUnit report under its build directory. Some CTest entries are
+host-side compile checks. The command inventory identifies which tests run on the target.
+
+In a Git checkout, `tools/local_validate.sh` has the client columns `msvc-c++20`, `msvc-c++23`, `clang-cl-c++20`,
 `mingw-c++20`, `ndk29-c++20`, `ndk30-c++20`. Every PR tier runs at least one of them (the first that can
 run locally); `--clients`, `--tier daily` and `--release` run all. To install MSVC in a fresh cloud
 container: `tools/msvc-wine/fetch_msvc.py /opt/msvc`, then `tools/msvc-wine/case_links.py /opt/msvc`
 for clang-cl.
+
+The Windows cross targets require Wine. The MSVC toolchain also needs `llvm-rc` and the Visual
+Studio toolset and SDK under `XBUFFER_MSVC_ROOT`. The clang-cl toolchain uses the same SDK layout
+with `clang-cl`, `lld-link`, `llvm-lib`, `llvm-rc` and `llvm-mt`.
 
 | Target | Compiler | Standard | How it runs |
 | --- | --- | --- | --- |
@@ -37,7 +63,7 @@ for clang-cl.
 | Windows x64 | clang-cl 19 with the same STL and SDK | C++20 | `cmake/toolchains/clang-cl-x86_64.cmake`, CTest under wine |
 | Windows x64 | MinGW-w64 GCC 13.2, `-static` | C++20 | CTest under wine |
 | macOS arm64 | Apple clang 21, deployment target macOS 12.0+ (`XBUFFER_USE_PMR=0` below 14.0) | C++20, C++23 | Native on a Mac, `tools/native_targets.sh macos` |
-| iOS simulator | Apple clang 21, deployment target iOS 15.0+ (`XBUFFER_USE_PMR=0` below 17.0) | C++20 | `ios-simulator.cmake`, CTest via `simctl spawn` |
+| iOS simulator | Apple clang 21, default deployment target iOS 15.0 (`XBUFFER_USE_PMR=0` below 17.0) | C++20 | `ios-simulator.cmake`, CTest via `simctl spawn` |
 | Linux x86-64 | GCC 13 / 16, Clang 18, P2996 Clang | C++20, C++23 | Matrix and ASan columns of `tools/local_validate.sh` |
 
 On every target the full CTest passes (including the no-exception `*_noexc` programs) and the corpus
@@ -100,7 +126,7 @@ build failure. The rows above measured at `minos 14.0` are kept as dated history
 
 ## C++26 build on other platforms
 
-`tools/platform_matrix.sh TARGET` builds, runs the full CTest, reads and diffs the reference corpus,
+In a Git checkout, `tools/platform_matrix.sh TARGET` builds, runs the full CTest, reads and diffs the reference corpus,
 and writes `PLATFORM_RESULT.md` in the build directory. Columns: Windows x64 under wine (self-built
 MinGW-w64 GCC 16, `tools/build_mingw_toolchain.sh`), Linux arm64 (GCC 16 and P2996 in a VM on a Mac),
 Linux x86-64 (GCC 16 and P2996). GitHub CI is off; these runs are the record.
@@ -114,8 +140,9 @@ throws, and the client has no conversion code.
 
 Engines without exceptions (`-fno-exceptions`, MSVC `/EHs-c- /D_HAS_EXCEPTIONS=0`) receive with
 `XBuffer<T>::try_load` or an `XReceiver` (both return `XResult` / `XStatus`; the low-level direct
-receive has `try_begin_verified_reload`) and route other failures to `set_fatal_handler` ([USER_GUIDE.md](USER_GUIDE.md) 6.2). `tools/no_exceptions_differential.sh`
-compares builds with and without exceptions on the same mutated wires.
+receive has `try_begin_verified_reload`) and route other failures to `set_fatal_handler` ([USER_GUIDE.md](USER_GUIDE.md) 6.2). The Git
+checkout's `tools/no_exceptions_differential.sh` compares builds with and without exceptions on the same
+mutated wires.
 
 ## Scope
 
@@ -125,9 +152,12 @@ big-endian support is deferred with a decided approach ([ROADMAP.md](ROADMAP.md)
 
 ## Running on phones: the test host
 
-`-DXBUFFER_TEST_HOST=ON` builds every test, demo client and measurement program as a shared library
+`-DXBUFFER_TEST_HOST=ON` builds target programs as shared libraries
 (`cmake/XBufferTestHost.cmake`) run by a host: an iOS app (`tools/test_host/host_ios.mm`) or a
-command-line host elsewhere. On devices the host stays resident (`XO_HOST_SERVE=0` runs one program per
+command-line host elsewhere. The source archive includes the test host, its runner, iOS signing
+helper and the sources of the phone measurement programs. Device builds require Xcode, a paired
+iPhone and signing credentials. The device scripts that build the map-state demo use a Git checkout
+([DEVICE_TESTING.md](DEVICE_TESTING.md)). On devices the host stays resident (`XO_HOST_SERVE=0` runs one program per
 launch) and the computer sends programs in one by one. Program libraries share one owner table
 (`XBUFFER_OWNER_MAP_SHARED`); when less than `XO_HOST_HEADROOM_MIB` (default 2048) MiB of address space
 is left, the host writes its results and exits, and the runner restarts it.
