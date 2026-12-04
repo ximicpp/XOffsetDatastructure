@@ -227,7 +227,8 @@ moment loads the latest checkpoint at or before it and replays the stream from t
 bench's nested order books, a checkpoint every 10 seconds took 773 MB for ten minutes (147 MB
 after zstd) and a jump took 3.1 ms at the median on an Apple M4 and 8.2 ms on a cloud VM; compact
 checkpoints beat whole images on both disk and load time
-([bench/hft/README.md](../bench/hft/README.md), "Replay checkpoints (V3)"). A file is not a trusted peer: load it with the full check.
+([bench/hft/README.md](../bench/hft/README.md), "Replay checkpoints (V3)"). A file is not a trusted
+peer: load it with the full check.
 
 **Compare states by a digest of their values, not by their bytes.** Two buffers that reached the
 same state by different edits (a replay from a checkpoint and the live primary, two separately built
