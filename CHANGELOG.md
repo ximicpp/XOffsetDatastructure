@@ -51,7 +51,14 @@ of this file and in the pull requests.
   hands over and stalls the primary in turn (the last with a delta replica) and checks every process's
   state at the end, the new primary's state after each takeover, the drift checks, and every
   checkpoint against the next through the feed recording; CTest `trading_demo` (label `demo`) and the
-  `trading` step of `tools/local_validate.sh` (daily and release tiers). No library change.
+  `trading` step of `tools/local_validate.sh` (daily and release tiers). It also runs a rolling upgrade
+  to version 2 of the state's schema (`td_state_v2`): the replica first, then a handover, the old
+  primary briefly a version-1 replica of the version-2 primary, with the replicas following by deltas
+  while the versions differ, and the strategy and risk staying version 1; version 2 takes `Quote::trades` from version 1's spare bytes and declares
+  `XBUFFER_SCHEMA_FAMILY`, so every link, delta, publication and checkpoint works across the two
+  versions. `examples/trading`: `Quote` keeps `XSpare<16> spare` for later versions (88 bytes; the
+  `ShardState` pin is regenerated). The user guide's shared memory checks say that the members of one
+  family open each other's regions, as in the handshake. No library change.
 
 - Added (experimental, storage tuning in section 9 of the user guide): `XBuffer<T>::prefault()` makes
   every page of the buffer's current storage (the size `create` and `grow` gave, not the limit)

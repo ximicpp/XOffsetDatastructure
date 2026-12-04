@@ -1388,8 +1388,11 @@ rd->copy_into(mine);                             // the latest into an XBuffer<B
   again when the writer took the slot meanwhile (the slot's generation changed).
 - **Checks.** Opening compares the region's magic, layout version, root type id and schema hash
   with T's, as the handshake does: a reader, or a writer that takes over, of another type or
-  another schema of the same root is refused. Reads check the framing only, for the processes of
-  one machine that trust the writer; the bytes a slot holds are clamped to its capacity.
+  another schema of the same root is refused. The members of one add-only family
+  ([SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)) share the first version's schema hash, so they open
+  each other's regions, as they pass each other's handshake; a newer field reads 0 in what an older
+  writer published. Reads check the framing only, for the processes of one machine that trust the
+  writer; the bytes a slot holds are clamped to its capacity.
 - **Failures.** A writer that dies in the middle of a write leaves that slot's generation odd and
   `latest` on the previous complete publication, which readers go on reading. A new writer takes
   the region over with `XShmPublisher<T>::open(name)` once the old writer's process is gone

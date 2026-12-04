@@ -16,6 +16,14 @@
 #                 the gateway fences the old primary, which stops with status 3 after
 #                 SIGCONT and comes back as a replica that replays the feed
 #
+# Then a rolling upgrade to version 2 of the state's schema (td_state_v2), with the
+# replicas following by deltas while the versions differ: the replica is replaced by a
+# version-2 one, the version-1 primary hands over to it, the old primary runs briefly as
+# a version-1 replica of the version-2 primary and is then replaced by a version-2
+# replica (deltas too: a replaying replica would start from a checkpoint of before the
+# switch). The strategy and risk stay version 1 throughout, and a second
+# version-1 strategy opens the region while a version-2 replica writes it.
+#
 # Then SIGTERM to the gateway ends the session: the end travels gateway -> primary ->
 # replica -> risk, each comparing its state; the strategy reads once more. Last,
 # td_replay checks every checkpoint against the next one through the feed recording.
@@ -35,7 +43,7 @@ GW_PORT=$PORT_BASE
 declare -A NODE_PORT=([A]=$((PORT_BASE + 1)) [B]=$((PORT_BASE + 2)))
 declare -A PEER=([A]=B [B]=A)
 SHM=/td-demo-$$
-for p in td_gateway td_state td_strategy td_risk td_replay; do
+for p in td_gateway td_state td_state_v2 td_strategy td_risk td_replay; do
     [[ -x $BIN/$p ]] || { echo "run_demo: $BIN/$p not found" >&2; exit 2; }
 done
 rm -rf "$OUT"
@@ -70,16 +78,17 @@ wait_log() {  # wait_log FILE PATTERN SECONDS
     return 1
 }
 
-start_node() {  # start_node NAME ROLE [REPLICATE: replay (default) or delta]
-    local n=$1 run=$((${RUN[$1]:-0} + 1))
+start_node() {  # start_node NAME ROLE [REPLICATE: replay (default) or delta] [SCHEMA_VERSION: 1 (default) or 2]
+    local n=$1 run=$((${RUN[$1]:-0} + 1)) program=td_state
+    [[ ${4:-1} == 2 ]] && program=td_state_v2
     RUN[$n]=$run
-    "$BIN/td_state" --name "$n" --role "$2" --replicate "${3:-replay}" --port "${NODE_PORT[$n]}" \
+    "$BIN/$program" --name "$n" --role "$2" --replicate "${3:-replay}" --port "${NODE_PORT[$n]}" \
         --peer "127.0.0.1:${NODE_PORT[${PEER[$n]}]}" --gateway "127.0.0.1:$GW_PORT" --shm "$SHM" \
         --checkpoints "$OUT/checkpoints" --checkpoint-ms "$CHECKPOINT_MS" --failover-ms "$FAILOVER_MS" \
         --stats "$OUT/$n.$run.stats" > "$OUT/$n.$run.log" 2>&1 &
     PID[$n]=$!
     pids+=($!)
-    log "node $n started as $2 ($n.$run${3:+, $3})"
+    log "node $n started as $2 ($n.$run${3:+, $3}, schema version ${4:-1})"
 }
 wait_status() {  # wait_status VAR PID: waits for the process, its exit status into VAR
     wait "$2"
@@ -135,17 +144,48 @@ wait_status A2_STATUS "${PID[A]}"
 start_node A replica
 wait_log A.3.log "REPLICA READY" 10 || exit 1
 
+# 4. A rolling upgrade to version 2 of the schema, replica first; deltas while the
+# versions differ (their logic may differ, so a replay could give another state).
+sleep "$PHASE_S"
+log "4. upgrade: the replica (A) is replaced by a version-2 replica"
+kill -TERM "${PID[A]}"
+wait_status A3_STATUS "${PID[A]}"
+start_node A replica delta 2
+wait_log A.4.log "REPLICA READY" 10 || exit 1
+wait_log A.4.log "this replica is its writer" 10 || exit 1
+log "   a second version-1 strategy opens the region the version-2 replica writes"
+"$BIN/td_strategy" --shm "$SHM" --stats "$OUT/strategy2.stats" > "$OUT/strategy2.log" 2>&1 &
+STRATEGY2=$!
+pids+=($!)
+wait_log strategy2.log "strategy: reading" 10 || exit 1
+sleep "$PHASE_S"
+log "   switch: SIGTERM the version-1 primary (B); the version-2 replica takes over"
+kill -TERM "${PID[B]}"
+wait_status B2_STATUS "${PID[B]}"
+wait_log A.4.log "TAKEOVER reason=handover" 10 || exit 1
+start_node B replica delta 1
+wait_log B.3.log "REPLICA READY" 10 || exit 1
+sleep 3  # a version-1 replica of the version-2 primary: three deltas with the image's digest
+log "   the old primary (B) is replaced by a version-2 replica"
+kill -TERM "${PID[B]}"
+wait_status B3_STATUS "${PID[B]}"
+# Deltas too: a replaying replica would start from the newest checkpoint, which
+# can be from before the switch, and count executions version 1 applied.
+start_node B replica delta 2
+wait_log B.4.log "REPLICA READY" 10 || exit 1
+
 # The end of the session.
 sleep "$PHASE_S"
 log "end: SIGTERM the gateway"
 kill -TERM "$GW"
 wait_status GW_STATUS "$GW"
-wait_status B2_STATUS "${PID[B]}"
-wait_status A3_STATUS "${PID[A]}"
+wait_status A4_STATUS "${PID[A]}"
+wait_status B4_STATUS "${PID[B]}"
 wait_status RISK_STATUS "$RISK"
 sleep 0.2
-kill -TERM "$STRATEGY"
+kill -TERM "$STRATEGY" "$STRATEGY2"
 wait_status STRATEGY_STATUS "$STRATEGY"
+wait_status STRATEGY2_STATUS "$STRATEGY2"
 log "replaying the checkpoints"
 "$BIN/td_replay" --checkpoints "$OUT/checkpoints" --feed "$OUT/feed.log" --verify --stats "$OUT/replay.stats" \
     > "$OUT/replay.log" 2>&1
@@ -155,7 +195,7 @@ trap - EXIT
 echo
 echo "== takeovers (node, reason, how it followed, sequence number, detect / promote / catch up / total ms, gap)"
 echo "   (promote: replay hands the replica's buffer over; delta copies it into the prefaulted standby)"
-for s in B.1 A.2 B.2; do
+for s in B.1 A.2 B.2 A.4; do
     printf '  %s  %-12s %-6s seq %-9s %6s / %6s / %6s / %6s ms  %s packets (%s messages)  state = exchange: %s\n' "$s" \
         "$(stat_of "$s" takeover1_reason)" "$(stat_of "$s" takeover1_replicate)" "$(stat_of "$s" takeover1_seq)" \
         "$(stat_of "$s" takeover1_detect_ms)" \
@@ -206,19 +246,36 @@ check "delta: B followed A by deltas, none refused, the library's digests of the
 check "stall: the gateway fenced A, which stopped with status 3" \
     is "$A2_STATUS/$(stat_of A.2 fenced)" "3/1"
 check "gateway: fenced a primary, ended with status 0" is "$GW_STATUS/$([[ $(stat_of gateway fenced) -ge 1 ]] && echo y)" "0/y"
-check "end: the primary's state equals the exchange's order set" is "$B2_STATUS/$(stat_of B.2 end_check)" "0/ok"
-check "end: the replica's digest equals the primary's" is "$A3_STATUS/$(stat_of A.3 end_check)" "0/ok"
+check "upgrade: the version-1 replica stopped, the version-1 primary handed over with status 0" \
+    is "$A3_STATUS/$B2_STATUS/$(stat_of A.3 schema)/$(stat_of B.2 schema)" "0/0/1/1"
+check "upgrade: the version-2 replica (A, delta) compared the digest and took over, its state equals the exchange's" \
+    is "$(stat_of A.4 schema)/$(stat_of A.4 replicate)/$(stat_of A.4 handover_check)/$(stat_of A.4 takeover1_reason)/$(stat_of A.4 takeover1_state_matches_exchange)" \
+    "2/delta/ok/handover/yes"
+check "upgrade: B as a version-1 replica of the version-2 primary: no delta refused, the image's digest equal, version 2's field in its spare bytes" \
+    is "$B3_STATUS/$(stat_of B.3 schema)/$(stat_of B.3 resyncs)/$([[ $(stat_of B.3 digests_checked) -ge 1 && $(stat_of B.3 spare_quotes) -ge 1 ]] && echo y)" \
+    "0/1/0/y"
+check "upgrade: version 2's field: the primary's trade count = the gateway's executions since it took the feed, the replica's = the primary's" \
+    is "$(stat_of A.4 takeover1_seq)/$(stat_of A.4 trades)/$(stat_of B.4 trades)/$([[ $(stat_of A.4 trades) -ge 1 ]] && echo y)" \
+    "$(stat_of gateway epoch_from_seq)/$(stat_of gateway epoch_fills)/$(stat_of A.4 trades)/y"
+check "upgrade: the version-1 readers kept working: risk joined the version-2 replicas, the strategy read their publications" \
+    is "$([[ $(stat_of A.4 subscribers_served) -ge 1 && $(stat_of B.4 subscribers_served) -ge 1 && $(stat_of A.4 publications) -ge 1 ]] && echo y)/$(stat_of risk schema)/$(stat_of strategy schema)" \
+    "y/1/1"
+check "upgrade: a version-1 strategy opened the region of the version-2 writer, its reads consistent, its last read the final state" \
+    is "$STRATEGY2_STATUS/$(stat_of strategy2 schema)/$(stat_of strategy2 inconsistent)/$(stat_of strategy2 failed)/$(stat_of strategy2 last_digest)" \
+    "0/1/0/0/$(stat_of A.4 end_digest)"
+check "end: the primary's state equals the exchange's order set" is "$A4_STATUS/$(stat_of A.4 end_check)" "0/ok"
+check "end: the replica's state equals the exchange's, its digest the primary's" is "$B4_STATUS/$(stat_of B.4 end_check)" "0/ok"
 check "end: risk's digest equals the replica's" is "$RISK_STATUS/$(stat_of risk end_check)" "0/ok"
 check "end: the strategy's last read is the final state" \
-    is "$STRATEGY_STATUS/$(stat_of strategy last_digest)" "0/$(stat_of B.2 end_digest)"
+    is "$STRATEGY_STATUS/$(stat_of strategy last_digest)" "0/$(stat_of A.4 end_digest)"
 check "strategy: lease reads all consistent" is "$(stat_of strategy inconsistent)/$(stat_of strategy failed)" "0/0"
 ok_audits=1
-for s in B.1 A.2 B.2; do  # A.1 was killed: it wrote no statistics
+for s in B.1 A.2 B.2 A.4; do  # A.1 was killed: it wrote no statistics
     [[ $(stat_of "$s" audits_bad) == 0 && $(stat_of "$s" unknown_orders) == 0 && $(stat_of "$s" refused) == 0 &&
        $(stat_of "$s" index_growths) == 0 ]] || ok_audits=0
 done
 check "every primary: audits against the exchange passed, no unknown order, no growth" is "$ok_audits" 1
-check "risk: joined mid-session and again after each takeover" ge "$(stat_of risk joins)" 4
+check "risk: joined mid-session and again after each change of replica" ge "$(stat_of risk joins)" 7
 check "replay: every checkpoint reached from the one before" \
     is "$REPLAY_STATUS/$(stat_of replay mismatches)/$([[ $(stat_of replay jumps) -ge 3 ]] && echo y)" "0/0/y"
 echo

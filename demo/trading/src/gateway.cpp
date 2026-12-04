@@ -37,7 +37,8 @@ namespace {
 
 struct Retained {
     std::uint64_t last_seq;
-    std::string frame;  // the whole feed frame, as sent
+    std::string frame;        // the whole feed frame, as sent
+    std::uint64_t fills = 0;  // executions in the packet
 };
 
 struct Link {
@@ -84,6 +85,10 @@ int main(int argc, char** argv) {
     Link* feed = nullptr;                       // the primary of the highest epoch
     std::uint64_t epoch = 0, seq = 0, period = 0, next_ns = 0;
     std::uint64_t fenced = 0, gap_fills = 0, gap_packets = 0, late_periods = 0, max_late_us = 0, marks = 0;
+    // The executions after the current epoch's primary took the feed (its
+    // state's sequence number), for the rolling upgrade's check of version 2's
+    // trade count (README section 5).
+    std::uint64_t epoch_from_seq = 0, epoch_fills = 0;
     bool open = false, mark_next = false;
 
     // A packet (or a mark, an end) goes to the primary that has the feed and
@@ -106,7 +111,9 @@ int main(int argc, char** argv) {
         h.ref = exchange.ref();
         h.sent_ns = now;
         std::memcpy(body.data(), &h, sizeof h);
-        Retained r{h.last_seq, {}};
+        Retained r{h.last_seq, {}, 0};
+        for (const ExchangeEvent& e : events) r.fills += e.type == 'E' ? 1u : 0u;
+        if (epoch) epoch_fills += r.fills;
         append_frame(r.frame, f_feed, {body});
         if (log) std::fwrite(r.frame.data(), 1, r.frame.size(), log);
         to_followers(r.frame);
@@ -216,6 +223,9 @@ int main(int argc, char** argv) {
         p.ready = true;
         feed = &p;
         send_ack<OrderUpdate, Fill>(p.conn, Role::primary, epoch, seq, "gateway", ack);
+        epoch_from_seq = h.seq;
+        epoch_fills = 0;
+        for (std::size_t i = std::size_t(from); i < recent.size(); ++i) epoch_fills += recent[i].fills;
         const std::size_t sent = send_gap(p, std::size_t(from));
         mark_next = false;
         std::printf("gateway: %s (epoch %llu) has the feed from seq %llu; %zu packets of gap sent again\n",
@@ -341,6 +351,8 @@ int main(int argc, char** argv) {
     stats.put("resting", std::uint64_t(exchange.resting()));
     stats.put("epoch", epoch);
     stats.put("fenced", fenced);
+    stats.put("epoch_from_seq", epoch_from_seq);
+    stats.put("epoch_fills", epoch_fills);
     stats.put("gap_fills", gap_fills);
     stats.put("gap_packets", gap_packets);
     stats.put("marks", marks);

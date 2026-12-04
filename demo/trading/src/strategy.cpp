@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
     std::uint64_t last_change_ns = 0, max_stale_ns = 0, failed = 0;
     std::uint64_t next_report = now_ns() + 1000000000u;
     bool final_read = false;
+    std::string open_error;  // why the region did not open (it may not exist yet)
 
     auto read_once = [&](bool with_digest) {
         const std::uint64_t t0 = now_ns();
@@ -83,13 +84,18 @@ int main(int argc, char** argv) {
         if (!reader) {
             if (auto opened = XShmReader<ShardState>::open(name)) {
                 reader.emplace(std::move(*opened));
-                std::printf("strategy: reading %s\n", name.c_str());
+                std::printf("strategy: reading %s (schema version %d)\n", name.c_str(), kSchemaVersion);
+                std::fflush(stdout);
+            } else if (opened.error().message != open_error) {
+                open_error = opened.error().message;
+                std::printf("strategy: %s does not open: %s\n", name.c_str(), open_error.c_str());
                 std::fflush(stdout);
             }
         }
         if (reader) read_once(false);
         sleep_ns(reader ? interval_ns : 50000000u);
     }
+    stats.put("schema", std::uint64_t(kSchemaVersion));
     stats.put("reads", reads);
     stats.put("inconsistent", inconsistent);
     stats.put("failed", failed);

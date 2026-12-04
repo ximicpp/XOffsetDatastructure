@@ -8,7 +8,7 @@ and each time its replica takes over with the state it already has. It is the mu
 one program, and uses its schema ([`trading_schema.hpp`](../../examples/trading/trading_schema.hpp)).
 The trading guide ([`docs/TRADING.md`](../../docs/TRADING.md)) gives the layout it follows.
 
-What one run shows (`tools/run_demo.sh`, about 55 seconds; CTest runs a shorter one):
+What one run shows (`tools/run_demo.sh`, about 80 seconds; CTest runs a shorter one):
 
 - **The primary only applies the feed.** By default its replica replays the feed: the gateway sends
   the same packets to both, so the primary touches nothing and encodes nothing; once a second they
@@ -34,6 +34,10 @@ What one run shows (`tools/run_demo.sh`, about 55 seconds; CTest runs a shorter 
   the region changes; risk subscribes to the next replica and gets a key delta of its stream.
 - **Any point of the session can be rebuilt** from a checkpoint and the gateway's recording of the
   feed (`td_replay`), and every checkpoint is checked against the next one that way.
+- **A rolling upgrade to the next version of the schema stops no reader.** Version 2 of the state
+  takes a new field from bytes version 1 reserved (`XSpare`, `XBUFFER_SCHEMA_FAMILY`); the replica is
+  upgraded first, then the primary hands over to it, while the strategy and risk stay version 1
+  (section 5).
 
 Linux and macOS (POSIX sockets, `poll()`, POSIX shared memory). Build option
 `XBUFFER_BUILD_TRADING_DEMO` (OFF by default).
@@ -121,6 +125,9 @@ refuses it: the primary serves only its replica), applies the key delta and then
 its own buffer, and reads its copy in place: the resting notional of each book side against a limit.
 When its replica takes over, it subscribes to the next one.
 
+**`td_state_v2`** is `td_state` built with version 2 of the state's schema
+(`include/td/schema_v2.hpp`), for the rolling upgrade (section 5).
+
 **`td_replay`** loads the nearest checkpoint at or before a sequence number (`XReceiver::reload`) and
 applies the recorded feed from there with the primary's own code (`td::StateWriter`), stopping at that
 message. `--verify` does that from every checkpoint to the next one and compares the digests.
@@ -180,7 +187,7 @@ the order gateway too); the demo's replica promotes itself and relies on the gat
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXBUFFER_BUILD_TRADING_DEMO=ON
-cmake --build build --target td_gateway td_state td_strategy td_risk td_replay
+cmake --build build --target td_gateway td_state td_state_v2 td_strategy td_risk td_replay
 demo/trading/tools/run_demo.sh build/bin/Release trading-out
 ```
 
@@ -195,7 +202,11 @@ demo/trading/tools/run_demo.sh build/bin/Release trading-out
 3. **stall**: SIGSTOP the primary (A) past `FAILOVER_MS` (250). B (the delta replica) takes over and
    the gateway fences A; after SIGCONT, A stops with status 3 and is started again as B's replica
    (replay, from the newest checkpoint).
-4. **end**: SIGTERM the gateway. The end travels gateway -> primary (its state against the exchange's
+4. **upgrade** (section 5): the replica (A) is replaced by a version-2 replica (`td_state_v2`,
+   following by deltas), and a second version-1 strategy starts; then SIGTERM the version-1 primary
+   (B), and A takes over; B runs 3 seconds as a version-1 replica of A (deltas) and is then replaced by
+   a version-2 replica (deltas too: section 5).
+5. **end**: SIGTERM the gateway. The end travels gateway -> primary (its state against the exchange's
    order set) and replica (its state against the exchange's, its digest against the primary's) ->
    risk (against the replica's); the strategy reads once more. Then `td_replay --verify` over the
    checkpoints.
@@ -209,29 +220,78 @@ status 0 when all of them pass:
 
 | Check | Where |
 | --- | --- |
-| After each takeover the new primary's state equals the exchange's order set | the takeover line of B.1, A.2, B.2 |
-| The handover's digest equals the replica's state at the gateway's mark | A.2, the gateway |
+| After each takeover the new primary's state equals the exchange's order set | the takeover line of B.1, A.2, B.2, A.4 |
+| The handover's digest equals the replica's state (at the gateway's mark, or after the last delta) | A.2 and the gateway, A.4 |
 | Every drift check of a replaying replica was equal | B.1, A.2, A.3 |
 | A replaying replica started again from the newest checkpoint and the gateway's packets | A.2, A.3 |
 | The delta replica applied every delta, and the library's digests of the image were equal | B.2 |
 | The stalled primary was fenced and stopped with status 3 | A.2, the gateway |
-| At the end: primary = exchange, replica = primary, risk = replica, the strategy's last read = the final state | B.2, A.3, risk, strategy |
-| Every lease read was consistent | strategy |
-| Every primary's audits against the exchange passed; no unknown order, no refused message, no growth of the index | B.1, A.2, B.2 |
-| Risk joined mid-session and again after each takeover | risk |
+| The upgrade: a version-1 replica of the version-2 primary applied every delta, the library's digests of the image were equal, and it holds version 2's field in its spare bytes | B.3 |
+| The upgrade: version 2's trade count equals the gateway's executions since the version-2 primary took the feed, and its replica's equals the primary's | A.4, B.4, the gateway |
+| The upgrade: the version-1 readers kept working: risk joined the version-2 replicas, the strategy read their publications, and a version-1 strategy opened the region while a version-2 replica wrote it | risk, strategy, strategy2, A.4, B.4 |
+| At the end: primary = exchange, replica = exchange and primary, risk = replica, the strategies' last reads = the final state | A.4, B.4, risk, strategy, strategy2 |
+| Every lease read was consistent | strategy, strategy2 |
+| Every primary's audits against the exchange passed; no unknown order, no refused message, no growth of the index | B.1, A.2, B.2, A.4 |
+| Risk joined mid-session and again after each change of its replica | risk |
 | Every checkpoint is reached from the one before through the recording | td_replay |
 
 Logs and statistics are in the output directory (`<node>.<run>.log`, `.stats`, `checkpoints/`,
 `feed.log`). CTest's `trading_demo` (label `demo`) runs it with `PHASE_S=3`, `CHECKPOINT_MS=2000` and
-`PORT_BASE=7480`, about 20 seconds; `tools/local_validate.sh` runs it as its `trading` step (daily and
+`PORT_BASE=7480`, about 35 seconds; `tools/local_validate.sh` runs it as its `trading` step (daily and
 release tiers).
 
 The processes run with their own options too: `td_gateway --port --feed-log --seed --open-orders
 --messages --period-us --retain --stats`, `td_state --name --role --replicate --port --peer --gateway
 --shm --checkpoints --checkpoint-ms --failover-ms --stats`, `td_strategy --shm --interval-us --stats`,
-`td_risk --nodes --limit --stats`, `td_replay --checkpoints --feed (--verify | --to SEQ)`.
+`td_risk --nodes --limit --stats`, `td_replay --checkpoints --feed (--verify | --to SEQ)`; `td_state_v2`
+takes `td_state`'s.
 
-## 5. What it leaves out
+## 5. Rolling upgrade
+
+Version 1 of the state is the schema of `examples/trading`. Its `Quote` keeps 16 bytes for later
+versions (`XSpare<16> spare`), and nothing else changes. Version 2
+(`include/td/schema_v2.hpp`) takes one field from them, `Quote::trades`
+(the executions on the book; 8 bytes stay spare), and declares itself version 1's successor:
+
+```
+XBUFFER_SCHEMA_FAMILY(td::v2::ShardState, trading::ShardState)
+```
+
+The declaration checks at compile time that version 2 only adds fields inside version 1's spare bytes,
+and gives version 2 version 1's fingerprint. So, with no step at run time:
+
+- the handshake accepts the other version on every link (version 2 knows version 1's field names, and
+  its hello names them too);
+- deltas, shared deltas and key deltas apply in both directions: a version-1 buffer keeps version 2's
+  field as its spare bytes, unread and unchanged, and its image stays byte for byte the sender's (the
+  library's digest of the image, in every 1,000th delta, compares them);
+- the shared memory region takes a writer and readers of either version (it compares the fingerprint
+  at open), and the checkpoints load in either.
+
+While the two versions run side by side, the replica follows by deltas: the versions' logic may
+differ (version 2 counts executions, version 1 does not), so a replica that replayed the feed with
+other code could reach another state. The order, with each step a process restart:
+
+1. **The replica first.** The version-1 replica stops; a version-2 replica joins the version-1 primary
+   by deltas and gets its key delta. Version 2's field is zero in it: version 1 wrote zero into the
+   spare bytes. It becomes the region's writer, and a version-1 strategy that starts now opens the
+   region.
+2. **The switch.** The version-1 primary hands over (its last delta and its digest, section 3); the
+   version-2 replica takes over and counts executions from there.
+3. **The old primary.** It comes back as a version-1 replica of the version-2 primary for a moment
+   (the step a deployment runs when it restarts the old binary before the new one is in place): it
+   applies the version-2 deltas, holds version 2's field in its spare bytes, and serves version-1
+   subscribers. Then it is replaced by a version-2 replica, by deltas too: a replaying replica starts
+   from the newest checkpoint, which can be older than the switch, and would count the executions of
+   periods that version 1 applied. Once the newest checkpoint is from after the switch (a checkpoint
+   interval later), a version-2 replica can replay the feed again: both sides run the same code.
+
+The strategy and risk stay version 1 throughout. The digest the processes compare (`td::digest`)
+reads the fields both versions have; version 2's field is checked on its own, against the gateway's
+count of executions since the version-2 primary took the feed. The drill only moves forward (a
+rollback is in section 6).
+
+## 6. What it leaves out
 
 - Leader election by a lease or consensus service, and fencing at the order gateway: the replica
   promotes itself and the feed gateway is the only fencing point.
@@ -240,4 +300,5 @@ The processes run with their own options too: `td_gateway --port --feed-log --se
 - A real exchange protocol (the gateway's input is synthetic), order entry, and positions: risk reads
   the resting book.
 - Hot-path messages between processes through a shared memory ring: the feed goes over TCP.
-- A rolling upgrade between two versions of the schema.
+- A rollback after the upgrade: a version-1 primary would take the state over with version 2's field
+  as it was and leave it there.

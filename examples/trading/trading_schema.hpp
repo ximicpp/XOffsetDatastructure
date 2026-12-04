@@ -75,6 +75,12 @@ struct Quote {
     std::uint64_t volume;
     std::uint32_t orders;  // resting orders
     std::uint32_t instrument;
+    // Bytes kept for fields of later versions (docs/SCHEMA_EVOLUTION.md): a
+    // later version of the state takes new per-book fields from them and
+    // stays in this version's family, so the processes of both versions
+    // exchange images, deltas and publications during a rolling upgrade
+    // (demo/trading's version 2 takes a trade count from them).
+    XSpare<16> spare;
 };
 
 // ---- The shard state: one XBuffer per shard ----------------------------------
@@ -122,7 +128,7 @@ XBUFFER_RECORD(trading::Order, order_id, price, qty, instrument, side, reserved)
 XBUFFER_RECORD(trading::OrderUpdate, seq, action, reserved, order)
 XBUFFER_RECORD(trading::Fill, seq, order_id, price, qty, reserved)
 XBUFFER_RECORD(trading::Quote, symbol, seq, bid_price, bid_qty, ask_price, ask_qty, last_price, volume, orders,
-               instrument)
+               instrument, spare)
 XBUFFER_RECORD(trading::Level, price, qty, count, head, tail, reserved)
 XBUFFER_RECORD(trading::Slot, order, next, prev)
 XBUFFER_RECORD(trading::Book, instrument, free_head, bids, asks, pool)
@@ -138,6 +144,6 @@ XBUFFER_REGISTER_SCHEMA_NAME(trading::ShardState, "trading.ShardState")
 // (docs/SCHEMA_PINS.md).
 XBUFFER_PIN_SCHEMA(trading::OrderUpdate, "record[s:48,a:8]{@0:u64,@8:u8char,@9:array[7]<u8char>,@16:record[s:32,a:8]{@0:u64,@8:i64,@16:u32,@20:u32,@24:u8char,@25:array[7]<u8char>}}");
 XBUFFER_PIN_SCHEMA(trading::Fill, "record[s:32,a:8]{@0:u64,@8:u64,@16:i64,@24:u32,@28:u32}");
-XBUFFER_PIN_SCHEMA(trading::ShardState, "record[s:56,a:8]{@0:u64,@8:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:72,a:8]{@0:array[8]<char>,@8:u64,@16:i64,@24:u64,@32:i64,@40:u64,@48:i64,@56:u64,@64:u32,@68:u32}>,@20:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:44,a:4]{@0:u32,@4:i32,@8:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:32,a:8]{@0:i64,@8:u64,@16:u32,@20:i32,@24:i32,@28:u32}>,@20:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:32,a:8]{@0:i64,@8:u64,@16:u32,@20:i32,@24:i32,@28:u32}>,@32:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:40,a:8]{@0:record[s:32,a:8]{@0:u64,@8:i64,@16:u32,@20:u32,@24:u8char,@25:array[7]<u8char>},@32:i32,@36:i32}>}>,@32:xidindex[h:fib64]record[s:20,a:4]{@0:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<u32>,@12:u32,@16:u32},@52:u32}");
+XBUFFER_PIN_SCHEMA(trading::ShardState, "record[s:56,a:8]{@0:u64,@8:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:88,a:8]{@0:array[8]<char>,@8:u64,@16:i64,@24:u64,@32:i64,@40:u64,@48:i64,@56:u64,@64:u32,@68:u32,@72:spare[16]}>,@20:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:44,a:4]{@0:u32,@4:i32,@8:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:32,a:8]{@0:i64,@8:u64,@16:u32,@20:i32,@24:i32,@28:u32}>,@20:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:32,a:8]{@0:i64,@8:u64,@16:u32,@20:i32,@24:i32,@28:u32}>,@32:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<record[s:40,a:8]{@0:record[s:32,a:8]{@0:u64,@8:i64,@16:u32,@20:u32,@24:u8char,@25:array[7]<u8char>},@32:i32,@36:i32}>}>,@32:xidindex[h:fib64]record[s:20,a:4]{@0:xvector[s:12,a:4]{data:rel32,size:u32,capacity:u32}<u32>,@12:u32,@16:u32},@52:u32}");
 
 #endif
