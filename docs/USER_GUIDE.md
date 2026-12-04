@@ -1187,7 +1187,8 @@ milliseconds and is not for a hot path. For a state service:
    (section 5), so the whole program uses one value; its default does not change.
 3. To promote a replica, create a standby buffer with the replica's size and limit before the open,
    `prefault()` it, and at the takeover call `replica.clone_into(standby)` instead of
-   `replica.clone()`.
+   `replica.clone()`. [`examples/trading`](../examples/trading/trading_state.cpp) does all three but
+   the build switch.
 
 What it saves depends on what a page fault costs on the platform. In the trading bench
 (`bench/hft/README.md`, `--l6`: ten minutes of Nasdaq ITCH into a 64 MiB state), on a cloud x86_64
