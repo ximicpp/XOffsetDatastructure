@@ -5,6 +5,15 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Examples: `examples/trading` (`trading_state`), the state layer of a trading system in one process.
+  A feed gateway writes fixed-size messages (`OrderUpdate`, `Fill`); the state primary keeps one
+  shard's order books in one buffer (slot pools, level queues linked by slot numbers and the order-id
+  index `XIdIndex`, all sized before the open) and writes one `touched_only` delta per 1 ms period; the
+  replica applies them, publishes the state into shared memory every 10 ms for a strategy that reads
+  it in place under a lease, and gives a late joiner a `save_compact_into` snapshot. When the primary
+  fails, a clone of the replica takes over with the index in it and fills the gap from the gateway.
+  A stale build is refused by the handshake and by the shared memory region. Runs under CTest as
+  `example_trading_state`. No library change.
 - Added (experimental, section 9 of the user guide): shared memory publication
   (`xbuffer_shm_publish.hpp`, not part of `xbuffer.hpp`; Linux and Apple systems). One writer process
   (`XShmPublisher<T>`) saves a buffer's compact wire into one of K slots of a POSIX shared memory region
@@ -52,6 +61,13 @@ of this file and in the pull requests.
   (before: every interface), and the script waits until each node listens before it starts the
   gateway. Tested by `gameserver_run_demo_startup` (`tools/test_run_demo.sh`) and a unit test.
 - `demo/mapstate`: the schema lock tool `mapdemo_schema_freeze` is built only with C++26 reflection.
+- `demo/gameserver`: `config-reload` no longer compares the p99 of the 3-second window with the reload
+  against twice the median of the windows around it. One window's p99 is a histogram bucket that moves
+  by 2x between windows on a loaded machine: the daily run failed on it twice with no change to the
+  demo, and with four busy cores the check failed 2 of 12 runs. The scenario now checks that every
+  shard takes the new table in under 10 ms (new gauge `gs_node_shard_config_reload_seconds`, the time
+  of that one job of the shard's loop: 9 to 32 us in 32 runs, idle and under load) and reports each
+  window's p99. No library change.
 - C++20 builds (no `std::string::resize_and_overwrite`): `save_verified()` and `save_verified_into()`
   copy a dense image straight into the output string instead of zero-filling the string first.
 - `XWireEmission::zero_runs` (experimental): a sparse image of at least 4 KiB is written into a string
