@@ -5,6 +5,14 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Docs: `docs/TRADING.md`, the trading guide: where XBuffer fits in a trading system and where it
+  does not, the reference layout (the primary only applies the gateway's sequenced stream; a replica
+  replays the same stream and serves snapshots, checkpoints and shared memory readers; `touched_only`
+  deltas where replay does not fit), cutting the state
+  into shards with the pool layout and `XIdIndex`, sizing before the open (reserve, `prefault()`,
+  `XBUFFER_RETIRE_DISCARD_BYTES=0`), fixed-size messages on the hot path, check tiers, spare bytes by
+  record kind, failover into a prefaulted standby, and the handshake as the deployment check, with the
+  numbers of `bench/hft` and `bench/shm`. Linked from section 9 of the getting started guide.
 - Added (experimental, storage tuning in section 9 of the user guide): `XBuffer<T>::prefault()` makes
   every page of the buffer's current storage (the size `create` and `grow` gave, not the limit)
   resident and writable before a latency-critical period, without changing a byte, the size or the
