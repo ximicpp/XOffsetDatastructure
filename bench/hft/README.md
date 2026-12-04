@@ -186,9 +186,9 @@ Cloud x86_64, round 1:
 
 | Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |
 |---|---|---:|---:|---:|---|---:|
-| 1 State update | Ir/update, no touches | 323 | pool 263 | 1.227x | within the line (line 1.25x) | 1.126x |
+| 1 State update | Ir/update, no touches | 323 | pool 263 | 1.227x | within the line (line 1.25x, headroom 1.9%, 6.1 Ir/update) | 1.126x |
 | 2 Late join | snapshot + ready Ir, warm | 3,347,078 | pool 12,073,963 | 0.277x | win | 0.360x (pool) |
-| 3 Replica keeps up | replay Ir/update | 326 | pool 263 | 1.241x | within the line (line 1.25x) | 1.081x |
+| 3 Replica keeps up | replay Ir/update | 326 | pool 263 | 1.241x | within the line (line 1.25x, headroom 0.7%, 2.3 Ir/update) | 1.081x |
 | 4 Checkpoint | save + checked load Ir, warm | 3,355,961 | zpp 32,945,550 | 0.102x | win | 0.305x (zpp) |
 | 5 Shared memory | (report only) | lease first field p50 40.0 ns | - | - | report | - |
 | 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x) | 0.895x |
@@ -198,9 +198,9 @@ Cloud x86_64, round 2:
 
 | Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |
 |---|---|---:|---:|---:|---|---:|
-| 1 State update | Ir/update, no touches | 323 | pool 263 | 1.227x | within the line (line 1.25x) | 1.125x |
+| 1 State update | Ir/update, no touches | 323 | pool 263 | 1.227x | within the line (line 1.25x, headroom 1.9%, 6.1 Ir/update) | 1.125x |
 | 2 Late join | snapshot + ready Ir, warm | 3,347,078 | pool 12,073,963 | 0.277x | win | 0.368x (pool) |
-| 3 Replica keeps up | replay Ir/update | 327 | pool 263 | 1.242x | within the line (line 1.25x) | 1.256x |
+| 3 Replica keeps up | replay Ir/update | 327 | pool 263 | 1.242x | within the line (line 1.25x, headroom 0.6%, 2.1 Ir/update) | 1.256x |
 | 4 Checkpoint | save + checked load Ir, warm | 3,355,961 | zpp 32,945,550 | 0.102x | win | 0.263x (zpp) |
 | 5 Shared memory | (report only) | lease first field p50 38.0 ns | - | - | report | - |
 | 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x) | 0.980x |
@@ -242,7 +242,7 @@ Every update of the window applied to the state of one shard. The hand-written p
 | pool | 263 | 50.7 | 38.1 ns | 626 ns | 21,455 ns | 8,432,439 ns |
 | xo_pool_x19 with touches (report) | 823 | 191.6 | - | - | - | - |
 
-Ratio 1.227x in Ir, 1.125x in time (report only). The judged rows are the primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta path's primary (the replica case: one edit per 1 ms period, each change touched): 2.550x of the row without. The latencies time each update on its own (`--lat`).
+Ratio 1.227x in Ir (within the line; headroom 1.9%, 6.1 Ir/update), 1.125x in time (report only). The judged rows are the primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta path's primary (the replica case: one edit per 1 ms period, each change touched): 2.550x of the row without. The latencies time each update on its own (`--lat`).
 
 #### 2. Late join
 
@@ -270,7 +270,7 @@ The replica replays the gateway's stream: it applies each 1 ms period's messages
 | xo_pool_x19 replica | 327 | 54.8 |
 | pool | 263 | 43.7 |
 
-Ratio 1.242x (within the line); in time 1.256x (report only; the replica replaying alone, `--replay-only`, 3 runs, period p50 0.5 µs, p99 14.9 µs, prefaulted; the pool's runs alternate with them).
+Ratio 1.242x (within the line; headroom 0.6%, 2.1 Ir/update); in time 1.256x (report only; the replica replaying alone, `--replay-only`, 3 runs, period p50 0.5 µs, p99 14.9 µs, prefaulted; the pool's runs alternate with them).
 
 The delta path, for state that replay does not fit (report only). Per 1 ms period: the primary touches what it changes and encodes a touched-only delta, the replica applies it. The touches are the primary's updates with them less the same updates without (the replaying replica's).
 
@@ -359,7 +359,7 @@ Every update of the window applied to the state of one shard. The hand-written p
 | pool | - | 18.3 | 0.0 ns | 250 ns | 1,750 ns | 2,323,878 ns |
 | xo_pool_x19 with touches (report) | - | 53.2 | - | - | - | - |
 
-Ratio - in Ir, 1.071x in time (report only). The judged rows are the primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta path's primary (the replica case: one edit per 1 ms period, each change touched): - of the row without. The latencies time each update on its own (`--lat`).
+Ratio - in Ir (n/a), 1.071x in time (report only). The judged rows are the primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta path's primary (the replica case: one edit per 1 ms period, each change touched): - of the row without. The latencies time each update on its own (`--lat`).
 
 #### 2. Late join
 

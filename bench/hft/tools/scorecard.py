@@ -78,6 +78,29 @@ def line_verdict(r, line):
     return "within the line" if r <= line else "over the line"
 
 
+def headroom(c, line):
+    """How far XBuffer's Ir may rise before a cell judged against a line
+    crosses it: a fraction, and Ir per update (negative when over)."""
+    x, floor = c.get("xbuffer_ir"), c.get("rival_ir")
+    if x is None or not floor:
+        return None, None
+    return line * floor / x - 1, line * floor - x
+
+
+def line_tail(c, sep=", ", line=None):
+    t = f_headroom(c, STATE_LINE if line is None else line)
+    return sep + t if t else ""
+
+
+def f_headroom(c, line):
+    frac, ir = headroom(c, line)
+    if frac is None:
+        return ""
+    if frac >= 0:
+        return f"headroom {frac * 100:.1f}%, {ir:.1f} Ir/update"
+    return f"{-frac * 100:.1f}% over, {-ir:.1f} Ir/update"
+
+
 def f_ir(v):
     return "-" if v is None else f"{v:,.0f}" if v >= 100 else f"{v:,.1f}"
 
@@ -164,6 +187,8 @@ def cell_state(ir, time, lat, replica):
     c["forms"] = per
     c["ratio"] = ratio(per[X]["ir_per_update"], per["pool"]["ir_per_update"])
     c["verdict"] = line_verdict(c["ratio"], STATE_LINE)
+    c["xbuffer_ir"], c["rival_ir"] = per[X]["ir_per_update"], per["pool"]["ir_per_update"]
+    c["headroom"] = headroom(c, STATE_LINE)[0]
     c["time_ratio"] = ratio(per[X]["ns_per_update"], per["pool"]["ns_per_update"])
     # Reported: the same updates with the touches of the delta path (the
     # replica case's primary, a 1 ms edit per period).
@@ -246,6 +271,7 @@ def cell_replica(ir, replica, state):
     c["rival_ir"] = state["forms"]["pool"]["ir_per_update"]
     c["ratio"] = ratio(c["xbuffer_ir"], c["rival_ir"])
     c["verdict"] = line_verdict(c["ratio"], STATE_LINE)
+    c["headroom"] = headroom(c, STATE_LINE)[0]
     # Reported: the delta path against replay, per period (touches on the
     # primary, its encode, the replica's apply).
     parts = (per["touch"], per["encode"], per["apply"])
@@ -508,13 +534,13 @@ def md(card):
     a("|---|---|---:|---:|---:|---|---:|")
     s = c1["forms"]
     a(f"| 1 State update | Ir/update, no touches | {f_ir(s[X]['ir_per_update'])} | pool {f_ir(s['pool']['ir_per_update'])} | "
-      f"{f_x(c1['ratio'])} | {c1['verdict']} (line {STATE_LINE}x) | {f_x(c1['time_ratio'])} |")
+      f"{f_x(c1['ratio'])} | {c1['verdict']} (line {STATE_LINE}x{line_tail(c1)}) | {f_x(c1['time_ratio'])} |")
     j = c2["forms"]
     a(f"| 2 Late join | snapshot + ready Ir, warm | {f_ir(j.get(X, {}).get('warm_ir'))} | {c2['rival'] or '-'} "
       f"{f_ir(j.get(c2['rival'], {}).get('warm_ir'))} | {f_x(c2['ratio'])} | {c2['verdict']} | "
       f"{f_x(c2['time_ratio'])} ({c2['time_rival'] or '-'}) |")
     a(f"| 3 Replica keeps up | replay Ir/update | {f_ir(c3['xbuffer_ir'])} | pool {f_ir(c3['rival_ir'])} | "
-      f"{f_x(c3['ratio'])} | {c3['verdict']} (line {STATE_LINE}x) | {f_x(c3['time_ratio'])} |")
+      f"{f_x(c3['ratio'])} | {c3['verdict']} (line {STATE_LINE}x{line_tail(c3)}) | {f_x(c3['time_ratio'])} |")
     k = c4["forms"]
     a(f"| 4 Checkpoint | save + checked load Ir, warm | {f_ir(k.get(X_VERIFIED, {}).get('warm_ir'))} | "
       f"{c4['rival'] or '-'} {f_ir(k.get(c4['rival'], {}).get('warm_ir'))} | {f_x(c4['ratio'])} | {c4['verdict']} | "
@@ -545,7 +571,8 @@ def md(card):
     a(f"| {X} with touches (report) | {f_ir(tt['ir_per_update'])} | "
       f"{'-' if tt['ns_per_update'] is None else format(tt['ns_per_update'], '.1f')} | - | - | - | - |")
     a("")
-    a(f"Ratio {f_x(c1['ratio'])} in Ir, {f_x(c1['time_ratio'])} in time (report only). The judged rows are the "
+    a(f"Ratio {f_x(c1['ratio'])} in Ir ({c1['verdict']}{line_tail(c1, '; ')}), {f_x(c1['time_ratio'])} in time "
+      "(report only). The judged rows are the "
       "primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta "
       "path's primary (the replica case: one edit per 1 ms period, each change touched): "
       f"{f_x(ratio(tt['ir_per_update'], s[X]['ir_per_update']))} of the row without. The latencies time each update "
@@ -589,7 +616,7 @@ def md(card):
     a(f"| {X} replica | {f_ir(c3['xbuffer_ir'])} | {ns} |")
     a(f"| pool | {f_ir(c3['rival_ir'])} | {'-' if pool_ns is None else format(pool_ns, '.1f')} |")
     a("")
-    a(f"Ratio {f_x(c3['ratio'])} ({c3['verdict']}); in time {f_x(c3['time_ratio'])} (report only; the replica "
+    a(f"Ratio {f_x(c3['ratio'])} ({c3['verdict']}{line_tail(c3, '; ')}); in time {f_x(c3['time_ratio'])} (report only; the replica "
       f"replaying alone, `--replay-only`, {t['replay_runs']} runs, period p50 {f_us(t['replay_period_p50_ns'])}, p99 "
       f"{f_us(t['replay_period_p99_ns'])}, prefaulted; "
       + ("the pool's runs alternate with them)." if t["pool_paired"] else "the pool's time is cell 1's)."))

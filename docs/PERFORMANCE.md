@@ -298,13 +298,13 @@ the lines are what later rounds are judged against.
 
 | Cell | Judged on | Cloud Ir (judged) | Cloud time, rounds 1 and 2 | M4 time, rounds 1 and 2 | Reading |
 | --- | --- | ---: | ---: | ---: | --- |
-| 1 State update | per update, no touches, over the pool | 1.227x | 1.126x, 1.125x | 1.079x, 1.071x | within 1.25x |
+| 1 State update | per update, no touches, over the pool | 1.227x | 1.126x, 1.125x | 1.079x, 1.071x | within 1.25x; headroom 1.9% (6 Ir per update) |
 | 2 Late join | snapshot and ready, warm, over the strongest rival (the pool) | 0.277x | 0.360x, 0.368x | 0.334x, 0.332x | win |
-| 3 Replica keeps up | the replay per update, over the pool | 1.241x, 1.242x | 1.081x, 1.256x | -, 1.157x | within 1.25x |
+| 3 Replica keeps up | the replay per update, over the pool | 1.241x, 1.242x | 1.081x, 1.256x | -, 1.157x | within 1.25x; headroom 0.6% (2 Ir per update) |
 | 4 Checkpoint | save and checked load, warm, over the strongest rival (zpp_bits) | 0.102x | 0.305x, 0.263x | 0.216x, 0.217x | win |
 | 5 Shared memory | report only: a lease reader's first field, p50 | - | 40 ns, 38 ns | under 1 µs | report |
-| 6 Hot path, feed packets | encode and read per update, over raw | 1.060x | 0.974x, 1.041x | 1.016x, 1.028x | over 1.05x |
-| 6 Hot path, 1 update per packet | as above | 1.075x | 1.189x, 1.094x | 0.992x, 0.994x | over 1.05x |
+| 6 Hot path, feed packets | encode and read per update, over raw | 1.060x | 0.974x, 1.041x | 1.016x, 1.028x | not passed (over 1.05x); library work under way |
+| 6 Hot path, 1 update per packet | as above | 1.075x | 1.189x, 1.094x | 0.992x, 0.994x | not passed (over 1.05x); library work under way |
 | 6 Hot path, 48 updates per packet | as above | 1.005x | 0.895x, 0.980x | 1.010x, 1.008x | within 1.05x |
 | 7 Correctness | digests, handshake, shared memory, takeover | 7/7 | 7/7, 7/7 | 7/7, 7/7 | pass |
 
@@ -314,7 +314,9 @@ Instruction counts were the same in both rounds (one value where they agree to t
   with its own index; `xo_pool_x19` reads through the buffer's offsets and keeps the index in the
   buffer: 323 instructions per update against the floor's 263. In time the gap is
   smaller (1.13x on the cloud VM, 1.07x to 1.08x on the M4). The replica replays at the primary's
-  cost (327 per update), so it needs no more than the primary's update.
+  cost (327 per update), so it needs no more than the primary's update. Both cells sit close to
+  their line: XBuffer's instructions may rise 1.9% (6 per update) in cell 1 and 0.6% (2 per update)
+  in cell 3 before they cross it, so the card prints this headroom and a regression shows at once.
 - **The row with touches decided replay.** The same updates touching what they change cost 823
   instructions (2.55 times the update), and the delta path adds the primary's encode and the
   replica's apply: 7.46 times the replay's instructions in all (report only, in the card's cell 3).
@@ -330,11 +332,11 @@ Instruction counts were the same in both rounds (one value where they agree to t
 - **Shared memory** has no rival library. One writer publishes the state every 10 ms; publishing
   took 2.0 to 2.5 ms at the median on the cloud VM and 0.6 to 1.8 ms on the M4, alone or with
   readers. The M4's clock in this bench counts whole microseconds.
-- **Cell 6 is over its line at small packets in both rounds.** Fixed-size messages cost 1.075 times
-  the instructions of raw structs at one update per packet and 1.060 times at the feed's packets,
-  and are level at 48 per packet (1.005). The line stays; a cheaper path for single fixed messages is
-  a library item. In time the M4 measured 0.99x to 1.03x, the cloud VM 0.90x to 1.19x. SBE costs
-  1.62 to 2.07 times raw.
+- **Cell 6 is not passed: over its line at small packets in both rounds.** Fixed-size messages cost
+  1.075 times the instructions of raw structs at one update per packet and 1.060 times at the feed's
+  packets, and are level at 48 per packet (1.005). The line stays; the library is getting a faster
+  path for fixed-size messages, and the cell is judged again with it. In time the M4 measured 0.99x
+  to 1.03x, the cloud VM 0.90x to 1.19x. SBE costs 1.62 to 2.07 times raw.
 - **Correctness** in every run: one final digest across every form and case, the handshake refuses
   swapped and renamed fields by name and a widened field as unknown, no torn or stale shared memory
   read, and the replica that takes over equals the primary.
