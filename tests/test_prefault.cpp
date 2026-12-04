@@ -14,7 +14,10 @@
 //   faults:   (Linux) a fresh 32 MiB buffer whose every page is then written
 //             takes about one fault per page without prefault() and almost
 //             none after it, whether the pages came from madvise or from the
-//             fallback.
+//             fallback. Where madvise(MADV_POPULATE_WRITE) succeeds without
+//             populating (qemu user mode, which runs the Android and arm64
+//             columns), prefault() has nothing to fault in and the prefault
+//             row is report-only; the fallback row still counts.
 #include "../xbuffer.hpp"
 
 #include <cstddef>
@@ -26,6 +29,7 @@
 #include <string>
 
 #if defined(__linux__)
+#include <sys/mman.h>
 #include <sys/resource.h>
 #endif
 
@@ -158,11 +162,30 @@ __attribute__((no_sanitize("address", "thread"))) long write_every_page(xo::XBuf
     return minor_faults() - f0;
 }
 
+// Whether madvise(MADV_POPULATE_WRITE), the call prefault() makes first,
+// succeeds here without making the page resident. qemu user mode answers 0
+// for every advice it does not emulate and populates nothing; a kernel either
+// populates the page or fails the call (before Linux 5.14), and prefault()
+// then touches the pages itself.
+bool populate_write_ignored(std::size_t page) {
+    void* m = ::mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (m == MAP_FAILED) return false;
+    unsigned char resident = 0;
+    const bool ignored = xo::detail::populate_write_pages(m, page) && ::mincore(m, page, &resident) == 0 &&
+                         (resident & 1) == 0;
+    ::munmap(m, page);
+    return ignored;
+}
+
 enum class How { none, prefault, touch };
 
 void faults_case() {
     std::printf("faults\n");
     const std::size_t page = xo::detail::SlotSlab::page_size();
+    const bool ignored = populate_write_ignored(page);
+    if (ignored)
+        std::printf("  madvise(MADV_POPULATE_WRITE) succeeds without populating (an emulator): "
+                    "the prefault row is report-only\n");
     const std::size_t bytes = std::size_t(32) << 20;
     const std::size_t pages = bytes / page;
     for (How how : {How::none, How::prefault, How::touch}) {
@@ -183,6 +206,8 @@ void faults_case() {
         if (how == How::none) {
             // The control: the measurement sees the faults it should.
             need(after >= long(pages / 2), "faults: an untouched buffer should fault on writes");
+        } else if (how == How::prefault && ignored) {
+            // Nothing to check: the platform did not populate what it acknowledged.
         } else {
             need(after <= long(pages / 256) + 8, std::string("faults: ") + name + " left page faults");
         }
