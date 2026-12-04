@@ -92,6 +92,15 @@ def line_tail(c, sep=", ", line=None):
     return sep + t if t else ""
 
 
+def hot_tail(c6):
+    """The cell's tightest packet size, for the summary row."""
+    k = c6.get("tightest")
+    if k is None:
+        return ""
+    v = c6["cases"][k]
+    return f"; tightest {v['label']} {f_x(v['fixed_ratio'])}, {f_headroom(v, HOT_LINE)}"
+
+
 def f_headroom(c, line):
     frac, ir = headroom(c, line)
     if frac is None:
@@ -419,7 +428,11 @@ def cell_hot(ir, time, ring):
                        "sbe_ratio": ratio(fm["sbe"]["ir_per_update"], raw),
                        "fixed_time_ratio": ratio(fm["fixed"]["ns_per_update"], fm["raw"]["ns_per_update"])}
         cases[case]["verdict"] = line_verdict(cases[case]["fixed_ratio"], HOT_LINE)
+        cases[case]["xbuffer_ir"], cases[case]["rival_ir"] = fm["fixed"]["ir_per_update"], raw
+        cases[case]["headroom"] = headroom(cases[case], HOT_LINE)[0]
     c["cases"] = cases
+    judged = [k for k in cases if cases[k]["headroom"] is not None]
+    c["tightest"] = min(judged, key=lambda k: cases[k]["headroom"]) if judged else None
     rt = {}
     for f in ("raw", "fixed", "sbe"):
         readers = [b for r in rows_where(ring, case="ring", format=f) for b in r.get("by_reader", [])]
@@ -551,7 +564,7 @@ def md(card):
     hx = h.get("hot_batch48") or h.get("hot") or {}
     a(f"| 6 Hot path | encode + read Ir/update, 48 per packet | {f_ir(hx.get('formats', {}).get('fixed', {}).get('ir_per_update'))} | "
       f"raw {f_ir(hx.get('formats', {}).get('raw', {}).get('ir_per_update'))} | {f_x(hx.get('fixed_ratio'))} | "
-      f"{c6['verdict']} (line {HOT_LINE}x) | {f_x(hx.get('fixed_time_ratio'))} |")
+      f"{c6['verdict']} (line {HOT_LINE}x{hot_tail(c6)}) | {f_x(hx.get('fixed_time_ratio'))} |")
     a(f"| 7 Correctness | checks | {sum(c['ok'] for c in c7['checks'])}/{len(c7['checks'])} | - | - | {c7['verdict']} | - |")
     a("")
 
@@ -691,7 +704,7 @@ def md(card):
         fm = v["formats"]
         a(f"| {v['label']} | {f_ir(fm['raw']['ir_per_update'])} | {f_ir(fm['fixed']['ir_per_update'])} | "
           f"{f_ir(fm['sbe']['ir_per_update'])} | {f_x(v['fixed_ratio'])} | {f_x(v['sbe_ratio'])} | "
-          f"{f_x(v['fixed_time_ratio'])} | {v['verdict']} |")
+          f"{f_x(v['fixed_time_ratio'])} | {v['verdict']}{line_tail(v, ', ', HOT_LINE)} |")
     a("")
     if c6["ring"]:
         a("Through a shared-memory ring (report only):")
