@@ -154,7 +154,9 @@ same as on the primary, and the primary pays nothing for it.
   compare values, not bytes).
 - **Why replay and not deltas.** A delta costs the primary its touches and an encode, and the
   replica an apply, on top of the update that replay costs. An order book's updates are cheap and
-  deterministic, so replay is the cheaper path, and no tuning of the delta brings it level.
+  deterministic, so replay is the cheaper path, and no tuning of the delta brings it level: in the
+  trading scorecard the touches alone took an update from 323 to 823 instructions, and touches,
+  encode and apply came to 7.5 times the replay ([PERFORMANCE.md](PERFORMANCE.md) section 5).
 
 **Deltas where replay does not fit.** Send what changed instead when:
 
@@ -327,7 +329,8 @@ The numbers above come from [`bench/hft`](../bench/hft/README.md) (ten minutes o
 TotalView-ITCH feed of 2019-01-30, the 64 busiest books in one shard) and
 [`bench/shm`](../bench/shm/README.md). Instruction counts are taken on a cloud x86_64 VM; times on
 that VM vary between runs, and wall-clock figures are quoted for an Apple M4 and are a record only.
-[PERFORMANCE.md](PERFORMANCE.md) has the published comparisons.
+The trading scorecard ([PERFORMANCE.md](PERFORMANCE.md) section 5) puts the layout of this guide
+against a hand-written pool and four serialization libraries, cell by cell, with its lines.
 
 ## 14. Map to the code
 

@@ -13,6 +13,16 @@ of this file and in the pull requests.
   `XBUFFER_RETIRE_DISCARD_BYTES=0`), fixed-size messages on the hot path, check tiers, spare bytes by
   record kind, failover into a prefaulted standby, and the handshake as the deployment check, with the
   numbers of `bench/hft` and `bench/shm`. Linked from section 9 of the getting started guide.
+- Bench: the trading scorecard (`bench/hft/scorecard.sh`, `bench/hft/tools/scorecard.py`), seven
+  cells on the layout the trading guide recommends (one buffer per shard with `XIdIndex`), judged on
+  instruction counts on a cloud VM, with times reported only (the same VM and an Apple M4): state
+  updates and the replica's replay against a hand-written pool (line 1.25x), late join and
+  checkpoints against the strongest of the pool, zpp_bits, SBE, FlatBuffers and cista (each
+  rebuilding its order-id index), shared memory publication (report only), fixed-size messages
+  against raw structs that check a type tag and a byte count (line 1.05x), and the correctness
+  checks. The bench gains the replaying replica alone (`--replay-only`), packets of N updates
+  (`--batch N`) and a handshake case for a renamed field. Its first two rounds, report only, are in
+  `docs/PERFORMANCE.md` section 5.
 - Added (experimental, storage tuning in section 9 of the user guide): `XBuffer<T>::prefault()` makes
   every page of the buffer's current storage (the size `create` and `grow` gave, not the limit)
   resident and writable before a latency-critical period, without changing a byte, the size or the

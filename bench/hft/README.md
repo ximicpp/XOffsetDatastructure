@@ -165,6 +165,305 @@ v25.12.19 (headers and `flatc`) and SBE 1.41.0 (`sbe-all` jar, Java); paths
 are environment variables (see `run.sh`). Without `flatc` or Java the codec
 code already in `OUT/gen` is used. The tables below are its `summary.md`.
 
+## 2026-12-04, trading scorecard (two report-only rounds), cloud x86_64 (4 vCPU Xeon 2.1 GHz) and Apple M4 (16 GB, macOS 27.2.1), P2996 d77eff1 -O2 libc++
+
+`scorecard.sh` on the window above, twice on each host. The cells, their lines
+and the reading of both rounds are in
+[docs/PERFORMANCE.md](../../docs/PERFORMANCE.md) section 5; the tables below
+are the cards. Round 2 ran the bench code of `d2033a6` on both hosts: on the
+cloud VM with `--ir` (valgrind 3.22), pinned to one CPU; on the M4 times only,
+after 3 quiet minutes (load 1.75, display asleep). Round 1 ran the same cases
+from the bench code before `--replay-only`: on the cloud VM its replay rows
+were run afterwards with that option, on the same VM; the M4's round 1 timed
+the replay only inside the replica case, beside the primary, so its cell 3
+time (1.836x) is not the replay's and is not read. Instruction counts agree
+between the rounds; times on the cloud VM drift between runs (the paired pool
+took 51.2 ns per update in round 1 and 43.7 in round 2).
+
+### Summaries
+
+Cloud x86_64, round 1:
+
+| Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |
+|---|---|---:|---:|---:|---|---:|
+| 1 State update | Ir/update, no touches | 323 | pool 263 | 1.227x | within the line (line 1.25x) | 1.126x |
+| 2 Late join | snapshot + ready Ir, warm | 3,347,078 | pool 12,073,963 | 0.277x | win | 0.360x (pool) |
+| 3 Replica keeps up | replay Ir/update | 326 | pool 263 | 1.241x | within the line (line 1.25x) | 1.081x |
+| 4 Checkpoint | save + checked load Ir, warm | 3,355,961 | zpp 32,945,550 | 0.102x | win | 0.305x (zpp) |
+| 5 Shared memory | (report only) | lease first field p50 40.0 ns | - | - | report | - |
+| 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x) | 0.895x |
+| 7 Correctness | checks | 7/7 | - | - | pass | - |
+
+Cloud x86_64, round 2:
+
+| Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |
+|---|---|---:|---:|---:|---|---:|
+| 1 State update | Ir/update, no touches | 323 | pool 263 | 1.227x | within the line (line 1.25x) | 1.125x |
+| 2 Late join | snapshot + ready Ir, warm | 3,347,078 | pool 12,073,963 | 0.277x | win | 0.368x (pool) |
+| 3 Replica keeps up | replay Ir/update | 327 | pool 263 | 1.242x | within the line (line 1.25x) | 1.256x |
+| 4 Checkpoint | save + checked load Ir, warm | 3,355,961 | zpp 32,945,550 | 0.102x | win | 0.263x (zpp) |
+| 5 Shared memory | (report only) | lease first field p50 38.0 ns | - | - | report | - |
+| 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x) | 0.980x |
+| 7 Correctness | checks | 7/7 | - | - | pass | - |
+
+Apple M4, round 1 (times only):
+
+| Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |
+|---|---|---:|---:|---:|---|---:|
+| 1 State update | Ir/update, no touches | - | pool - | - | n/a (line 1.25x) | 1.079x |
+| 2 Late join | snapshot + ready Ir, warm | - | - - | - | n/a | 0.334x (pool) |
+| 3 Replica keeps up | replay Ir/update | - | pool - | - | n/a (line 1.25x) | 1.836x |
+| 4 Checkpoint | save + checked load Ir, warm | - | - - | - | n/a | 0.216x (zpp) |
+| 5 Shared memory | (report only) | lease first field p50 0.0 ns | - | - | report | - |
+| 6 Hot path | encode + read Ir/update, 48 per packet | - | raw - | - | n/a (line 1.05x) | 1.010x |
+| 7 Correctness | checks | 7/7 | - | - | pass | - |
+
+Apple M4, round 2 (times only):
+
+| Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |
+|---|---|---:|---:|---:|---|---:|
+| 1 State update | Ir/update, no touches | - | pool - | - | n/a (line 1.25x) | 1.071x |
+| 2 Late join | snapshot + ready Ir, warm | - | - - | - | n/a | 0.332x (pool) |
+| 3 Replica keeps up | replay Ir/update | - | pool - | - | n/a (line 1.25x) | 1.157x |
+| 4 Checkpoint | save + checked load Ir, warm | - | - - | - | n/a | 0.217x (zpp) |
+| 5 Shared memory | (report only) | lease first field p50 0.0 ns | - | - | report | - |
+| 6 Hot path | encode + read Ir/update, 48 per packet | - | raw - | - | n/a (line 1.05x) | 1.008x |
+| 7 Correctness | checks | 7/7 | - | - | pass | - |
+
+### Cloud x86_64, round 2: the card
+
+#### 1. State update
+
+Every update of the window applied to the state of one shard. The hand-written pool is the floor, not a rival: the line is 1.25x.
+
+| Form | Ir/update | ns/update | p50 | p99 | p99.99 | max |
+|---|---:|---:|---:|---:|---:|---:|
+| xo_pool_x19 | 323 | 57.1 | 39.0 ns | 641 ns | 19,992 ns | 2,903,623 ns |
+| pool | 263 | 50.7 | 38.1 ns | 626 ns | 21,455 ns | 8,432,439 ns |
+| xo_pool_x19 with touches (report) | 823 | 191.6 | - | - | - | - |
+
+Ratio 1.227x in Ir, 1.125x in time (report only). The judged rows are the primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta path's primary (the replica case: one edit per 1 ms period, each change touched): 2.550x of the row without. The latencies time each update on its own (`--lat`).
+
+#### 2. Late join
+
+A joiner receives a snapshot and is ready when it can find an order by its id and read the book: the rivals decode and rebuild the order-id index (`--order-index 1`); xo_pool_x19 reloads with `admit` and uses the index in the buffer. Ir and times are snapshot (on the sender) plus ready (on the joiner).
+
+| Form | Bytes | Warm Ir | Cold Ir | Warm p50 | Warm p99 | Cold | Rebuild p50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| xo_pool_x19 | 18.38 MB | 3,347,078 | 3,362,339 | 3.05 ms | 5.49 ms | 19.91 ms | 0.1 µs |
+| pool | 14.24 MB | 12,073,963 | 30,524,314 | 8.28 ms | 10.94 ms | 37.83 ms | 5513.6 µs |
+| zpp | 11.51 MB | 32,945,550 | 69,318,543 | 11.14 ms | 16.76 ms | 49.01 ms | 6542.5 µs |
+| sbe | 10.44 MB | 44,686,826 | 79,449,285 | 13.51 ms | 23.69 ms | 55.89 ms | 7538.2 µs |
+| fb | 12.43 MB | 69,736,297 | 98,668,028 | 20.55 ms | 31.46 ms | 53.26 ms | 8056.1 µs |
+| cista | 12.66 MB | 101,429,099 | 117,548,438 | 25.36 ms | 39.65 ms | 58.23 ms | 9367.5 µs |
+| xo_compact (reference) | 13.46 MB | 27,763,761 | 45,191,878 | 11.54 ms | 15.44 ms | 43.21 ms | 7027.8 µs |
+| xo_verified (reference) | 13.46 MB | 30,417,818 | 47,846,837 | 11.77 ms | 16.85 ms | 43.10 ms | 7031.7 µs |
+
+Warm: 0.277x against pool (win). Cold: 0.110x against pool, warm p50 time 0.368x against pool (report only).
+
+#### 3. Replica keeps up
+
+The replica replays the gateway's stream: it applies each 1 ms period's messages in one edit. Judged: its Ir per update against the hand-written pool applying the same updates, the floor (line 1.25x, as cell 1).
+
+| Replay | Ir/update | ns/update |
+|---|---:|---:|
+| xo_pool_x19 replica | 327 | 54.8 |
+| pool | 263 | 43.7 |
+
+Ratio 1.242x (within the line); in time 1.256x (report only; the replica replaying alone, `--replay-only`, 3 runs, period p50 0.5 µs, p99 14.9 µs, prefaulted; the pool's runs alternate with them).
+
+The delta path, for state that replay does not fit (report only). Per 1 ms period: the primary touches what it changes and encodes a touched-only delta, the replica applies it. The touches are the primary's updates with them less the same updates without (the replaying replica's).
+
+| Per period | Ir | p50 | p99 |
+|---|---:|---:|---:|
+| Replica replays the period | 8,728 | 0.5 µs | 14.9 µs |
+| Primary updates with touches | 21,985 | 2.5 µs | 47.6 µs |
+| Of which touches | 13,257 | - | - |
+| Primary delta encode | 38,110 | 2.3 µs | 48.7 µs |
+| Replica delta apply | 13,760 | 1.0 µs | 14.7 µs |
+
+596,738 periods. Touches + encode + apply over replay: 7.461x in Ir, 3.502x in time from the means of the replica case (where the replay shares the core); on the primary alone, touches + encode are 5.885x of the updates.
+
+Bytes per second: deltas 0.65 MB (0.54 MB zstd), events 1.28 MB (0.44 MB zstd): 0.512x raw, 1.210x zstd. Takeover into a prefaulted standby: clone 6.59 ms, index 7.7 µs.
+
+#### 4. Checkpoint
+
+Save one checkpoint and load it with a check, to ready (as cell 2). xo_pool_x19_verified loads with the full check; the rivals decode with their verifiers and rebuild the order-id index. sbe and pool check nothing on load and are listed for reference.
+
+| Form | Bytes | Warm Ir | Cold Ir | Warm p50 | Warm p99 | Cold | Rebuild p50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| xo_pool_x19_verified | 18.38 MB | 3,355,961 | 3,372,124 | 2.93 ms | 5.26 ms | 21.04 ms | 0.1 µs |
+| zpp | 11.51 MB | 32,945,550 | 69,318,543 | 11.14 ms | 16.76 ms | 49.01 ms | 6542.5 µs |
+| fb_verified | 12.43 MB | 80,136,439 | 109,068,170 | 21.16 ms | 42.64 ms | 61.58 ms | 8068.8 µs |
+| cista_checked | 12.66 MB | 401,567,617 | 417,686,956 | 43.44 ms | 66.99 ms | 63.64 ms | 11349.4 µs |
+| sbe (reference) | 10.44 MB | 44,686,826 | 79,449,285 | 13.51 ms | 23.69 ms | 55.89 ms | 7538.2 µs |
+| pool (reference) | 14.24 MB | 12,073,963 | 30,524,314 | 8.28 ms | 10.94 ms | 37.83 ms | 5513.6 µs |
+
+Warm: 0.102x against zpp (win). Warm p50 time: 0.263x against zpp (report only).
+
+| Every | Checkpoints | Disk | zstd | Jump p50 | Jump max |
+|---:|---:|---:|---:|---:|---:|
+| 10 s | 60 | 1060.62 MB | 283.33 MB | 14.17 ms | 31.96 ms |
+
+#### 5. Shared-memory publication (report only)
+
+One writer publishes the state every 10 ms; lease readers read the first field in place, copy readers copy the whole state. No rival library; the line is set after two rounds.
+
+| Run | Publish p50 | Publish p99 | Publish max | vs alone | Lease first p50 | Lease first p99 | Copy first p50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| alone | 2.47 ms | 4.43 ms | 15.31 ms | - | - | - | - |
+| lease4 | 2.42 ms | 7.62 ms | 46.29 ms | 0.979x | 38.0 ns | 231 ns | - |
+| stress | 2.39 ms | 7.85 ms | 23.34 ms | 0.965x | 39.0 ns | 270 ns | 1391.2 µs |
+
+#### 6. Hot path messages
+
+Ir per update for one sender and one receiver (the bench's 4 readers counted once). raw writes the structs with a type tag and a byte count, and its reader checks both; fixed is the library's fixed messages; sbe is SBE. The line is 1.05x of raw.
+
+| Packets | raw Ir | fixed Ir | sbe Ir | fixed/raw | sbe/raw | fixed/raw time | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| feed packets | 107 | 114 | 174 | 1.060x | 1.620x | 1.041x | over the line |
+| 1 update per packet | 120 | 129 | 194 | 1.075x | 1.616x | 1.094x | over the line |
+| 48 updates per packet | 41.6 | 41.8 | 86.3 | 1.005x | 2.073x | 0.980x | within the line |
+
+Through a shared-memory ring (report only):
+
+| Format | Round trip p50 | Round trip p99 | Read p50 | Runs |
+|---|---:|---:|---:|---:|
+| raw | 1,026 ns | 23,527 ns | 189 ns | 3 |
+| fixed | 980 ns | 18,346 ns | 185 ns | 3 |
+| sbe | 810 ns | 18,224 ns | 169 ns | 3 |
+
+Round trip p99, fixed over raw: 0.780x.
+
+#### 7. Correctness
+
+| Check | Result | Detail |
+|---|---|---|
+| final state digests equal (state, join, replica, primary, events, checkpoint) | ok | 116 digests, 1 distinct |
+| hot path: every format reads the same updates | ok | raw, fixed and sbe agree per packet size |
+| ring: every reader of every format reads the same updates | ok | 9 runs, 1 distinct digests, 0 readers off |
+| checkpoint: each jump lands on the replayed state | ok | 1 runs |
+| takeover: the new primary equals the old one | ok | 1 takeovers |
+| handshake: swapped fields and renamed meaning refused by name, a stale build as unknown | ok | same -> same, swapped -> reject_names, renamed -> reject_names, widened -> reject_unknown |
+| shared memory: no torn or stale read | ok | 4,611,593 reads in 3 runs: 0 torn, 0 stale, 0 errors |
+
+### Apple M4, round 2: the card (times only)
+
+#### 1. State update
+
+Every update of the window applied to the state of one shard. The hand-written pool is the floor, not a rival: the line is 1.25x.
+
+| Form | Ir/update | ns/update | p50 | p99 | p99.99 | max |
+|---|---:|---:|---:|---:|---:|---:|
+| xo_pool_x19 | - | 19.6 | 0.0 ns | 250 ns | 1,709 ns | 100,095 ns |
+| pool | - | 18.3 | 0.0 ns | 250 ns | 1,750 ns | 2,323,878 ns |
+| xo_pool_x19 with touches (report) | - | 53.2 | - | - | - | - |
+
+Ratio - in Ir, 1.071x in time (report only). The judged rows are the primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta path's primary (the replica case: one edit per 1 ms period, each change touched): - of the row without. The latencies time each update on its own (`--lat`).
+
+#### 2. Late join
+
+A joiner receives a snapshot and is ready when it can find an order by its id and read the book: the rivals decode and rebuild the order-id index (`--order-index 1`); xo_pool_x19 reloads with `admit` and uses the index in the buffer. Ir and times are snapshot (on the sender) plus ready (on the joiner).
+
+| Form | Bytes | Warm Ir | Cold Ir | Warm p50 | Warm p99 | Cold | Rebuild p50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| xo_pool_x19 | 18.38 MB | - | - | 0.73 ms | 0.85 ms | 2.57 ms | 0.0 µs |
+| pool | 14.24 MB | - | - | 2.19 ms | 2.67 ms | 7.74 ms | 1533.5 µs |
+| zpp | 11.51 MB | - | - | 3.28 ms | 4.30 ms | 10.40 ms | 1769.2 µs |
+| sbe | 10.44 MB | - | - | 3.89 ms | 5.35 ms | 10.63 ms | 1758.3 µs |
+| fb | 12.43 MB | - | - | 5.05 ms | 6.23 ms | 11.94 ms | 1867.1 µs |
+| cista | 12.66 MB | - | - | 6.22 ms | 7.44 ms | 12.24 ms | 1717.4 µs |
+| xo_compact (reference) | 13.46 MB | - | - | 3.12 ms | 3.66 ms | 8.74 ms | 1638.1 µs |
+| xo_verified (reference) | 13.46 MB | - | - | 3.26 ms | 3.77 ms | 8.86 ms | 1680.6 µs |
+
+Warm: - against - (n/a). Cold: - against -, warm p50 time 0.332x against pool (report only).
+
+#### 3. Replica keeps up
+
+The replica replays the gateway's stream: it applies each 1 ms period's messages in one edit. Judged: its Ir per update against the hand-written pool applying the same updates, the floor (line 1.25x, as cell 1).
+
+| Replay | Ir/update | ns/update |
+|---|---:|---:|
+| xo_pool_x19 replica | - | 21.2 |
+| pool | - | 18.3 |
+
+Ratio - (n/a); in time 1.157x (report only; the replica replaying alone, `--replay-only`, 5 runs, period p50 0.2 µs, p99 5.4 µs, prefaulted; the pool's runs alternate with them).
+
+The delta path, for state that replay does not fit (report only). Per 1 ms period: the primary touches what it changes and encodes a touched-only delta, the replica applies it. The touches are the primary's updates with them less the same updates without (the replaying replica's).
+
+| Per period | Ir | p50 | p99 |
+|---|---:|---:|---:|
+| Replica replays the period | - | 0.2 µs | 5.4 µs |
+| Primary updates with touches | - | 0.8 µs | 12.4 µs |
+| Of which touches | - | - | - |
+| Primary delta encode | - | 0.8 µs | 12.8 µs |
+| Replica delta apply | - | 0.5 µs | 5.8 µs |
+
+596,738 periods. Touches + encode + apply over replay: - in Ir, 3.719x in time from the means of the replica case (where the replay shares the core); on the primary alone, touches + encode are - of the updates.
+
+Bytes per second: deltas 0.65 MB (0.54 MB zstd), events 1.28 MB (0.44 MB zstd): 0.512x raw, 1.210x zstd. Takeover into a prefaulted standby: clone 1.64 ms, index 2.8 µs.
+
+#### 4. Checkpoint
+
+Save one checkpoint and load it with a check, to ready (as cell 2). xo_pool_x19_verified loads with the full check; the rivals decode with their verifiers and rebuild the order-id index. sbe and pool check nothing on load and are listed for reference.
+
+| Form | Bytes | Warm Ir | Cold Ir | Warm p50 | Warm p99 | Cold | Rebuild p50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| xo_pool_x19_verified | 18.38 MB | - | - | 0.71 ms | 0.88 ms | 2.60 ms | 0.0 µs |
+| zpp | 11.51 MB | - | - | 3.28 ms | 4.30 ms | 10.40 ms | 1769.2 µs |
+| fb_verified | 12.43 MB | - | - | 5.36 ms | 6.23 ms | 12.03 ms | 1891.4 µs |
+| cista_checked | 12.66 MB | - | - | 16.08 ms | 17.52 ms | 21.67 ms | 1829.0 µs |
+| sbe (reference) | 10.44 MB | - | - | 3.89 ms | 5.35 ms | 10.63 ms | 1758.3 µs |
+| pool (reference) | 14.24 MB | - | - | 2.19 ms | 2.67 ms | 7.74 ms | 1533.5 µs |
+
+Warm: - against - (n/a). Warm p50 time: 0.217x against zpp (report only).
+
+| Every | Checkpoints | Disk | zstd | Jump p50 | Jump max |
+|---:|---:|---:|---:|---:|---:|
+| 10 s | 60 | 1060.62 MB | 283.01 MB | 3.72 ms | 12.02 ms |
+
+#### 5. Shared-memory publication (report only)
+
+One writer publishes the state every 10 ms; lease readers read the first field in place, copy readers copy the whole state. No rival library; the line is set after two rounds. On macOS the bench's clock counts whole microseconds (0 is under 1 µs).
+
+| Run | Publish p50 | Publish p99 | Publish max | vs alone | Lease first p50 | Lease first p99 | Copy first p50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| alone | 1.82 ms | 2.35 ms | 3.47 ms | - | - | - | - |
+| lease4 | 0.63 ms | 1.14 ms | 2.07 ms | 0.345x | 0.0 ns | 1,000 ns | - |
+| stress | 1.43 ms | 1.90 ms | 3.55 ms | 0.781x | 0.0 ns | 1,000 ns | 577.5 µs |
+
+#### 6. Hot path messages
+
+Ir per update for one sender and one receiver (the bench's 4 readers counted once). raw writes the structs with a type tag and a byte count, and its reader checks both; fixed is the library's fixed messages; sbe is SBE. The line is 1.05x of raw.
+
+| Packets | raw Ir | fixed Ir | sbe Ir | fixed/raw | sbe/raw | fixed/raw time | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| feed packets | - | - | - | - | - | 1.028x | n/a |
+| 1 update per packet | - | - | - | - | - | 0.994x | n/a |
+| 48 updates per packet | - | - | - | - | - | 1.008x | n/a |
+
+Through a shared-memory ring (report only):
+
+| Format | Round trip p50 | Round trip p99 | Read p50 | Runs |
+|---|---:|---:|---:|---:|
+| raw | 208 ns | 417 ns | 0.0 ns | 5 |
+| fixed | 208 ns | 417 ns | 0.0 ns | 5 |
+| sbe | 208 ns | 416 ns | 0.0 ns | 5 |
+
+Round trip p99, fixed over raw: 1.000x.
+
+#### 7. Correctness
+
+| Check | Result | Detail |
+|---|---|---|
+| final state digests equal (state, join, replica, primary, events, checkpoint) | ok | 89 digests, 1 distinct |
+| hot path: every format reads the same updates | ok | raw, fixed and sbe agree per packet size |
+| ring: every reader of every format reads the same updates | ok | 15 runs, 1 distinct digests, 0 readers off (30 readers with one-way samples below zero: clock offset, not counted) |
+| checkpoint: each jump lands on the replayed state | ok | 1 runs |
+| takeover: the new primary equals the old one | ok | 1 takeovers |
+| handshake: swapped fields and renamed meaning refused by name, a stale build as unknown | ok | same -> same, swapped -> reject_names, renamed -> reject_names, widened -> reject_unknown |
+| shared memory: no torn or stale read | ok | 11,046,582 reads in 3 runs: 0 torn, 0 stale, 0 errors |
+
 ## 2026-12-03, trading plan L6 with the library's `prefault()`, cloud x86_64 (4 vCPU Xeon 2.1 GHz) and Apple M4, P2996 d77eff1 -O2 libc++
 
 The L6 runs of the two sections below (PR #434), again, with `pretouch(buf)` calling the library's
