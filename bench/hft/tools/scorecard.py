@@ -291,7 +291,12 @@ def cell_replica(ir, replica, state):
     t["replay_period_p50_ns"] = med_field(rp, "period_ns", "p50")
     t["replay_period_p99_ns"] = med_field(rp, "period_ns", "p99")
     t["replay_runs"] = len(rp)
-    c["time_ratio"] = ratio(t["replay_ns_per_update"], state["forms"]["pool"]["ns_per_update"])
+    # The floor's time: the pool runs beside the replay runs (run.sh), else
+    # cell 1's.
+    paired = med_field(rows_where(replica, case="state", model="pool"), "ns_per_update")
+    t["pool_paired"] = paired is not None
+    t["pool_ns_per_update"] = paired if paired is not None else state["forms"]["pool"]["ns_per_update"]
+    c["time_ratio"] = ratio(t["replay_ns_per_update"], t["pool_ns_per_update"])
     c["bytes_ratio"] = ratio(t["delta_bytes_per_s"], t["event_bytes_per_s"])
     c["zstd_ratio"] = ratio(t["delta_zstd_per_s"], t["event_zstd_per_s"])
     return c
@@ -578,7 +583,7 @@ def md(card):
     a("")
     t = c3["times"]
     ns = "-" if t["replay_ns_per_update"] is None else f"{t['replay_ns_per_update']:.1f}"
-    pool_ns = c1["forms"]["pool"]["ns_per_update"]
+    pool_ns = t["pool_ns_per_update"]
     a("| Replay | Ir/update | ns/update |")
     a("|---|---:|---:|")
     a(f"| {X} replica | {f_ir(c3['xbuffer_ir'])} | {ns} |")
@@ -586,7 +591,8 @@ def md(card):
     a("")
     a(f"Ratio {f_x(c3['ratio'])} ({c3['verdict']}); in time {f_x(c3['time_ratio'])} (report only; the replica "
       f"replaying alone, `--replay-only`, {t['replay_runs']} runs, period p50 {f_us(t['replay_period_p50_ns'])}, p99 "
-      f"{f_us(t['replay_period_p99_ns'])}, prefaulted; the pool's time is cell 1's, which is not).")
+      f"{f_us(t['replay_period_p99_ns'])}, prefaulted; "
+      + ("the pool's runs alternate with them)." if t["pool_paired"] else "the pool's time is cell 1's)."))
     a("")
     a("The delta path, for state that replay does not fit (report only). Per 1 ms period: the primary touches what it "
       "changes and encodes a touched-only delta, the replica applies it. The touches are the primary's updates with "

@@ -183,13 +183,16 @@ if [ "$REPLICA" = 1 ]; then
     done
   done
   # The replica of the default replication alone (the stream replayed, no
-  # primary or delta beside it), REPS runs per form at the first period.
+  # primary or delta beside it), REPS runs per form at the first period,
+  # each followed by the hand-written pool applying the same updates (its
+  # floor, timed in the same minute: times on a cloud VM drift between runs).
   if [ -n "${HFT_REPLAY:-}" ]; then
     for r in $(seq "$REPS"); do
       for f in $REPLICA_FORMS; do
         $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form "$f" --period-ms "${REPLICA_PERIODS%% *}" \
           --replay-only 1 --pretouch 1 >> "$OUT/replica.jsonl"
       done
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case state --model pool >> "$OUT/replica.jsonl"
     done
   fi
   # The baseline without a copy (XDeltaRecord::touches), on the smallest form.
