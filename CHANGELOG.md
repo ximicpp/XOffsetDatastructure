@@ -30,8 +30,9 @@ of this file and in the pull requests.
   rebuilding its order-id index), shared memory publication (report only), fixed-size messages
   against raw structs that check a type tag and a byte count (line 1.05x), and the correctness
   checks. The bench gains the replaying replica alone (`--replay-only`), packets of N updates
-  (`--batch N`) and a handshake case for a renamed field. Its first two rounds, report only, are in
-  `docs/PERFORMANCE.md` section 5.
+  (`--batch N`) and a handshake case for a renamed field. The card prints how far each cell judged
+  against a line is from it. Its first two rounds, report only, are in `docs/PERFORMANCE.md` section
+  5, with cell 6 run again after the fast path for fixed-size messages (within its line since).
 - Added (experimental, storage tuning in section 9 of the user guide): `XBuffer<T>::prefault()` makes
   every page of the buffer's current storage (the size `create` and `grow` gave, not the limit)
   resident and writable before a latency-critical period, without changing a byte, the size or the
