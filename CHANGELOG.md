@@ -32,6 +32,27 @@ of this file and in the pull requests.
   checks. The bench gains the replaying replica alone (`--replay-only`), packets of N updates
   (`--batch N`) and a handshake case for a renamed field. Its first two rounds, report only, are in
   `docs/PERFORMANCE.md` section 5.
+
+- Demo: `demo/trading` (option `XBUFFER_BUILD_TRADING_DEMO`, Linux and macOS), the state layer of a
+  trading system as separate processes: a feed gateway (`td_gateway`), the state service as primary or
+  replica (`td_state`), a shared memory reader (`td_strategy`), a late joiner on shared deltas
+  (`td_risk`) and a checkpoint replay tool (`td_replay`). The primary only applies the feed. By default
+  its replica replays it (`--replicate replay`): the gateway sends both the same packets, the primary
+  touches and encodes nothing and once a second sends its digest at a sequence number, which the
+  replica compares with its own; `--replicate delta` keeps one `touched_only` delta per 1 ms period.
+  The replica publishes into shared memory every 10 ms, writes a compact checkpoint every 10 s and
+  relays one shared delta stream to its subscribers; a replaying replica that starts again loads the
+  newest checkpoint and gets the packets after it from the gateway (which keeps 16 s of them), and
+  asks the primary for a snapshot only when there is none. When the primary's link closes, after
+  250 ms of silence, or at once after a handover (compared at a mark the gateway puts into both
+  feeds), the replica's state becomes the primary's (a replaying replica's buffer as it is, no copy; a
+  delta replica's copied into a standby it prefaulted, `clone_into`) and it connects to the gateway
+  with the next epoch; the gateway fences the old primary and sends the gap. `tools/run_demo.sh` kills,
+  hands over and stalls the primary in turn (the last with a delta replica) and checks every process's
+  state at the end, the new primary's state after each takeover, the drift checks, and every
+  checkpoint against the next through the feed recording; CTest `trading_demo` (label `demo`) and the
+  `trading` step of `tools/local_validate.sh` (daily and release tiers). No library change.
+
 - Added (experimental, storage tuning in section 9 of the user guide): `XBuffer<T>::prefault()` makes
   every page of the buffer's current storage (the size `create` and `grow` gave, not the limit)
   resident and writable before a latency-critical period, without changing a byte, the size or the

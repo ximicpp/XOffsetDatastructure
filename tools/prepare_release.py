@@ -112,6 +112,7 @@ DOC_FILES = tuple("docs/" + name + ".md" for name in (
     "bench/premises/results/2026-11-25/summary.md",
     "bench/shm/README.md",
     "demo/gameserver/README.md",
+    "demo/trading/README.md",
     "demo/mapstate/INTERFACES.md",
     "demo/mapstate/README.md",
     "demo/mapstate/RESULT.md")
@@ -162,10 +163,10 @@ MARKDOWN_FENCE = re.compile(r"^[ \t]*```.*?^[ \t]*```", re.MULTILINE | re.DOTALL
 FORBIDDEN_PARTS = {".git", ".svn", "build", "dist", "__pycache__", ".pytest_cache"}
 GENERATED_HEADERS = {"check_compat_baselines.hpp"}
 # Developer-only subdirectories behind options that default to OFF (XBUFFER_BUILD_DEMOS,
-# XBUFFER_BUILD_GAMESERVER_DEMO, XBUFFER_BUILD_MESH_DEMO). Their README may ship (DOC_FILES);
+# XBUFFER_BUILD_GAMESERVER_DEMO, XBUFFER_BUILD_TRADING_DEMO, XBUFFER_BUILD_MESH_DEMO). Their README may ship (DOC_FILES);
 # their sources stay in the Git repository. tools/test_host (XBUFFER_TEST_HOST /
 # XBUFFER_PHONE_PROGRAMS) ships with the native client workflow (NATIVE_FILES).
-UNDISTRIBUTED_SUBDIRECTORIES = {"demo/gameserver", "demo/mapstate", "demo/mesh"}
+UNDISTRIBUTED_SUBDIRECTORIES = {"demo/gameserver", "demo/mapstate", "demo/mesh", "demo/trading"}
 SCOPE = {
     "offline_build": "full/storage CMake and package validation use bundled dependency bytes; caller provides compatible compiler, SDK, CMake and standard library",
     "included_python_tests": list(TOOL_TESTS),

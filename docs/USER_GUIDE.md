@@ -1193,7 +1193,7 @@ milliseconds and is not for a hot path. For a state service:
 3. To promote a replica, create a standby buffer with the replica's size and limit before the open,
    `prefault()` it, and at the takeover call `replica.clone_into(standby)` instead of
    `replica.clone()`. [`examples/trading`](../examples/trading/trading_state.cpp) does all three but
-   the build switch.
+   the build switch; [`demo/trading`](../demo/trading/README.md) does all three between processes.
 
 What it saves depends on what a page fault costs on the platform. In the trading bench
 (`bench/hft/README.md`, `--l6`: ten minutes of Nasdaq ITCH into a 64 MiB state), on a cloud x86_64
@@ -1358,7 +1358,8 @@ while it holds a lease on it, or copies it into a buffer of its own. Linux and A
 shared memory): `XBUFFER_SHM_PUBLISH` is 1 there, and 0 elsewhere (Windows, Android), where the
 header declares nothing else. [`examples/trading`](../examples/trading/trading_state.cpp) runs it
 with `XIdIndex` in a trading state service: a primary, a replica that publishes, a strategy that
-reads under a lease and a late joiner.
+reads under a lease and a late joiner. [`demo/trading`](../demo/trading/README.md) runs them as
+processes, with the region's writer changing at each takeover.
 
 ```cpp
 #include "xbuffer_shm_publish.hpp"
