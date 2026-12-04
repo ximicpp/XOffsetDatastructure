@@ -12,14 +12,14 @@
 #   quick    PRs that leave the library alone (bench/, tools/, tests/, docs/): meta gcc smoke
 #            p2996; refuses to run when a top-level source file, CMakeLists.txt or cmake/
 #            differs from the base
-#   daily    once a day on the head of main: tsan, demo, gameserver, the whole C++20/C++23
+#   daily    once a day on the head of main: tsan, demo, gameserver, trading, the whole C++20/C++23
 #            matrix, every client column and wire-matrix (the steps the pr tier leaves out)
 #   full     the default before 2026-11-11: pr plus the C++20/C++23 matrix and wire-matrix
-#   release  the same as --release: every step, tsan, demo, gameserver and every client column
+#   release  the same as --release: every step, tsan, demo, gameserver, trading and every client column
 #            included
 #
 # Steps, in this order (--steps LIST picks them by name; --clients adds every client column;
-# LIST may also name the groups "classic" = the steps up to gameserver, "matrix" = the C++20/C++23
+# LIST may also name the groups "classic" = the steps up to trading, "matrix" = the C++20/C++23
 # columns and "clients" = the client columns):
 #   meta      the library's own files (top-level *.hpp, *.cpp) use reflection (std::meta, ^^)
 #             only in xbuffer_schema_reflect.hpp; every other walk goes through the schema
@@ -63,6 +63,11 @@
 #             scenarios in demo/gameserver/tools/faults_required.txt must pass, the others
 #             report). Needs redis-server and redis-cli on the host (copied with their
 #             libraries into the cache and run in the image); release and daily only
+#   trading   the multi-process trading demo (demo/trading), GCC 16 Release (C++26 reflection):
+#             td_gateway, td_state, td_strategy, td_risk, td_replay, then CTest -L demo:
+#             demo/trading/tools/run_demo.sh (a crash, a handover and a stalled primary, each
+#             followed by a takeover; the session's end compared in every process; every
+#             checkpoint replayed); release and daily only
 # The C++20/C++23 build matrix (XBUFFER_CXX_STANDARD, XBUFFER_RECORD field lists), each
 # column a Release build + full CTest unless named -asan:
 #   gcc13-c++20          the host's GCC 13         gcc13-c++20-asan    same, Debug + ASan/UBSan
@@ -119,7 +124,7 @@ P2996_ROOT=${P2996_ROOT:-/opt/p2996-toolchain}
 P2996_TARBALL=${P2996_TARBALL:-/mnt/project-files/toolchains/p2996-d77eff1-linux-x86_64.tar.xz}
 CACHE=${XO_VALIDATE_CACHE:-$HOME/.cache/xo-validate}
 SANITIZE="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
-CLASSIC_STEPS="meta gcc asan tsan fuzz diff smoke ir p2996 p2996-ir asm demo gameserver"
+CLASSIC_STEPS="meta gcc asan tsan fuzz diff smoke ir p2996 p2996-ir asm demo gameserver trading"
 ASM_STRICT=0
 CLIENT_STEPS="msvc-c++20 msvc-c++23 clang-cl-c++20 mingw-c++20 ndk29-c++20 ndk30-c++20"
 # client-c++20 picks the first of these the host can run.
@@ -132,9 +137,9 @@ FULL_STEPS="${RELEASE_STEPS/ tsan / }"
 for c in $CLIENT_STEPS; do FULL_STEPS=${FULL_STEPS/ $c / }; done
 FULL_STEPS="$FULL_STEPS client-c++20"
 PR_STEPS="${CLASSIC_STEPS/ tsan / }"
-PR_STEPS="${PR_STEPS% demo gameserver} diff-c++20 client-c++20"
+PR_STEPS="${PR_STEPS% demo gameserver trading} diff-c++20 client-c++20"
 QUICK_STEPS="meta gcc smoke p2996"
-DAILY_STEPS="tsan demo gameserver $MATRIX_GROUP $CLIENT_STEPS wire-matrix"
+DAILY_STEPS="tsan demo gameserver trading $MATRIX_GROUP $CLIENT_STEPS wire-matrix"
 TIER=pr
 CLIENTS=0
 MSVC_ROOT=${XBUFFER_MSVC_ROOT:-/opt/msvc}
@@ -459,6 +464,15 @@ step_gameserver() {
     return $rc
 }
 
+# The trading demo, built and run in the GCC 16 image (-V: the run's summary goes into the log).
+step_trading() {
+    in_gcc "cmake -S . -B '$WORK/trading' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
+            -DXBUFFER_BUILD_TRADING_DEMO=ON -DXBUFFER_BUILD_TESTS=ON -DXBUFFER_BUILD_TOOLS=OFF \
+            -DXBUFFER_BUILD_EXAMPLES=OFF &&
+        cmake --build '$WORK/trading' --target td_gateway td_state td_strategy td_risk td_replay --parallel $JOBS &&
+        ctest --test-dir '$WORK/trading' -L demo -V --timeout 600"
+}
+
 # Class-0 evidence per compiler, on the Ir builds when those steps ran (else builds them).
 step_asm() {
     local c rc=0 r
@@ -637,6 +651,7 @@ print(f"{n} C++26-only tests/tools not built")' "$WORK/m-$s/test-inventory.json"
         smoke) grep -E 'bench smoke passed|input wire' "$f" | tail -n 1 ;;
         demo) grep -E '^summarize: |^(selftest|schema lock check|evil): ' "$f" | paste -sd ';' ;;
         gameserver) { ctest_line "$f"; grep -E '^fault scenario ' "$f" | sed 's/^fault scenario //'; } | paste -sd ';' ;;
+        trading) { ctest_line "$f"; grep -oE 'run_demo: .*' "$f" | tail -n 1; } | paste -sd ';' ;;
         asm) for c in gcc16 p2996; do [[ -f $WORK/asm-$c.json ]] && python3 -c 'import json, sys
 print(sys.argv[2] + ": " + json.load(open(sys.argv[1]))["verdict"])' "$WORK/asm-$c.json" "$c"; done | paste -sd ';' ;;
         ir|p2996-ir)
