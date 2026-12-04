@@ -35,6 +35,8 @@ void set_nodelay(int fd) {
 volatile std::sig_atomic_t g_term = 0;
 
 extern "C" void on_term(int) { g_term = 1; }
+volatile std::sig_atomic_t g_stats = 0;
+extern "C" void on_stats(int) { g_stats = 1; }
 
 }  // namespace
 
@@ -205,9 +207,17 @@ void install_signals() {
     sa.sa_flags = 0;
     (void)::sigaction(SIGTERM, &sa, nullptr);
     (void)::sigaction(SIGINT, &sa, nullptr);
+    sa.sa_handler = on_stats;
+    (void)::sigaction(SIGUSR1, &sa, nullptr);
 }
 
 bool term_requested() { return g_term != 0; }
+
+bool stats_requested() {
+    if (g_stats == 0) return false;
+    g_stats = 0;
+    return true;
+}
 
 void sleep_ns(std::uint64_t ns) {
     timespec t{time_t(ns / 1000000000u), long(ns % 1000000000u)};

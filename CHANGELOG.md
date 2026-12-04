@@ -58,7 +58,11 @@ of this file and in the pull requests.
   `XBUFFER_SCHEMA_FAMILY`, so every link, delta, publication and checkpoint works across the two
   versions. `examples/trading`: `Quote` keeps `XSpare<16> spare` for later versions (88 bytes; the
   `ShardState` pin is regenerated). The user guide's shared memory checks say that the members of one
-  family open each other's regions, as in the handshake. No library change.
+  family open each other's regions, as in the handshake. A replaying replica's buffer handed to the
+  new primary ends its delta tracking (`stop_delta_tracking()`): on the same 2,000 packets of 48
+  messages the new primary's applies then take what a primary's take, 14,853 instructions per packet,
+  against 24,544 with the touch log the replica kept for its subscribers (`td_replay --promotion`;
+  `run_demo.sh` prints every primary's apply time side by side). No library change.
 
 - Added (experimental, storage tuning in section 9 of the user guide): `XBuffer<T>::prefault()` makes
   every page of the buffer's current storage (the size `create` and `grow` gave, not the limit)

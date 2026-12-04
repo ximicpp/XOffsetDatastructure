@@ -19,7 +19,8 @@ What one run shows (`tools/run_demo.sh`, about 80 seconds; CTest runs a shorter 
   (`XShmPublisher`), writes a compact checkpoint every 10 s (`save_compact_into`), and relays one
   shared delta stream to its subscribers.
 - **A takeover needs no rebuild and no replay of the day.** A replaying replica is up to date with
-  the feed, so its own buffer becomes the primary's as it is (no copy; it stops touching). A delta
+  the feed, so its own buffer becomes the primary's as it is (no copy; it stops touching and ends
+  the buffer's delta tracking, `stop_delta_tracking()`). A delta
   replica made a standby buffer of the same size and limit at its first state and made its pages
   resident (`prefault()`); it copies its state into it (`clone_into`), order-id index included. Either
   way it asks the gateway for the packets after its sequence number, and the new primary's state is
@@ -131,6 +132,10 @@ When its replica takes over, it subscribes to the next one.
 **`td_replay`** loads the nearest checkpoint at or before a sequence number (`XReceiver::reload`) and
 applies the recorded feed from there with the primary's own code (`td::StateWriter`), stopping at that
 message. `--verify` does that from every checkpoint to the next one and compares the digests.
+`--promotion --as fresh|handed|handed-stopped|cloned` measures what a takeover costs the new
+primary: the same packets applied to the state as a primary holds it, as a replaying replica hands
+it over (with and without `stop_delta_tracking()`) and as a clone (`--warm`, `--periods`; the applies
+run in `td_measured_apply`, for callgrind's `--toggle-collect`).
 
 ## 2. Links and frames
 
@@ -158,8 +163,11 @@ The replica decides on its own: when its primary's link closes (a crash closes i
 
 1. It gives up the shared memory region (the next replica takes it over) and refuses its subscribers
    (they go to the next replica).
-2. Its state becomes the primary's. Replay: its own buffer, as it is (it is up to date with the feed;
-   touching stops), which takes about a microsecond. Delta: a copy into the standby
+2. Its state becomes the primary's. Replay: its own buffer, as it is (it is up to date with the feed),
+   which takes a few microseconds. Touching stops, and `stop_delta_tracking()` drops the touch log
+   the buffer kept for the replica's subscribers: without it the log would go on recording every
+   write of the primary, the index's and the allocator's included, with no delta to end a period
+   (`td_replay --promotion` measures it). Delta: a copy into the standby
    (`try_clone_into`; the pages were made resident when the standby was made, so the copy takes no
    page fault; the order-id index is in the state). E1 (`examples/trading`) shows the copy too.
 3. It connects to the gateway as the primary of the next epoch, with its state's sequence number. The
@@ -195,8 +203,9 @@ demo/trading/tools/run_demo.sh build/bin/Release trading-out
 (ports 7400, 7401 and 7402 from `PORT_BASE`), the strategy, and risk a second later. Then, `PHASE_S`
 (12) seconds apart:
 
-1. **crash**: `kill -9` the primary (A). B takes over; A is started again as B's replica (replay,
-   from the newest checkpoint).
+1. **crash**: `kill -9` the primary (A), after SIGUSR1 (`td_state` writes its statistics on it,
+   so the first primary's are kept). B takes over; A is started again as B's replica (replay, from
+   the newest checkpoint).
 2. **handover**: SIGTERM the primary (B). The gateway marks the feed, A compares the digest at the
    mark and takes over; B is started again as A's replica, following by deltas.
 3. **stall**: SIGSTOP the primary (A) past `FAILOVER_MS` (250). B (the delta replica) takes over and
@@ -212,9 +221,10 @@ demo/trading/tools/run_demo.sh build/bin/Release trading-out
    checkpoints.
 
 It prints each takeover (detect, promote and catch-up times: the replaying replicas hand their buffer
-over, the delta replica clones) and the measures each process kept (apply time per period on a
-primary of a replaying replica and on one of a delta replica, with its delta-encode time; how each
-replaying replica started; replay time per period on the replica; feed-to-replica and feed-to-risk
+over, the delta replica clones) and the measures each process kept (apply time per period of each
+primary side by side: the first one, the ones that took over by replay, with the replica's buffer,
+and by delta, with a clone, and the one whose replica follows by deltas, with its delta-encode time;
+how each replaying replica started; replay time per period on the replica; feed-to-replica and feed-to-risk
 latency; publication, lease read and checkpoint times; jump times), then the checks, and exits with
 status 0 when all of them pass:
 
@@ -231,7 +241,7 @@ status 0 when all of them pass:
 | The upgrade: the version-1 readers kept working: risk joined the version-2 replicas, the strategy read their publications, and a version-1 strategy opened the region while a version-2 replica wrote it | risk, strategy, strategy2, A.4, B.4 |
 | At the end: primary = exchange, replica = exchange and primary, risk = replica, the strategies' last reads = the final state | A.4, B.4, risk, strategy, strategy2 |
 | Every lease read was consistent | strategy, strategy2 |
-| Every primary's audits against the exchange passed; no unknown order, no refused message, no growth of the index | B.1, A.2, B.2, A.4 |
+| Every primary's audits against the exchange passed; no unknown order, no refused message, no growth of the index | A.1 (until SIGUSR1), B.1, A.2, B.2, A.4 |
 | Risk joined mid-session and again after each change of its replica | risk |
 | Every checkpoint is reached from the one before through the recording | td_replay |
 
@@ -243,8 +253,8 @@ release tiers).
 The processes run with their own options too: `td_gateway --port --feed-log --seed --open-orders
 --messages --period-us --retain --stats`, `td_state --name --role --replicate --port --peer --gateway
 --shm --checkpoints --checkpoint-ms --failover-ms --stats`, `td_strategy --shm --interval-us --stats`,
-`td_risk --nodes --limit --stats`, `td_replay --checkpoints --feed (--verify | --to SEQ)`; `td_state_v2`
-takes `td_state`'s.
+`td_risk --nodes --limit --stats`, `td_replay --checkpoints --feed (--verify | --to SEQ | --promotion
+--as MODE --warm --periods)`; `td_state_v2` takes `td_state`'s.
 
 ## 5. Rolling upgrade
 

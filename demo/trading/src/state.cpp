@@ -37,7 +37,7 @@
 // the primary's link closes, or nothing came from it for --failover-ms, it
 // takes over: it gives up the shared memory region and its subscribers, and
 // its state becomes the primary's. Replay: its own buffer, as it is (it is
-// up to date with the feed; touches stop). Delta: a copy into the standby
+// up to date with the feed; touches and delta tracking stop). Delta: a copy into the standby
 // (clone_into, E1's way: the order-id index comes with it, no rebuild). Then
 // it connects to the gateway with the next epoch and its sequence number;
 // the gateway sends the gap.
@@ -237,6 +237,10 @@ int Node::run() {
             }
             if (!handing_over_) start_handover();
             if (done_) break;
+        }
+        if (stats_requested()) {
+            write_stats();
+            log("statistics written");
         }
         if (handing_over_ && now > handover_deadline_ns_) {
             log("no mark from the gateway: handing over at seq %llu", ull(writer_->seq()));
@@ -1069,11 +1073,15 @@ void Node::promote(const std::string& reason) {
         if (p->role == Role::subscriber) send_refuse(p->conn, "promoted: this node is the primary now");
     up_.close();
     // Replay: the replica's own buffer, up to date with the feed, becomes the
-    // primary's (no copy; touches stop). Delta: a copy into the standby made
-    // and prefaulted at the first state (clone_into).
+    // primary's (no copy; touches stop, and so does its delta tracking: the
+    // touch log it kept for its subscribers would otherwise go on recording
+    // what the primary writes, XIdIndex's and the allocator's writes included,
+    // with no delta to end a period). Delta: a copy into the standby made and
+    // prefaulted at the first state (clone_into; a copy has no touch log).
     const std::uint64_t t0 = now_ns();
     if (rw_) {
         writer_.emplace(std::move(rw_->state()));
+        writer_->state().stop_delta_tracking();
     } else {
         const XStatus copied = state_.try_clone_into(standby_);
         if (!copied) {
