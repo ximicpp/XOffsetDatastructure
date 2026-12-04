@@ -146,9 +146,10 @@ long minor_faults() {
 }
 
 // Writes one byte of each page with the value it holds; returns the faults.
-// Not instrumented under AddressSanitizer: its shadow reads fault on their
-// own pages (one per 8 of the buffer's), which are not the buffer's.
-__attribute__((no_sanitize("address"))) long write_every_page(xo::XBuffer<Blob>& b, std::size_t page) {
+// Not instrumented under AddressSanitizer or ThreadSanitizer: their shadow
+// accesses fault on pages of their own (ASan: one per 8 of the buffer's;
+// TSan: about two per page of the buffer), which are not the buffer's.
+__attribute__((no_sanitize("address", "thread"))) long write_every_page(xo::XBuffer<Blob>& b, std::size_t page) {
     auto span = b.raw().get_buffer();
     volatile char* p = span.data();
     const long f0 = minor_faults();
