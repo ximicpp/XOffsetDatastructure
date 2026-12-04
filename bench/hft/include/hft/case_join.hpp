@@ -35,12 +35,24 @@
 //                  case state) -> save_compact_into -> reload (admit); the
 //                  index comes with the snapshot, except for xo_pool_ext,
 //                  whose client rebuilds it as the pool's does
+//   xo_pool_*_verified  the same with reload<XCheck::full> (a checkpoint read
+//                  back from a file, the trading scorecard)
 //   zpp            std state -> zpp_bits -> std state
 //   fb             std state -> FlatBuffers -> std state (no Verifier: trusted)
 //   fb_verified    same, Verifier first
 //   sbe            std state -> SBE Snapshot (no bounds checks: trusted) -> std state
 // The encoding formats keep the std model on both ends, the form they decode
 // into; the in-place formats keep their own state on both ends.
+//
+// --order-index 1 (the trading scorecard): ready means the client can find a
+// resting order by its number, as its feed handler must to apply the
+// exchange's cancels and executions, which name the order only. The nested
+// models (xo, cista, the encoding formats) have no order index in their
+// state, so their ready then also builds a process-local one from the
+// snapshot (order number -> book, side, price, in the pool's IdIndex) and
+// reports it as the rebuild; the pool and xo_pool_ext rebuild theirs anyway,
+// and the other xo_pool forms receive theirs with the snapshot. Off by
+// default (the tables before 2026-12-04 were taken without it).
 #pragma once
 #include <chrono>
 #include <cmath>
@@ -81,6 +93,7 @@ struct Join {
     std::size_t at = 0;  // first update the client applies
     std::size_t bytes = 0;
     std::uint64_t digest = 0;
+    bool order_index = false;  // --order-index: nested clients build an order index to be ready
 
     // `take` writes the snapshot, `ready` gets the client ready from it.
     template <class Take, class Ready>
@@ -103,6 +116,52 @@ void apply_range(const Feed& feed, std::size_t from, std::size_t to, F&& apply) 
     for (std::size_t i = from; i < to; ++i) apply(u[i]);
 }
 
+inline double since_ns(std::chrono::steady_clock::time_point t0) {
+    return double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+}
+
+// A nested client's order index (--order-index): order number -> where the
+// order rests (book, side, price), what the feed handler needs to turn a
+// cancel or an execution into an update of the book. The pool's IdIndex maps
+// the number to an entry of `locs`; both keep their capacity between
+// repetitions, as a client's memory does.
+struct NestedOrderIndex {
+    struct Loc {
+        std::int64_t price;
+        std::uint32_t book;
+        std::uint32_t side;
+    };
+    IdIndex ids{1 << 18};
+    std::vector<Loc> locs;
+
+    template <class S>
+    void rebuild(const S& s) {
+        ids.clear();
+        locs.clear();
+        for (std::size_t bi = 0; bi < s.books.size(); ++bi) {
+            const auto& b = s.books[bi];
+            for (int side = 0; side < 2; ++side) {
+                const auto& lv = side == 0 ? b.bids : b.asks;
+                for (std::size_t li = 0; li < lv.size(); ++li) {
+                    const auto& L = lv[li];
+                    for (std::size_t k = 0; k < L.orders.size(); ++k) {
+                        ids.insert(L.orders[k].order_id) = std::uint32_t(locs.size());
+                        locs.push_back(Loc{L.price, std::uint32_t(bi), std::uint32_t(side)});
+                    }
+                }
+            }
+        }
+    }
+    // Times the rebuild into j.rebuild_ns when the join asks for it.
+    template <class S>
+    void ready(const S& s, Join& j) {
+        if (!j.order_index) return;
+        const auto t0 = std::chrono::steady_clock::now();
+        rebuild(s);
+        j.rebuild_ns.push_back(since_ns(t0));
+    }
+};
+
 // The in-place XBuffer state: an XBuffer<State> on each end, the client's
 // received through its link's XReceiver.
 template <XCheck Check, bool Compact>
@@ -119,13 +178,17 @@ void join_xo(const Feed& feed, const std::vector<std::uint32_t>& books, Join& j)
     XReceiver<XLink::from_server> rx(state_capacity());
     XBuffer<State> client;  // no storage: the first reload gives it fresh memory
     Applier<State> ap;
+    NestedOrderIndex oix;
     j.snapshot_and_ready([&] {
                              if constexpr (Compact) server.save_compact_into(wire);
                              else server.save_verified_into(wire);
                          },
                          [&] {
                              if (!rx.reload<Check>(client, wire)) std::abort();
-                             client.read([&](const State& c) { ap.index(c); });
+                             client.read([&](const State& c) {
+                                 ap.index(c);
+                                 oix.ready(c, j);
+                             });
                          });
     j.bytes = wire.size();
     j.rest.time([&] {
@@ -152,11 +215,13 @@ void join_cista(const Feed& feed, const std::vector<std::uint32_t>& books, Join&
     std::vector<std::uint8_t> held;
     cm::State* c = nullptr;
     Applier<cm::State> ap;
+    NestedOrderIndex oix;
     j.snapshot_and_ready([&] { wire = cista::serialize<Mode>(s); },
                          [&] {
                              held.assign(wire.begin(), wire.end());
                              c = cista::deserialize<cm::State, Mode>(held);
                              ap.index(*c);
+                             oix.ready(*c, j);
                          });
     j.bytes = wire.size();
     j.rest.time([&] { apply_range(feed, j.at, feed.updates.size(), [&](const Update& u) { ap.apply(*c, u); }); });
@@ -164,13 +229,10 @@ void join_cista(const Feed& feed, const std::vector<std::uint32_t>& books, Join&
 }
 #endif
 
-inline double since_ns(std::chrono::steady_clock::time_point t0) {
-    return double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
-}
-
 // The pool's layout in one XBuffer: the client gets the pools and, unless the
-// index is outside (ExtIx), the order index with them.
-template <class S, class Ix>
+// index is outside (ExtIx), the order index with them. Check: the reload's
+// tier (admit, or full for a checkpoint read back from a file).
+template <class S, class Ix, XCheck Check = XCheck::admit>
 void join_xpool(const Feed& feed, const std::vector<std::uint32_t>& books, Join& j, std::size_t slots) {
     std::string wire;
     auto server = XBuffer<S>::create(std::size_t(64) << 20, state_capacity());
@@ -185,7 +247,7 @@ void join_xpool(const Feed& feed, const std::vector<std::uint32_t>& books, Join&
     XPoolApplier<S, Ix> ap;
     j.snapshot_and_ready([&] { server.save_compact_into(wire); },
                          [&] {
-                             if (!rx.reload<XCheck::admit>(client, wire)) std::abort();
+                             if (!rx.reload<Check>(client, wire)) std::abort();
                              client.read([&](const S& c) {
                                  ap.index(c);
                                  const auto t0 = std::chrono::steady_clock::now();
@@ -237,10 +299,12 @@ void join_std(const Feed& feed, const std::vector<std::uint32_t>& books, Join& j
     }
     StdState c;
     Applier<StdState> ap;
+    NestedOrderIndex oix;
     j.snapshot_and_ready([&] { encode(s, wire); },
                          [&] {
                              decode(std::span<const std::byte>(wire), c);
                              ap.index(c);
+                             oix.ready(c, j);
                          });
     j.bytes = wire.size();
     j.rest.time([&] { apply_range(feed, j.at, feed.updates.size(), [&](const Update& u) { ap.apply(c, u); }); });
@@ -418,8 +482,17 @@ inline int run_join(const Args& a, const Feed& feed) {
     j.ir = a.get("--ir", "ready");
     j.repeat = std::max(1, int(a.num("--repeat", 1)));
     j.at = feed.seed_end + std::size_t(double(feed.updates.size() - feed.seed_end) * a.num("--at", 0.5));
+    j.order_index = a.num("--order-index", 0) != 0;
+    // xo_pool_<form>_verified: the form, reloaded with the full check.
+    const std::string vsuffix = "_verified";
+    const bool xverified = f.compare(0, 8, "xo_pool_") == 0 && f.size() > vsuffix.size() &&
+                           f.compare(f.size() - vsuffix.size(), vsuffix.size(), vsuffix) == 0;
     XPoolKind xk;
-    if (xpool_kind(f, xk)) with_xpool(xk, [&]<class S, class Ix>() { join_xpool<S, Ix>(feed, books, j, xk.slots); });
+    if (xpool_kind(xverified ? f.substr(0, f.size() - vsuffix.size()) : f, xk))
+        with_xpool(xk, [&]<class S, class Ix>() {
+            if (xverified) join_xpool<S, Ix, XCheck::full>(feed, books, j, xk.slots);
+            else join_xpool<S, Ix>(feed, books, j, xk.slots);
+        });
     else if (f == "xo") join_xo<XCheck::admit, false>(feed, books, j);
     else if (f == "xo_compact") join_xo<XCheck::admit, true>(feed, books, j);
     else if (f == "xo_verified") join_xo<XCheck::full, true>(feed, books, j);
@@ -464,12 +537,12 @@ inline int run_join(const Args& a, const Feed& feed) {
     std::string samples, ready_samples;
     for (double v : warm_join) samples += (samples.empty() ? "" : ",") + std::to_string(std::llround(v));
     for (double v : j.warm_ready_ns) ready_samples += (ready_samples.empty() ? "" : ",") + std::to_string(std::llround(v));
-    std::printf("{\"case\":\"join\",\"format\":\"%s\",\"at\":%zu,\"rest_updates\":%zu,\"bytes\":%zu,\"repeat\":%d,"
+    std::printf("{\"case\":\"join\",\"format\":\"%s\",\"order_index\":%s,\"at\":%zu,\"rest_updates\":%zu,\"bytes\":%zu,\"repeat\":%d,"
                 "\"snapshot_ns\":%.0f,\"ready_ns\":%.0f,\"warm_snapshot_p50_ns\":%.0f,\"warm_snapshot_p99_ns\":%.0f,"
                 "\"warm_ready_p50_ns\":%.0f,\"warm_ready_p99_ns\":%.0f,\"warm_join_p50_ns\":%.0f,\"warm_join_p99_ns\":%.0f,"
                 "\"rebuild_ns\":%.0f,\"warm_rebuild_p50_ns\":%.0f,"
                 "\"rest_ns_per_update\":%.2f,\"digest\":\"%016llx\",\"warm_join_ns\":[%s],\"warm_ready_ns\":[%s]}\n",
-                f.c_str(), j.at, feed.updates.size() - j.at, j.bytes, j.repeat, j.snapshot.ns, j.ready.ns,
+                f.c_str(), j.order_index ? "true" : "false", j.at, feed.updates.size() - j.at, j.bytes, j.repeat, j.snapshot.ns, j.ready.ns,
                 q(j.warm_snapshot_ns, 0.5), q(j.warm_snapshot_ns, 0.99), q(j.warm_ready_ns, 0.5), q(j.warm_ready_ns, 0.99),
                 q(warm_join, 0.5), q(warm_join, 0.99), j.rebuild_ns.empty() ? 0.0 : j.rebuild_ns[0], q(warm_rebuild, 0.5),
                 j.rest.ns / double(feed.updates.size() - j.at),

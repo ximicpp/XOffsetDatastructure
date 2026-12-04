@@ -7,6 +7,10 @@
 //            same layout, so the same wire fingerprint and the same fixed
 //            batch tag (view_fixed_batch accepts its batches and a raw cast
 //            reads ts as the order id); the handshake rejects it (reject_names)
+//   renamed  a build in which Order.qty changed its meaning (lots instead of
+//            shares) and so its name (qty_lots), the guide's rule
+//            (docs/TRADING.md section 10): the same layout, fingerprint and
+//            batch tag, so only the names tell; reject_names
 //   widened  a build in which Order.qty is 64-bit: another layout, so another
 //            batch tag (view_fixed_batch refuses) and reject_unknown
 // The hello is sent once per connection; nothing is added per update.
@@ -39,6 +43,27 @@ struct alignas(8) Update {
 };
 }  // namespace hft_swapped
 
+namespace hft_renamed {
+struct alignas(8) Order {
+    std::uint64_t order_id;
+    std::uint64_t ts;
+    std::int64_t price;
+    std::uint32_t qty_lots;  // was qty (shares): a new meaning, a new name
+    std::uint8_t side;
+    std::uint8_t pad1;
+    std::uint16_t pad2;
+};
+struct alignas(8) Update {
+    Order order;
+    std::uint32_t instrument;
+    std::uint32_t seq;
+    std::uint8_t action;
+    std::uint8_t flags;
+    std::uint16_t pad2;
+    std::uint32_t pad4;
+};
+}  // namespace hft_renamed
+
 namespace hft_widened {
 struct alignas(8) Order {
     std::uint64_t order_id;
@@ -65,6 +90,10 @@ XBUFFER_RECORD(hft_swapped::Order, ts, order_id, price, qty, side, pad1, pad2)
 XBUFFER_RECORD(hft_swapped::Update, order, instrument, seq, action, flags, pad2, pad4)
 XBUFFER_REGISTER_SCHEMA_NAME(hft_swapped::Order, "hft.Order.v1")
 XBUFFER_REGISTER_SCHEMA_NAME(hft_swapped::Update, "hft.Update.v1")
+XBUFFER_RECORD(hft_renamed::Order, order_id, ts, price, qty_lots, side, pad1, pad2)
+XBUFFER_RECORD(hft_renamed::Update, order, instrument, seq, action, flags, pad2, pad4)
+XBUFFER_REGISTER_SCHEMA_NAME(hft_renamed::Order, "hft.Order.v1")
+XBUFFER_REGISTER_SCHEMA_NAME(hft_renamed::Update, "hft.Update.v1")
 XBUFFER_RECORD(hft_widened::Order, order_id, ts, price, qty, side, pad1, pad2, pad4)
 XBUFFER_RECORD(hft_widened::Update, order, instrument, seq, action, flags, pad2, pad4)
 XBUFFER_REGISTER_SCHEMA_NAME(hft_widened::Order, "hft.Order.v1")
@@ -117,6 +146,7 @@ inline int run_handshake(const Args&) {
     std::printf("{\"case\":\"handshake\",\"sent_order_id\":1001,\"runs\":[\n");
     handshake_one<Update>("same", false);
     handshake_one<hft_swapped::Update>("swapped", false);
+    handshake_one<hft_renamed::Update>("renamed", false);
     handshake_one<hft_widened::Update>("widened", true);
     std::printf("]}\n");
     return 0;

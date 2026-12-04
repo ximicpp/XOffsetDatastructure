@@ -36,6 +36,12 @@
 // period's updates (48-byte fixed messages) and applies them itself. Both are
 // measured on the same periods: bytes (and zstd level 3, not timed, when
 // built with zstd), the primary's encode time, the replica's apply time.
+//
+// Built with HFT_IR, --ir PHASE counts one phase over every period:
+// "primary" (the primary's updates, with their touches), "encode" (the
+// primary's delta), "apply" (the replica applying it), "event_apply" (the
+// event-stream replica applying the period's updates). The trading scorecard
+// runs it with --digest-every 0.
 // The seed (orders resting at the open) is applied before the first period
 // and sent as the first, key delta; it is reported apart.
 #pragma once
@@ -117,6 +123,13 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
     const XDeltaRecord record = record_name == "touches" ? XDeltaRecord::touches : XDeltaRecord::copy;
     const Update* up = feed.updates.data();
     const std::size_t n = feed.updates.size();
+#if defined(HFT_IR)
+    const std::string ir = a.get("--ir", "");
+    Region ir_primary{"primary", &ir}, ir_encode{"encode", &ir}, ir_apply{"apply", &ir}, ir_event{"event_apply", &ir};
+#define HFT_IR_REGION(r, ...) (r).time([&] { __VA_ARGS__; })
+#else
+#define HFT_IR_REGION(r, ...) __VA_ARGS__
+#endif
 
     const bool pre = a.num("--pretouch", 0) != 0;
     const bool use_standby = a.num("--standby", 0) != 0;
@@ -189,10 +202,12 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
         // Primary: apply and touch.
         const long f0 = Usage::now().minflt;
         t0 = clock::now();
-        if (!primary.edit([&](S& s) {
-                const BufTouch<XBuffer<S>> touch{&primary};
-                for (std::size_t k = i; k < e; ++k) ap.apply(s, up[k], touch);
-            })) {
+        bool edited = false;
+        HFT_IR_REGION(ir_primary, edited = bool(primary.edit([&](S& s) {
+                          const BufTouch<XBuffer<S>> touch{&primary};
+                          for (std::size_t k = i; k < e; ++k) ap.apply(s, up[k], touch);
+                      })));
+        if (!edited) {
             std::fprintf(stderr, "primary edit failed\n");
             std::abort();
         }
@@ -205,10 +220,10 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
         ++deltas;
         opt.digest = digest_every && deltas % digest_every == 0;
         t0 = clock::now();
-        primary.save_delta_into(d, base, opt);
+        HFT_IR_REGION(ir_encode, primary.save_delta_into(d, base, opt));
         const double en = ns_since(t0);
         t0 = clock::now();
-        if (!d.empty()) must(rx.apply_delta(replica, d, cursor), "delta");
+        HFT_IR_REGION(ir_apply, if (!d.empty()) must(rx.apply_delta(replica, d, cursor), "delta"));
         const double an = ns_since(t0);
         (opt.digest ? enc_dig : enc).add(en);
         (opt.digest ? app_dig : app).add(an);
@@ -222,10 +237,11 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
         ev_zstd += z.size(up + i, eb);
         ev_per_s[sec] += eb;
         t0 = clock::now();
-        if (!evrep.edit([&](S& s) {
-                for (std::size_t k = i; k < e; ++k) evap.apply(s, up[k]);
-            }))
-            std::abort();
+        edited = false;
+        HFT_IR_REGION(ir_event, edited = bool(evrep.edit([&](S& s) {
+                          for (std::size_t k = i; k < e; ++k) evap.apply(s, up[k]);
+                      })));
+        if (!edited) std::abort();
         ev_app.add(ns_since(t0));
         updates += e - i;
         i = e;
@@ -262,6 +278,7 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
             promote_key_apply_ns = ns_since(t0);
         }
     }
+#undef HFT_IR_REGION
     std::uint64_t dp = 0, dr = 0, de = 0;
     primary.read([&](const S& s) { dp = digest_xpool(s); });
     replica.read([&](const S& s) { dr = digest_xpool(s); });

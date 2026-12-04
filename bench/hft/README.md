@@ -100,6 +100,7 @@ feed, byte for byte: the digests and every result below stand.
 | `include/hft/pretouch.hpp` | timing `XBuffer<T>::prefault()` before the open (L6) and the process's usage counters |
 | `run.sh` | build everything and run every case (`--time`, `--lat`, `--ir`, `--replica`, `--ckpt`, `--ring`, `--l6`) |
 | `tools/itch_extract.cpp`, `tools/summarize.py` | the window cutter; the tables and the digest check |
+| `scorecard.sh`, `tools/scorecard.py` | the trading scorecard: the cases its cells read, then the card ([docs/PERFORMANCE.md](../../docs/PERFORMANCE.md) section 5) |
 
 ## Run
 
@@ -139,6 +140,23 @@ as `*_cold`). The trading plan's cases are opt-in:
   build with `XBUFFER_RETIRE_DISCARD_BYTES=0` (retired blocks keep their
   pages). `--l6` alone needs no codecs; with `--ir` it counts only its two
   state rows.
+
+The trading scorecard runs the cases its cells read on the recommended
+layout (`xo_pool_x19`: one buffer per shard, the library's `XIdIndex`
+reserved before the open) and writes `OUT/scorecard.md`:
+
+    bench/hft/scorecard.sh --feed L_0930_0940.itch --out build/hft-scorecard --ir
+
+It adds to the cases above: the join's rivals rebuild their order-id index
+to be ready (`--order-index 1`) and `xo_pool_x19_verified` loads with the
+full check (the checkpoint cell); the hot case's raw structs carry a type
+tag and a byte count that the reader checks, and packets of exactly 1 and
+48 updates (`--batch N`); the replica case counts the primary's updates
+with their touches, its encode, the replica's apply and the event replica
+apart (`--ir primary|encode|apply|event_apply`); the handshake refuses a
+build that renamed a field for a new meaning; and `bench/shm` runs the
+writer alone, with four lease readers and with lease and copy readers.
+Without `--ir` (the Apple M4 run) it reports times only.
 
 Byte counts after zstd level 3 (never timed) need zstd (`ZSTD_ROOT`).
 

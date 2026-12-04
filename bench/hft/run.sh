@@ -25,6 +25,15 @@
 # tools/summarize.py turns them into tables and checks that every model and
 # format reaches the same digest. Record only; not a gate.
 #
+# The lists of models and formats, and some arguments, can be narrowed by
+# environment variables (bench/hft/scorecard.sh, the trading scorecard, sets
+# them): HFT_STATE, HFT_HOT, HFT_HOT_BATCHES (hot again with --batch N for
+# each N), HFT_JOIN, HFT_JOIN_ARGS, HFT_REPLICA_FORMS, HFT_REPLICA_PERIODS,
+# HFT_REPLICA_ARGS, HFT_REPLICA_TOUCHES (0: no run without a copy),
+# HFT_CKPT_FORMS, HFT_CKPT_KINDS, HFT_CKPT_ARGS, HFT_RING_FORMATS. With --ir
+# and --replica, the replica's four phases are counted for each form at its
+# first period (without digests).
+#
 # Dependencies (paths by environment variable):
 #   P2996_ROOT        P2996 Clang + libc++            (/opt/p2996-toolchain)
 #   CISTA_INCLUDE     cista v0.16 include/            (/home/user/deps/cista/include)
@@ -61,7 +70,7 @@ while [ $# -gt 0 ]; do
     --ckpt) CKPT=1; shift ;;
     --ring) RING=1; shift ;;
     --l6) L6=1; shift ;;
-    *) sed -n '2,34p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,46p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$FEED" ] || { echo "--feed is required" >&2; exit 2; }
@@ -124,12 +133,19 @@ case "$FEED" in
 esac
 
 XPOOL="xo_pool_kv20 xo_pool_kv19 xo_pool_s20 xo_pool_s19 xo_pool_x19 xo_pool_ext"
-STATE="pool std xo cista $XPOOL"
-HOT="raw fixed sbe xo xo_view"
-JOIN="xo xo_compact xo_verified pool cista cista_checked zpp fb fb_verified sbe $XPOOL"
-REPLICA_FORMS="xo_pool_kv20 xo_pool_s19 xo_pool_ext"
-CKPT_FORMS="xo xo_pool_s19 xo_pool_kv20"
-RING_FORMATS="raw fixed sbe xo_view"
+STATE=${HFT_STATE:-"pool std xo cista $XPOOL"}
+HOT=${HFT_HOT:-"raw fixed sbe xo xo_view"}
+HOT_BATCHES=${HFT_HOT_BATCHES:-}
+JOIN=${HFT_JOIN:-"xo xo_compact xo_verified pool cista cista_checked zpp fb fb_verified sbe $XPOOL"}
+JOIN_ARGS=${HFT_JOIN_ARGS:-}
+REPLICA_FORMS=${HFT_REPLICA_FORMS:-"xo_pool_kv20 xo_pool_s19 xo_pool_ext"}
+REPLICA_PERIODS=${HFT_REPLICA_PERIODS:-"1 10"}
+REPLICA_ARGS=${HFT_REPLICA_ARGS:-}
+REPLICA_TOUCHES=${HFT_REPLICA_TOUCHES:-1}
+CKPT_FORMS=${HFT_CKPT_FORMS:-"xo xo_pool_s19 xo_pool_kv20"}
+CKPT_KINDS=${HFT_CKPT_KINDS:-"compact image"}
+CKPT_ARGS=${HFT_CKPT_ARGS:-}
+RING_FORMATS=${HFT_RING_FORMATS:-"raw fixed sbe xo_view"}
 
 "$OUT/hft_bench" --case handshake > "$OUT/handshake.json"
 
@@ -140,8 +156,13 @@ if [ "$TIME" = 1 ]; then
   for r in $(seq "$REPS"); do
     for m in $STATE; do $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case state --model "$m" >> "$OUT/time.jsonl"; done
     for f in $HOT; do $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case hot --format "$f" >> "$OUT/time.jsonl"; done
+    for b in $HOT_BATCHES; do
+      for f in $HOT; do
+        $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case hot --format "$f" --batch "$b" >> "$OUT/time.jsonl"
+      done
+    done
     for f in $JOIN; do
-      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case join --format "$f" --repeat "$REPEAT" >> "$OUT/time.jsonl"
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case join --format "$f" --repeat "$REPEAT" $JOIN_ARGS >> "$OUT/time.jsonl"
     done
   done
 fi
@@ -156,22 +177,24 @@ fi
 if [ "$REPLICA" = 1 ]; then
   : > "$OUT/replica.jsonl"
   for f in $REPLICA_FORMS; do
-    for p in 1 10; do
-      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form "$f" --period-ms "$p" >> "$OUT/replica.jsonl"
+    for p in $REPLICA_PERIODS; do
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form "$f" --period-ms "$p" $REPLICA_ARGS >> "$OUT/replica.jsonl"
     done
   done
   # The baseline without a copy (XDeltaRecord::touches), on the smallest form.
-  for p in 1 10; do
-    $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form xo_pool_s19 --record touches --period-ms "$p" >> "$OUT/replica.jsonl"
-  done
+  if [ "$REPLICA_TOUCHES" = 1 ]; then
+    for p in $REPLICA_PERIODS; do
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form xo_pool_s19 --record touches --period-ms "$p" >> "$OUT/replica.jsonl"
+    done
+  fi
 fi
 
 if [ "$CKPT" = 1 ]; then
   : > "$OUT/ckpt.jsonl"
   mkdir -p "$OUT/ckpt_tmp"
   for f in $CKPT_FORMS; do
-    for k in compact image; do
-      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case ckpt --form "$f" --kind "$k" --dir "$OUT/ckpt_tmp" >> "$OUT/ckpt.jsonl"
+    for k in $CKPT_KINDS; do
+      $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case ckpt --form "$f" --kind "$k" --dir "$OUT/ckpt_tmp" $CKPT_ARGS >> "$OUT/ckpt.jsonl"
     done
   done
 fi
@@ -243,7 +266,20 @@ if [ "$IR" = 1 ]; then
     if [ "$L6_ONLY" = 0 ]; then
       for m in $STATE; do echo "state $m apply --case state --model $m"; done
       for f in $HOT; do echo "hot $f encode --case hot --format $f"; echo "hot $f read --case hot --format $f"; done
-      for f in $JOIN; do echo "join $f all --case join --format $f --repeat 2"; done
+      for b in $HOT_BATCHES; do
+        for f in $HOT; do
+          for ph in encode read; do echo "hot_batch$b $f $ph --case hot --format $f --batch $b"; done
+        done
+      done
+      for f in $JOIN; do echo "join $f all --case join --format $f --repeat 2 $JOIN_ARGS"; done
+    fi
+    if [ "$REPLICA" = 1 ]; then
+      p1=${REPLICA_PERIODS%% *}
+      for f in $REPLICA_FORMS; do
+        for ph in primary encode apply event_apply; do
+          echo "replica $f $ph --case replica --form $f --period-ms $p1 --digest-every 0"
+        done
+      done
     fi
     if [ "$L6" = 1 ]; then
       for p in 0 1; do echo "l6 xo_pool_s19.pretouch$p apply --case state --model xo_pool_s19 --pretouch $p"; done
