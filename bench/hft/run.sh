@@ -123,7 +123,7 @@ case "$FEED" in
      FEED=$C ;;
 esac
 
-XPOOL="xo_pool_kv20 xo_pool_kv19 xo_pool_s20 xo_pool_s19 xo_pool_ext"
+XPOOL="xo_pool_kv20 xo_pool_kv19 xo_pool_s20 xo_pool_s19 xo_pool_x19 xo_pool_ext"
 STATE="pool std xo cista $XPOOL"
 HOT="raw fixed sbe xo xo_view"
 JOIN="xo xo_compact xo_verified pool cista cista_checked zpp fb fb_verified sbe $XPOOL"
