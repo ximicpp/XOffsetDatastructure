@@ -146,9 +146,9 @@ def med_field(rows, *path):
 # ---- cells ------------------------------------------------------------------------------
 
 
-def cell_state(ir, time, lat):
-    c = {"cell": 1, "name": "State update", "judged": "Ir per update, xo_pool_x19 over the hand-written pool",
-         "line": STATE_LINE}
+def cell_state(ir, time, lat, replica):
+    c = {"cell": 1, "name": "State update",
+         "judged": "Ir per update on the primary (no touches), xo_pool_x19 over the hand-written pool", "line": STATE_LINE}
     per = {}
     for m in ("pool", X):
         a = ir.get("state", m, "apply")
@@ -165,6 +165,12 @@ def cell_state(ir, time, lat):
     c["ratio"] = ratio(per[X]["ir_per_update"], per["pool"]["ir_per_update"])
     c["verdict"] = line_verdict(c["ratio"], STATE_LINE)
     c["time_ratio"] = ratio(per[X]["ns_per_update"], per["pool"]["ns_per_update"])
+    # Reported: the same updates with the touches of the delta path (the
+    # replica case's primary, a 1 ms edit per period).
+    a = ir.get("replica", X, "primary")
+    n = ir.run("replica", X, "primary").get("updates")
+    c["touched"] = {"ir_per_update": a / n if a is not None and n else None,
+                    "ns_per_update": med_field(rows_where(replica, case="replica", form=X), "primary_ns_per_update")}
     return c
 
 
@@ -213,9 +219,10 @@ def cell_join(ir, time):
     return c
 
 
-def cell_replica(ir, replica):
-    c = {"cell": 3, "name": "Replica (1 ms periods)",
-         "judged": "primary touches + encode, replica apply: Ir per period, over the replica re-executing the period's events"}
+def cell_replica(ir, replica, state):
+    c = {"cell": 3, "name": "Replica keeps up",
+         "judged": "Ir per update of the replica replaying the stream (1 ms periods), xo_pool_x19 over the hand-written "
+                   "pool applying the same updates", "line": STATE_LINE}
     run = ir.run("replica", X, "encode") or ir.run("replica", X, "primary")
     rs = rows_where(replica, case="replica", form=X)
     periods = run.get("deltas") or med_field(rs, "deltas")
@@ -229,12 +236,21 @@ def cell_replica(ir, replica):
                     max(0.0, per["primary"] - per["event_apply"]))
     c["ir_per_period"] = per
     c["periods"] = periods
+    # Judged: the replica replays the period's messages (one edit per
+    # period); the floor is the hand-written pool applying the same updates
+    # (cell 1's row: replay is the state update again).
+    updates = run.get("updates") or med_field(rs, "updates")
+    ev = ir.get("replica", X, "event_apply")
+    c["updates"] = updates
+    c["xbuffer_ir"] = ev / updates if ev is not None and updates else None
+    c["rival_ir"] = state["forms"]["pool"]["ir_per_update"]
+    c["ratio"] = ratio(c["xbuffer_ir"], c["rival_ir"])
+    c["verdict"] = line_verdict(c["ratio"], STATE_LINE)
+    # Reported: the delta path against replay, per period (touches on the
+    # primary, its encode, the replica's apply).
     parts = (per["touch"], per["encode"], per["apply"])
-    xb = None if any(v is None for v in parts) else sum(parts)
-    c["xbuffer_ir"] = xb
-    c["rival_ir"] = per["event_apply"]  # the primary forwards the events: counted as 0
-    c["ratio"] = ratio(xb, per["event_apply"])
-    c["verdict"] = verdict(c["ratio"])
+    c["delta_ir"] = None if any(v is None for v in parts) else sum(parts)
+    c["delta_ratio"] = ratio(c["delta_ir"], per["event_apply"])
     w = med_field(rs, "window_s")
 
     def per_s(field):
@@ -266,7 +282,10 @@ def cell_replica(ir, replica):
     enc_m, app_m = med_field(rs, "encode_ns", "mean"), med_field(rs, "apply_ns", "mean")
     t["touch_mean_ns"] = None if pm is None or em is None else max(0.0, pm - em)
     parts_t = (t["touch_mean_ns"], enc_m, app_m)
-    c["time_ratio"] = ratio(None if any(v is None for v in parts_t) else sum(parts_t), em)
+    c["delta_time_ratio"] = ratio(None if any(v is None for v in parts_t) else sum(parts_t), em)
+    upd_t = med_field(rs, "updates")
+    t["replay_ns_per_update"] = em * periods / upd_t if em is not None and periods and upd_t else None
+    c["time_ratio"] = ratio(t["replay_ns_per_update"], state["forms"]["pool"]["ns_per_update"])
     c["bytes_ratio"] = ratio(t["delta_bytes_per_s"], t["event_bytes_per_s"])
     c["zstd_ratio"] = ratio(t["delta_zstd_per_s"], t["event_zstd_per_s"])
     return c
@@ -475,14 +494,14 @@ def md(card):
     a("| Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |")
     a("|---|---|---:|---:|---:|---|---:|")
     s = c1["forms"]
-    a(f"| 1 State update | Ir/update | {f_ir(s[X]['ir_per_update'])} | pool {f_ir(s['pool']['ir_per_update'])} | "
+    a(f"| 1 State update | Ir/update, no touches | {f_ir(s[X]['ir_per_update'])} | pool {f_ir(s['pool']['ir_per_update'])} | "
       f"{f_x(c1['ratio'])} | {c1['verdict']} (line {STATE_LINE}x) | {f_x(c1['time_ratio'])} |")
     j = c2["forms"]
     a(f"| 2 Late join | snapshot + ready Ir, warm | {f_ir(j.get(X, {}).get('warm_ir'))} | {c2['rival'] or '-'} "
       f"{f_ir(j.get(c2['rival'], {}).get('warm_ir'))} | {f_x(c2['ratio'])} | {c2['verdict']} | "
       f"{f_x(c2['time_ratio'])} ({c2['time_rival'] or '-'}) |")
-    a(f"| 3 Replica | touches + encode + apply Ir/period | {f_ir(c3['xbuffer_ir'])} | events {f_ir(c3['rival_ir'])} | "
-      f"{f_x(c3['ratio'])} | {c3['verdict']} | {f_x(c3['time_ratio'])} |")
+    a(f"| 3 Replica keeps up | replay Ir/update | {f_ir(c3['xbuffer_ir'])} | pool {f_ir(c3['rival_ir'])} | "
+      f"{f_x(c3['ratio'])} | {c3['verdict']} (line {STATE_LINE}x) | {f_x(c3['time_ratio'])} |")
     k = c4["forms"]
     a(f"| 4 Checkpoint | save + checked load Ir, warm | {f_ir(k.get(X_VERIFIED, {}).get('warm_ir'))} | "
       f"{c4['rival'] or '-'} {f_ir(k.get(c4['rival'], {}).get('warm_ir'))} | {f_x(c4['ratio'])} | {c4['verdict']} | "
@@ -509,8 +528,14 @@ def md(card):
         ns = "-" if v["ns_per_update"] is None else f"{v['ns_per_update']:.1f}"
         a(f"| {m} | {f_ir(v['ir_per_update'])} | {ns} | "
           f"{f_ns(v['lat_p50_ns'])} | {f_ns(v['lat_p99_ns'])} | {f_ns(v['lat_p9999_ns'])} | {f_ns(v['lat_max_ns'])} |")
+    tt = c1["touched"]
+    a(f"| {X} with touches (report) | {f_ir(tt['ir_per_update'])} | "
+      f"{'-' if tt['ns_per_update'] is None else format(tt['ns_per_update'], '.1f')} | - | - | - | - |")
     a("")
-    a(f"Ratio {f_x(c1['ratio'])} in Ir, {f_x(c1['time_ratio'])} in time (report only). The latencies time each update "
+    a(f"Ratio {f_x(c1['ratio'])} in Ir, {f_x(c1['time_ratio'])} in time (report only). The judged rows are the "
+      "primary's updates, which touch nothing (replay is the default replication). The row with touches is the delta "
+      "path's primary (the replica case: one edit per 1 ms period, each change touched): "
+      f"{f_x(ratio(tt['ir_per_update'], s[X]['ir_per_update']))} of the row without. The latencies time each update "
       "on its own (`--lat`).")
     a("")
 
@@ -538,27 +563,41 @@ def md(card):
       "(report only).")
     a("")
 
-    a("## 3. Replica")
+    a("## 3. Replica keeps up")
     a("")
-    a("Per 1 ms period. XBuffer: the primary marks what its updates touch and encodes a touched-only delta; the "
-      "replica applies it. Rival: the primary forwards the period's events (counted as 0) and the replica executes "
-      "them again. The touches are the primary's updates with them less the same updates without (the event "
-      "replica's); the updates themselves are the same on both sides and are not in the ratio.")
+    a("The replica replays the gateway's stream: it applies each 1 ms period's messages in one edit. Judged: its Ir "
+      f"per update against the hand-written pool applying the same updates, the floor (line {STATE_LINE}x, as cell 1).")
+    a("")
+    t = c3["times"]
+    ns = "-" if t["replay_ns_per_update"] is None else f"{t['replay_ns_per_update']:.1f}"
+    pool_ns = c1["forms"]["pool"]["ns_per_update"]
+    a("| Replay | Ir/update | ns/update |")
+    a("|---|---:|---:|")
+    a(f"| {X} replica | {f_ir(c3['xbuffer_ir'])} | {ns} |")
+    a(f"| pool | {f_ir(c3['rival_ir'])} | {'-' if pool_ns is None else format(pool_ns, '.1f')} |")
+    a("")
+    a(f"Ratio {f_x(c3['ratio'])} ({c3['verdict']}); in time {f_x(c3['time_ratio'])} (report only). The replay is "
+      "timed inside the replica case, which runs the primary, its delta and the delta's replica on the same core "
+      "between periods, so its caches are colder than on a core of its own; the pool's time is cell 1's (the "
+      "instruction counts are not affected).")
+    a("")
+    a("The delta path, for state that replay does not fit (report only). Per 1 ms period: the primary touches what it "
+      "changes and encodes a touched-only delta, the replica applies it. The touches are the primary's updates with "
+      "them less the same updates without (the replaying replica's).")
     a("")
     p = c3["ir_per_period"]
-    t = c3["times"]
     a("| Per period | Ir | p50 | p99 |")
     a("|---|---:|---:|---:|")
+    a(f"| Replica replays the period | {f_ir(p['event_apply'])} | {f_us(t['event_apply_p50_ns'])} | {f_us(t['event_apply_p99_ns'])} |")
     a(f"| Primary updates with touches | {f_ir(p['primary'])} | {f_us(t['primary_period_p50_ns'])} | {f_us(t['primary_period_p99_ns'])} |")
     a(f"| Of which touches | {f_ir(p['touch'])} | - | - |")
     a(f"| Primary delta encode | {f_ir(p['encode'])} | {f_us(t['encode_p50_ns'])} | {f_us(t['encode_p99_ns'])} |")
     a(f"| Replica delta apply | {f_ir(p['apply'])} | {f_us(t['apply_p50_ns'])} | {f_us(t['apply_p99_ns'])} |")
-    a(f"| Replica executes events | {f_ir(p['event_apply'])} | {f_us(t['event_apply_p50_ns'])} | {f_us(t['event_apply_p99_ns'])} |")
     a("")
-    a(f"{c3['periods'] or '-':,} periods. Touches + encode + apply over events: {f_x(c3['ratio'])} ({c3['verdict']}); "
-      f"in time, from the means, {f_x(c3['time_ratio'])} (report only). "
-      f"On the primary alone, touches + encode are {f_x(ratio(None if p['touch'] is None or p['encode'] is None else p['touch'] + p['encode'], p['event_apply']))} "
-      "of its updates without touches.")
+    pe = ratio(None if p["touch"] is None or p["encode"] is None else p["touch"] + p["encode"], p["event_apply"])
+    a(f"{'-' if c3['periods'] is None else format(c3['periods'], ',.0f')} periods. Touches + encode + apply over replay: "
+      f"{f_x(c3['delta_ratio'])} in Ir, {f_x(c3['delta_time_ratio'])} in time from the means; on the primary alone, "
+      f"touches + encode are {f_x(pe)} of the updates.")
     a("")
     a(f"Bytes per second: deltas {f_mb(t['delta_bytes_per_s'])} ({f_mb(t['delta_zstd_per_s'])} zstd), events "
       f"{f_mb(t['event_bytes_per_s'])} ({f_mb(t['event_zstd_per_s'])} zstd): {f_x(c3['bytes_ratio'])} raw, "
@@ -660,15 +699,16 @@ def main():
                 env.append("commit " + x[:12])
         if lines and lines[0].startswith("Darwin"):
             env.insert(0, "macOS")
+    state = cell_state(ir, time, lat, replica)
     card = {
         "dir": d,
         "env": env,
         "has_ir": bool(ir),
         "macos": bool(env) and env[0] == "macOS",
         "cells": {
-            "state": cell_state(ir, time, lat),
+            "state": state,
             "join": cell_join(ir, time),
-            "replica": cell_replica(ir, replica),
+            "replica": cell_replica(ir, replica, state),
             "ckpt": cell_ckpt(ir, time, ckpt),
             "shm": cell_shm(shm),
             "hot": cell_hot(ir, time, ring),
