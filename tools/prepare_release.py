@@ -92,7 +92,7 @@ DOC_FILES = tuple("docs/" + name + ".md" for name in (
     "DELTA_SYNC", "DEPLOYMENT", "DEVICE_TESTING", "FIXED_MESSAGE", "GAME_SERVER_ARCHITECTURE", "GETTING_STARTED",
     "HOW_IT_WORKS", "PACKAGING",
     "PERFORMANCE", "PERF_GATE", "RELEASING", "ROADMAP", "SCHEMA_EVOLUTION", "SCHEMA_PINS", "SHARED_DELTA",
-    "STABILITY_TESTS", "USER_GUIDE", "V2_THREAT_MODEL", "VALIDATION_RUNNER", "WIRE_FORMAT")) + (
+    "STABILITY_TESTS", "TRADING", "USER_GUIDE", "V2_THREAT_MODEL", "VALIDATION_RUNNER", "WIRE_FORMAT")) + (
     "docs/validation/2026-10-28-rc1-platform/README.md",
     "bench/cppcon2024/README.md",
     "bench/cppcon2024/results/2026-11-17-first-block/before.md",
@@ -100,6 +100,7 @@ DOC_FILES = tuple("docs/" + name + ".md" for name in (
     "bench/cppcon2024/results/2026-11-17-modified-buffer/summary.md",
     "bench/cppcon2024/results/2026-11-26-realistic/classic_summary.md",
     "bench/cppcon2024/results/2026-11-26-realistic/summary.md",
+    "bench/hft/README.md",
     "bench/premises/README.md",
     "bench/premises/results/2026-11-17/cachegrind.md",
     "bench/premises/results/2026-11-17/slg_summary.md",
@@ -109,6 +110,7 @@ DOC_FILES = tuple("docs/" + name + ".md" for name in (
     "bench/premises/results/2026-11-25/memory.md",
     "bench/premises/results/2026-11-25/slg_summary.md",
     "bench/premises/results/2026-11-25/summary.md",
+    "bench/shm/README.md",
     "demo/gameserver/README.md",
     "demo/mapstate/INTERFACES.md",
     "demo/mapstate/README.md",
