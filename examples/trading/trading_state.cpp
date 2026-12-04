@@ -7,29 +7,39 @@
 // that passes between them is bytes, exactly what a socket or a shared memory
 // ring would carry:
 //
-//   exchange -> feed gateway --fixed messages--> state primary --delta--> replica
-//                                                                           |
-//                         strategy <--lease read-- shared memory <--publish-+
-//                         risk (late joiner) <--snapshot------------------- +
+//   exchange -> feed gateway --fixed messages--+--> state primary
+//                                              |
+//                                              +--> replica --touched_only delta--> dashboard
+//                                                     |
+//                      strategy <--lease read-- shared memory <--publish--+
+//                      risk (late joiner) <--snapshot---------------------+
 //
 //   - Feed gateway: decodes the exchange's protocol once (here a synthetic
 //     exchange) into fixed-size messages, OrderUpdate and Fill, written as
-//     their own bytes: one packet per period, which a deployment puts in a
-//     shared memory ring or a socket. The primary reads the records where
-//     they are. It keeps its recent packets for gap fills.
+//     their own bytes, each with a sequence number: one packet per period,
+//     sent to the primary and to the replica alike (a deployment puts it in
+//     a shared memory ring both read, or a multicast group both join). They
+//     read the records where they are. It keeps its recent packets for gap
+//     fills.
 //   - State primary: one shard, one XBuffer, one thread. Its books are slot
 //     pools with level queues linked by slot numbers, and the order-id index
 //     (XIdIndex) is in the buffer too; all of it is sized before the open, so
-//     nothing grows during the session. The primary only changes the state
-//     and writes one delta per period with XDeltaOptions::touched_only (only
-//     the blocks it touched are compared). It never writes a snapshot, so it
-//     never stalls for one.
-//   - Replica: applies the deltas, which makes its state the primary's byte
-//     for byte, and serves everyone else. It publishes the state into shared
-//     memory every 10 ms (XShmPublisher), writes the snapshots of late
-//     joiners (save_compact_into), and becomes the primary when the primary
-//     fails: its state copied into a standby buffer it made and prefaulted
-//     at the open (clone_into), the index included, with no rebuild.
+//     nothing grows during the session. The primary only applies the
+//     messages: it touches nothing, writes no delta and no snapshot, so its
+//     hot path is the update itself.
+//   - Replica: replays the same packets in order with the same code (Shard),
+//     which gives it the primary's state at each sequence number, and serves
+//     everyone else. Its replay touches what it changes, for the
+//     touched_only deltas of a reader that runs no order book logic (the
+//     dashboard). It publishes the state into shared memory every 10 ms
+//     (XShmPublisher), writes the snapshots of late joiners
+//     (save_compact_into), and becomes the primary when the primary fails:
+//     its state copied into a standby buffer it made and prefaulted at the
+//     open (clone_into), the index included, with no rebuild. Every 50th
+//     period it and the primary compare digests at the same sequence number.
+//   - Dashboard: runs no order book logic; it follows the replica by deltas
+//     (XReceiver<XLink::server_peer>::apply_delta), the path deltas keep
+//     next to replay (docs/TRADING.md section 6).
 //   - Strategy: reads the latest publication in place, under a lease
 //     (XShmReader): top of book, and an order found by its number through
 //     the index in the publication.
@@ -38,9 +48,11 @@
 //
 // The flows: the deployment check (the handshake of each link, a stale build
 // refused), the open, trading periods, publication and lease reads, a late
-// joiner, the state checked against the exchange's own book, the primary's
-// failure and the replica's takeover (the gap filled from the gateway, the
-// publisher taken over), and the final checks.
+// joiner, the drift check, the state checked against the exchange's own
+// book, the primary's failure and the replica's takeover (the gap filled
+// from the gateway, a new replica from a snapshot and the gateway's packets
+// after it, the dashboard and the publisher moved to it), and the final
+// checks.
 #include "trading_schema.hpp"
 #include "../../xbuffer_fixed_message.hpp"
 #include "../../xbuffer_handshake.hpp"
@@ -92,17 +104,21 @@ constexpr int kPeriods = 200;
 #if XBUFFER_SHM_PUBLISH
 constexpr int kPublishEvery = 10;  // the replica publishes every 10 ms
 #endif
-// Every 50th delta carries the state's digest, which the replica checks: a
-// hash pass over the whole state on each side. This run is 200 ms long; a
-// deployment does it about once a minute, or compares two replicas instead.
+// Every 50th period the primary and the replica compare digests of their
+// states at the same sequence number (the drift check of replay), and the
+// replica's delta to the dashboard carries its digest, which the dashboard
+// checks: a hash pass over the whole state on each side. This run is 200 ms
+// long; a deployment does it about once a minute, or has two replicas
+// compare with each other, which keeps the pass off the primary.
 constexpr int kDigestEvery = 50;
 constexpr int kLateJoinAt = 100;
-constexpr int kFailAt = 150;  // the primary fails after it applies this period, before its delta
+constexpr int kFailAt = 150;  // the primary fails after it applies this period, before the replica replays it
 
 const char* const kSymbols[kBooks] = {"ACME", "BOLT", "CRUX", "DYNA", "EPIC", "FLUX", "GLOW", "HALO"};
 
-// The shard's buffer, the replica's and the late joiner's: they grow on
-// demand below the limit (the primary's reservation means they do not).
+// Every buffer of the shard's state (the primary's, the replica's, the
+// dashboard's, the late joiner's): it grows on demand below the limit (the
+// day's reservation means the primary's and the replica's do not).
 MaximumCapacity state_capacity() { return maximum_capacity(kStateLimit).with_growth(XGrowPolicy::Automatic); }
 
 unsigned long long ull(std::uint64_t v) { return static_cast<unsigned long long>(v); }
@@ -345,51 +361,66 @@ private:
     std::deque<Packet> recent_;
 };
 
-// ---- State primary: one shard, one buffer, one thread ----------------------------
+// ---- The shard's state: sized before the open --------------------------------------
 
-class Primary {
-public:
-    // Before the open: the shard's buffer with every pool, every level array
-    // and the index sized for the worst day, so the session never grows them
-    // (a growth is a stall, and the order-id index would place every id
-    // again).
-    static Primary open(std::uint32_t shard) {
-        auto buf = XBuffer<ShardState>::create(std::size_t(2) << 20, state_capacity());
-        const bool ok = buf.edit([&](ShardState& s) {
-            s.shard = shard;
-            s.quotes.reserve(kBooks);
-            s.books.reserve(kBooks);
-            for (std::uint32_t b = 0; b < kBooks; ++b) {
-                Quote& q = s.quotes.emplace_back();
-                std::memcpy(q.symbol, kSymbols[b], std::strlen(kSymbols[b]));
-                q.instrument = b;
-                Book& book = s.books.emplace_back();
-                book.instrument = b;
-                book.free_head = -1;
-                book.bids.reserve(kLevelsPerSide);
-                book.asks.reserve(kLevelsPerSide);
-                book.pool.reserve(kSlotsPerBook);
-            }
-            s.orders.reserve(kIndexIds, key_of(s));
-        });
-        if (!ok) std::printf("primary: the open failed: %s\n", to_string(buf.error()));
-        // Then every page of the buffer is made resident, so the session
-        // takes no page fault on it (a fresh page faults on its first write:
-        // microseconds on a VM). On Linux a long-running service also builds
-        // with XBUFFER_RETIRE_DISCARD_BYTES=0, so that a retired block keeps
-        // its pages (USER_GUIDE section 9, storage tuning).
-        buf.prefault();
-        return Primary(std::move(buf));
+// The sizes of the worst day: every level array, every pool and the
+// order-id index, so the session never grows them (a growth is a stall, and
+// the index would place every id again). Given at the open; and given back
+// to a state reloaded from a compact snapshot, which holds the live objects
+// only.
+void reserve_for_the_day(ShardState& s) {
+    for (Book& book : s.books) {
+        book.bids.reserve(kLevelsPerSide);
+        book.asks.reserve(kLevelsPerSide);
+        book.pool.reserve(kSlotsPerBook);
     }
+    s.orders.reserve(kIndexIds, key_of(s));
+}
 
-    // A primary that takes over a state (a replica's, copied into its standby).
-    explicit Primary(XBuffer<ShardState> state) : buf_(std::move(state)) {}
+// Before the open: the shard's buffer, sized for the worst day. The primary
+// and the replica each open their own.
+XBuffer<ShardState> open_state(std::uint32_t shard) {
+    auto buf = XBuffer<ShardState>::create(std::size_t(2) << 20, state_capacity());
+    const bool ok = buf.edit([&](ShardState& s) {
+        s.shard = shard;
+        s.quotes.reserve(kBooks);
+        s.books.reserve(kBooks);
+        for (std::uint32_t b = 0; b < kBooks; ++b) {
+            Quote& q = s.quotes.emplace_back();
+            std::memcpy(q.symbol, kSymbols[b], std::strlen(kSymbols[b]));
+            q.instrument = b;
+            Book& book = s.books.emplace_back();
+            book.instrument = b;
+            book.free_head = -1;
+        }
+        reserve_for_the_day(s);
+    });
+    if (!ok) std::printf("the open failed: %s\n", to_string(buf.error()));
+    // Then every page of the buffer is made resident, so the session takes
+    // no page fault on it (a fresh page faults on its first write:
+    // microseconds on a VM). On Linux a long-running service also builds
+    // with XBUFFER_RETIRE_DISCARD_BYTES=0, so that a retired block keeps its
+    // pages (USER_GUIDE section 9, storage tuning).
+    buf.prefault();
+    return buf;
+}
+
+// ---- Applying the feed: the same code on the primary and the replica --------------
+
+// Whether the code touches what it changes. The primary does not: nothing
+// reads deltas of its buffer, so its hot path is the update itself. The
+// replica does, for the touched_only deltas of its readers.
+enum class Touches : bool { off, on };
+
+class Shard {
+public:
+    Shard(XBuffer<ShardState> state, Touches touches) : buf_(std::move(state)), touches_(touches) {}
 
     // One packet, in one pin scope: plain references, and the buffer does
     // not move while it runs. A message the state already holds (seq at or
-    // below the state's: a packet replayed after a takeover) is skipped.
-    // Everything changed is touched, for the touched_only delta. False when
-    // the buffer recorded a failure (out of room: the reservation was short).
+    // below the state's: a packet replayed to fill a gap) is skipped. False
+    // when the buffer recorded a failure (out of room: the reservation was
+    // short).
     bool apply(const Packet& p) {
         return buf_.edit([&](ShardState& s) {
             p.for_each_batch([&](std::span<const std::byte> batch) {
@@ -409,37 +440,34 @@ public:
         });
     }
 
-    // The period's delta for one receiver: only the 64-byte blocks touched
-    // since that receiver's last delta are compared, so its cost follows the
-    // period's changes, not the size of the state. `digest`: the delta also
-    // carries the digest of the whole state, which the receiver checks (one
-    // hash pass on each side: now and then, not every period).
-    XDeltaStats delta_into(std::string& out, XDeltaBaseline& base, bool digest) {
-        XDeltaOptions o;
-        o.touched_only = true;
-        o.digest = digest;
-        return buf_.save_delta_into(out, base, o);
-    }
-
     XBuffer<ShardState>& state() { return buf_; }
+    std::uint64_t seq() { return buf_.read([](const ShardState& s) { return s.seq; }); }
     std::size_t unknown_orders() const { return unknown_; }
     std::size_t refused() const { return refused_; }  // batches or messages not understood
     std::size_t index_growths() const { return index_growths_; }
 
 private:
+    // buf.touch(...) when touches are on. XIdIndex touches its own writes
+    // when the buffer keeps a touch log, which only a buffer that sends
+    // deltas has.
+    template <class... A>
+    void touch(const A&... a) {
+        if (touches_ == Touches::on) buf_.touch(a...);
+    }
+
     void on_update(ShardState& s, const OrderUpdate& u) {
         if (u.seq <= s.seq) return;
         if (u.action == 'A') add(s, u.order, u.seq);
         else if (u.action == 'X') reduce(s, u.order.order_id, u.order.qty, u.seq, nullptr);
         else ++refused_;
         s.seq = u.seq;
-        buf_.touch(s.seq);
+        touch(s.seq);
     }
     void on_fill(ShardState& s, const Fill& f) {
         if (f.seq <= s.seq) return;
         reduce(s, f.order_id, f.qty, f.seq, &f);
         s.seq = f.seq;
-        buf_.touch(s.seq);
+        touch(s.seq);
     }
 
     void add(ShardState& s, const Order& o, std::uint64_t seq) {
@@ -455,7 +483,7 @@ private:
         if (li < 0) {
             li = ~li;
             lv.insert(lv.begin() + li, Level{o.price, 0, 0, -1, -1, 0});
-            buf_.touch(lv);  // the levels after it moved
+            touch(lv);  // the levels after it moved
         }
         // A slot: the first free one, or the next one of the pool.
         std::int32_t sl = book.free_head;
@@ -465,29 +493,30 @@ private:
             sl = std::int32_t(book.pool.size());
             const Slot* before = book.pool.data();
             book.pool.emplace_back();
-            if (book.pool.data() != before) buf_.touch(book.pool);  // past the reservation: it moved
-            else buf_.touch(&book.pool, sizeof book.pool);          // its size
+            if (book.pool.data() != before) touch(book.pool);  // past the reservation: it moved
+            else touch(&book.pool, sizeof book.pool);          // its size
         }
-        buf_.touch(book.free_head);
+        touch(book.free_head);
         Level& L = lv[std::size_t(li)];
         Slot& slot = book.pool[std::size_t(sl)];
         slot.order = o;
         slot.next = -1;
         slot.prev = L.tail;
-        buf_.touch(slot);
+        touch(slot);
         if (L.tail >= 0) {
             Slot& last = book.pool[std::size_t(L.tail)];
             last.next = sl;
-            buf_.touch(last.next);
+            touch(last.next);
         } else {
             L.head = sl;
         }
         L.tail = sl;
         L.qty += o.qty;
         ++L.count;
-        buf_.touch(L);
-        // The index touches what it writes. try_insert never grows: the
-        // reservation holds the day; a growth would be a stall, counted.
+        touch(L);
+        // The index touches what it writes (in a buffer that keeps a touch
+        // log: the replica's). try_insert never grows: the reservation
+        // holds the day; a growth would be a stall, counted.
         if (!s.orders.try_insert(o.order_id, pack(b, sl), key_of(s))) {
             ++index_growths_;
             s.orders.insert(o.order_id, pack(b, sl), key_of(s));
@@ -522,8 +551,8 @@ private:
         }
         if (qty < slot.order.qty) {
             slot.order.qty -= qty;
-            buf_.touch(slot.order.qty);
-            buf_.touch(L);
+            touch(slot.order.qty);
+            touch(L);
             update_quote(s, b, seq);
             return;
         }
@@ -533,14 +562,14 @@ private:
         if (slot.prev >= 0) {
             Slot& prev = book.pool[std::size_t(slot.prev)];
             prev.next = slot.next;
-            buf_.touch(prev.next);
+            touch(prev.next);
         } else {
             L.head = slot.next;
         }
         if (slot.next >= 0) {
             Slot& next = book.pool[std::size_t(slot.next)];
             next.prev = slot.prev;
-            buf_.touch(next.prev);
+            touch(next.prev);
         } else {
             L.tail = slot.prev;
         }
@@ -548,15 +577,15 @@ private:
         slot.order = Order{};
         slot.next = book.free_head;
         slot.prev = -1;
-        buf_.touch(slot);
+        touch(slot);
         book.free_head = sl;
-        buf_.touch(book.free_head);
+        touch(book.free_head);
         --q.orders;
         if (--L.count == 0) {
             lv.erase(lv.begin() + li);
-            buf_.touch(lv);  // the levels after it moved
+            touch(lv);  // the levels after it moved
         } else {
-            buf_.touch(L);
+            touch(L);
         }
         update_quote(s, b, seq);
     }
@@ -569,50 +598,94 @@ private:
         q.bid_qty = book.bids.empty() ? 0 : book.bids.back().qty;
         q.ask_price = book.asks.empty() ? 0 : book.asks.back().price;
         q.ask_qty = book.asks.empty() ? 0 : book.asks.back().qty;
-        buf_.touch(q);
+        touch(q);
     }
 
     XBuffer<ShardState> buf_;
+    Touches touches_;
     std::size_t unknown_ = 0;
     std::size_t refused_ = 0;
     std::size_t index_growths_ = 0;
 };
 
-// ---- Replica: the primary's state, for everyone else ------------------------------
+// ---- Replica: replays the feed, and serves everyone else --------------------------
 
 class Replica {
 public:
-    // A delta from the primary, on a trusted server link: the receiver checks
-    // the delta's framing (admit). A delta that does not follow the replica's
-    // state is refused (it then asks for a key delta).
-    XStatus apply(const std::string& delta) { return rx_.apply_delta(state_, delta, cursor_); }
+    // At the open: its own state, opened as the primary's.
+    static Replica open(std::uint32_t shard) { return Replica(open_state(shard)); }
+
+    // A replica that starts during the session: a compact snapshot of
+    // another replica's state, reloaded, given the day's reserved room back
+    // and prefaulted; then it replays the gateway's packets after the
+    // snapshot's sequence number. Nothing if the snapshot is refused.
+    static std::optional<Replica> join(const std::string& snapshot) {
+        XReceiver<XLink::server_peer> rx(state_capacity());
+        XBuffer<ShardState> buf;
+        if (!rx.reload(buf, snapshot) || !buf.edit([](ShardState& s) { reserve_for_the_day(s); }))
+            return std::nullopt;
+        buf.prefault();
+        return Replica(std::move(buf));
+    }
+
+    // A packet from the gateway, replayed with the primary's code.
+    bool apply(const Packet& p) { return shard_.apply(p); }
+
+    // The period's delta for a reader that runs no order book logic: only
+    // the 64-byte blocks the replay touched since that reader's last delta
+    // are compared, so its cost follows the period's changes, not the size
+    // of the state. `digest`: the delta also carries the digest of the whole
+    // state, which the reader checks (one hash pass on each side: now and
+    // then, not every period).
+    XDeltaStats delta_into(std::string& out, XDeltaBaseline& base, bool digest) {
+        XDeltaOptions o;
+        o.touched_only = true;
+        o.digest = digest;
+        return shard_.state().save_delta_into(out, base, o);
+    }
 
     // A snapshot for a late joiner: the compact wire, with the live objects
     // only (the pools' reserved room is not sent).
-    void snapshot_into(std::string& out) { state_.save_compact_into(out); }
-
-    // Before the open: a standby buffer with the primary's size and limit,
-    // its pages made resident. The takeover copies the state into it
-    // (clone_into) instead of into a new buffer (clone()), whose pages would
-    // fault one by one during the copy.
-    void open_standby(std::size_t bytes) {
-        standby_ = XBuffer<ShardState>::create(bytes, state_capacity());
-        standby_.prefault();
-    }
+    void snapshot_into(std::string& out) { shard_.state().save_compact_into(out); }
 
     // The takeover: a writable copy of the state, the index included, in
     // the standby buffer (nothing if the copy failed).
     std::optional<XBuffer<ShardState>> promote() {
-        if (!state_.try_clone_into(standby_)) return std::nullopt;
+        if (!shard_.state().try_clone_into(standby_)) return std::nullopt;
         return std::move(standby_);
     }
 
+    XBuffer<ShardState>& state() { return shard_.state(); }
+    Shard& shard() { return shard_; }
+
+private:
+    // With it, a standby buffer with the state's size and limit, its pages
+    // made resident. The takeover copies the state into it (clone_into)
+    // instead of into a new buffer (clone()), whose pages would fault one by
+    // one during the copy.
+    explicit Replica(XBuffer<ShardState> state)
+        : shard_(std::move(state), Touches::on),
+          standby_(XBuffer<ShardState>::create(shard_.state().get_size(), state_capacity())) {
+        standby_.prefault();
+    }
+
+    Shard shard_;
+    XBuffer<ShardState> standby_;
+};
+
+// ---- Dashboard: a reader that runs no order book logic ----------------------------
+
+// It follows the replica by its deltas, on a trusted server link: the
+// receiver checks the delta's framing (admit). A delta that does not follow
+// its state is refused (it then asks for a key delta).
+class Dashboard {
+public:
+    XStatus apply(const std::string& delta) { return rx_.apply_delta(state_, delta, cursor_); }
     XBuffer<ShardState>& state() { return state_; }
 
 private:
     XReceiver<XLink::server_peer> rx_{state_capacity()};
     XBuffer<ShardState> state_;  // empty until the first (key) delta
-    XBuffer<ShardState> standby_;
     XDeltaCursor cursor_;
 };
 
@@ -699,8 +772,9 @@ int main() {
     };
 
     std::printf("== deployment check: the handshake of each link ==\n");
-    expect(handshake<OrderUpdate, Fill>("feed-gateway", "state-primary"), "gateway link");
-    expect(handshake<ShardState>("replica", "state-primary"), "replica link");
+    expect(handshake<OrderUpdate, Fill>("feed-gateway", "state-primary"), "gateway link to the primary");
+    expect(handshake<OrderUpdate, Fill>("feed-gateway", "replica"), "gateway link to the replica");
+    expect(handshake<ShardState>("dashboard", "replica"), "dashboard link");
     expect(handshake<ShardState>("risk", "replica"), "late joiner link");
     {
         std::string ack;
@@ -714,25 +788,28 @@ int main() {
     std::printf("\n== the open: one buffer for the shard, sized for the worst day ==\n");
     SyntheticExchange exchange;
     FeedGateway gateway;
-    Primary primary = Primary::open(0);
+    // The primary and the replica open their own buffers the same way, and
+    // the gateway sends each packet to both.
+    Shard primary(open_state(0), Touches::off);
+    Replica replica = Replica::open(0);
     {
         const Packet& p = gateway.packet(exchange.events(kOpenOrders, true));
-        expect(primary.apply(p), "the opening book applied");
-        std::printf("  opening book: %zu orders, %zu bytes of fixed messages\n", p.messages, p.bytes());
-    }
-    Replica replica;
-    replica.open_standby(primary.state().get_size());
-    XDeltaBaseline replica_base;  // what the replica holds: nothing yet
-    std::string delta;
-    {
-        const XDeltaStats st = primary.delta_into(delta, replica_base, false);
-        expect(st.key && bool(replica.apply(delta)), "key delta at the open");
-        replica.state().prefault();  // the replica's own state, before the open too
+        expect(primary.apply(p), "the primary applies the opening book");
+        expect(replica.apply(p), "the replica replays the opening book");
         const auto index = primary.state().read([](const ShardState& s) {
             return std::pair<std::uint32_t, std::uint32_t>(s.orders.size(), s.orders.capacity());
         });
-        std::printf("  key delta to the replica: %zu bytes (the whole state)\n", delta.size());
+        std::printf("  opening book: %zu orders, %zu bytes of fixed messages, to the primary and the replica\n",
+                    p.messages, p.bytes());
         std::printf("  order-id index: %u ids in a table of %u entries\n", index.first, index.second);
+    }
+    Dashboard dashboard;
+    XDeltaBaseline dashboard_base;  // what the dashboard holds: nothing yet
+    std::string delta;
+    {
+        const XDeltaStats st = replica.delta_into(delta, dashboard_base, false);
+        expect(st.key && bool(dashboard.apply(delta)), "key delta to the dashboard");
+        std::printf("  key delta from the replica to the dashboard: %zu bytes (the whole state)\n", delta.size());
     }
 
 #if XBUFFER_SHM_PUBLISH
@@ -780,8 +857,28 @@ int main() {
     std::printf("  shared memory publication: not on this platform (Linux and Apple systems only)\n");
 #endif
 
-    std::printf("\n== trading: one delta per 1 ms period ==\n");
+    std::printf("\n== trading: each 1 ms period applied by the primary and replayed by the replica ==\n");
     std::size_t deltas = 0, delta_bytes = 0, max_delta = 0, hot_bytes = 0, messages = 0;
+    int drift_checks = 0;
+    // The drift check: the primary and the replica compare digests at the
+    // same sequence number (in a deployment the primary sends its digest
+    // with the sequence number, and the replica compares when it gets there).
+    auto agree = [&](Shard& a, Shard& b) {
+        return a.seq() == b.seq() && digest_of(a.state()) == digest_of(b.state());
+    };
+    // The replica's delta of the period to the dashboard.
+    auto follow = [&](Replica& from, int period) {
+        const XDeltaStats st = from.delta_into(delta, dashboard_base, period % kDigestEvery == 0);
+        if (!st.empty) {
+            const XStatus applied = dashboard.apply(delta);
+            expect(bool(applied), "the dashboard applies the delta");
+            if (!applied) std::printf("  period %d: %s\n", period, applied.error().message.c_str());
+            ++deltas;
+            delta_bytes += delta.size();
+            max_delta = (std::max)(max_delta, delta.size());
+        }
+        return st;
+    };
 #if XBUFFER_SHM_PUBLISH
     std::size_t publications = 0;
 #endif
@@ -791,20 +888,18 @@ int main() {
         expect(primary.apply(p), "primary applies the period");
         hot_bytes += p.bytes();
         messages += p.messages;
-        if (period == kFailAt) break;  // the primary fails before this period's delta
+        if (period == kFailAt) break;  // the primary fails before the replica replays this period
 
-        const XDeltaStats st = primary.delta_into(delta, replica_base, period % kDigestEvery == 0);
-        if (!st.empty) {
-            const XStatus applied = replica.apply(delta);
-            expect(bool(applied), "replica applies the delta");
-            if (!applied) std::printf("  period %d: %s\n", period, applied.error().message.c_str());
-            ++deltas;
-            delta_bytes += delta.size();
-            max_delta = (std::max)(max_delta, delta.size());
-        }
+        expect(replica.apply(p), "replica replays the period");
+        const XDeltaStats st = follow(replica, period);
         if (period <= 3)
-            std::printf("  period %d: %zu messages (%zu bytes on the hot path), delta %zu bytes (%zu blocks compared)\n",
+            std::printf("  period %d: %zu messages (%zu bytes on the hot path) to both; the replica's delta to the "
+                        "dashboard %zu bytes (%zu blocks compared)\n",
                         period, p.messages, p.bytes(), delta.size(), std::size_t(st.compared_bytes / 64));
+        if (period % kDigestEvery == 0) {
+            ++drift_checks;
+            expect(agree(primary, replica.shard()), "the primary and the replica agree at the same sequence");
+        }
 
 #if XBUFFER_SHM_PUBLISH
         if (period % kPublishEvery == 0 && publisher && strategy) {
@@ -835,17 +930,21 @@ int main() {
                         period, snapshot.size(), ull(id));
         }
     }
-    std::printf("  %zu messages (%zu bytes on the hot path); %zu deltas, %zu bytes on average, %zu at most\n",
-                messages, hot_bytes, deltas, deltas ? delta_bytes / deltas : 0, max_delta);
+    std::printf("  %zu messages (%zu bytes on the hot path), each applied by the primary and replayed by the "
+                "replica; %d digest comparisons\n",
+                messages, hot_bytes, drift_checks);
+    std::printf("  %zu deltas to the dashboard, %zu bytes on average, %zu at most\n", deltas,
+                deltas ? delta_bytes / deltas : 0, max_delta);
     expect(matches_exchange(primary.state(), exchange), "primary matches the exchange's book");
+    expect(digest_of(dashboard.state()) == digest_of(replica.state()), "the dashboard holds the replica's state");
 
     std::printf("\n== the primary fails: the replica takes over ==\n");
     const std::uint64_t lost = digest_of(primary.state());  // what the failed primary held (to compare only)
+    const std::uint64_t held = replica.shard().seq();
     auto promoted = replica.promote();
     expect(bool(promoted), "the replica's state copied into its standby");
     if (!promoted) return 1;
-    Primary next(std::move(*promoted));
-    const std::uint64_t held = next.state().read([](const ShardState& s) { return s.seq; });
+    Shard next(std::move(*promoted), Touches::off);
     std::size_t refilled = 0;
     for (const Packet* p : gateway.since(held)) {
         expect(next.apply(*p), "new primary applies the gap");
@@ -853,15 +952,28 @@ int main() {
     }
     expect(digest_of(next.state()) == lost, "the new primary caught up with the failed one");
     std::printf("  replica promoted at seq %llu (copied into its prefaulted standby: the index came with it), "
-                "%zu messages refilled from the gateway\n",
+                "%zu messages replayed from the gateway\n",
                 ull(held), refilled);
-    Replica replica2;
-    XDeltaBaseline replica2_base;
-    {
-        const XDeltaStats st = next.delta_into(delta, replica2_base, false);
-        expect(st.key && bool(replica2.apply(delta)), "key delta to the new replica");
-        std::printf("  new replica: key delta of %zu bytes\n", delta.size());
+    // A new replica: a snapshot of the old replica's state, which stays at
+    // the takeover's sequence number and which nothing writes any more (a
+    // thread of its own writes it: the new primary does not wait), then the
+    // gateway's packets after it, replayed.
+    replica.snapshot_into(snapshot);
+    std::optional<Replica> joined = Replica::join(snapshot);
+    expect(joined.has_value(), "a new replica reloads the snapshot");
+    if (!joined) return 1;
+    Replica& replica2 = *joined;
+    refilled = 0;
+    for (const Packet* p : gateway.since(replica2.shard().seq())) {
+        expect(replica2.apply(*p), "new replica replays the gap");
+        refilled += p->messages;
     }
+    expect(agree(next, replica2.shard()), "the new replica caught up with the new primary");
+    std::printf("  new replica: compact snapshot of %zu bytes at seq %llu, then %zu messages replayed from the "
+                "gateway\n",
+                snapshot.size(), ull(held), refilled);
+    // The dashboard follows the new replica: another stream, so a key delta first.
+    dashboard_base = XDeltaBaseline{};
 #if XBUFFER_SHM_PUBLISH
     // The new replica process takes the region over (the old writer has let
     // it go); the strategy keeps reading from it.
@@ -873,8 +985,16 @@ int main() {
     for (int period = kFailAt + 1; period <= kPeriods; ++period) {
         const Packet& p = gateway.packet(exchange.events(kMessagesPerPeriod));
         expect(next.apply(p), "new primary applies the period");
-        const XDeltaStats st = next.delta_into(delta, replica2_base, period % kDigestEvery == 0);
-        if (!st.empty) expect(bool(replica2.apply(delta)), "new replica applies the delta");
+        expect(replica2.apply(p), "new replica replays the period");
+        const XDeltaStats st = follow(replica2, period);
+        if (period == kFailAt + 1)
+            std::printf("  period %d: key delta of %zu bytes from the new replica to the dashboard\n", period,
+                        delta.size());
+        expect(period > kFailAt + 1 || st.key, "the dashboard's first delta from the new replica is a key delta");
+        if (period % kDigestEvery == 0) {
+            ++drift_checks;
+            expect(agree(next, replica2.shard()), "the new primary and the new replica agree at the same sequence");
+        }
 #if XBUFFER_SHM_PUBLISH
         if (period % kPublishEvery == 0 && publisher && strategy) {
             const auto pub = publisher->publish(replica2.state());
@@ -888,12 +1008,20 @@ int main() {
     }
 
     std::printf("\n== checks ==\n");
-    expect(digest_of(replica2.state()) == digest_of(next.state()), "replica equals the primary");
+    expect(agree(next, replica2.shard()), "replica equals the primary");
+    expect(digest_of(dashboard.state()) == digest_of(replica2.state()), "the dashboard holds the replica's state");
     expect(matches_exchange(next.state(), exchange), "primary matches the exchange's book");
-    expect(next.unknown_orders() == 0 && primary.unknown_orders() == 0, "every cancel and fill found its order");
-    expect(next.refused() == 0 && primary.refused() == 0, "every message understood");
-    expect(next.index_growths() == 0 && primary.index_growths() == 0, "the index never grew in the session");
-    std::printf("  %zu orders resting, the primary and its replica the same\n", exchange.resting().size());
+    bool found = true, understood = true, no_growth = true;
+    for (Shard* s : {&primary, &replica.shard(), &next, &replica2.shard()}) {
+        found = found && s->unknown_orders() == 0;
+        understood = understood && s->refused() == 0;
+        no_growth = no_growth && s->index_growths() == 0;
+    }
+    expect(found, "every cancel and fill found its order");
+    expect(understood, "every message understood");
+    expect(no_growth, "the index never grew in the session");
+    std::printf("  %zu orders resting; the primary, its replica and the dashboard the same; %d digest comparisons\n",
+                exchange.resting().size(), drift_checks);
 #if XBUFFER_SHM_PUBLISH
     std::printf("  %zu publications, each read in place by the strategy\n", publications);
     strategy.reset();

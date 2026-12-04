@@ -10,14 +10,14 @@
 //   - Fixed-size messages (xbuffer_fixed_message.hpp): only scalars, arrays
 //     and records of them, no implicit padding. The hot path carries them as
 //     their own bytes, with no buffer, root or wire header: OrderUpdate and
-//     Fill from the feed gateway to the state primary.
+//     Fill from the feed gateway to the state primary and its replica.
 //   - The shard state: one XBuffer per shard holds all of its order books,
 //     the order-id index and the top-of-book quotes. Each book is a slot pool
 //     of resting orders, price levels in sorted arrays and, per level, a
 //     queue linked by slot numbers (not pointers, so the bytes mean the same
 //     thing in every process). The order-id index (XIdIndex) is in the buffer
-//     too: a replica, a late joiner and a promoted replica have it as they
-//     arrive, without a rebuild.
+//     too: a late joiner, a reader of deltas and a promoted replica have it
+//     as they arrive, without a rebuild.
 #ifndef XBUFFER_EXAMPLES_TRADING_SCHEMA_HPP
 #define XBUFFER_EXAMPLES_TRADING_SCHEMA_HPP
 

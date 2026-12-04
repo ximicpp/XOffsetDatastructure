@@ -255,8 +255,8 @@ player.save_verified_into(out);
   back end (one buffer per entity, gateway, logic shards, storage, migration, schema evolution), with a
   runnable example ([`examples/game_server`](../examples/game_server/game_server.cpp)).
 - [TRADING.md](TRADING.md): the state layer of a trading system (one buffer per shard with its order-id
-  index, deltas to a replica, late joiners, checkpoints, shared memory readers, failover), with a
-  runnable example ([`examples/trading`](../examples/trading/trading_state.cpp)).
+  index, a replica that replays the feed, deltas to readers, late joiners, checkpoints, shared memory
+  readers, failover), with a runnable example ([`examples/trading`](../examples/trading/trading_state.cpp)).
 - [User guide](USER_GUIDE.md): all the rules for defining types, modifying, saving and loading, when
   references are invalidated, and error handling.
 - [Deployment guide](DEPLOYMENT.md): same-version releases, untrusted input, capacity limits, networking

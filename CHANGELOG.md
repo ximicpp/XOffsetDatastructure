@@ -35,14 +35,18 @@ of this file and in the pull requests.
   the faults from 1,339 to 0 and the takeover from 2.6 to 1.4 ms on Apple M4, where a fault costs much
   less (`bench/hft/README.md`).
 - Examples: `examples/trading` (`trading_state`), the state layer of a trading system in one process.
-  A feed gateway writes fixed-size messages (`OrderUpdate`, `Fill`); the state primary keeps one
-  shard's order books in one buffer (slot pools, level queues linked by slot numbers and the order-id
-  index `XIdIndex`, all sized before the open) and writes one `touched_only` delta per 1 ms period; the
-  replica applies them, publishes the state into shared memory every 10 ms for a strategy that reads
-  it in place under a lease, and gives a late joiner a `save_compact_into` snapshot. The primary and the
-  replica prefault their buffers before the open; when the primary fails, the replica copies its state
-  into a standby buffer it prefaulted at the open (`clone_into`), which takes over with the index in it
-  and fills the gap from the gateway.
+  A feed gateway writes fixed-size messages (`OrderUpdate`, `Fill`) and sends each 1 ms packet to the
+  state primary and to the replica. The primary keeps one shard's order books in one buffer (slot
+  pools, level queues linked by slot numbers and the order-id index `XIdIndex`, all sized before the
+  open) and only applies the messages: no touches, no deltas. The replica replays the same packets
+  with the same code (`Shard`, touches on), sends `touched_only` deltas to a dashboard that runs no
+  order book logic, publishes the state into shared memory every 10 ms for a strategy that reads it in
+  place under a lease, and gives a late joiner a `save_compact_into` snapshot; every 50 periods the
+  primary and the replica compare digests at the same sequence number. The primary and the replica
+  prefault their buffers before the open; when the primary fails, the replica copies its state into a
+  standby buffer it prefaulted at the open (`clone_into`), which takes over with the index in it and
+  fills the gap from the gateway, and a new replica reloads a snapshot and replays the gateway's
+  packets after it.
   A stale build is refused by the handshake and by the shared memory region. Runs under CTest as
   `example_trading_state`. No library change.
 - Added (experimental, section 9 of the user guide): shared memory publication
