@@ -4,3 +4,6 @@
 #include "hft/case_hot.hpp"
 #include "hft/case_join.hpp"
 #include "hft/case_handshake.hpp"
+#include "hft/case_replica.hpp"
+#include "hft/case_ckpt.hpp"
+#include "hft/case_ring.hpp"

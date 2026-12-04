@@ -230,8 +230,9 @@ struct PoolState {
         put(rows.data(), rows.size() * sizeof(Row));
     }
 
-    // Trusts its input (a hand-written format has no validator).
-    void restore(const std::string& in, std::size_t order_capacity, std::size_t level_capacity) {
+    // Trusts its input (a hand-written format has no validator). Rebuilds the
+    // order index unless `reindex` is false (the caller then calls index()).
+    void restore(const std::string& in, std::size_t order_capacity, std::size_t level_capacity, bool reindex = true) {
         const char* p = in.data();
         auto get = [&](void* dst, std::size_t n) { std::memcpy(dst, p, n); p += n; };
         std::uint64_t head[3];
@@ -258,7 +259,7 @@ struct PoolState {
         }
         rows.resize(head[2]);
         get(rows.data(), head[2] * sizeof(Row));
-        index();
+        if (reindex) index();
     }
 };
 

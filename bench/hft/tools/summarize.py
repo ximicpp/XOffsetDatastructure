@@ -2,7 +2,8 @@
 """Tables for the HFT demo (bench/hft/run.sh): summarize.py OUT_DIR.
 
 Reads OUT_DIR/time.jsonl (timed runs), OUT_DIR/lat.jsonl (per-update latency
-runs), OUT_DIR/ir.jsonl (callgrind runs) and OUT_DIR/handshake.json, checks
+runs), OUT_DIR/ir.jsonl (callgrind runs), the trading plan's replica.jsonl,
+ckpt.jsonl and ring.jsonl, and OUT_DIR/handshake.json, checks
 that every model and format of a case reaches the same digest (and that a
 joining client ends with the state service's digest), and writes
 OUT_DIR/summary.md. Exits 1 on a digest mismatch.
@@ -12,9 +13,10 @@ import statistics
 import sys
 from pathlib import Path
 
-STATE = ["pool", "std", "xo", "cista"]
+XPOOL = ["xo_pool_kv20", "xo_pool_kv19", "xo_pool_s20", "xo_pool_s19", "xo_pool_ext"]
+STATE = ["pool", "std", "xo", "cista"] + XPOOL
 HOT = ["raw", "fixed", "sbe", "xo", "xo_view"]
-JOIN = ["xo", "xo_compact", "xo_verified", "pool", "cista", "cista_checked", "zpp", "fb", "fb_verified", "sbe"]
+JOIN = ["xo", "xo_compact", "xo_verified", "pool", "cista", "cista_checked", "zpp", "fb", "fb_verified", "sbe"] + XPOOL
 LAT = ["p50_ns", "p90_ns", "p99_ns", "p999_ns", "p9999_ns", "max_ns"]
 
 
@@ -126,8 +128,8 @@ def main():
               "warm repetitions of all processes. join = snapshot + ready.\n")
     md.append("| format | bytes | snapshot Ir | ready Ir | rest Ir/update | cold snapshot ms | cold ready ms | "
               "cold join ms | warm snapshot p50 ms | warm ready p50 ms | warm join p50 ms | warm join p99 ms | "
-              "rest ns/update |")
-    md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+              "rest ns/update | index rebuild cold ms | index rebuild warm p50 ms |")
+    md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for j in JOIN:
         s, run = irv("join", j, "snapshot")
         rdy, _ = irv("join", j, "ready")
@@ -148,8 +150,164 @@ def main():
                   f"{f(rest / any_run['rest_updates'] if rest else None)} | {ms(cs)} | {ms(cr)} | "
                   f"{ms(cs + cr if cs and cr else None)} | {ms(wp50('warm_snapshot_p50_ns'))} | "
                   f"{ms(wp50('warm_ready_p50_ns'))} | {ms(wj50)} | {ms(wj99)} | "
-                  f"{f(med('join', j, 'rest_ns_per_update'))} |")
+                  f"{f(med('join', j, 'rest_ns_per_update'))} | {ms(med('join', j, 'rebuild_ns'))} | "
+                  f"{ms(med('join', j, 'warm_rebuild_p50_ns'))} |")
     md.append("")
+
+    # V1b: the pool's layout in one XBuffer, by index form, against the
+    # XBuffer state without an index (xo_compact) and the hand-written pool.
+    def pooled(name, field):
+        return sorted(v for r in timed if r["case"] == "join" and key(r) == name for v in r.get(field, []))
+
+    def rank(v, q):
+        return v[min(len(v) - 1, max(0, int(-(-len(v) * q // 1)) - 1))] if v else None
+
+    ref = {"cold": med("join", "xo_compact", "ready_ns"), "p50": rank(pooled("xo_compact", "warm_ready_ns"), 0.5),
+           "p99": rank(pooled("xo_compact", "warm_ready_ns"), 0.99)}
+    pool_ns = med("state", "pool", "ns_per_update")
+    rows = [m for m in ["xo_compact"] + XPOOL + ["pool"] if any(r["case"] == "join" and key(r) == m for r in timed)]
+    if any(m in XPOOL for m in rows):
+        md.append("## Order index in the buffer (V1b): the pool's layout in one XBuffer\n")
+        md.append("Ready = reload (admit) of a `save_compact_into` snapshot, plus the index rebuild where the "
+                  "index is outside the buffer (ext, pool). Ratios against `xo_compact` (the XBuffer state "
+                  "without an index: orders are found by scanning their level). State: ns per update "
+                  "against the hand-written pool.\n")
+        md.append("| form | snapshot bytes | ready cold ms | vs | ready warm p50 ms | vs | ready warm p99 ms | vs | "
+                  "of which rebuild warm p50 ms | state ns/update | vs pool |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for m in rows:
+            jr = [r for r in timed if r["case"] == "join" and key(r) == m]
+            w = pooled(m, "warm_ready_ns")
+            c, p50, p99 = med("join", m, "ready_ns"), rank(w, 0.5), rank(w, 0.99)
+            x = lambda v, b: f(v / b if v and b else None, "{:.2f}x")
+            sn = med("state", m, "ns_per_update")
+            md.append(f"| {m} | {jr[0]['bytes']} | {f(c / 1e6 if c else None, '{:.2f}')} | {x(c, ref['cold'])} | "
+                      f"{f(p50 / 1e6 if p50 else None, '{:.2f}')} | {x(p50, ref['p50'])} | "
+                      f"{f(p99 / 1e6 if p99 else None, '{:.2f}')} | {x(p99, ref['p99'])} | "
+                      f"{f(med('join', m, 'warm_rebuild_p50_ns') / 1e6 if med('join', m, 'warm_rebuild_p50_ns') else None, '{:.2f}')} | "
+                      f"{f(sn)} | {x(sn, pool_ns)} |")
+        md.append("")
+
+    # V2: replica deltas against the event stream.
+    rep = lines(out / "replica.jsonl")
+    if rep:
+        md.append("## Replica (V2): deltas of what changed against the event stream\n")
+        md.append("The primary applies the window and, every period of feed time, writes a delta of what its "
+                  "updates touched (`touched_only`); the replica applies it (admit). The alternative sends the "
+                  "period's updates (48-byte fixed messages) and the replica applies them. Bytes per second over "
+                  "the window (peak: the busiest second); zstd-3 not timed. Times per period, µs; deltas that "
+                  "carry the digest (every 1000th) apart. Digests: primary, replica and event replica equal. "
+                  "(touches): the baseline keeps no copy of the payload (`XDeltaRecord::touches`) and the delta "
+                  "carries every touched byte, compared with nothing.\n")
+        md.append("| form | period ms | deltas | delta B/s | zstd | peak B/s | event B/s | zstd | peak B/s | "
+                  "encode p50 µs | p99 | p99.9 | replica apply p50 µs | p99 | event apply p50 µs | p99 | "
+                  "primary ns/update | digest delta encode p50 µs | digests equal |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+        us = lambda v: f(v / 1e3 if v is not None else None, "{:.1f}")
+        label = lambda r: r["form"] + (" (touches)" if r.get("record") == "touches" else "")
+        for r in rep:
+            w = r["window_s"]
+            eq = r["digest"] == r["replica_digest"] == r["event_digest"]
+            ok &= eq
+            md.append(f"| {label(r)} | {r['period_ms']:g} | {r['deltas']} | {r['delta_bytes_per_s']:,.0f} | "
+                      f"{r['delta_zstd'] / w:,.0f} | {r['delta_peak_bytes_per_s']:,} | {r['event_bytes_per_s']:,.0f} | "
+                      f"{r['event_zstd'] / w:,.0f} | {r['event_peak_bytes_per_s']:,} | {us(r['encode_ns']['p50'])} | "
+                      f"{us(r['encode_ns']['p99'])} | {us(r['encode_ns']['p999'])} | {us(r['apply_ns']['p50'])} | "
+                      f"{us(r['apply_ns']['p99'])} | {us(r['event_apply_ns']['p50'])} | {us(r['event_apply_ns']['p99'])} | "
+                      f"{r['primary_ns_per_update']:.1f} | {us(r['encode_digest_ns']['p50'])} | {'yes' if eq else 'NO'} |")
+        md.append("")
+        md.append("Key delta and takeover (the replica cloned into a writable primary at the middle of the "
+                  "window, which sends a key delta to a new replica), ms:\n")
+        md.append("| form | period ms | key delta bytes | zstd | encode | apply | clone | indexes after clone | "
+                  "new key delta bytes | encode | apply | new primary = old primary |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+        msv = lambda v: f(v / 1e6, "{:.2f}")
+
+        def takeover(r):
+            nonlocal ok
+            if "promote_digest_old" not in r:
+                return ""
+            eq = r["promote_digest_old"] == r["promote_digest_new"]
+            ok &= eq
+            return "yes" if eq else "NO"
+
+        for r in rep:
+            md.append(f"| {label(r)} | {r['period_ms']:g} | {r['key_bytes']:,} | {r['key_zstd']:,} | "
+                      f"{msv(r['key_encode_ns'])} | {msv(r['key_apply_ns'])} | {msv(r['clone_ns'])} | "
+                      f"{msv(r['promote_index_ns'])} | {r['promote_key_bytes']:,} | {msv(r['promote_key_encode_ns'])} | "
+                      f"{msv(r['promote_key_apply_ns'])} | {takeover(r)} |")
+        md.append("")
+
+    # V3: replay checkpoints.
+    ck = lines(out / "ckpt.jsonl")
+    if ck:
+        md.append("## Replay checkpoints (V3): load the latest checkpoint, replay to the moment\n")
+        md.append("A checkpoint every N seconds of feed time; a jump reads the file (page cache), reloads it "
+                  "(full check), rebuilds the process-local indexes and replays to the target. Disk: all the "
+                  "window's checkpoints at that N. Jump times over the targets, ms. Mean checkpoint size "
+                  "(compact / image / default emission) in the second table.\n")
+        md.append("| form | kind | N s | checkpoints | disk MB | zstd MB | jump p50 ms | jump max ms | read p50 | "
+                  "load p50 | replay p50 | save p50 ms | jump digests equal |")
+        md.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+        for r in ck:
+            ok &= r["jump_digests_equal"]
+            for b in r["by_every"]:
+                md.append(f"| {r['form']} | {r['kind']} | {b['every_s']} | {b['checkpoints']} | "
+                          f"{b['disk_bytes'] / 1e6:,.0f} | {b['disk_zstd'] / 1e6:,.0f} | {b['jump_ns']['p50'] / 1e6:.2f} | "
+                          f"{b['jump_ns']['max'] / 1e6:.2f} | {b['read_ns']['p50'] / 1e6:.2f} | "
+                          f"{b['load_ns']['p50'] / 1e6:.2f} | {b['replay_ns']['p50'] / 1e6:.2f} | "
+                          f"{r['save_ns']['p50'] / 1e6:.2f} | {'yes' if r['jump_digests_equal'] else 'NO'} |")
+        md.append("")
+        md.append("| form | mean compact bytes | mean image bytes | mean default-emission bytes | compact zstd | image zstd |")
+        md.append("|---|---:|---:|---:|---:|---:|")
+        seen = set()
+        for r in ck:
+            if r["form"] in seen:
+                continue
+            seen.add(r["form"])
+            md.append(f"| {r['form']} | {r['mean_compact_bytes']:,.0f} | {r['mean_image_bytes']:,.0f} | "
+                      f"{r['mean_auto_bytes']:,.0f} | {r['mean_compact_zstd']:,.0f} | {r['mean_image_zstd']:,.0f} |")
+        md.append("")
+
+    # V5: per-packet latency through a shared-memory ring.
+    rg = lines(out / "ring.jsonl")
+    if rg:
+        n_runs = max(sum(1 for r in rg if r["format"] == x) for x in {r["format"] for r in rg})
+        md.append("## Hot path tail (V5): per-packet latency through a shared-memory ring\n")
+        md.append(f"One publisher process, {rg[0]['readers']} reader processes, a packet every "
+                  f"{rg[0]['gap_ns']} ns, {rg[0]['packets']:,} packets. Round trip = on the publisher's counter, "
+                  "from before encoding to its seeing the reader's done for the packet (end to end plus the way "
+                  "back of one cache line); end to end = from the publisher's counter before encoding to the "
+                  "reader's after its last field (needs the cores' counters to agree: negative = samples below "
+                  "zero, counted as zero); read = from the reader seeing the packet. ns; each percentile the "
+                  f"median over the readers of {n_runs} runs. vs raw: the p99 against the raw struct's.\n")
+        md.append("| format | bytes/packet | round trip p50 | p90 | p99 | p99.9 | round trip p99 vs raw | "
+                  "e2e p50 | p99 | e2e p99 vs raw | negative | read p50 | read p99 | read p99 vs raw | "
+                  "publisher waits |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        def rcell(fmt, part, fld):
+            v = [b[part][fld] for r in rg if r["format"] == fmt for b in r["by_reader"] if part in b]
+            return statistics.median(v) if v else None
+        fmts = []
+        for r in rg:
+            if r["format"] not in fmts:
+                fmts.append(r["format"])
+        for x in fmts:
+            any_r = next(r for r in rg if r["format"] == x)
+            waits = statistics.median(r["publisher_waits"] for r in rg if r["format"] == x)
+            neg = statistics.median(b["negative"] / b["e2e"]["n"] for r in rg if r["format"] == x
+                                    for b in r["by_reader"])
+            rel = lambda part: f(rcell(x, part, "p99_ns") / rcell("raw", part, "p99_ns")
+                                 if rcell("raw", part, "p99_ns") and rcell(x, part, "p99_ns") is not None
+                                 else None, "{:.3f}x")
+            c = lambda part, fld: f(rcell(x, part, fld), "{:.0f}")
+            md.append(f"| {x} | {any_r['bytes_per_packet']:.1f} | {c('rtt', 'p50_ns')} | {c('rtt', 'p90_ns')} | "
+                      f"{c('rtt', 'p99_ns')} | {c('rtt', 'p999_ns')} | {rel('rtt')} | {c('e2e', 'p50_ns')} | "
+                      f"{c('e2e', 'p99_ns')} | {rel('e2e')} | {neg:.1%} | {c('read', 'p50_ns')} | "
+                      f"{c('read', 'p99_ns')} | {rel('read')} | {waits:,.0f} |")
+        digs = {r["digest"] for r in rg}
+        ok &= len(digs) == 1
+        md.append(f"\nRing digests: {'equal' if len(digs) == 1 else 'MISMATCH'} ({', '.join(sorted(digs))}).\n")
 
     hs = out / "handshake.json"
     if hs.exists():

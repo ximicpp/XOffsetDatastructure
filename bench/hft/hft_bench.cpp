@@ -4,6 +4,9 @@
 //   hft_bench --feed F.feed --case state --model xo|std|cista|pool [--books N]
 //   hft_bench --feed F.feed --case hot --format raw|fixed|sbe|xo [--readers R]
 //   hft_bench --feed F.feed --case join --format FMT [--at FRACTION]
+//   hft_bench --feed F.feed --case replica --form FORM --period-ms P [--promote-at X]
+//   hft_bench --feed F.feed --case ckpt --form FORM --kind compact|image [--every 1,5,...]
+//   hft_bench --feed F.feed --case ring --format raw|fixed|sbe|xo_view [--packets N] [--gap-ns G]
 //   hft_bench --case handshake
 //
 // Every case prints one JSON line with a digest; the digests of one case must
@@ -55,6 +58,9 @@ int main(int argc, char** argv) {
     if (kase == "state") return run_state(a, feed);
     if (kase == "hot") return run_hot(a, feed);
     if (kase == "join") return run_join(a, feed);
+    if (kase == "replica") return run_replica(a, feed);
+    if (kase == "ckpt") return run_ckpt(a, feed);
+    if (kase == "ring") return run_ring(a, feed);
     std::fprintf(stderr, "unknown case %s\n", kase.c_str());
     return 2;
 }
