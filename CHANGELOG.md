@@ -55,6 +55,15 @@ of this file and in the pull requests.
   is safe to use on any bytes, and touches what it writes for `touched_only` deltas. Several books can
   share one: `find` filters through its `key_of` (`XIdIndex::no_id` for another book's position) and
   `erase` through `holds(pos, id)`. The wire signature names its hash function (`xidindex[h:fib64]`).
+- Performance: `view_fixed_batch` and `place_fixed_batch` decide with one branch and work out a
+  failure's status in a cold function, with the same statuses in the same order as before
+  (`wrong_size` below 8 bytes, then `misaligned`, `wrong_tag`, `wrong_size`, `invalid_value`), and
+  an empty batch takes no branch of its own: its empty span now points right after the header
+  instead of being null. The API and the wire bytes are unchanged. In cell 6 of the trading
+  scorecard (`bench/hft`, callgrind instructions per update on a cloud VM, P2996 Clang -O2), fixed
+  messages against the hand-written raw format went from 1.075x to 1.042x with one message per
+  packet and from 1.060x to 1.030x on the feed's own packets (48 per packet: 1.005x to 1.003x);
+  building a batch now costs what the raw format's encoder does.
 - Performance: a `touched_only` delta now costs what the touches since its baseline cost, not what
   the buffer's size costs. The touch log keeps levels above its 64-byte stamps (per 1 KiB, 64 KiB and
   4 MiB: the latest stamp and which parts carry it), and the delta follows them down to the touched
