@@ -3,8 +3,11 @@
 // every update of every slot. Only the publish ("encode") and the reads
 // ("read") are measured.
 //
-//   raw    8-byte header {count, 0} + the Update records; the reader checks
-//          the count against the bytes and casts
+//   raw    8-byte header {count, type tag} + the Update records, what a
+//          hand-written receiver does at the least: the writer checks that
+//          the packet fits the slot, the reader checks the tag and the count
+//          against the bytes, and casts (the tag since 2026-12-04, for the
+//          trading scorecard: the header's second word was 0 and unchecked)
 //   fixed  xbuffer_fixed_message.hpp: place_fixed_batch / view_fixed_batch
 //          (the same bytes as raw, plus the type tag the reader checks)
 //   sbe    SBE (real-logic 1.41 C++ codegen, SBE_NO_BOUNDS_CHECK: trusted
@@ -14,6 +17,11 @@
 //          its own XBuffer<Batch> with XCheck::full (XReceiver<server_peer>)
 //   xo_view  the same publisher; each reader takes XReceiver::view (the
 //          link's default check, admit: framing only, no copy)
+//
+// --batch N (N > 0; the trading scorecard): packets of exactly N updates, in
+// feed order, instead of the feed's packets (1.25 updates on average), so a
+// packet's fixed cost is seen alone (N = 1) and spread (N = 48, the updates of
+// one 1 ms period in examples/trading). The case is then "hot_batchN".
 #pragma once
 #include <cstdio>
 #include <cstring>
@@ -81,23 +89,27 @@ struct Slot {
 
 struct RawHeader {
     std::uint32_t count;
-    std::uint32_t pad;
+    std::uint32_t tag;  // the message type
 };
+inline constexpr std::uint32_t kRawUpdateTag = 0x55505431;  // "UPT1"
 
 struct RawFormat {
     static constexpr const char* name = "raw";
     HFT_INLINE void encode(Slot& slot, std::span<const Update> us) {
-        const RawHeader h{std::uint32_t(us.size()), 0};
+        const std::size_t bytes = sizeof(RawHeader) + us.size_bytes();
+        if (bytes > Slot::kBytes) std::abort();  // the packet must fit the slot
+        const RawHeader h{std::uint32_t(us.size()), kRawUpdateTag};
         std::memcpy(slot.data, &h, sizeof h);
         std::memcpy(slot.data + sizeof h, us.data(), us.size_bytes());
-        slot.size = std::uint32_t(sizeof h + us.size_bytes());
+        slot.size = std::uint32_t(bytes);
     }
     HFT_INLINE std::uint64_t read(int, const Slot& slot) {
         const std::span<const std::byte> in = slot.in();
         RawHeader h;
         std::memcpy(&h, in.data(), sizeof h);
-        // The one check a datagram reader cannot skip: the count fits the bytes.
-        if (in.size() != sizeof h + std::size_t(h.count) * sizeof(Update)) std::abort();
+        // What a reader cannot skip: the message type, and that the count
+        // fits the bytes.
+        if (h.tag != kRawUpdateTag || in.size() != sizeof h + std::size_t(h.count) * sizeof(Update)) std::abort();
         const auto* u = reinterpret_cast<const Update*>(in.data() + sizeof h);
         std::uint64_t f = 0;
         for (std::uint32_t i = 0; i < h.count; ++i) f = fold(f, u[i]);
@@ -212,7 +224,17 @@ int hot_run(const Args& a, const Feed& feed) {
     Region enc{"encode", &ir}, rd{"read", &ir};
     Fmt fmt;
     std::vector<Slot> ring(kRing);
-    const std::size_t packets = feed.packets();
+    // Packet p holds updates [pb[p], pb[p + 1]): the feed's packets, or
+    // groups of exactly --batch updates.
+    const auto batch = std::size_t(a.num("--batch", 0));
+    std::vector<std::uint32_t> grouped;
+    if (batch) {
+        const std::size_t first = feed.packet_begin[0], last = feed.updates.size();
+        for (std::size_t b = first; b + batch <= last; b += batch) grouped.push_back(std::uint32_t(b));
+        grouped.push_back(std::uint32_t(grouped.empty() ? first : grouped.back() + batch));
+    }
+    const std::vector<std::uint32_t>& pb = batch ? grouped : feed.packet_begin;
+    const std::size_t packets = pb.size() - 1;
     const Update* up = feed.updates.data();
     std::uint64_t digest = 0, bytes = 0, max_updates = 0;
     for (std::size_t base = 0; base < packets; base += kRing) {
@@ -220,7 +242,7 @@ int hot_run(const Args& a, const Feed& feed) {
         enc.begin();
         for (int i = 0; i < n; ++i) {
             const std::size_t p = base + std::size_t(i);
-            fmt.encode(ring[std::size_t(i)], {up + feed.packet_begin[p], up + feed.packet_begin[p + 1]});
+            fmt.encode(ring[std::size_t(i)], {up + pb[p], up + pb[p + 1]});
         }
         enc.end();
         rd.begin();
@@ -230,14 +252,15 @@ int hot_run(const Args& a, const Feed& feed) {
         for (int i = 0; i < n; ++i) {
             bytes += ring[std::size_t(i)].size;
             const std::size_t p = base + std::size_t(i);
-            max_updates = std::max<std::uint64_t>(max_updates, feed.packet_begin[p + 1] - feed.packet_begin[p]);
+            max_updates = std::max<std::uint64_t>(max_updates, pb[p + 1] - pb[p]);
         }
     }
-    const std::size_t updates = feed.updates.size() - feed.packet_begin[0];
-    std::printf("{\"case\":\"hot\",\"format\":\"%s\",\"packets\":%zu,\"updates\":%zu,\"max_updates_per_packet\":%llu,"
+    const std::size_t updates = pb[packets] - pb[0];
+    const std::string case_name = batch ? "hot_batch" + std::to_string(batch) : "hot";
+    std::printf("{\"case\":\"%s\",\"format\":\"%s\",\"batch\":%zu,\"packets\":%zu,\"updates\":%zu,\"max_updates_per_packet\":%llu,"
                 "\"bytes_per_packet\":%.2f,\"encode_ns_per_packet\":%.2f,\"read_ns_per_packet_per_reader\":%.2f,"
                 "\"digest\":\"%016llx\"}\n",
-                Fmt::name, packets, updates, (unsigned long long)max_updates, double(bytes) / double(packets),
+                case_name.c_str(), Fmt::name, batch, packets, updates, (unsigned long long)max_updates, double(bytes) / double(packets),
                 enc.ns / double(packets), rd.ns / double(packets) / kReaders, (unsigned long long)digest);
     return 0;
 }

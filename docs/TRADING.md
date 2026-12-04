@@ -155,7 +155,9 @@ same as on the primary, and the primary pays nothing for it. In the example both
   compare values, not bytes).
 - **Why replay and not deltas.** A delta costs the primary its touches and an encode, and the
   replica an apply, on top of the update that replay costs. An order book's updates are cheap and
-  deterministic, so replay is the cheaper path, and no tuning of the delta brings it level.
+  deterministic, so replay is the cheaper path, and no tuning of the delta brings it level: in the
+  trading scorecard the touches alone took an update from 323 to 823 instructions, and touches,
+  encode and apply came to 7.5 times the replay ([PERFORMANCE.md](PERFORMANCE.md) section 5).
 
 **Deltas where replay does not fit.** Send what changed instead when:
 
@@ -277,10 +279,12 @@ is already current: the copy is there to leave a state that stops at the takeove
 and that nothing writes any more, from which a new replica gets its snapshot while the new primary
 goes on without a pause. A deployment that builds a new replica from the latest checkpoint and the
 gateway's kept packets instead (the gateway then keeps at least one checkpoint interval of packets)
-hands the replica's buffer itself to the new primary and saves that copy. The example checks that
-the new primary's digest equals the failed primary's last; its new replica reloads a compact
-snapshot of the stopped state, replays the gateway's packets after it, takes the shared memory
-region over (`XShmPublisher<T>::open`) and sends the dashboard a key delta.
+hands the replica's buffer itself to the new primary and saves that copy; the new primary then calls
+`stop_delta_tracking()` (experimental) on it, so that the touch log the replica kept for its delta
+readers costs its updates nothing. The example checks that the new primary's digest equals the
+failed primary's last; its new replica reloads a compact snapshot of the stopped state, replays the
+gateway's packets after it, takes the shared memory region over (`XShmPublisher<T>::open`) and
+sends the dashboard a key delta.
 
 **Handshake on every link.** Every connection, the hot path's included, starts with the schema
 handshake (`make_schema_hello`, `accept_schema_hello`, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)
@@ -340,7 +344,8 @@ The numbers above come from [`bench/hft`](../bench/hft/README.md) (ten minutes o
 TotalView-ITCH feed of 2019-01-30, the 64 busiest books in one shard) and
 [`bench/shm`](../bench/shm/README.md). Instruction counts are taken on a cloud x86_64 VM; times on
 that VM vary between runs, and wall-clock figures are quoted for an Apple M4 and are a record only.
-[PERFORMANCE.md](PERFORMANCE.md) has the published comparisons.
+The trading scorecard ([PERFORMANCE.md](PERFORMANCE.md) section 5) puts the layout of this guide
+against a hand-written pool and four serialization libraries, cell by cell, with its lines.
 
 ## 14. Map to the code
 

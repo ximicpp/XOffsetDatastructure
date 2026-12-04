@@ -196,6 +196,7 @@ set(REFLECTION_TESTS
     test_delta_touch_levels
     test_id_index
     test_prefault
+    test_stop_delta_tracking
     test_delta_format
     test_delta_capacity
     test_shared_delta
@@ -518,6 +519,7 @@ set(NO_EXCEPTIONS_TESTS
     test_delta_touch_levels
     test_id_index
     test_prefault
+    test_stop_delta_tracking
     test_relayout
     test_fixed_message
     test_receiver
