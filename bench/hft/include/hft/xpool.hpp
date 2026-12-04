@@ -271,15 +271,19 @@ struct XIx {
     // moves entries of other books.
     template <class S>
     static auto key_of(const S& s) {
-        return [books = s.books.data()](std::uint32_t r) {
-            return books[r >> 24].pool.data()[r & 0xffffff].order.order_id;
+        // Any position is taken (xbuffer_id_index.hpp): one outside the
+        // pools gives an id no order has, so a table loaded with the full
+        // check (a checkpoint, xo_pool_x19_verified) reads nothing outside.
+        return [books = s.books.data(), nb = s.books.size()](std::uint32_t r) {
+            const std::uint32_t b = r >> 24, i = r & 0xffffff;
+            return b < nb && i < books[b].pool.size() ? books[b].pool.data()[i].order.order_id : XIdIndex::no_id;
         };
     }
     // Only this book's entries can hold the key (as SlotIx's find): another
-    // book's position gives an id no order has.
-    static auto key_in(std::uint32_t book, const PoolOrder* pool) {
-        return [book, pool](std::uint32_t r) {
-            return (r >> 24) == book ? pool[r & 0xffffff].order.order_id : XIdIndex::no_id;
+    // book's position, or one past the pool, gives an id no order has.
+    static auto key_in(std::uint32_t book, const PoolOrder* pool, std::size_t n) {
+        return [book, pool, n](std::uint32_t r) {
+            return (r >> 24) == book && (r & 0xffffff) < n ? pool[r & 0xffffff].order.order_id : XIdIndex::no_id;
         };
     }
     template <class S>
@@ -293,13 +297,15 @@ struct XIx {
     }
     template <class S>
     [[gnu::always_inline]] static std::uint32_t find(const S& s, std::uint64_t key, std::uint32_t book) {
-        return s.index.find(key, key_in(book, s.books.data()[book].pool.data())) & 0xffffff;
+        const auto& pool = s.books.data()[book].pool;
+        return s.index.find(key, key_in(book, pool.data(), pool.size())) & 0xffffff;
     }
     template <class S, class T>
     static void erase(S& s, std::uint64_t key, std::uint32_t book, const T&) {
         const PoolOrder* pool = s.books.data()[book].pool.data();
-        (void)s.index.erase(key, key_of(s), [book, pool](std::uint32_t r, std::uint64_t k) {
-            return (r >> 24) == book && pool[r & 0xffffff].order.order_id == k;
+        const std::size_t n = s.books.data()[book].pool.size();
+        (void)s.index.erase(key, key_of(s), [book, pool, n](std::uint32_t r, std::uint64_t k) {
+            return (r >> 24) == book && (r & 0xffffff) < n && pool[r & 0xffffff].order.order_id == k;
         });
     }
     template <class S>

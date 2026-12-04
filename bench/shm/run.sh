@@ -16,20 +16,23 @@
 #            killed all the time, the writer reaping at every publication
 #                                                         (--short seconds)
 #
-#   bench/shm/run.sh [--out DIR] [--seconds S] [--short S]
+#   bench/shm/run.sh [--out DIR] [--seconds S] [--short S] [--runs LIST]
 #
-# The writer's publish time alone and with readers is its impact on the
-# writer; bench/shm/README.md has the fields.
+# --runs (comma separated names from the list above; the trading scorecard
+# passes alone,lease4,stress) runs only those, without the test and its
+# ThreadSanitizer case. The writer's publish time alone and with readers is
+# its impact on the writer; bench/shm/README.md has the fields.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 P2996_ROOT=${P2996_ROOT:-/opt/p2996-toolchain}
-OUT=build/shm SECONDS_MAIN=600 SHORT=60
+OUT=build/shm SECONDS_MAIN=600 SHORT=60 RUNS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT=$2; shift 2 ;;
     --seconds) SECONDS_MAIN=$2; shift 2 ;;
     --short) SHORT=$2; shift 2 ;;
-    *) echo "usage: $0 [--out DIR] [--seconds S] [--short S]" >&2; exit 2 ;;
+    --runs) RUNS=",$2,"; shift 2 ;;
+    *) echo "usage: $0 [--out DIR] [--seconds S] [--short S] [--runs LIST]" >&2; exit 2 ;;
   esac
 done
 mkdir -p "$OUT"
@@ -46,27 +49,30 @@ build() {
     -I. -Itests/support $BOOST "$src" -L"$P2996_ROOT/lib" -Wl,-rpath,"$P2996_ROOT/lib" $TRIPLE_RPATH $RT
 }
 build bench/shm/shm_stress.cpp -o "$OUT/shm_stress"
-build tests/test_shm_publish.cpp -UNDEBUG -o "$OUT/test_shm_publish"
 
 FAIL=0
-"$OUT/test_shm_publish" > "$OUT/test.log" 2>&1 || FAIL=1
-echo "{\"run\":\"test\",\"ok\":$([ $FAIL = 0 ] && echo true || echo false)}"
-# The thread case under ThreadSanitizer, with the host's compiler.
-for CXX in g++ clang++; do
-  command -v $CXX > /dev/null || continue
-  if $CXX -std=c++20 -O1 -g -fsanitize=thread -I. -Itests/support $SYSROOT tests/test_shm_publish.cpp \
-       -o "$OUT/test_shm_publish_tsan" $RT 2> "$OUT/tsan_build.log"; then
-    TSAN_OK=true
-    TSAN_OPTIONS="halt_on_error=1" "$OUT/test_shm_publish_tsan" > "$OUT/tsan.log" 2>&1 || { TSAN_OK=false; FAIL=1; }
-    echo "{\"run\":\"tsan\",\"compiler\":\"$CXX\",\"warnings\":$(grep -c 'WARNING: ThreadSanitizer' "$OUT/tsan.log" || true),\"ok\":$TSAN_OK}"
-  else
-    echo "{\"run\":\"tsan\",\"compiler\":\"$CXX\",\"skipped\":\"no ThreadSanitizer build ($OUT/tsan_build.log)\"}"
-  fi
-  break
-done
+if [ -z "$RUNS" ]; then
+  build tests/test_shm_publish.cpp -UNDEBUG -o "$OUT/test_shm_publish"
+  "$OUT/test_shm_publish" > "$OUT/test.log" 2>&1 || FAIL=1
+  echo "{\"run\":\"test\",\"ok\":$([ $FAIL = 0 ] && echo true || echo false)}"
+  # The thread case under ThreadSanitizer, with the host's compiler.
+  for CXX in g++ clang++; do
+    command -v $CXX > /dev/null || continue
+    if $CXX -std=c++20 -O1 -g -fsanitize=thread -I. -Itests/support $SYSROOT tests/test_shm_publish.cpp \
+         -o "$OUT/test_shm_publish_tsan" $RT 2> "$OUT/tsan_build.log"; then
+      TSAN_OK=true
+      TSAN_OPTIONS="halt_on_error=1" "$OUT/test_shm_publish_tsan" > "$OUT/tsan.log" 2>&1 || { TSAN_OK=false; FAIL=1; }
+      echo "{\"run\":\"tsan\",\"compiler\":\"$CXX\",\"warnings\":$(grep -c 'WARNING: ThreadSanitizer' "$OUT/tsan.log" || true),\"ok\":$TSAN_OK}"
+    else
+      echo "{\"run\":\"tsan\",\"compiler\":\"$CXX\",\"skipped\":\"no ThreadSanitizer build ($OUT/tsan_build.log)\"}"
+    fi
+    break
+  done
+fi
 
 run() {
   local name=$1; shift
+  [ -z "$RUNS" ] || [[ "$RUNS" == *",$name,"* ]] || return 0
   if "$OUT/shm_stress" "$@" > "$OUT/$name.json"; then :; else FAIL=1; fi
   echo "{\"run\":\"$name\",\"result\":$(cat "$OUT/$name.json")}"
 }
