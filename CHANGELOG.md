@@ -5,6 +5,15 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Added (experimental, section 4.3 of the user guide): `XBuffer<T>::stop_delta_tracking()` ends delta
+  tracking of a buffer that sent `touched_only` deltas and will send none again, such as a replica's
+  buffer handed to a new primary: its touch log and the log's memory go, so `touch()`, `touch_set()`,
+  `XIdIndex`'s own touches and the allocator's writes record nothing again (one null check each). A
+  delta from the buffer later is one after a lost touch: a copy baseline that paired before compares
+  the whole payload, a `touches` baseline sends a key delta, and the next pairing starts a new log.
+  Under callgrind, 200 rounds of index inserts and erases, a growing vector and touches took the same
+  instructions after the call as on a buffer that never sent a delta (59,669 with GCC 16, 57,306 with
+  P2996 Clang), against 272,466 and 281,898 with the log kept. `noexcept`, cold, repeatable.
 - Docs: `docs/TRADING.md`, the trading guide: where XBuffer fits in a trading system and where it
   does not, the reference layout (the primary only applies the gateway's sequenced stream; a replica
   replays the same stream and serves snapshots, checkpoints and shared memory readers; `touched_only`

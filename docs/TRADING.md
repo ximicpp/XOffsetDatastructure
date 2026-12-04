@@ -277,10 +277,12 @@ is already current: the copy is there to leave a state that stops at the takeove
 and that nothing writes any more, from which a new replica gets its snapshot while the new primary
 goes on without a pause. A deployment that builds a new replica from the latest checkpoint and the
 gateway's kept packets instead (the gateway then keeps at least one checkpoint interval of packets)
-hands the replica's buffer itself to the new primary and saves that copy. The example checks that
-the new primary's digest equals the failed primary's last; its new replica reloads a compact
-snapshot of the stopped state, replays the gateway's packets after it, takes the shared memory
-region over (`XShmPublisher<T>::open`) and sends the dashboard a key delta.
+hands the replica's buffer itself to the new primary and saves that copy; the new primary then calls
+`stop_delta_tracking()` (experimental) on it, so that the touch log the replica kept for its delta
+readers costs its updates nothing. The example checks that the new primary's digest equals the
+failed primary's last; its new replica reloads a compact snapshot of the stopped state, replays the
+gateway's packets after it, takes the shared memory region over (`XShmPublisher<T>::open`) and
+sends the dashboard a key delta.
 
 **Handshake on every link.** Every connection, the hot path's included, starts with the schema
 handshake (`make_schema_hello`, `accept_schema_hello`, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)
