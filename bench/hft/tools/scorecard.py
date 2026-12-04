@@ -208,6 +208,8 @@ def cell_join(ir, time):
     cbest, cwho = strongest(forms, JOIN_RIVALS, "cold_ir")
     c["cold_rival"] = cwho
     c["cold_ratio"] = ratio(forms.get(X, {}).get("cold_ir"), cbest)
+    tbest, c["time_rival"] = strongest(forms, JOIN_RIVALS, "warm_join_p50_ns")
+    c["time_ratio"] = ratio(forms.get(X, {}).get("warm_join_p50_ns"), tbest)
     return c
 
 
@@ -215,7 +217,8 @@ def cell_replica(ir, replica):
     c = {"cell": 3, "name": "Replica (1 ms periods)",
          "judged": "primary touches + encode, replica apply: Ir per period, over the replica re-executing the period's events"}
     run = ir.run("replica", X, "encode") or ir.run("replica", X, "primary")
-    periods = run.get("deltas")
+    rs = rows_where(replica, case="replica", form=X)
+    periods = run.get("deltas") or med_field(rs, "deltas")
     per = {}
     for ph in ("primary", "encode", "apply", "event_apply"):
         v = ir.get("replica", X, ph)
@@ -232,7 +235,6 @@ def cell_replica(ir, replica):
     c["rival_ir"] = per["event_apply"]  # the primary forwards the events: counted as 0
     c["ratio"] = ratio(xb, per["event_apply"])
     c["verdict"] = verdict(c["ratio"])
-    rs = rows_where(replica, case="replica", form=X)
     w = med_field(rs, "window_s")
 
     def per_s(field):
@@ -258,6 +260,13 @@ def cell_replica(ir, replica):
         "pretouch_method": rs[0].get("pretouch_method") if rs else None,
     }
     t = c["times"]
+    # The same sum in time, from the means (touches: the primary's period
+    # less the event replica's).
+    pm, em = med_field(rs, "primary_period_ns", "mean"), med_field(rs, "event_apply_ns", "mean")
+    enc_m, app_m = med_field(rs, "encode_ns", "mean"), med_field(rs, "apply_ns", "mean")
+    t["touch_mean_ns"] = None if pm is None or em is None else max(0.0, pm - em)
+    parts_t = (t["touch_mean_ns"], enc_m, app_m)
+    c["time_ratio"] = ratio(None if any(v is None for v in parts_t) else sum(parts_t), em)
     c["bytes_ratio"] = ratio(t["delta_bytes_per_s"], t["event_bytes_per_s"])
     c["zstd_ratio"] = ratio(t["delta_zstd_per_s"], t["event_zstd_per_s"])
     return c
@@ -272,6 +281,8 @@ def cell_ckpt(ir, time, ckpt):
     c["rival"] = who
     c["ratio"] = ratio(forms.get(X_VERIFIED, {}).get("warm_ir"), best)
     c["verdict"] = verdict(c["ratio"])
+    tbest, c["time_rival"] = strongest(forms, CKPT_RIVALS, "warm_join_p50_ns")
+    c["time_ratio"] = ratio(forms.get(X_VERIFIED, {}).get("warm_join_p50_ns"), tbest)
     jumps = {}
     for r in rows_where(ckpt, case="ckpt", form=X):
         for e in r.get("by_every", []):
@@ -404,12 +415,16 @@ def cell_checks(time, lat, ir, replica, ckpt, ring, handshake, shm):
     add("hot path: every format reads the same updates", not hot_bad, "differ: " + ", ".join(hot_bad) if hot_bad else
         "raw, fixed and sbe agree per packet size")
 
-    ring_ds, ring_bad = set(), 0
+    # (A one-way sample below zero is a clock offset between the processes,
+    # not a wrong read: the round trip is timed on the publisher's counter.)
+    ring_ds, ring_bad, ring_neg = set(), 0, 0
     for r in ring:
         ring_ds.add(r.get("digest"))
-        ring_bad += sum(1 for b in r.get("by_reader", []) if b.get("digest") != r.get("digest") or b.get("negative"))
+        ring_bad += sum(1 for b in r.get("by_reader", []) if b.get("digest") != r.get("digest"))
+        ring_neg += sum(1 for b in r.get("by_reader", []) if b.get("negative"))
     add("ring: every reader of every format reads the same updates", ring and len(ring_ds) == 1 and not ring_bad,
-        f"{len(ring)} runs, {len(ring_ds)} distinct digests, {ring_bad} readers off")
+        f"{len(ring)} runs, {len(ring_ds)} distinct digests, {ring_bad} readers off"
+        + (f" ({ring_neg} readers with one-way samples below zero: clock offset, not counted)" if ring_neg else ""))
 
     jumps = [r.get("jump_digests_equal") for r in ckpt]
     add("checkpoint: each jump lands on the replayed state", jumps and all(jumps), f"{len(jumps)} runs")
@@ -457,27 +472,29 @@ def md(card):
       " **This run has no instruction counts (no --ir): times only, nothing judged.**"))
     a("")
     c1, c2, c3, c4, c5, c6, c7 = (card["cells"][k] for k in ("state", "join", "replica", "ckpt", "shm", "hot", "checks"))
-    a("| Cell | Judged on | XBuffer | Rival | Ratio | Verdict |")
-    a("|---|---|---:|---:|---:|---|")
+    a("| Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |")
+    a("|---|---|---:|---:|---:|---|---:|")
     s = c1["forms"]
     a(f"| 1 State update | Ir/update | {f_ir(s[X]['ir_per_update'])} | pool {f_ir(s['pool']['ir_per_update'])} | "
-      f"{f_x(c1['ratio'])} | {c1['verdict']} (line {STATE_LINE}x) |")
+      f"{f_x(c1['ratio'])} | {c1['verdict']} (line {STATE_LINE}x) | {f_x(c1['time_ratio'])} |")
     j = c2["forms"]
     a(f"| 2 Late join | snapshot + ready Ir, warm | {f_ir(j.get(X, {}).get('warm_ir'))} | {c2['rival'] or '-'} "
-      f"{f_ir(j.get(c2['rival'], {}).get('warm_ir'))} | {f_x(c2['ratio'])} | {c2['verdict']} |")
+      f"{f_ir(j.get(c2['rival'], {}).get('warm_ir'))} | {f_x(c2['ratio'])} | {c2['verdict']} | "
+      f"{f_x(c2['time_ratio'])} ({c2['time_rival'] or '-'}) |")
     a(f"| 3 Replica | touches + encode + apply Ir/period | {f_ir(c3['xbuffer_ir'])} | events {f_ir(c3['rival_ir'])} | "
-      f"{f_x(c3['ratio'])} | {c3['verdict']} |")
+      f"{f_x(c3['ratio'])} | {c3['verdict']} | {f_x(c3['time_ratio'])} |")
     k = c4["forms"]
     a(f"| 4 Checkpoint | save + checked load Ir, warm | {f_ir(k.get(X_VERIFIED, {}).get('warm_ir'))} | "
-      f"{c4['rival'] or '-'} {f_ir(k.get(c4['rival'], {}).get('warm_ir'))} | {f_x(c4['ratio'])} | {c4['verdict']} |")
+      f"{c4['rival'] or '-'} {f_ir(k.get(c4['rival'], {}).get('warm_ir'))} | {f_x(c4['ratio'])} | {c4['verdict']} | "
+      f"{f_x(c4['time_ratio'])} ({c4['time_rival'] or '-'}) |")
     lease = c5["runs"].get("lease4", {}).get("readers", {}).get("lease", {})
-    a(f"| 5 Shared memory | (report only) | lease first field p50 {f_ns(lease.get('first_p50_ns'))} | - | - | report |")
+    a(f"| 5 Shared memory | (report only) | lease first field p50 {f_ns(lease.get('first_p50_ns'))} | - | - | report | - |")
     h = c6["cases"]
     hx = h.get("hot_batch48") or h.get("hot") or {}
     a(f"| 6 Hot path | encode + read Ir/update, 48 per packet | {f_ir(hx.get('formats', {}).get('fixed', {}).get('ir_per_update'))} | "
       f"raw {f_ir(hx.get('formats', {}).get('raw', {}).get('ir_per_update'))} | {f_x(hx.get('fixed_ratio'))} | "
-      f"{c6['verdict']} (line {HOT_LINE}x) |")
-    a(f"| 7 Correctness | checks | {sum(c['ok'] for c in c7['checks'])}/{len(c7['checks'])} | - | - | {c7['verdict']} |")
+      f"{c6['verdict']} (line {HOT_LINE}x) | {f_x(hx.get('fixed_time_ratio'))} |")
+    a(f"| 7 Correctness | checks | {sum(c['ok'] for c in c7['checks'])}/{len(c7['checks'])} | - | - | {c7['verdict']} | - |")
     a("")
 
     a("## 1. State update")
@@ -517,7 +534,8 @@ def md(card):
     a("")
     join_table(j, [X] + JOIN_RIVALS + JOIN_REFERENCE, {f: " (reference)" for f in JOIN_REFERENCE})
     a(f"Warm: {f_x(c2['ratio'])} against {c2['rival'] or '-'} ({c2['verdict']}). Cold: {f_x(c2['cold_ratio'])} "
-      f"against {c2['cold_rival'] or '-'} (report only).")
+      f"against {c2['cold_rival'] or '-'}, warm p50 time {f_x(c2['time_ratio'])} against {c2['time_rival'] or '-'} "
+      "(report only).")
     a("")
 
     a("## 3. Replica")
@@ -537,7 +555,8 @@ def md(card):
     a(f"| Replica delta apply | {f_ir(p['apply'])} | {f_us(t['apply_p50_ns'])} | {f_us(t['apply_p99_ns'])} |")
     a(f"| Replica executes events | {f_ir(p['event_apply'])} | {f_us(t['event_apply_p50_ns'])} | {f_us(t['event_apply_p99_ns'])} |")
     a("")
-    a(f"{c3['periods'] or '-'} periods. Touches + encode + apply over events: {f_x(c3['ratio'])} ({c3['verdict']}). "
+    a(f"{c3['periods'] or '-':,} periods. Touches + encode + apply over events: {f_x(c3['ratio'])} ({c3['verdict']}); "
+      f"in time, from the means, {f_x(c3['time_ratio'])} (report only). "
       f"On the primary alone, touches + encode are {f_x(ratio(None if p['touch'] is None or p['encode'] is None else p['touch'] + p['encode'], p['event_apply']))} "
       "of its updates without touches.")
     a("")
@@ -554,7 +573,8 @@ def md(card):
       "load and are listed for reference.")
     a("")
     join_table(k, [X_VERIFIED] + CKPT_RIVALS + CKPT_REFERENCE, {f: " (reference)" for f in CKPT_REFERENCE})
-    a(f"Warm: {f_x(c4['ratio'])} against {c4['rival'] or '-'} ({c4['verdict']}).")
+    a(f"Warm: {f_x(c4['ratio'])} against {c4['rival'] or '-'} ({c4['verdict']}). Warm p50 time: "
+      f"{f_x(c4['time_ratio'])} against {c4['time_rival'] or '-'} (report only).")
     a("")
     if c4["jumps"]:
         a("| Every | Checkpoints | Disk | zstd | Jump p50 | Jump max |")
@@ -567,7 +587,8 @@ def md(card):
     a("## 5. Shared-memory publication (report only)")
     a("")
     a("One writer publishes the state every 10 ms; lease readers read the first field in place, copy readers copy "
-      "the whole state. No rival library; the line is set after two rounds.")
+      "the whole state. No rival library; the line is set after two rounds."
+      + (" On macOS the bench's clock counts whole microseconds (0 is under 1 µs)." if card["macos"] else ""))
     a("")
     a("| Run | Publish p50 | Publish p99 | Publish max | vs alone | Lease first p50 | Lease first p99 | Copy first p50 |")
     a("|---|---:|---:|---:|---:|---:|---:|---:|")
@@ -633,6 +654,8 @@ def main():
         for x in lines:
             if x.startswith("Model name:"):
                 env.append(x.split(":", 1)[1].strip())
+            elif x.startswith("Apple "):
+                env.append(x)
             elif len(x) == 40 and all(ch in "0123456789abcdef" for ch in x):
                 env.append("commit " + x[:12])
         if lines and lines[0].startswith("Darwin"):
@@ -641,6 +664,7 @@ def main():
         "dir": d,
         "env": env,
         "has_ir": bool(ir),
+        "macos": bool(env) and env[0] == "macOS",
         "cells": {
             "state": cell_state(ir, time, lat),
             "join": cell_join(ir, time),
