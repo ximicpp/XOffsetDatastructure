@@ -216,6 +216,7 @@ public:
     std::atomic<std::uint64_t> players{0};
     std::atomic<std::uint64_t> outgoing{0};  // players being handed to another node
     Gauge config_version;
+    Gauge config_reload_ns;  // how long the shard's loop took to take the last table
     // Read by the admin thread; added to by this shard's thread only.
     LocalCounter commands, deltas, delta_bytes, key_deltas, refused, command_ns;
     LocalCounter results[kResultCodes];  // l_result frames, by code (acks travel on deltas)
@@ -1749,10 +1750,12 @@ void Shard::transferred(std::uint64_t player_id, const std::string& token, LoadR
 }
 
 bool Shard::reload_config(const std::string& wire) {
+    const Clock::time_point start = Clock::now();
     auto t = XBuffer<game::ConfigTable>::try_create(512, grow_to(kConfigLimit));
     if (!t || !peer_rx_.reload(*t, wire)) return false;
     config_ = std::move(*t);
     config_version.set(std::int64_t(config_.read([](const game::ConfigTable& c) { return c.version; })));
+    config_reload_ns.set(std::int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count()));
     return true;
 }
 
@@ -1914,6 +1917,9 @@ std::string Node::metrics() {
         m.gauge("gs_node_shard_gateways", "Gateways with a link to the shard.", double(s.gateways_linked.get()), l);
         m.gauge("gs_node_config_version", "The version of the configuration table the shard uses.",
                 double(s.config_version.get()), l);
+        m.gauge("gs_node_shard_config_reload_seconds",
+                "How long the shard's loop took to take the last configuration table (POST /reload-config): what "
+                "the reload added to one wakeup.", double(s.config_reload_ns.get()) / 1e9, l);
         key_deltas += s.key_deltas.get();
         refused += s.refused.get();
         command_ns += s.command_ns.get();
