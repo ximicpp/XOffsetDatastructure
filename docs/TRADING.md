@@ -272,11 +272,15 @@ size and limit and prefaults it. When the primary fails, `replica.try_clone_into
 the standby the new primary, with its index ready; the new primary applies the messages after its
 sequence number from the gateway's recent packets (the gap) and goes on with the stream, while the
 replica goes on replaying it. A copy into a prefaulted standby took 7.2 ms against 24.9 ms for
-`clone()` on a cloud VM (1.4 against 2.6 ms on an Apple M4). The example checks that the new
-primary's digest equals the failed primary's last. Its new replica reloads a compact snapshot of
-the old replica's state, which stays at the takeover's sequence number and which nothing writes any
-more, replays the gateway's packets after it, takes the shared memory region over
-(`XShmPublisher<T>::open`) and sends the dashboard a key delta.
+`clone()` on a cloud VM (1.4 against 2.6 ms on an Apple M4). Under replay the replica's own state
+is already current: the copy is there to leave a state that stops at the takeover's sequence number
+and that nothing writes any more, from which a new replica gets its snapshot while the new primary
+goes on without a pause. A deployment that builds a new replica from the latest checkpoint and the
+gateway's kept packets instead (the gateway then keeps at least one checkpoint interval of packets)
+hands the replica's buffer itself to the new primary and saves that copy. The example checks that
+the new primary's digest equals the failed primary's last; its new replica reloads a compact
+snapshot of the stopped state, replays the gateway's packets after it, takes the shared memory
+region over (`XShmPublisher<T>::open`) and sends the dashboard a key delta.
 
 **Handshake on every link.** Every connection, the hot path's included, starts with the schema
 handshake (`make_schema_hello`, `accept_schema_hello`, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)
