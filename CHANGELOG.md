@@ -6,8 +6,9 @@ of this file and in the pull requests.
 ## Unreleased
 
 - Docs: `docs/TRADING.md`, the trading guide: where XBuffer fits in a trading system and where it
-  does not, the reference layout (a primary that only changes its state and writes `touched_only`
-  deltas; a replica that serves snapshots, checkpoints and shared memory readers), cutting the state
+  does not, the reference layout (the primary only applies the gateway's sequenced stream; a replica
+  replays the same stream and serves snapshots, checkpoints and shared memory readers; `touched_only`
+  deltas where replay does not fit), cutting the state
   into shards with the pool layout and `XIdIndex`, sizing before the open (reserve, `prefault()`,
   `XBUFFER_RETIRE_DISCARD_BYTES=0`), fixed-size messages on the hot path, check tiers, spare bytes by
   record kind, failover into a prefaulted standby, and the handshake as the deployment check, with the
