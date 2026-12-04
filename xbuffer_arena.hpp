@@ -766,6 +766,26 @@ namespace xbuffer {
                 dir_at = no_dir;
             }
         };
+
+        // prefault() where one call cannot do it: an atomic "or 0" on one
+        // byte of each page of [p, p + n) (the first byte, then each page
+        // boundary inside), so each page takes one write fault and keeps
+        // its bytes. The 0 is read from a volatile: Clang turns an "or" with
+        // a constant 0 into a load, which it then drops (a load maps no
+        // writable page).
+        inline volatile unsigned char touch_operand = 0;
+        inline void touch_pages(char* p, std::size_t n) noexcept {
+            if (p == nullptr || n == 0) return;
+            const std::size_t page = SlotSlab::page_size();
+            const unsigned char zero = touch_operand;
+            const auto a = reinterpret_cast<std::uintptr_t>(p);
+            std::size_t off = 0;
+            while (off < n) {
+                std::atomic_ref<unsigned char>(*reinterpret_cast<unsigned char*>(p + off))
+                    .fetch_or(zero, std::memory_order_relaxed);
+                off = ((a + off) & ~std::uintptr_t(page - 1)) + page - a;
+            }
+        }
     }
 
     class XBufferCore {
@@ -961,6 +981,14 @@ namespace xbuffer {
         static void trim_slot_storage() noexcept { detail::SlotSlab::trim(); }
         static XSlotStorageStats slot_storage_stats() noexcept { return detail::SlotSlab::stats(); }
         detail::VmReclaimResult reclaim_tail_pages() noexcept { return buffer_.reclaim_tail(); }
+        // Makes every page of the current storage (the size create and
+        // grow gave, not the limit) resident and writable without changing
+        // a byte or the size: one madvise(MADV_POPULATE_WRITE) on Linux,
+        // else one atomic "or 0" per page. Cold; repeatable.
+        XBUFFER_DETAIL_COLD void prefault() noexcept {
+            if (!detail::populate_write_pages(buffer_.data(), buffer_.size()))
+                detail::touch_pages(buffer_.data(), buffer_.size());
+        }
 
         // Numeric reservation parameters are legacy minimum hints, not hard limits.
         static size_type capacity_from_hint(size_type size, size_type hint = 0) {

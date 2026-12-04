@@ -2003,10 +2003,13 @@ namespace xbuffer {
         using XUntypedBuffer::address_stable;
         using XUntypedBuffer::prefetch_for_update;
         /// Storage tuning (experimental): the reservation, its enabled part,
-        /// and returning the tail pages of a VM reservation.
+        /// returning the tail pages of a VM reservation, and prefault(): every
+        /// page of the current storage made resident and writable before a
+        /// latency-critical period, no byte changed (USER_GUIDE section 9).
         using XUntypedBuffer::reserved_bytes;
         using XUntypedBuffer::accessible_bytes;
         using XUntypedBuffer::reclaim_tail_pages;
+        using XUntypedBuffer::prefault;
 
         // ---- Access -------------------------------------------------------
         /// A proxy of the root: valid across moves of the payload and of this

@@ -618,5 +618,27 @@ inline bool discard_retired_pages(void* p, std::size_t n) noexcept {
 #endif
 }
 
+// Makes the whole pages over [p, p + n) resident and writable without
+// changing a byte, in one call (Linux 5.14+, MADV_POPULATE_WRITE; the range
+// lies in one mapping of the caller's). Returns false where that is not
+// available (not Linux, an older kernel, or madvise refused): the caller
+// touches the pages itself (XBufferCore::prefault).
+#if defined(__linux__) && !defined(MADV_POPULATE_WRITE)
+#define MADV_POPULATE_WRITE 23
+#endif
+inline bool populate_write_pages(void* p, std::size_t n) noexcept {
+#if defined(__linux__)
+    if (p == nullptr || n == 0) return false;
+    const std::size_t page = SlotSlab::page_size();
+    const auto a = reinterpret_cast<std::uintptr_t>(p);
+    const auto lo = a & ~std::uintptr_t(page - 1);
+    const auto hi = (a + n + page - 1) & ~std::uintptr_t(page - 1);
+    return ::madvise(reinterpret_cast<void*>(lo), hi - lo, MADV_POPULATE_WRITE) == 0;
+#else
+    (void)p; (void)n;
+    return false;
+#endif
+}
+
 } // namespace detail
 } // namespace xbuffer

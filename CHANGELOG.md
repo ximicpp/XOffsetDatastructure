@@ -5,6 +5,17 @@ of this file and in the pull requests.
 
 ## Unreleased
 
+- Added (experimental, storage tuning in section 9 of the user guide): `XBuffer<T>::prefault()` makes
+  every page of the buffer's current storage (the size `create` and `grow` gave, not the limit)
+  resident and writable before a latency-critical period, without changing a byte, the size or the
+  address: one `madvise(MADV_POPULATE_WRITE)` on Linux, elsewhere (or when that fails) an atomic "or
+  0" on one byte per page. VM and slot storage; repeatable. The user guide gives its use for a
+  long-running state service: reserve to the worst day, then `prefault()` before the open; on Linux
+  build with `XBUFFER_RETIRE_DISCARD_BYTES=0` (default unchanged); promote a replica by `clone_into` a
+  prefaulted standby. In the trading bench it took the session's page faults from 5,825 to 429 (0
+  with retired blocks keeping their pages) and the takeover copy from 24.9 to 7.2 ms on a cloud VM, and
+  the faults from 1,339 to 0 and the takeover from 2.6 to 1.4 ms on Apple M4, where a fault costs much
+  less (`bench/hft/README.md`).
 - Examples: `examples/trading` (`trading_state`), the state layer of a trading system in one process.
   A feed gateway writes fixed-size messages (`OrderUpdate`, `Fill`); the state primary keeps one
   shard's order books in one buffer (slot pools, level queues linked by slot numbers and the order-id
