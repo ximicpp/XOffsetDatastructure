@@ -2425,6 +2425,14 @@ namespace xbuffer {
                 XBufferCore& core = xbuf;
                 if (DeltaTouchLog* log = core.touch_log_.get()) touch_range(core, *log, p, bytes);
             }
+            // stop_delta_tracking(): the log goes with its memory. The
+            // baselines that paired with it keep its id, which no log has
+            // any more (touch_log_for gives a new log a new one): their next
+            // delta finds the touches unknown, as after lose().
+            XBUFFER_DETAIL_COLD static void stop_tracking(XUntypedBuffer& xbuf) noexcept {
+                XBufferCore& core = xbuf;
+                core.touch_log_.reset();
+            }
             // The buffer whose payload holds p, when it keeps a touch log
             // (else null): the library's records that touch what they write
             // (XIdIndex) look it up once per operation.
@@ -4378,6 +4386,7 @@ namespace xbuffer {
         detail::DeltaAccess::touch_value(*this, value);
     }
     inline void XUntypedBuffer::touch(const void* p, std::size_t bytes) noexcept { detail::DeltaAccess::touch(*this, p, bytes); }
+    inline void XUntypedBuffer::stop_delta_tracking() noexcept { detail::DeltaAccess::stop_tracking(*this); }
     template <typename T, typename V>
     XBUFFER_DETAIL_INLINE bool XUntypedBuffer::touch_set(T& field, const V& value) {
         if (field == value) return false;

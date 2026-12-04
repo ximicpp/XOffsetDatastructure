@@ -1249,6 +1249,18 @@ namespace xbuffer {
         /// delta from an XDeltaRecord::touches baseline sends.
         template <typename T, typename V>
         bool touch_set(T& field, const V& value);
+        /// Experimental: ends delta tracking of this buffer. Its touch log
+        /// (kept once a touched_only delta from it paired with a baseline)
+        /// and the log's memory go, so touch(), touch_set(), XIdIndex's own
+        /// touches and the allocator's writes record nothing again (one null
+        /// check each), as in a buffer that never sent a delta. For a buffer
+        /// that sent deltas and will not again, such as a replica's handed to
+        /// a new primary. A delta from it later is one after a lost touch: a
+        /// baseline that paired before compares everything (an
+        /// XDeltaRecord::touches one sends a key delta), and the next pairing
+        /// starts a new log. The content and every baseline stay valid. Cold;
+        /// repeatable.
+        void stop_delta_tracking() noexcept;
 
         /// Applies a delta of save_delta_into to this buffer, which holds the
         /// state `cursor` records (any buffer for a key delta). The patched
@@ -2134,6 +2146,7 @@ namespace xbuffer {
         }
         using XUntypedBuffer::touch;
         using XUntypedBuffer::touch_set;
+        using XUntypedBuffer::stop_delta_tracking;
 
         // ---- Copies and layout --------------------------------------------
         XBuffer clone() const { return XBuffer(XUntypedBuffer::clone()); }
