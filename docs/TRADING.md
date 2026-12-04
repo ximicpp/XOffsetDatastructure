@@ -7,9 +7,9 @@ a late joiner, a checkpoint file and the other processes of the same machine. Th
 every pattern runs in [`examples/trading/trading_state.cpp`](../examples/trading/trading_state.cpp),
 a single program that models the processes as objects and passes everything between them as the
 bytes a socket or a shared memory region would carry. It runs under CTest (`example_trading_state`,
-label `examples`). Its replica follows the primary by deltas, the path of section 6 for state that
-replay does not fit; the default, replaying the gateway's stream, applies the same messages with
-the same code a second time.
+label `examples`). Its replica replays the gateway's stream with the primary's code (the default of
+section 6) and sends deltas to a dashboard that runs no order book logic (where section 6 keeps
+deltas).
 
 Read [GETTING_STARTED.md](GETTING_STARTED.md) first (server-to-server and server-to-client use) and
 [GAME_SERVER_ARCHITECTURE.md](GAME_SERVER_ARCHITECTURE.md) for the same ideas in a game back end.
@@ -141,7 +141,8 @@ type tag; there is nothing else to check, because the bytes hold no offsets.
 stream to the primary and to the replica (two readers of one ring, or two subscribers of one
 multicast group). The replica applies each message with the primary's code, in order, so after a
 sequence number it holds the state the primary held after it. Its cost is the update itself, the
-same as on the primary, and the primary pays nothing for it.
+same as on the primary, and the primary pays nothing for it. In the example both run one class,
+`Shard`, with its touches off on the primary.
 
 - **Gaps.** A replica that finds a sequence number missing asks the gateway for it (the gateway
   keeps its recent packets for this and for a takeover, section 10); one that fell too far behind
@@ -159,8 +160,9 @@ same as on the primary, and the primary pays nothing for it.
 **Deltas where replay does not fit.** Send what changed instead when:
 
 - the readers do not run the order book's logic (a risk view, a dashboard): the replica touches
-  what its replay changes and publishes shared deltas ([SHARED_DELTA.md](SHARED_DELTA.md)), so the
-  cost is on the replica, not on the primary;
+  what its replay changes and sends them deltas (the example's `Dashboard` applies `touched_only`
+  deltas; a reader that keeps records of its own takes shared deltas,
+  [SHARED_DELTA.md](SHARED_DELTA.md)), so the cost is on the replica, not on the primary;
 - an update is not deterministic (timers, floating point, external input) or costs much more than
   its result;
 - the two ends run different versions of the logic, as during a rolling upgrade (section 10).
@@ -175,9 +177,10 @@ buf.save_delta_into(delta, base, o);  // the first delta of a baseline is a key 
 ```
 
 - **Touch what you change**: `buf.touch(slot)`, `buf.touch(level)`, `buf.touch(book.free_head)`, as
-  `Primary::add` and `Primary::reduce` do. `XIdIndex` touches its own writes (an insert, the run an
-  erase moves back, the whole table on a growth). A container that moved past its reservation
-  needs `buf.touch(container)`. Each touch costs instructions on the update path.
+  `Shard::add` and `Shard::reduce` do on the example's replica. `XIdIndex` touches its own writes
+  (an insert, the run an erase moves back, the whole table on a growth). A container that moved
+  past its reservation needs `buf.touch(container)`. Each touch costs instructions on the update
+  path.
 - **Encode cost**: with `touched_only` the delta compares only what was touched
   ([DELTA_SYNC.md](DELTA_SYNC.md) section 1, "Touched changes only"), so its cost follows the
   period's changes. In the trading bench a 1 ms delta encoded in 1.8 to 1.9 microseconds at the
@@ -211,6 +214,9 @@ if (!rx.reload(joiner, snapshot)) ask_again();         // into a buffer allocate
   default emission of `save_verified_into` decides by the buffer's free blocks and does not count
   the spare capacity of nested containers, so it can send the whole image (20.9 MB against
   13.5 MB for the nested order books of the bench; USER_GUIDE section 4).
+- **A joiner that changes the state** (a new replica) reserves the day's sizes again after the
+  reload and prefaults the buffer, as the example's `Replica::join` does: the snapshot holds the
+  live objects only, so its pools and level arrays would otherwise grow during the session.
 - **Check tier.** Between servers that trust each other the receiver's default is `admit`: it
   checks the framing of the wire bytes (header, sizes, the root's placement), not every object in
   them. The receiver of a link that is not trusted uses the full check, and then rebuilds the
@@ -266,10 +272,15 @@ size and limit and prefaults it. When the primary fails, `replica.try_clone_into
 the standby the new primary, with its index ready; the new primary applies the messages after its
 sequence number from the gateway's recent packets (the gap) and goes on with the stream, while the
 replica goes on replaying it. A copy into a prefaulted standby took 7.2 ms against 24.9 ms for
-`clone()` on a cloud VM (1.4 against 2.6 ms on an Apple M4). The example checks that the new
-primary's digest equals the failed primary's last; since it replicates by deltas, its new primary
-then sends a key delta to a new replica and takes the shared memory region over
-(`XShmPublisher<T>::open`).
+`clone()` on a cloud VM (1.4 against 2.6 ms on an Apple M4). Under replay the replica's own state
+is already current: the copy is there to leave a state that stops at the takeover's sequence number
+and that nothing writes any more, from which a new replica gets its snapshot while the new primary
+goes on without a pause. A deployment that builds a new replica from the latest checkpoint and the
+gateway's kept packets instead (the gateway then keeps at least one checkpoint interval of packets)
+hands the replica's buffer itself to the new primary and saves that copy. The example checks that
+the new primary's digest equals the failed primary's last; its new replica reloads a compact
+snapshot of the stopped state, replays the gateway's packets after it, takes the shared memory
+region over (`XShmPublisher<T>::open`) and sends the dashboard a key delta.
 
 **Handshake on every link.** Every connection, the hot path's included, starts with the schema
 handshake (`make_schema_hello`, `accept_schema_hello`, [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md)
@@ -301,9 +312,11 @@ fails to compile.
 
 ## 11. Threads
 
-- One buffer, one thread: the primary's thread owns the shard's buffer, its index and, on the
-  delta path, its baselines ([USER_GUIDE.md](USER_GUIDE.md) section 3.6). Other threads and processes read the replica,
-  a publication, or a copy (`clone()`), never the primary's buffer.
+- One buffer, one thread: the primary's thread owns the shard's buffer and its index, and the
+  replica's thread owns the replica's buffer, its index and the baselines of the replica's delta
+  readers ([USER_GUIDE.md](USER_GUIDE.md) section 3.6). Other threads and processes read the
+  replica's state (a publication, a delta, a snapshot) or a copy (`clone()`), never the primary's
+  buffer.
 - A snapshot for another thread is a `clone()` taken on the owning thread, then saved or sent by
   the other thread.
 - An `XShmReader` belongs to one thread at a time.
@@ -336,10 +349,11 @@ that VM vary between runs, and wall-clock figures are quoted for an Apple M4 and
 | Fixed-size messages, shard state, pool layout, `XIdIndex`, pins | `trading_schema.hpp` |
 | `key_of` for the index (an answer for any position) | `order_id_at`, `key_of` |
 | Feed gateway: one packet of fixed messages per period, recent packets kept for gaps | `FeedGateway` |
-| Sizing and prefault before the open | `Primary::open` |
-| Applying messages (with the touches of the delta path); `try_insert` | `Primary::apply`, `add`, `reduce`, `update_quote` |
-| The delta path: `touched_only` delta per period, occasional digest | `Primary::delta_into` |
-| Replica: `apply_delta` (the delta path), compact snapshots, prefaulted standby, promotion | `Replica` |
+| Sizing and prefault before the open | `open_state`, `reserve_for_the_day` |
+| Applying messages, one code on the primary and the replica (touches on the replica only); `try_insert` | `Shard::apply`, `add`, `reduce`, `update_quote`; `Touches` |
+| Replica: replay, compact snapshots, prefaulted standby, promotion, a new replica from a snapshot | `Replica` (`open`, `join`, `promote`) |
+| Deltas to a reader that runs no order book logic: `touched_only` per period, occasional digest, `apply_delta` | `Replica::delta_into`, `Dashboard` |
+| Drift check: the primary and the replica compare digests at the same sequence number | `main`, `agree`, `kDigestEvery` |
 | Shared memory publication and lease reads | `XShmPublisher` / `XShmReader` in `main` |
 | Late joiner | `main`, period `kLateJoinAt` |
 | Handshake and a stale build refused | `handshake`, namespace `stale` |
