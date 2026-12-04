@@ -12,6 +12,19 @@
 //       (manifest.tsv), and its order set the exchange's at that packet
 //   td_replay --checkpoints DIR --feed FILE --to SEQ
 //       one jump; prints its time and the top of book
+//   td_replay --checkpoints DIR --feed FILE --promotion --as MODE
+//           [--warm N] [--periods M]
+//       a takeover's cost to the new primary, on the same packets for every
+//       MODE: from the first checkpoint, N packets (2,000) build the state as
+//       MODE holds it, then M packets (2,000) are applied as by a primary and
+//       timed one by one. MODE: fresh (a primary's buffer: no touches, no
+//       deltas), handed (a replaying replica's buffer handed over: it touched
+//       what it replayed and encoded a touched_only delta per packet for its
+//       subscribers; then touches stop), handed-stopped (the same, and the
+//       new primary calls stop_delta_tracking(), as td_state does), cloned
+//       (that replica's state cloned into a new buffer). The timed applies run in td_measured_apply, so
+//       callgrind --toggle-collect=td_measured_apply counts their
+//       instructions alone.
 #include "td/book.hpp"
 #include "td/checkpoints.hpp"
 #include "td/net.hpp"
@@ -19,6 +32,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <optional>
 
 using namespace td;
 
@@ -93,6 +107,87 @@ Jump jump(const std::string& dir, const Checkpoint& from, const Recording& rec, 
 
 }  // namespace
 
+// The applies --promotion times (a function of its own for callgrind).
+extern "C" [[gnu::noinline]] bool td_measured_apply(StateWriter& w, std::span<const std::byte> batches) {
+    return w.apply(batches);
+}
+
+namespace {
+
+int promotion(const std::string& dir, const Checkpoint& from, const Recording& rec, const Args& args,
+              StatsFile& stats) {
+    const std::string mode = args.str("as", "fresh");
+    if (mode != "fresh" && mode != "handed" && mode != "handed-stopped" && mode != "cloned") {
+        std::fprintf(stderr, "td_replay: --as fresh, handed, handed-stopped or cloned\n");
+        return 2;
+    }
+    const std::uint64_t warm = args.num("warm", 2000), periods = args.num("periods", 2000);
+    XBuffer<ShardState> buf;
+    if (!load_checkpoint(dir, from, buf)) return 2;
+    (void)buf.edit([](ShardState& s) { StateWriter::reserve_worst_day(s); });
+    buf.prefault();
+    StateWriter w(std::move(buf));
+    const bool replica = mode != "fresh";
+    w.set_touching(replica);
+    XDeltaBaseline base;  // the subscribers' stream of a replica
+    std::string scratch;
+    XDeltaOptions o;
+    o.touched_only = true;
+    std::optional<StateWriter> clone;
+    StateWriter* primary = &w;
+    Samples us;
+    std::uint64_t n = 0, messages = 0;
+    for (const auto& p : rec.packets) {
+        if (p.head.last_seq <= from.seq) continue;
+        if (n == warm) {  // the takeover
+            w.set_touching(false);
+            if (mode == "handed-stopped") w.state().stop_delta_tracking();
+            if (mode == "cloned") {
+                XBuffer<ShardState> standby = XBuffer<ShardState>::create(w.state().get_size(), state_capacity());
+                standby.prefault();
+                if (!w.state().try_clone_into(standby)) return 1;
+                clone.emplace(std::move(standby));
+                primary = &*clone;
+            }
+        }
+        if (n < warm) {
+            if (!w.apply(rec.batches(p))) return 1;
+            if (replica) (void)w.state().save_delta_into(scratch, base, o);
+        } else {
+            const std::uint64_t t0 = now_ns();
+            if (!td_measured_apply(*primary, rec.batches(p))) return 1;
+            us.add(double(now_ns() - t0) / 1000.0);
+            messages += p.head.last_seq - p.head.first_seq + 1;
+        }
+        if (++n == warm + periods) break;
+    }
+    if (n < warm + periods) {
+        std::fprintf(stderr, "td_replay: the recording has %llu packets after the checkpoint, %llu asked\n",
+                     static_cast<unsigned long long>(n), static_cast<unsigned long long>(warm + periods));
+        return 2;
+    }
+    std::uint64_t d = 0, seq = 0;
+    primary->state().read([&](const ShardState& s) {
+        d = digest(s);
+        seq = s.seq;
+    });
+    std::printf("promotion (%s): from checkpoint %llu, %llu packets to build, %llu packets (%llu messages) "
+                "applied as a primary: p50/p99 %.3f/%.3f us per packet; seq %llu, digest %s\n",
+                mode.c_str(), static_cast<unsigned long long>(from.seq), static_cast<unsigned long long>(warm),
+                static_cast<unsigned long long>(periods), static_cast<unsigned long long>(messages),
+                us.percentile(0.5), us.percentile(0.99), static_cast<unsigned long long>(seq), hex64(d).c_str());
+    stats.put("mode", mode);
+    stats.put("packets", periods);
+    stats.put("messages", messages);
+    stats.put("apply_us_p50", us.percentile(0.5));
+    stats.put("apply_us_p99", us.percentile(0.99));
+    stats.put("digest", hex64(d));
+    stats.write();
+    return primary->unknown_orders() == 0 && primary->refused() == 0 ? 0 : 1;
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
     const Args args(argc, argv);
     const std::string dir = args.str("checkpoints");
@@ -110,6 +205,8 @@ int main(int argc, char** argv) {
     // The exchange's order set after each packet's last message.
     std::map<std::uint64_t, std::uint64_t> ref_at;
     for (const auto& p : rec.packets) ref_at[p.head.last_seq] = p.head.ref;
+
+    if (args.has("promotion")) return promotion(dir, checkpoints.begin()->second, rec, args, stats);
 
     if (args.has("to")) {
         const std::uint64_t target = args.num("to", 0);

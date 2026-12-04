@@ -116,7 +116,9 @@ log "risk joined the replica mid-session"
 
 # 1. The primary crashes.
 sleep "$PHASE_S"
-log "1. crash: kill -9 the primary (A)"
+log "1. crash: kill -9 the primary (A), after it wrote its statistics (SIGUSR1)"
+kill -USR1 "${PID[A]}"
+wait_log A.1.log "statistics written" 5 || exit 1
 kill -9 "${PID[A]}"
 wait "${PID[A]}" 2>/dev/null
 wait_log B.1.log "TAKEOVER reason=primary lost" 10 || exit 1
@@ -204,9 +206,13 @@ for s in B.1 A.2 B.2 A.4; do
         "$(stat_of "$s" takeover1_state_matches_exchange)"
 done
 echo "== measures"
-echo "  primary of a replaying replica (B.1): apply p50/p99 $(stat_of B.1 apply_us_p50)/$(stat_of B.1 apply_us_p99) us per period, no touches"
-echo "  primary of a delta replica (A.2): apply p50/p99 $(stat_of A.2 apply_us_p50)/$(stat_of A.2 apply_us_p99) us per period with touches," \
-     "delta encode p50/p99 $(stat_of A.2 encode_us_p50)/$(stat_of A.2 encode_us_p99) us, $(stat_of A.2 delta_bytes_avg) bytes per delta"
+apply_of() { echo "$(stat_of "$1" apply_us_p50)/$(stat_of "$1" apply_us_p99)"; }
+echo "  primary apply per period, p50/p99 us (each primary's own buffer):"
+echo "    A.1 the first primary, opened before the open, replica replays: $(apply_of A.1), no touches"
+echo "    B.1 took over by replay (the replica's buffer, its delta tracking stopped), replica replays: $(apply_of B.1), no touches"
+echo "    B.2 took over by delta (a clone into the standby), replica replays: $(apply_of B.2), no touches"
+echo "    A.2 took over by replay, replica follows by deltas: $(apply_of A.2) with touches," \
+     "delta encode $(stat_of A.2 encode_us_p50)/$(stat_of A.2 encode_us_p99) us, $(stat_of A.2 delta_bytes_avg) bytes per delta"
 for s in B.1 A.2 A.3; do
     how="the primary's snapshot"
     [[ $(stat_of "$s" start_from) == checkpoint ]] && how="a checkpoint (loaded and reserved in $(stat_of "$s" start_ms) ms)"
@@ -270,7 +276,7 @@ check "end: the strategy's last read is the final state" \
     is "$STRATEGY_STATUS/$(stat_of strategy last_digest)" "0/$(stat_of A.4 end_digest)"
 check "strategy: lease reads all consistent" is "$(stat_of strategy inconsistent)/$(stat_of strategy failed)" "0/0"
 ok_audits=1
-for s in B.1 A.2 B.2 A.4; do  # A.1 was killed: it wrote no statistics
+for s in A.1 B.1 A.2 B.2 A.4; do  # A.1: its statistics just before the kill
     [[ $(stat_of "$s" audits_bad) == 0 && $(stat_of "$s" unknown_orders) == 0 && $(stat_of "$s" refused) == 0 &&
        $(stat_of "$s" index_growths) == 0 ]] || ok_audits=0
 done

@@ -157,9 +157,12 @@ struct PollSet {
 // ---- Signals ---------------------------------------------------------------------
 
 // SIGTERM and SIGINT set term_requested(); SIGPIPE is ignored (a write to a
-// closed link fails instead).
+// closed link fails instead). SIGUSR1 asks for the statistics now (of a
+// process that run_demo.sh is about to kill): stats_requested() is true once
+// per signal.
 void install_signals();
 bool term_requested();
+bool stats_requested();
 
 // Sleeps (a gateway waiting for its next period).
 void sleep_ns(std::uint64_t ns);
