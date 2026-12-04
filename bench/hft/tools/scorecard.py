@@ -283,8 +283,14 @@ def cell_replica(ir, replica, state):
     t["touch_mean_ns"] = None if pm is None or em is None else max(0.0, pm - em)
     parts_t = (t["touch_mean_ns"], enc_m, app_m)
     c["delta_time_ratio"] = ratio(None if any(v is None for v in parts_t) else sum(parts_t), em)
-    upd_t = med_field(rs, "updates")
-    t["replay_ns_per_update"] = em * periods / upd_t if em is not None and periods and upd_t else None
+    # The replay's time comes from the replaying replica run alone
+    # (--replay-only): inside the replica case the primary and the delta
+    # share its core and caches.
+    rp = rows_where(replica, case="replay", form=X)
+    t["replay_ns_per_update"] = med_field(rp, "ns_per_update")
+    t["replay_period_p50_ns"] = med_field(rp, "period_ns", "p50")
+    t["replay_period_p99_ns"] = med_field(rp, "period_ns", "p99")
+    t["replay_runs"] = len(rp)
     c["time_ratio"] = ratio(t["replay_ns_per_update"], state["forms"]["pool"]["ns_per_update"])
     c["bytes_ratio"] = ratio(t["delta_bytes_per_s"], t["event_bytes_per_s"])
     c["zstd_ratio"] = ratio(t["delta_zstd_per_s"], t["event_zstd_per_s"])
@@ -416,7 +422,8 @@ def cell_checks(time, lat, ir, replica, ckpt, ring, handshake, shm):
             finals.append((f"ir {case}:{name}:{phase}", run["digest"]))
     for r in replica:
         for k in ("digest", "replica_digest", "event_digest"):
-            finals.append((f"replica:{r.get('form')}:{k}", r.get(k)))
+            if k in r:
+                finals.append((f"{r.get('case')}:{r.get('form')}:{k}", r.get(k)))
     for r in ckpt:
         finals.append((f"ckpt:{r.get('form')}", r.get("digest")))
     digests = {d for _, d in finals}
@@ -448,7 +455,8 @@ def cell_checks(time, lat, ir, replica, ckpt, ring, handshake, shm):
     jumps = [r.get("jump_digests_equal") for r in ckpt]
     add("checkpoint: each jump lands on the replayed state", jumps and all(jumps), f"{len(jumps)} runs")
 
-    prom = [(r.get("promoted"), r.get("promote_digest_old"), r.get("promote_digest_new")) for r in replica]
+    prom = [(r.get("promoted"), r.get("promote_digest_old"), r.get("promote_digest_new")) for r in replica
+            if r.get("case") == "replica"]
     add("takeover: the new primary equals the old one", prom and all(p and o == n for p, o, n in prom),
         f"{len(prom)} takeovers")
 
@@ -576,10 +584,9 @@ def md(card):
     a(f"| {X} replica | {f_ir(c3['xbuffer_ir'])} | {ns} |")
     a(f"| pool | {f_ir(c3['rival_ir'])} | {'-' if pool_ns is None else format(pool_ns, '.1f')} |")
     a("")
-    a(f"Ratio {f_x(c3['ratio'])} ({c3['verdict']}); in time {f_x(c3['time_ratio'])} (report only). The replay is "
-      "timed inside the replica case, which runs the primary, its delta and the delta's replica on the same core "
-      "between periods, so its caches are colder than on a core of its own; the pool's time is cell 1's (the "
-      "instruction counts are not affected).")
+    a(f"Ratio {f_x(c3['ratio'])} ({c3['verdict']}); in time {f_x(c3['time_ratio'])} (report only; the replica "
+      f"replaying alone, `--replay-only`, {t['replay_runs']} runs, period p50 {f_us(t['replay_period_p50_ns'])}, p99 "
+      f"{f_us(t['replay_period_p99_ns'])}, prefaulted; the pool's time is cell 1's, which is not).")
     a("")
     a("The delta path, for state that replay does not fit (report only). Per 1 ms period: the primary touches what it "
       "changes and encodes a touched-only delta, the replica applies it. The touches are the primary's updates with "
@@ -588,7 +595,7 @@ def md(card):
     p = c3["ir_per_period"]
     a("| Per period | Ir | p50 | p99 |")
     a("|---|---:|---:|---:|")
-    a(f"| Replica replays the period | {f_ir(p['event_apply'])} | {f_us(t['event_apply_p50_ns'])} | {f_us(t['event_apply_p99_ns'])} |")
+    a(f"| Replica replays the period | {f_ir(p['event_apply'])} | {f_us(t['replay_period_p50_ns'])} | {f_us(t['replay_period_p99_ns'])} |")
     a(f"| Primary updates with touches | {f_ir(p['primary'])} | {f_us(t['primary_period_p50_ns'])} | {f_us(t['primary_period_p99_ns'])} |")
     a(f"| Of which touches | {f_ir(p['touch'])} | - | - |")
     a(f"| Primary delta encode | {f_ir(p['encode'])} | {f_us(t['encode_p50_ns'])} | {f_us(t['encode_p99_ns'])} |")
@@ -596,7 +603,8 @@ def md(card):
     a("")
     pe = ratio(None if p["touch"] is None or p["encode"] is None else p["touch"] + p["encode"], p["event_apply"])
     a(f"{'-' if c3['periods'] is None else format(c3['periods'], ',.0f')} periods. Touches + encode + apply over replay: "
-      f"{f_x(c3['delta_ratio'])} in Ir, {f_x(c3['delta_time_ratio'])} in time from the means; on the primary alone, "
+      f"{f_x(c3['delta_ratio'])} in Ir, {f_x(c3['delta_time_ratio'])} in time from the means of the replica case "
+      "(where the replay shares the core); on the primary alone, "
       f"touches + encode are {f_x(pe)} of the updates.")
     a("")
     a(f"Bytes per second: deltas {f_mb(t['delta_bytes_per_s'])} ({f_mb(t['delta_zstd_per_s'])} zstd), events "

@@ -196,7 +196,20 @@ def main():
         md.append("")
 
     # V2: replica deltas against the event stream.
-    rep = lines(out / "replica.jsonl")
+    rep_all = lines(out / "replica.jsonl")
+    rep = [r for r in rep_all if r.get("case") == "replica"]
+    replay = [r for r in rep_all if r.get("case") == "replay"]
+    if replay:
+        md.append("## Replay (the default replication): the replica alone\n")
+        md.append("The replica applies the stream's updates in the same periods (one edit each, prefaulted), "
+                  "with no primary or delta beside it (`--replay-only 1`).\n")
+        md.append("| form | period ms | periods | ns/update | period p50 µs | p99 | max |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|")
+        for r in replay:
+            pn = r["period_ns"]
+            md.append(f"| {r['form']} | {r['period_ms']:g} | {r['periods']:,} | {r['ns_per_update']:.1f} | "
+                      f"{pn['p50'] / 1e3:.1f} | {pn['p99'] / 1e3:.1f} | {pn['max'] / 1e3:.1f} |")
+        md.append("")
     if rep:
         md.append("## Replica (V2): deltas of what changed against the event stream\n")
         md.append("The primary applies the window and, every period of feed time, writes a delta of what its "

@@ -29,7 +29,8 @@
 # environment variables (bench/hft/scorecard.sh, the trading scorecard, sets
 # them): HFT_STATE, HFT_HOT, HFT_HOT_BATCHES (hot again with --batch N for
 # each N), HFT_JOIN, HFT_JOIN_ARGS, HFT_REPLICA_FORMS, HFT_REPLICA_PERIODS,
-# HFT_REPLICA_ARGS, HFT_REPLICA_TOUCHES (0: no run without a copy),
+# HFT_REPLICA_ARGS, HFT_REPLICA_TOUCHES (0: no run without a copy), HFT_REPLAY
+# (1: also the replica of the default replication alone, --replay-only),
 # HFT_CKPT_FORMS, HFT_CKPT_KINDS, HFT_CKPT_ARGS, HFT_RING_FORMATS. With --ir
 # and --replica, the replica's four phases are counted for each form at its
 # first period (without digests).
@@ -70,7 +71,7 @@ while [ $# -gt 0 ]; do
     --ckpt) CKPT=1; shift ;;
     --ring) RING=1; shift ;;
     --l6) L6=1; shift ;;
-    *) sed -n '2,46p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,47p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$FEED" ] || { echo "--feed is required" >&2; exit 2; }
@@ -181,6 +182,16 @@ if [ "$REPLICA" = 1 ]; then
       $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form "$f" --period-ms "$p" $REPLICA_ARGS >> "$OUT/replica.jsonl"
     done
   done
+  # The replica of the default replication alone (the stream replayed, no
+  # primary or delta beside it), REPS runs per form at the first period.
+  if [ -n "${HFT_REPLAY:-}" ]; then
+    for r in $(seq "$REPS"); do
+      for f in $REPLICA_FORMS; do
+        $PIN "$OUT/hft_bench" --feed "$FEED" $CUT --case replica --form "$f" --period-ms "${REPLICA_PERIODS%% *}" \
+          --replay-only 1 --pretouch 1 >> "$OUT/replica.jsonl"
+      done
+    done
+  fi
   # The baseline without a copy (XDeltaRecord::touches), on the smallest form.
   if [ "$REPLICA_TOUCHES" = 1 ]; then
     for p in $REPLICA_PERIODS; do

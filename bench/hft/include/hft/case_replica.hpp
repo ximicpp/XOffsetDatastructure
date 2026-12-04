@@ -37,6 +37,13 @@
 // measured on the same periods: bytes (and zstd level 3, not timed, when
 // built with zstd), the primary's encode time, the replica's apply time.
 //
+//   --replay-only 1  the replica of the default replication alone, on a core
+//                  of its own: it applies the stream's updates in the same
+//                  periods (one edit each, prefaulted when --pretouch 1),
+//                  with no primary and no delta beside it to share its
+//                  caches; prints a "replay" row (the trading scorecard's
+//                  cell 3 time; its instruction count is "event_apply")
+//
 // Built with HFT_IR, --ir PHASE counts one phase over every period:
 // "primary" (the primary's updates, with their touches), "encode" (the
 // primary's delta), "apply" (the replica applying it), "event_apply" (the
@@ -323,6 +330,49 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
     return dp == dr && dp == de && promote_old == promote_new ? 0 : 1;
 }
 
+template <class S, class Ix>
+int replay_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t>& books, const std::string& form,
+               std::size_t slots) {
+    const double period_ms = a.num("--period-ms", 1);
+    const auto period_ns = std::uint64_t(period_ms * 1e6);
+    const Update* up = feed.updates.data();
+    const std::size_t n = feed.updates.size();
+    auto rep = XBuffer<S>::create(std::size_t(64) << 20, state_capacity());
+    if (a.num("--pretouch", 0) != 0) (void)pretouch(rep);
+    XPoolApplier<S, Ix> ap;
+    if (!rep.edit([&](S& s) {
+            ap.init(s, feed.symbol, books, slots);
+            for (std::size_t i = 0; i < feed.seed_end; ++i) ap.apply(s, up[i]);
+        }))
+        std::abort();
+    Pcts period;
+    double total_ns = 0;
+    std::size_t updates = 0;
+    for (std::size_t i = feed.seed_end; i < n;) {
+        const std::uint64_t p = (up[i].order.ts - feed.window_start_ns) / period_ns;
+        const std::uint64_t end_ts = feed.window_start_ns + (p + 1) * period_ns;
+        std::size_t e = i;
+        while (e < n && up[e].order.ts < end_ts) ++e;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!rep.edit([&](S& s) {
+                for (std::size_t k = i; k < e; ++k) ap.apply(s, up[k]);
+            }))
+            std::abort();
+        const double ns = ns_since(t0);
+        period.add(ns);
+        total_ns += ns;
+        updates += e - i;
+        i = e;
+    }
+    std::uint64_t dg = 0;
+    rep.read([&](const S& s) { dg = digest_xpool(s); });
+    std::printf("{\"case\":\"replay\",\"form\":\"%s\",\"period_ms\":%g,\"updates\":%zu,\"periods\":%zu,"
+                "\"ns_per_update\":%.2f,\"period_ns\":%s,\"digest\":\"%016llx\"}\n",
+                form.c_str(), period_ms, updates, period.v.size(), updates ? total_ns / double(updates) : 0.0,
+                period.json().c_str(), (unsigned long long)dg);
+    return 0;
+}
+
 inline int run_replica(const Args& a, const Feed& feed) {
     const std::string form = a.get("--form", "xo_pool_kv20");
     const auto books = busiest_instruments(feed, std::size_t(a.num("--books", 64)));
@@ -332,7 +382,10 @@ inline int run_replica(const Args& a, const Feed& feed) {
         return 2;
     }
     int rc = 2;
-    with_xpool(k, [&]<class S, class Ix>() { rc = replica_run<S, Ix>(a, feed, books, form, k.slots); });
+    const bool replay_only = a.num("--replay-only", 0) != 0;
+    with_xpool(k, [&]<class S, class Ix>() {
+        rc = replay_only ? replay_run<S, Ix>(a, feed, books, form, k.slots) : replica_run<S, Ix>(a, feed, books, form, k.slots);
+    });
     return rc;
 }
 

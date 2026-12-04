@@ -19,7 +19,8 @@
 #             ready
 #   hot       raw (type tag and length checked), fixed, sbe: the feed's
 #             packets, and packets of exactly 1 and 48 updates
-#   replica   xo_pool_x19, 1 ms periods, a prefaulted standby for the takeover
+#   replica   xo_pool_x19, 1 ms periods, a prefaulted standby for the takeover;
+#             and the replaying replica alone (--replay-only, REPS runs)
 #   ckpt      xo_pool_x19, compact checkpoints, N = 10 s
 #   ring      raw, fixed, sbe through a shared-memory ring (REPS runs)
 #   shm       bench/shm: the writer alone, four lease readers, and two lease
@@ -53,6 +54,7 @@ export HFT_REPLICA_FORMS="xo_pool_x19"
 export HFT_REPLICA_PERIODS="1"
 export HFT_REPLICA_ARGS="--standby 1 --pretouch 1"
 export HFT_REPLICA_TOUCHES=0
+export HFT_REPLAY=1
 export HFT_CKPT_FORMS="xo_pool_x19"
 export HFT_CKPT_KINDS="compact"
 export HFT_CKPT_ARGS="--every 10"
