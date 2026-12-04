@@ -162,14 +162,19 @@ namespace xbuffer {
     template <fixed_message T>
     inline XFixedBatchSlot<T> place_fixed_batch(std::span<std::byte> out, std::uint32_t count) noexcept {
         const std::size_t bytes = fixed_batch_bytes<T>(count);
-        if (out.size() < bytes || !detail::fixed_msg::aligned_for(out.data(), alignof(T))) return {};
+        // Too small and misaligned in one branch.
+        const bool too_small = out.size() < bytes;
+        const bool misaligned = !detail::fixed_msg::aligned_for(out.data(), alignof(T));
+        if (too_small | misaligned) [[unlikely]] return {};
         const XFixedBatchHeader h{count, fixed_message_tag_v<T>};
         std::memcpy(out.data(), &h, sizeof h);
         std::byte* first = out.data() + sizeof(XFixedBatchHeader);
-        if (count == 0) return {std::span<T>(), bytes};
         // The nonallocating allocation function implicitly creates the array
-        // (as XUntypedBuffer starts container storage).
-        T* records = *static_cast<T(*)[]>(::operator new(std::size_t(count) * sizeof(T), first));
+        // (as XUntypedBuffer starts container storage). An empty batch gets
+        // no array, by a select rather than a branch: its empty span points
+        // where records would start (both arms are that address).
+        T* const at = reinterpret_cast<T*>(first);
+        T* records = count != 0 ? *static_cast<T(*)[]>(::operator new(std::size_t(count) * sizeof(T), first)) : at;
         return {std::span<T>(records, count), bytes};
     }
 
@@ -206,19 +211,41 @@ namespace xbuffer {
         return h.tag;
     }
 
+    namespace detail::fixed_msg {
+        // Why the one check of view_fixed_batch failed for `in`, which holds
+        // a batch header: misaligned, then wrong_tag, then wrong_size, the
+        // order of checks made one by one. Off the fast path, which passes
+        // only `in` (the header is read again here).
+        template <class T>
+        XBUFFER_DETAIL_COLD XFixedMessageStatus batch_failure(std::span<const std::byte> in) noexcept {
+            if (!aligned_for(in.data(), alignof(T))) return XFixedMessageStatus::misaligned;
+            XFixedBatchHeader h;
+            std::memcpy(&h, in.data(), sizeof h);
+            if (h.tag != fixed_message_tag_v<T>) return XFixedMessageStatus::wrong_tag;
+            return XFixedMessageStatus::wrong_size;
+        }
+    } // namespace detail::fixed_msg
+
     // The records of the batch `in` holds: aligned for T, T's tag, exactly
-    // fixed_batch_bytes<T>(count) bytes.
+    // fixed_batch_bytes<T>(count) bytes. A failure's status is the first of
+    // wrong_size (shorter than a header), misaligned, wrong_tag, wrong_size
+    // (the count), invalid_value.
     template <fixed_message T>
     inline XFixedBatchView<T> view_fixed_batch(std::span<const std::byte> in) noexcept {
-        if (in.size() < sizeof(XFixedBatchHeader)) return {{}, XFixedMessageStatus::wrong_size};
-        if (!detail::fixed_msg::aligned_for(in.data(), alignof(T))) return {{}, XFixedMessageStatus::misaligned};
+        if (in.size() < sizeof(XFixedBatchHeader)) [[unlikely]] return {{}, XFixedMessageStatus::wrong_size};
         XFixedBatchHeader h;
         std::memcpy(&h, in.data(), sizeof h);
-        if (h.tag != fixed_message_tag_v<T>) return {{}, XFixedMessageStatus::wrong_tag};
-        if (in.size() != fixed_batch_bytes<T>(h.count)) return {{}, XFixedMessageStatus::wrong_size};
-        if (h.count == 0) return {{}, XFixedMessageStatus::ok};
-        const std::span<const T> records(
-            std::launder(reinterpret_cast<const T*>(in.data() + sizeof(XFixedBatchHeader))), h.count);
+        // The tag, the size and the alignment in one branch.
+        const bool tag_ok = h.tag == fixed_message_tag_v<T>;
+        const bool size_ok = in.size() == fixed_batch_bytes<T>(h.count);
+        const bool aligned = detail::fixed_msg::aligned_for(in.data(), alignof(T));
+        if (!(tag_ok & size_ok & aligned)) [[unlikely]] return {{}, detail::fixed_msg::batch_failure<T>(in)};
+        // An empty batch has no records to launder, by a select rather than a
+        // branch: its empty span points where records would start (both arms
+        // are that address).
+        const auto* at = reinterpret_cast<const T*>(in.data() + sizeof(XFixedBatchHeader));
+        const T* first = h.count != 0 ? std::launder(at) : at;
+        const std::span<const T> records(first, h.count);
         if constexpr (detail::wire_value_needs_validation_v<T>) {
             unsigned bits = 0;
             for (const T& v : records) bits |= detail::fixed_msg::bool_bits(v);

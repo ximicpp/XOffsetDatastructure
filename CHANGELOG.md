@@ -30,8 +30,9 @@ of this file and in the pull requests.
   rebuilding its order-id index), shared memory publication (report only), fixed-size messages
   against raw structs that check a type tag and a byte count (line 1.05x), and the correctness
   checks. The bench gains the replaying replica alone (`--replay-only`), packets of N updates
-  (`--batch N`) and a handshake case for a renamed field. Its first two rounds, report only, are in
-  `docs/PERFORMANCE.md` section 5.
+  (`--batch N`) and a handshake case for a renamed field. The card prints how far each cell judged
+  against a line is from it. Its first two rounds, report only, are in `docs/PERFORMANCE.md` section
+  5, with cell 6 run again after the fast path for fixed-size messages (within its line since).
 
 - Demo: `demo/trading` (option `XBUFFER_BUILD_TRADING_DEMO`, Linux and macOS), the state layer of a
   trading system as separate processes: a feed gateway (`td_gateway`), the state service as primary or
@@ -95,6 +96,15 @@ of this file and in the pull requests.
   is safe to use on any bytes, and touches what it writes for `touched_only` deltas. Several books can
   share one: `find` filters through its `key_of` (`XIdIndex::no_id` for another book's position) and
   `erase` through `holds(pos, id)`. The wire signature names its hash function (`xidindex[h:fib64]`).
+- Performance: `view_fixed_batch` and `place_fixed_batch` decide with one branch and work out a
+  failure's status in a cold function, with the same statuses in the same order as before
+  (`wrong_size` below 8 bytes, then `misaligned`, `wrong_tag`, `wrong_size`, `invalid_value`), and
+  an empty batch takes no branch of its own: its empty span now points right after the header
+  instead of being null. The API and the wire bytes are unchanged. In cell 6 of the trading
+  scorecard (`bench/hft`, callgrind instructions per update on a cloud VM, P2996 Clang -O2), fixed
+  messages against the hand-written raw format went from 1.075x to 1.042x with one message per
+  packet and from 1.060x to 1.030x on the feed's own packets (48 per packet: 1.005x to 1.003x);
+  building a batch now costs what the raw format's encoder does.
 - Performance: a `touched_only` delta now costs what the touches since its baseline cost, not what
   the buffer's size costs. The touch log keeps levels above its 64-byte stamps (per 1 KiB, 64 KiB and
   4 MiB: the latest stamp and which parts carry it), and the delta follows them down to the touched

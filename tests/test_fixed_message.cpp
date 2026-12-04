@@ -1,6 +1,7 @@
 // Fixed messages (xbuffer_fixed_message.hpp): which types qualify, single
 // and batch round trips (copied and built in place), every rejection a view
-// makes (size, alignment, tag, bool bytes), tag dispatch over one
+// makes (size, alignment, tag, bool bytes), the batch functions' single
+// branch against the checks made one by one, tag dispatch over one
 // connection, binding the types through the schema handshake, and the same
 // records as elements of an ordinary XBuffer root.
 #include "../xbuffer_fixed_message.hpp"
@@ -242,6 +243,79 @@ void in_place() {
     CHECK(e && e.bytes == 8 && e.records.empty());
 }
 
+// view_fixed_batch and place_fixed_batch decide with one branch and work
+// out a failure's status off the fast path: every status, records span and
+// slot must be what the checks made one by one give, over every start
+// offset in 16 bytes, sizes around each batch's, both tags and counts
+// from 0 to 3 and 2^32 - 1, and (Ack) an invalid bool in the last record.
+// Records start right after the header, an empty batch's empty span too;
+// a failure's span is null.
+template <class T>
+XFixedMessageStatus one_by_one(std::span<const std::byte> in) {
+    if (in.size() < sizeof(XFixedBatchHeader)) return XFixedMessageStatus::wrong_size;
+    if (reinterpret_cast<std::uintptr_t>(in.data()) % alignof(T) != 0) return XFixedMessageStatus::misaligned;
+    XFixedBatchHeader h;
+    std::memcpy(&h, in.data(), sizeof h);
+    if (h.tag != fixed_message_tag_v<T>) return XFixedMessageStatus::wrong_tag;
+    if (in.size() != fixed_batch_bytes<T>(h.count)) return XFixedMessageStatus::wrong_size;
+    for (std::uint32_t i = 0; i < h.count; ++i)
+        if (!view_fixed_message<T>(in.subspan(sizeof h + std::size_t(i) * sizeof(T), sizeof(T))))
+            return XFixedMessageStatus::invalid_value;
+    return XFixedMessageStatus::ok;
+}
+
+template <class T, class Other>
+int one_branch_case() {
+    int cases = 0;
+    const std::uint32_t counts[] = {0, 1, 2, 3, 0xFFFFFFFFu};
+    for (std::size_t offset = 0; offset < 16; ++offset) {
+        for (const std::uint32_t tag : {fixed_message_tag_v<T>, fixed_message_tag_v<Other>}) {
+            for (const std::uint32_t count : counts) {
+                for (const bool bad_bool : {false, true}) {
+                    const std::size_t real = fixed_batch_bytes<T>(count == 0xFFFFFFFFu ? 3 : count);
+                    for (std::size_t size = 0; size <= real + 9 && offset + size <= sizeof g_buf; ++size) {
+                        std::memset(g_buf, 0, sizeof g_buf);
+                        const XFixedBatchHeader h{count, tag};
+                        std::memcpy(g_buf + offset, &h, sizeof h);
+                        if constexpr (std::is_same_v<T, mkt::Ack>) {
+                            if (bad_bool && count != 0 && count != 0xFFFFFFFFu)
+                                g_buf[offset + 8 + (count - 1) * sizeof(T) + offsetof(mkt::Ack, last)] = std::byte{2};
+                        }
+                        const auto view = view_fixed_batch<T>(in(offset, size));
+                        const XFixedMessageStatus want = one_by_one<T>(in(offset, size));
+                        CHECK(view.status == want);
+                        if (want == XFixedMessageStatus::ok) {
+                            CHECK(view.records.size() == count);
+                            CHECK(static_cast<const void*>(view.records.data()) ==
+                                  static_cast<const void*>(g_buf + offset + 8));
+                        } else {
+                            CHECK(view.records.empty() && view.records.data() == nullptr);
+                        }
+                        if (count != 0xFFFFFFFFu && !bad_bool && tag == fixed_message_tag_v<T>) {
+                            const auto slot = place_fixed_batch<T>(out(offset, offset + size), count);
+                            const bool fits = size >= fixed_batch_bytes<T>(count) &&
+                                              reinterpret_cast<std::uintptr_t>(g_buf + offset) % alignof(T) == 0;
+                            CHECK(bool(slot) == fits);
+                            CHECK(slot.bytes == (fits ? fixed_batch_bytes<T>(count) : 0));
+                            CHECK(slot.records.size() == (fits ? count : 0));
+                            CHECK(static_cast<void*>(slot.records.data()) ==
+                                  (fits ? static_cast<void*>(g_buf + offset + 8) : nullptr));
+                            if (fits) CHECK(peek_fixed_batch_tag(in(offset, size)) == fixed_message_tag_v<T>);
+                        }
+                        ++cases;
+                    }
+                }
+            }
+        }
+    }
+    return cases;
+}
+
+void one_branch() {
+    const int cases = one_branch_case<mkt::Quote, mkt::QuoteMirror>() + one_branch_case<mkt::Ack, mkt::Quote>();
+    CHECK(cases > 10000);
+}
+
 // One connection, several fixed types: switch on the tag.
 int dispatch(std::span<const std::byte> msg, std::uint64_t& sum) {
     switch (peek_fixed_batch_tag(msg)) {
@@ -310,6 +384,7 @@ int main() {
     bool_values();
     batch();
     in_place();
+    one_branch();
     tag_dispatch();
     handshake();
     inside_root();
