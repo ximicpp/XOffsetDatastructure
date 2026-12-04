@@ -165,6 +165,60 @@ v25.12.19 (headers and `flatc`) and SBE 1.41.0 (`sbe-all` jar, Java); paths
 are environment variables (see `run.sh`). Without `flatc` or Java the codec
 code already in `OUT/gen` is used. The tables below are its `summary.md`.
 
+## 2026-12-04, trading scorecard round 3 (cell 6 after the fixed-message fast path), cloud x86_64 (4 vCPU Xeon 2.1 GHz), P2996 d77eff1 -O2 libc++
+
+`scorecard.sh --ir` on main `2fb0f74`, which has the library's fast path for
+fixed-size messages (PR #445) and `stop_delta_tracking()` (PR #444), with the
+card of this change's `scorecard.py`; pinned to one CPU, valgrind 3.22.
+Cell 6 passes: fixed-size messages cost 1.042 times the instructions of raw
+structs at one update per packet, 1.030 at the feed's packets and 1.003 at 48
+(headroom 0.8%, 2.0% and 4.7% to the 1.05x line), against 1.075, 1.060 and
+1.005 in the two rounds below. Every other cell's instruction counts are those
+of the two rounds, and the 7 checks pass. The reading is in
+[docs/PERFORMANCE.md](../../docs/PERFORMANCE.md) section 5.
+
+| Cell | Judged on | XBuffer | Rival | Ratio | Verdict | Time ratio (report) |
+|---|---|---:|---:|---:|---|---:|
+| 1 State update | Ir/update, no touches | 323 | pool 263 | 1.227x | within the line (line 1.25x, headroom 1.9%, 6.1 Ir/update) | 1.085x |
+| 2 Late join | snapshot + ready Ir, warm | 3,347,078 | pool 12,073,963 | 0.277x | win | 0.320x (pool) |
+| 3 Replica keeps up | replay Ir/update | 326 | pool 263 | 1.241x | within the line (line 1.25x, headroom 0.7%, 2.3 Ir/update) | 0.967x |
+| 4 Checkpoint | save + checked load Ir, warm | 3,355,961 | zpp 32,945,550 | 0.102x | win | 0.253x (zpp) |
+| 5 Shared memory | (report only) | lease first field p50 38.0 ns | - | - | report | - |
+| 6 Hot path | encode + read Ir/update, 48 per packet | 41.7 | raw 41.6 | 1.003x | within the line (line 1.05x; tightest 1 update per packet 1.042x, headroom 0.8%, 1.0 Ir/update) | 1.017x |
+| 7 Correctness | checks | 7/7 | - | - | pass | - |
+
+#### 6. Hot path messages
+
+Ir per update for one sender and one receiver (the bench's 4 readers counted once). raw writes the structs with a type tag and a byte count, and its reader checks both; fixed is the library's fixed messages; sbe is SBE. The line is 1.05x of raw.
+
+| Packets | raw Ir | fixed Ir | sbe Ir | fixed/raw | sbe/raw | fixed/raw time | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| feed packets | 107 | 110 | 174 | 1.030x | 1.620x | 1.297x | within the line, headroom 2.0%, 2.2 Ir/update |
+| 1 update per packet | 120 | 125 | 194 | 1.042x | 1.616x | 1.021x | within the line, headroom 0.8%, 1.0 Ir/update |
+| 48 updates per packet | 41.6 | 41.7 | 86.3 | 1.003x | 2.073x | 1.017x | within the line, headroom 4.7%, 2.0 Ir/update |
+
+Through a shared-memory ring (report only):
+
+| Format | Round trip p50 | Round trip p99 | Read p50 | Runs |
+|---|---:|---:|---:|---:|
+| raw | 906 ns | 254,537 ns | 184 ns | 3 |
+| fixed | 901 ns | 46,811 ns | 180 ns | 3 |
+| sbe | 831 ns | 37,546 ns | 164 ns | 3 |
+
+Round trip p99, fixed over raw: 0.184x.
+
+#### 7. Correctness
+
+| Check | Result | Detail |
+|---|---|---|
+| final state digests equal (state, join, replica, primary, events, checkpoint) | ok | 116 digests, 1 distinct |
+| hot path: every format reads the same updates | ok | raw, fixed and sbe agree per packet size |
+| ring: every reader of every format reads the same updates | ok | 9 runs, 1 distinct digests, 0 readers off |
+| checkpoint: each jump lands on the replayed state | ok | 1 runs |
+| takeover: the new primary equals the old one | ok | 1 takeovers |
+| handshake: swapped fields and renamed meaning refused by name, a stale build as unknown | ok | same -> same, swapped -> reject_names, renamed -> reject_names, widened -> reject_unknown |
+| shared memory: no torn or stale read | ok | 4,893,000 reads in 3 runs: 0 torn, 0 stale, 0 errors |
+
 ## 2026-12-04, trading scorecard (two report-only rounds), cloud x86_64 (4 vCPU Xeon 2.1 GHz) and Apple M4 (16 GB, macOS 27.2.1), P2996 d77eff1 -O2 libc++
 
 `scorecard.sh` on the window above, twice on each host. The cells, their lines
@@ -191,7 +245,7 @@ Cloud x86_64, round 1:
 | 3 Replica keeps up | replay Ir/update | 326 | pool 263 | 1.241x | within the line (line 1.25x, headroom 0.7%, 2.3 Ir/update) | 1.081x |
 | 4 Checkpoint | save + checked load Ir, warm | 3,355,961 | zpp 32,945,550 | 0.102x | win | 0.305x (zpp) |
 | 5 Shared memory | (report only) | lease first field p50 40.0 ns | - | - | report | - |
-| 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x) | 0.895x |
+| 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x; tightest 1 update per packet 1.075x, 2.3% over, 3.0 Ir/update) | 0.895x |
 | 7 Correctness | checks | 7/7 | - | - | pass | - |
 
 Cloud x86_64, round 2:
@@ -203,7 +257,7 @@ Cloud x86_64, round 2:
 | 3 Replica keeps up | replay Ir/update | 327 | pool 263 | 1.242x | within the line (line 1.25x, headroom 0.6%, 2.1 Ir/update) | 1.256x |
 | 4 Checkpoint | save + checked load Ir, warm | 3,355,961 | zpp 32,945,550 | 0.102x | win | 0.263x (zpp) |
 | 5 Shared memory | (report only) | lease first field p50 38.0 ns | - | - | report | - |
-| 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x) | 0.980x |
+| 6 Hot path | encode + read Ir/update, 48 per packet | 41.8 | raw 41.6 | 1.005x | over the line at feed packets, 1 update per packet (line 1.05x; tightest 1 update per packet 1.075x, 2.3% over, 3.0 Ir/update) | 0.980x |
 | 7 Correctness | checks | 7/7 | - | - | pass | - |
 
 Apple M4, round 1 (times only):
@@ -321,9 +375,9 @@ Ir per update for one sender and one receiver (the bench's 4 readers counted onc
 
 | Packets | raw Ir | fixed Ir | sbe Ir | fixed/raw | sbe/raw | fixed/raw time | Verdict |
 |---|---:|---:|---:|---:|---:|---:|---|
-| feed packets | 107 | 114 | 174 | 1.060x | 1.620x | 1.041x | over the line |
-| 1 update per packet | 120 | 129 | 194 | 1.075x | 1.616x | 1.094x | over the line |
-| 48 updates per packet | 41.6 | 41.8 | 86.3 | 1.005x | 2.073x | 0.980x | within the line |
+| feed packets | 107 | 114 | 174 | 1.060x | 1.620x | 1.041x | over the line, 0.9% over, 1.0 Ir/update |
+| 1 update per packet | 120 | 129 | 194 | 1.075x | 1.616x | 1.094x | over the line, 2.3% over, 3.0 Ir/update |
+| 48 updates per packet | 41.6 | 41.8 | 86.3 | 1.005x | 2.073x | 0.980x | within the line, headroom 4.5%, 1.9 Ir/update |
 
 Through a shared-memory ring (report only):
 
