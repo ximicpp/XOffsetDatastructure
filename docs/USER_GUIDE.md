@@ -763,6 +763,10 @@ if (XStatus r = rx.apply_delta(held, d, cursor); !r) ask_for_key_delta();
 - The copy is read-only; to send changes back, use deltas in the other direction.
 - Both ends work in one generation (the handshake answered `same` for the root type): the same
   version, or versions of one add-only family, which take the same deltas (section 7).
+- A buffer that sent `touched_only` deltas and will send none again (a replica's handed to a new
+  primary) calls `stop_delta_tracking()` (experimental, section 9): its touch log goes, so its
+  updates record no touches again; a later delta from it is one after a lost touch (a copy baseline
+  compares the whole payload, a `touches` baseline sends a key delta).
 - For a viewport onto a shared world, shared deltas (format XS 2.0) are written per record: the
   server encodes each changed entity once per tick, every connection that sees it gets the same
   bytes, and the client writes each record in place through `XReceiver<L>::apply_sync`. The
@@ -1095,6 +1099,7 @@ above. They are experimental: they may change or go in any 2.x release (section 
 | Viewport publisher additions | `xsync::XSyncSparse` with `erase(id)`, `xsync::XSyncTrackedDirtyTable` (`published_changes`), `xsync::XSyncConn<>`, the slot-aware `release(pub, cold, i, slot)`, a publication's retry and `abandon_publication(pub)`, `XSyncPublisher::interrupted()` | [SHARED_DELTA.md](SHARED_DELTA.md) |
 | Id index: 64-bit ids to pool positions, in the buffer | `XIdIndex` (`xbuffer_id_index.hpp`, part of `xbuffer.hpp`) | below |
 | Shared memory publication: one writer process, readers on the same machine | `XShmPublisher`, `XShmReader` (`xbuffer_shm_publish.hpp`, Linux and Apple systems) | below |
+| Ending delta tracking of a buffer | `stop_delta_tracking()` on `XBuffer<T>` | section 4.3 |
 
 **Viewport publisher.** The server encodes each changed entity once per tick and every connection
 that sees it gets the same bytes; receiving them (`XReceiver::apply_sync`, section 4.3) is stable.
