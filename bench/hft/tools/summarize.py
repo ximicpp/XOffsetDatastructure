@@ -3,7 +3,7 @@
 
 Reads OUT_DIR/time.jsonl (timed runs), OUT_DIR/lat.jsonl (per-update latency
 runs), OUT_DIR/ir.jsonl (callgrind runs), the trading plan's replica.jsonl,
-ckpt.jsonl and ring.jsonl, and OUT_DIR/handshake.json, checks
+ckpt.jsonl, ring.jsonl and l6.jsonl, and OUT_DIR/handshake.json, checks
 that every model and format of a case reaches the same digest (and that a
 joining client ends with the state service's digest), and writes
 OUT_DIR/summary.md. Exits 1 on a digest mismatch.
@@ -35,7 +35,8 @@ def main():
     timed = lines(out / "time.jsonl")
     lat = lines(out / "lat.jsonl")
     ir = lines(out / "ir.jsonl")
-    runs = timed + lat + [r["run"] for r in ir]
+    l6 = lines(out / "l6.jsonl")
+    runs = timed + lat + [r["run"] for r in ir] + [r for r in l6 if r["case"] == "state"]
     md = []
     ok = True
 
@@ -68,6 +69,10 @@ def main():
         return "" if v is None else fmt.format(v)
 
     reps = max([sum(1 for r in timed if r["case"] == "state" and key(r) == m) for m in STATE] + [0])
+
+    # Claims C, A and B: only when their runs are there (not for --l6 alone).
+    core = bool(timed or lat or any(r["ir_case"] != "l6" for r in ir))
+    core_from = len(md)
 
     # Claim C: state service.
     md.append("## State service (claim C): apply every update of the window in place\n")
@@ -153,6 +158,8 @@ def main():
                   f"{f(med('join', j, 'rest_ns_per_update'))} | {ms(med('join', j, 'rebuild_ns'))} | "
                   f"{ms(med('join', j, 'warm_rebuild_p50_ns'))} |")
     md.append("")
+    if not core:
+        del md[core_from:]
 
     # V1b: the pool's layout in one XBuffer, by index form, against the
     # XBuffer state without an index (xo_compact) and the hand-written pool.
@@ -309,8 +316,12 @@ def main():
         ok &= len(digs) == 1
         md.append(f"\nRing digests: {'equal' if len(digs) == 1 else 'MISMATCH'} ({', '.join(sorted(digs))}).\n")
 
+    # L6: pre-touching the buffer before the open.
+    if l6:
+        ok &= l6_section(md, l6, [r for r in ir if r["ir_case"] == "l6"], f)
+
     hs = out / "handshake.json"
-    if hs.exists():
+    if hs.exists() and core:
         h = json.loads(hs.read_text())
         md.append("## Handshake (claim A): a strategy from another build connects\n")
         md.append(f"The feed sends order id {h['sent_order_id']}.\n")
@@ -325,6 +336,108 @@ def main():
     (out / "summary.md").write_text(text + "\n")
     print(text)
     return 0 if ok else 1
+
+
+def l6_section(md, l6, ir, f):
+    """Trading plan L6 tables (bench/hft/run.sh --l6); False on a digest mismatch."""
+    ok = True
+    us = lambda v: f(v / 1e3 if v is not None else None, "{:.1f}")
+    ms = lambda v: f(v / 1e6 if v is not None else None, "{:.2f}")
+    mb = lambda v: f(v / 2**20 if v is not None else None, "{:.0f}")
+    pre = lambda r: "yes" if r["pretouch"] else "no"
+    st = [r for r in l6 if r["case"] == "state"]
+    timed = [r for r in st if not r["traced"]]
+    traced = [r for r in st if r["traced"]]
+    rep = [r for r in l6 if r["case"] == "replica"]
+    page = next((r["page_bytes"] for r in st + rep if r.get("page_bytes")), None)
+    md.append("## Pre-touching the buffer before the open (L6)\n")
+    md.append(f"The state is sized (index and pools reserved), then, with pre-touch, every page of the buffer "
+              f"(64 MiB, {page} B pages) is made resident before the seed; then the window. Page faults: minor "
+              "faults of the process during the window (getrusage); preemptions: involuntary context switches.\n")
+    if timed:
+        n = max(sum(1 for r in timed if (r["model"], r["pretouch"]) == (x["model"], x["pretouch"])) for x in timed)
+        md.append(f"Each update timed on its own (--lat); percentiles in ns, the median over {n} runs; max in µs, "
+                  "the median and every run.\n")
+        md.append("| form | pre-touch | pre-touch ms | window faults | preemptions | p50 | p99 | p99.9 | p99.99 | "
+                  "max µs (median) | max µs (each run) | peak RSS MiB |")
+        md.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|")
+        groups = []
+        for r in timed:
+            k = (r["model"], r["pretouch"])
+            if k not in groups:
+                groups.append(k)
+        for k in groups:
+            rs = [r for r in timed if (r["model"], r["pretouch"]) == k]
+            m = lambda fn: statistics.median(fn(r) for r in rs)
+            lat = lambda fld: f(m(lambda r: r["lat"][fld]), "{:.0f}")
+            md.append(f"| {k[0]} | {pre(rs[0])} | {ms(m(lambda r: r['pretouch_ns'])) if k[1] else ''} | "
+                      f"{m(lambda r: r['window_faults']):,.0f} | {m(lambda r: r['window_preemptions']):.0f} | "
+                      f"{lat('p50_ns')} | {lat('p99_ns')} | {lat('p999_ns')} | {lat('p9999_ns')} | "
+                      f"{us(m(lambda r: r['lat']['max_ns']))} | "
+                      f"{', '.join(us(r['lat']['max_ns']) for r in sorted(rs, key=lambda r: r['lat']['max_ns']))} | "
+                      f"{mb(m(lambda r: r['peak_rss_bytes']))} |")
+        md.append("")
+    if traced:
+        md.append("Traced runs (--faults 1, one each): the fault count read around every update, and whether the "
+                  "update changed a capacity of the state (a book's pool or level array, or the index, grew or "
+                  "moved). Discard: the library gives the pages of a retired block of that many bytes or more "
+                  "back to the OS (Linux; 0 = off, a build with `XBUFFER_RETIRE_DISCARD_BYTES=0`). The extra "
+                  "reads slow every update down; read the split, not the absolute percentiles. Latency in µs.\n")
+        md.append("| form | pre-touch | discard | window faults | updates with a fault | p50 | p99 | max | "
+                  "total ms | updates that grew | their faults | p50 | max | slowest without a fault |")
+        md.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for r in traced:
+            fl, g, c = r["lat_faulted"], r["lat_grown"], r["lat_clean"]
+            md.append(f"| {r['model']} | {pre(r)} | {r['retire_discard_bytes'] or 'off'} | {r['window_faults']:,} | "
+                      f"{r['faulted_updates']:,} | {us(fl['p50_ns'])} | {us(fl['p99_ns'])} | {us(fl['max_ns'])} | "
+                      f"{ms(fl['mean_ns'] * fl['n'])} | {r['grown_updates']} | {r['faults_in_grown']:,} | "
+                      f"{us(g['p50_ns'])} | {us(g['max_ns'])} | {us(c['max_ns'])} |")
+        md.append("")
+        md.append("The five slowest updates of each traced run: µs (faults, grew a capacity, action).\n")
+        md.append("| form | pre-touch | discard | slowest updates |")
+        md.append("|---|---|---:|---|")
+        for r in traced:
+            top = ", ".join(f"{us(x['ns'])} ({x['faults']}, {'grew' if x['grew'] else '-'}, {x['action']})"
+                            for x in r["stalls"][:5])
+            md.append(f"| {r['model']} | {pre(r)} | {r['retire_discard_bytes'] or 'off'} | {top} |")
+        md.append("")
+    if ir:
+        md.append("Instructions of the window (callgrind, user space only: a page fault is the kernel's).\n")
+        md.append("| form | pre-touch | Ir/update |")
+        md.append("|---|---|---:|")
+        for r in ir:
+            md.append(f"| {r['run']['model']} | {pre(r['run'])} | {r['ir'] / r['run']['updates']:.2f} |")
+        md.append("")
+    if rep:
+        md.append("Takeover (case replica, xo_pool_s19, 1 ms periods): at the middle of the window the replica "
+                  "is copied into a writable buffer, the new primary. clone(): a new buffer; standby: "
+                  "`clone_into()` a buffer made at the open with the primary's size and limit; pre-touched: the "
+                  "same with the standby (and the primary) pre-touched. Copy ms over the runs; faults: of the copy, "
+                  "and of the primary's own updates before and after the takeover (median); period: the "
+                  "primary's apply time per 1 ms period, µs, median over the runs.\n")
+        md.append("| target | runs | copy ms p50 | max | copy faults | copied MiB | pre-touch ms | primary faults "
+                  "before | after | period p99 before | p99.9 | max | p99 after | p99.9 | max | digests equal |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+        for k, name in [((False, False), "clone()"), ((True, False), "standby"), ((True, True), "standby, pre-touched"),
+                        ((False, True), "clone(), primary pre-touched")]:
+            rs = [r for r in rep if (r["standby"], r["pretouch"]) == k]
+            if not rs:
+                continue
+            m = lambda fn: statistics.median(fn(r) for r in rs)
+            eq = all(r["digest"] == r["replica_digest"] == r["event_digest"] and
+                     r["promote_digest_old"] == r["promote_digest_new"] for r in rs)
+            ok &= eq
+            per = lambda part, fld: us(m(lambda r: r[part][fld]))
+            md.append(f"| {name} | {len(rs)} | {ms(m(lambda r: r['clone_ns']))} | {ms(max(r['clone_ns'] for r in rs))} | "
+                      f"{m(lambda r: r['clone_faults']):,.0f} | {mb(m(lambda r: r['clone_target_bytes']))} | "
+                      f"{ms(m(lambda r: r['pretouch_standby_ns'])) if k[1] else ''} | "
+                      f"{m(lambda r: r['primary_faults_before']):,.0f} | {m(lambda r: r['primary_faults_after']):,.0f} | "
+                      f"{per('primary_period_before_ns', 'p99')} | {per('primary_period_before_ns', 'p999')} | "
+                      f"{per('primary_period_before_ns', 'max')} | {per('primary_period_after_ns', 'p99')} | "
+                      f"{per('primary_period_after_ns', 'p999')} | {per('primary_period_after_ns', 'max')} | "
+                      f"{'yes' if eq else 'NO'} |")
+        md.append("")
+    return ok
 
 
 if __name__ == "__main__":

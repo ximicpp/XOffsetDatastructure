@@ -21,6 +21,16 @@
 //                  writable buffer, the new primary, which sends a key delta
 //                  to a new replica and goes on; the new primary's digest must
 //                  equal the old primary's last
+//   --standby 1    (trading plan L6) the takeover copies the replica into a
+//                  standby buffer created at the open, with the primary's size
+//                  and limit (clone_into), instead of a new one (clone())
+//   --pretouch 1   (L6) the primary's pages are touched once it is sized,
+//                  before the seed, and so are the standby's (pretouch.hpp)
+//
+// The L6 fields: the minor page faults of the takeover's copy and of the
+// primary's own updates (read around each period's edit, outside the timed
+// part) before and after the takeover, and the primary's period time after
+// it apart.
 //
 // The alternative is to replicate the event stream: the replica receives the
 // period's updates (48-byte fixed messages) and applies them itself. Both are
@@ -32,6 +42,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,6 +52,7 @@
 #include "hft/itch.hpp"
 #include "hft/measure.hpp"
 #include "hft/model.hpp"
+#include "hft/pretouch.hpp"
 #include "hft/xpool.hpp"
 #if __has_include(<zstd.h>) && !defined(HFT_NO_ZSTD)
 #include <zstd.h>
@@ -106,19 +118,29 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
     const Update* up = feed.updates.data();
     const std::size_t n = feed.updates.size();
 
+    const bool pre = a.num("--pretouch", 0) != 0;
+    const bool use_standby = a.num("--standby", 0) != 0;
     // The primary and its applier; the event-stream replica applies the same
     // updates to its own state.
     auto primary = XBuffer<S>::create(std::size_t(64) << 20, state_capacity());
     XPoolApplier<S, Ix> ap;
     auto evrep = XBuffer<S>::create(std::size_t(64) << 20, state_capacity());
     XPoolApplier<S, Ix> evap;
+    PretouchResult pt_primary, pt_standby;
     for (auto* p : {&primary, &evrep}) {
         auto& apx = p == &primary ? ap : evap;
         if (!p->edit([&](S& s) {
                 apx.init(s, feed.symbol, books, slots);
+                if (pre && p == &primary) pt_primary = pretouch(primary);
                 for (std::size_t i = 0; i < feed.seed_end; ++i) apx.apply(s, up[i]);
             }))
             std::abort();
+    }
+    // L6: the takeover's target, made (and touched) before the open.
+    std::optional<XBuffer<S>> standby;
+    if (use_standby) {
+        standby.emplace(XBuffer<S>::create(std::size_t(64) << 20, state_capacity()));
+        if (pre) pt_standby = pretouch(*standby);
     }
     XReceiver<XLink::server_peer> rx(state_capacity());
     XBuffer<S> replica;
@@ -137,6 +159,9 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
     const double key_apply_ns = ns_since(t0);
 
     Pcts enc, app, ev_app, dbytes, prim;  // per delta (deltas without digest)
+    Pcts prim_before, prim_after;          // the primary's period time before and after the takeover
+    long prim_faults_before = 0, prim_faults_after = 0, clone_faults = 0;
+    std::size_t clone_target_bytes = 0;
     Pcts enc_dig, app_dig;                // deltas with digest
     std::uint64_t delta_total = 0, delta_zstd = 0, ev_total = 0, ev_zstd = 0, prim_ns = 0, updates = 0, deltas = 0;
     std::vector<std::uint64_t> delta_per_s, ev_per_s;  // bytes by second of feed time
@@ -162,6 +187,7 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
             ev_per_s.resize(sec + 1);
         }
         // Primary: apply and touch.
+        const long f0 = Usage::now().minflt;
         t0 = clock::now();
         if (!primary.edit([&](S& s) {
                 const BufTouch<XBuffer<S>> touch{&primary};
@@ -171,8 +197,10 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
             std::abort();
         }
         const double pn = ns_since(t0);
+        (promoted ? prim_faults_after : prim_faults_before) += Usage::now().minflt - f0;
         prim_ns += std::uint64_t(pn);
         prim.add(pn);
+        (promoted ? prim_after : prim_before).add(pn);
         // Primary: the delta. Replica: apply it.
         ++deltas;
         opt.digest = digest_every && deltas % digest_every == 0;
@@ -208,9 +236,13 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
             // to a new replica.
             promoted = true;
             primary.read([&](const S& s) { promote_old = digest_xpool(s); });
+            const long c0 = Usage::now().minflt;
             t0 = clock::now();
-            XBuffer<S> np = replica.clone();
+            XBuffer<S> np = standby ? (replica.clone_into(*standby), std::move(*standby)) : replica.clone();
             clone_ns = ns_since(t0);
+            clone_faults = Usage::now().minflt - c0;
+            clone_target_bytes = np.raw().get_size();
+            standby.reset();
             np.read([&](const S& s) { promote_new = digest_xpool(s); });
             t0 = clock::now();
             XPoolApplier<S, Ix> nap;
@@ -252,7 +284,12 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
                 "\"promoted\":%s,\"clone_ns\":%.0f,\"promote_index_ns\":%.0f,\"promote_key_bytes\":%zu,"
                 "\"promote_key_encode_ns\":%.0f,\"promote_key_apply_ns\":%.0f,"
                 "\"promote_digest_old\":\"%016llx\",\"promote_digest_new\":\"%016llx\","
-                "\"digest\":\"%016llx\",\"replica_digest\":\"%016llx\",\"event_digest\":\"%016llx\"}\n",
+                "\"digest\":\"%016llx\",\"replica_digest\":\"%016llx\",\"event_digest\":\"%016llx\","
+                "\"pretouch\":%s,\"pretouch_method\":\"%s\",\"standby\":%s,\"page_bytes\":%zu,\"pretouch_primary_ns\":%.0f,"
+                "\"pretouch_primary_faults\":%ld,\"pretouch_standby_ns\":%.0f,\"pretouch_standby_faults\":%ld,"
+                "\"clone_faults\":%ld,\"clone_target_bytes\":%zu,\"primary_faults_before\":%ld,"
+                "\"primary_faults_after\":%ld,\"primary_period_before_ns\":%s,\"primary_period_after_ns\":%s,"
+                "\"peak_rss_bytes\":%ld,\"retire_discard_bytes\":%zu}\n",
                 form.c_str(), record == XDeltaRecord::touches ? "touches" : "copy", period_ms, secs, (unsigned long long)updates, (unsigned long long)deltas, key_bytes, key_zstd,
                 key_encode_ns, key_apply_ns, (unsigned long long)delta_total, (unsigned long long)delta_zstd,
                 double(delta_total) / secs, (unsigned long long)dmax, (unsigned long long)ev_total,
@@ -261,7 +298,11 @@ int replica_run(const Args& a, const Feed& feed, const std::vector<std::uint32_t
                 ev_app.json().c_str(), dbytes.json().c_str(), digest_every, enc_dig.json().c_str(), app_dig.json().c_str(),
                 promoted ? "true" : "false", clone_ns, promote_index_ns, promote_key_bytes, promote_key_encode_ns,
                 promote_key_apply_ns, (unsigned long long)promote_old, (unsigned long long)promote_new,
-                (unsigned long long)dp, (unsigned long long)dr, (unsigned long long)de);
+                (unsigned long long)dp, (unsigned long long)dr, (unsigned long long)de, pre ? "true" : "false",
+                pt_primary.method, use_standby ? "true" : "false", std::size_t(::sysconf(_SC_PAGESIZE)), pt_primary.ns, pt_primary.faults,
+                pt_standby.ns, pt_standby.faults, clone_faults, clone_target_bytes, prim_faults_before,
+                prim_faults_after, prim_before.json().c_str(), prim_after.json().c_str(), peak_rss_bytes(),
+                retire_discard_bytes);
     return dp == dr && dp == de && promote_old == promote_new ? 0 : 1;
 }
 
