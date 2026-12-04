@@ -218,11 +218,12 @@ int Node::run() {
     if (primary_) {
         epoch_ = 1;
         writer_.emplace(StateWriter::open_state(0));
-        log("primary, epoch 1: state opened (%zu bytes reserved and prefaulted)", writer_->state().get_size());
+        log("primary, epoch 1, schema version %d: state opened (%zu bytes reserved and prefaulted)", kSchemaVersion,
+            writer_->state().get_size());
         connect_gateway();
     } else {
-        log("replica of %s:%u, by %s", cfg_.peer_host.c_str(), unsigned(cfg_.peer_port),
-            replicate_name(cfg_.replicate));
+        log("replica of %s:%u, by %s, schema version %d", cfg_.peer_host.c_str(), unsigned(cfg_.peer_port),
+            replicate_name(cfg_.replicate), kSchemaVersion);
         if (cfg_.replicate == Replicate::replay && !start_from_checkpoint())
             stats_.put("start_from", std::string("snapshot"));
     }
@@ -1140,6 +1141,16 @@ void Node::write_stats() {
     stats_.put("checkpoint_bytes", checkpoint_bytes_);
     stats_.put("checkpoint_us_max", checkpoint_us_.max());
     stats_.put("subscribers_served", subscribers_served_);
+    stats_.put("schema", std::uint64_t(kSchemaVersion));
+    // The rolling upgrade's checks (README section 5): version 2's field on its
+    // own, and in a version-1 node, the quotes holding bytes in their spare.
+    if (XBuffer<ShardState>* state = writer_ ? &writer_->state() : have_state_ ? &held() : nullptr) {
+#if TD_SCHEMA_V2
+        stats_.put("trades", state->read([](const ShardState& s) { return trades(s); }));
+#else
+        stats_.put("spare_quotes", state->read([](const ShardState& s) { return quotes_with_spare_bytes(s); }));
+#endif
+    }
     stats_.write();
 }
 

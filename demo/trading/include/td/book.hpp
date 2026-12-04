@@ -15,6 +15,9 @@
 #define TD_BOOK_HPP
 
 #include "trading/trading_schema.hpp"
+#if TD_SCHEMA_V2
+#include "td/schema_v2.hpp"
+#endif
 #include "xbuffer_fixed_message.hpp"
 #include "td/protocol.hpp"
 
@@ -38,9 +41,19 @@ using trading::kSell;
 using trading::Level;
 using trading::Order;
 using trading::OrderUpdate;
+using trading::Slot;
+
+// The state's schema version this program is built with: 1, the schema of
+// examples/trading; 2 (TD_SCHEMA_V2=1: td_state_v2), include/td/schema_v2.hpp.
+#if TD_SCHEMA_V2
+constexpr int kSchemaVersion = 2;
+using v2::Quote;
+using v2::ShardState;
+#else
+constexpr int kSchemaVersion = 1;
 using trading::Quote;
 using trading::ShardState;
-using trading::Slot;
+#endif
 
 // ---- Sizes: the worst day, reserved before the open ---------------------------
 
@@ -145,6 +158,32 @@ inline std::uint64_t order_set(const ShardState& s) {
                                   slot.order.qty);
     return sum;
 }
+
+// Version 2's field is checked on its own: digest() reads only the fields
+// both versions have, so the digests of a version-1 and a version-2 process
+// holding the same state are equal.
+#if TD_SCHEMA_V2
+// The executions the quotes counted (Quote::trades).
+inline std::uint64_t trades(const ShardState& s) {
+    std::uint64_t n = 0;
+    for (const Quote& q : s.quotes) n += q.trades;
+    return n;
+}
+#else
+// A version-1 program never reads its spare bytes; the demo counts the quotes
+// whose spare bytes are not all zero only to show that a version-1 replica of
+// a version-2 primary holds version 2's field there.
+inline std::uint64_t quotes_with_spare_bytes(const ShardState& s) {
+    std::uint64_t n = 0;
+    for (const Quote& q : s.quotes)
+        for (std::uint8_t b : q.spare.bytes)
+            if (b != 0) {
+                ++n;
+                break;
+            }
+    return n;
+}
+#endif
 
 // ---- A synthetic exchange -------------------------------------------------------------
 
@@ -475,6 +514,9 @@ private:
         if (fill) {
             q.last_price = fill->price;
             q.volume += qty;
+#if TD_SCHEMA_V2
+            ++q.trades;  // version 2's field (update_quote below touches the quote)
+#endif
         }
         if (qty < slot.order.qty) {
             slot.order.qty -= qty;

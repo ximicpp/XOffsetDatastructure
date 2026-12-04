@@ -161,6 +161,7 @@ int main(int argc, char** argv) {
     }
     (void)joined_ns;
     if (ready || end_check != "none") report(true);
+    stats.put("schema", std::uint64_t(kSchemaVersion));
     stats.put("joins", joins);
     stats.put("first_join_seq", first_join_seq);
     stats.put("deltas", deltas);

@@ -64,9 +64,10 @@
 #             report). Needs redis-server and redis-cli on the host (copied with their
 #             libraries into the cache and run in the image); release and daily only
 #   trading   the multi-process trading demo (demo/trading), GCC 16 Release (C++26 reflection):
-#             td_gateway, td_state, td_strategy, td_risk, td_replay, then CTest -L demo:
-#             demo/trading/tools/run_demo.sh (a crash, a handover and a stalled primary, each
-#             followed by a takeover; the session's end compared in every process; every
+#             td_gateway, td_state, td_state_v2, td_strategy, td_risk, td_replay, then CTest -L
+#             demo: demo/trading/tools/run_demo.sh (a crash, a handover and a stalled primary,
+#             each followed by a takeover; a rolling upgrade to version 2 of the state's schema
+#             with version-1 readers; the session's end compared in every process; every
 #             checkpoint replayed); release and daily only
 # The C++20/C++23 build matrix (XBUFFER_CXX_STANDARD, XBUFFER_RECORD field lists), each
 # column a Release build + full CTest unless named -asan:
@@ -469,7 +470,7 @@ step_trading() {
     in_gcc "cmake -S . -B '$WORK/trading' -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ \
             -DXBUFFER_BUILD_TRADING_DEMO=ON -DXBUFFER_BUILD_TESTS=ON -DXBUFFER_BUILD_TOOLS=OFF \
             -DXBUFFER_BUILD_EXAMPLES=OFF &&
-        cmake --build '$WORK/trading' --target td_gateway td_state td_strategy td_risk td_replay --parallel $JOBS &&
+        cmake --build '$WORK/trading' --target td_gateway td_state td_state_v2 td_strategy td_risk td_replay --parallel $JOBS &&
         ctest --test-dir '$WORK/trading' -L demo -V --timeout 600"
 }
 
